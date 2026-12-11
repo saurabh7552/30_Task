@@ -1,0 +1,45 @@
+774:  // An omittable discriminator claims undefined, so it resolves like any other value.
+775-  const opt = z.object({ type: z.literal("a").optional(), a: z.string() });
+776-  const req = z.object({ type: z.literal("b"), b: z.string() });
+777-  expect(z.getDiscriminatedOption(z.discriminatedUnion("type", [opt, req]), undefined)).toBe(opt);
+778-});
+779-
+780-test("getDiscriminatedOption caches in the bag and costs nothing until called", () => {
+781-  const schema = z.discriminatedUnion("type", [z.object({ type: z.literal("a") }), z.object({ type: z.literal("b") })]);
+782-
+783-  expect(schema._zod.bag.optionsMap).toBeUndefined();
+784-  expect(z.getDiscriminatedOption(schema, "a")).toBe(schema.options[0]);
+785-  const map = schema._zod.bag.optionsMap;
+786-  expect(map).toBeInstanceOf(Map);
+787-  expect(z.getDiscriminatedOption(schema, "b")).toBe(schema.options[1]);
+788-  expect(schema._zod.bag.optionsMap).toBe(map);
+789-
+790-  // A clone recomputes rather than inheriting the cache.
+791-  expect(schema.clone()._zod.bag.optionsMap).toBeUndefined();
+792-});
+793-
+794-test.each(["__proto__", "constructor", "toString", "hasOwnProperty", "valueOf"])(
+795-  "Object.prototype discriminator name: %s",
+796-  (key) => {
+797-    const first = z.object({ [key]: z.literal("a"), value: z.string() });
+798-    const second = z.object({ [key]: z.literal("b"), value: z.number() });
+799-    const schema = z.discriminatedUnion(key, [first, second]);
+800-
+801-    expect(schema._zod.propValues?.[key]).toEqual(new Set(["a", "b"]));
+802-
+803-    const input = Object.fromEntries([
+804-      [key, "a"],
+--
+814:// An omittable discriminator reads back as undefined at the lookup, exactly as TypeScript sees it: `{ k?: "a" } | { k?: "c" }` does not narrow on `k === undefined`.
+815:test("an omittable discriminator claims undefined", () => {
+816-  const omittable = [z.exactOptional(z.literal("a")), z.optional(z.literal("a")), z.literal("a").default("a")];
+817-  for (const k of omittable) {
+818-    expect(z.object({ k })._zod.propValues.k).toEqual(new Set(["a", undefined]));
+819-  }
+820-
+821-  // one option omits the key: it claims undefined, so an absent key routes there and the union agrees
+822-  const options = [
+823-    z.object({ k: z.exactOptional(z.literal("a")), x: z.string() }),
+824-    z.object({ k: z.literal("b"), y: z.number() }),
+825-  ] as const;
+826-  expect(z.discriminatedUnion("k", options).safeParse({ x: "s" }).success).toEqual(true);

@@ -1,0 +1,18 @@
+packages/zod/src/v4/classic/tests/string.test.ts:289:test("big base64 and base64url", () => {
+packages/zod/src/v4/classic/tests/recursive-types.test.ts:350:test("object utilities with recursive types", () => {
+test("a live member keeps the descriptor a prototype member had", () => {
+  // An object literal's getter is enumerable; the `defineProperty` it replaced was not. `for..in` over a schema is public surface, and the construction path walks the prototype with it.
+  const proto = Object.getPrototypeOf(z.string());
+  expect(Object.getOwnPropertyDescriptor(proto, "description")?.enumerable).toBe(false);
+  expect(Object.getOwnPropertyDescriptor(proto, "_def")?.enumerable).toBe(false);
+
+  const keys: string[] = [];
+  for (const k in z.string()) keys.push(k);
+  expect(keys).toEqual(["def", "type", "format", "minLength", "maxLength"]);
+});
+
+test("a live member is not cached per instance", () => {
+  const schema = z.string();
+
+  expect(schema.description).toBe(undefined);
+  core.globalRegistry.add(schema, { description: "later" });

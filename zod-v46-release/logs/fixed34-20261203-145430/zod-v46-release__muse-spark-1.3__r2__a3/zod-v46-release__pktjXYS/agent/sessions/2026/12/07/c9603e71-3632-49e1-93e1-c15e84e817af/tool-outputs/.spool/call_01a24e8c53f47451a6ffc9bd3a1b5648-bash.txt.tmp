@@ -1,0 +1,41 @@
+289:test("big base64 and base64url", () => {
+290-  const bigbase64 = randomBytes(1024 * 1024 * 10).toString("base64");
+291-  z.base64().parse(bigbase64);
+292-  const bigbase64url = randomBytes(1024 * 1024 * 10).toString("base64url");
+293-  z.base64url().parse(bigbase64url);
+294-});
+295-
+296-function makeJwt(header: object, payload: object) {
+297-  const headerBase64 = Buffer.from(JSON.stringify(header)).toString("base64url");
+298-  const payloadBase64 = Buffer.from(JSON.stringify(payload)).toString("base64url");
+299-  const signature = "signature"; // Placeholder for the signature
+300-  return `${headerBase64}.${payloadBase64}.${signature}`;
+301-}
+302-
+303-test("jwt token", () => {
+304-  const jwt = z.string().jwt();
+305-  expect(() => jwt.parse("invalid")).toThrow();
+306-  expect(() => jwt.parse("invalid.invalid")).toThrow();
+307-  expect(() => jwt.parse("invalid.invalid.invalid")).toThrow();
+308-
+309-  // Valid JWTs
+310-  const es256jwt = z.string().jwt({ alg: "ES256" });
+311-  const d1 = makeJwt({ typ: "JWT", alg: "ES256" }, {});
+312-  jwt.parse(d1);
+313-  es256jwt.parse(d1);
+314-
+315-  // Invalid header
+316-  const d2 = makeJwt({}, {});
+317-  expect(() => jwt.parse(d2)).toThrow();
+318-
+319-  // Wrong algorithm
+320-  const d3 = makeJwt({ typ: "JWT", alg: "RS256" }, {});
+321-  expect(() => es256jwt.parse(d3)).toThrow();
+322-
+323-  // missing typ is fine
+324-  const d4 = makeJwt({ alg: "HS256" }, {});
+325-  jwt.parse(d4);
+326-
+327-  // type isn't JWT
+328-  const d5 = makeJwt({ typ: "SUP", alg: "HS256" }, { foo: "bar" });
+329-  expect(() => jwt.parse(d5)).toThrow();

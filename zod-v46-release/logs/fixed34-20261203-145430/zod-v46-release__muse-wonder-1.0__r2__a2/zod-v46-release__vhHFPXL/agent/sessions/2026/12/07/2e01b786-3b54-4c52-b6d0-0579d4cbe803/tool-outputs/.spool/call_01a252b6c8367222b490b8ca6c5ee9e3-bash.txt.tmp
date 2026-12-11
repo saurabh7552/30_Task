@@ -1,0 +1,63 @@
+  const { seen } = captureMeta();
+
+  z.string()
+    .refine(() => false)
+    .meta({ title: "Refine" })
+    .safeParse("abc");
+  z.string()
+    .superRefine((_, ctx) => ctx.addIssue({ code: "custom", message: "" }))
+    .meta({ title: "SuperRefine" })
+    .safeParse("abc");
+
+  expect(seen).toEqual([{ title: "Refine" }, { title: "SuperRefine" }]);
+});
+
+test("the innermost schema owns the issue", () => {
+  const { seen } = captureMeta();
+
+  z.array(z.string().min(5).meta({ title: "Element" }))
+    .meta({ title: "Array" })
+    .safeParse(["ab"]);
+  z.string()
+    .pipe(z.string().min(5).meta({ title: "Target" }))
+    .meta({ title: "Pipe" })
+    .safeParse("ab");
+  z.looseObject({})
+    .check(z.property("a", z.string().meta({ title: "Property" })))
+    .meta({ title: "Object" })
+    .safeParse({ a: 1 });
+
+  expect(seen).toEqual([{ title: "Element" }, { title: "Target" }, { title: "Property" }]);
+});
+
+test("issues carrying no usable `inst` still get the owning schema", () => {
+  const { seen } = captureMeta();
+
+  // A hand-pushed issue may carry no inst at all, and ctx.addIssue(string) puts the check's def — not a Zod object — on inst.
+  z.string()
+    .check((payload) => {
+      payload.issues.push({ code: "custom", input: payload.value });
+    })
+    .meta({ title: "Bare" })
+    .safeParse("abc");
+  const shorthand = z
+    .string()
+    .superRefine((_, ctx) => ctx.addIssue("bad stuff"))
+    .meta({ title: "Shorthand" })
+    .safeParse("abc");
+
+  expect(seen).toEqual([{ title: "Bare" }]);
+  expect(shorthand.error!.issues[0].message).toEqual("bad stuff");
+});
+
+test("async checks expose the owning schema", async () => {
+  const { seen } = captureMeta();
+
+  await z
+    .string()
+    .refine(async () => false)
+    .meta({ title: "Async" })
+    .safeParseAsync("abc");
+
+  expect(seen).toEqual([{ title: "Async" }]);
+});

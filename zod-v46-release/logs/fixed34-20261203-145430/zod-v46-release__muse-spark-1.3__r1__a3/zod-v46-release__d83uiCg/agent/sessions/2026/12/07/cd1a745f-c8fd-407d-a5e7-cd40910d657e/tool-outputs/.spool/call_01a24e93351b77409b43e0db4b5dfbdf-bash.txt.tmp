@@ -1,0 +1,26 @@
+}
+
+/** Emits one upper-bound test against an already type-checked container. */
+function emitUpperBoundCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  check: checks.$ZodCheck,
+  sizeExpr: string
+): void {
+  const def = check._zod.def as { check: string; maximum?: number; length?: number; size?: number };
+  if (def.check === "max_length" || def.check === "max_size") {
+    doc.write(`if (${sizeExpr} > ${numericOperand(def.maximum, def.check)}) return INVALID;`);
+  } else {
+    const exact = def.check === "length_equals" ? def.length : def.size;
+    doc.write(`if (${sizeExpr} > ${numericOperand(exact, def.check)}) return INVALID;`);
+  }
+}
+
+// Union of all check types we support in AOT compilation
+type SupportedCheck =
+  | checks.$ZodCheckLessThan
+  | checks.$ZodCheckGreaterThan
+  | checks.$ZodCheckMultipleOf
+  | checks.$ZodCheckNumberFormat
+  | checks.$ZodCheckBigIntFormat
+  | checks.$ZodCheckMaxSize

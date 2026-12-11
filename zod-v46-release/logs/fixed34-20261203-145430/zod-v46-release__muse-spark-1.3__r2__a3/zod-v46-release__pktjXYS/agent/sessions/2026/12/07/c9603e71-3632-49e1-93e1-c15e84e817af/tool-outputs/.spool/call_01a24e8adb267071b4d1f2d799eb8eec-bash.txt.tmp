@@ -1,0 +1,50 @@
+57-  }
+58-
+59-  z.config({ customError: undefined });
+60-});
+61-
+62:test("z.properties", () => {
+63-  const httpsUrl = z.instanceof(URL).check(
+64:    ...z.properties({
+65-      protocol: z.literal("https:" as string),
+66-      hostname: z.string().regex(z.regexes.domain),
+67-    })
+68-  );
+69-
+70-  expectTypeOf<URL>().toEqualTypeOf<z.infer<typeof httpsUrl>>();
+71-  expect(httpsUrl.safeParse(new URL("https://example.com")).success).toBe(true);
+72-
+73-  // Checks abort on the first failure, exactly as the equivalent chain of z.property() calls does.
+74-  const both = httpsUrl.safeParse(new URL("http://localhost"));
+75-  expect(both.error!.issues.map((i) => i.path)).toEqual([["protocol"]]);
+76-
+77-  // A failing base schema yields its own issue and no property issues.
+78-  for (const input of ["not a url", null]) {
+79-    const issues = httpsUrl.safeParse(input).error!.issues;
+80-    expect(issues.map((i) => [i.code, i.path])).toEqual([["custom", []]]);
+81-  }
+82-
+83-  // Not specific to z.instanceof(). A base whose type mismatch aborts implicitly rather than explicitly must still not run the property checks against the rejected value.
+84-  const obj = z
+85-    .object({ a: z.string(), b: z.string() })
+86:    .check(...z.properties({ a: z.literal("x"), b: z.literal("y") }));
+87-  expect(obj.safeParse({ a: "x", b: "y" }).success).toBe(true);
+88-  expect(obj.safeParse({ a: "!", b: "!" }).error!.issues.map((i) => i.path)).toEqual([["a"]]);
+89-  for (const input of [null, undefined, 5]) {
+90-    expect(obj.safeParse(input).error!.issues.map((i) => [i.code, i.path])).toEqual([["invalid_type", []]]);
+91-  }
+92-
+93-  // Known looseness versus the longhand, pinned so it stays deliberate: every element is typed over the whole shape, and `$ZodCheckInternals.check()` is a method, so TypeScript compares it bivariantly and accepts a check type that is a subtype of the target. Naming a key the target lacks therefore compiles here and fails at parse time, where the equivalent chain of `z.property()` calls rejects it outright. Typing each element over only its own key fixes that and breaks every valid call, since a union argument must satisfy the target on its own.
+94:  z.object({ a: z.string() }).check(...z.properties({ a: z.literal("x"), b: z.literal("y") }));
+95-  expect(
+96-    z
+97-      .object({ a: z.string() })
+98:      .check(...z.properties({ a: z.string(), b: z.literal("y") }))
+99-      .safeParse({ a: "ok" })
+100-      .error!.issues.map((i) => [i.code, i.path])
+101-  ).toEqual([["invalid_value", ["b"]]]);
+102-
+103-  // Plain property checks carry no `when`, so the schema stays on the compiled fast path.
+104-  const compiled = z.compile(httpsUrl);
+105-  expect(compiled.safeParse(new URL("https://example.com")).success).toBe(true);
+106-  expect(compiled.safeParse(new URL("http://localhost")).error!.issues.map((i) => i.path)).toEqual([["protocol"]]);

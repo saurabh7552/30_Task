@@ -1,0 +1,31 @@
+      }
+
+      assignProp(this, "shape", shape); // self-caching
+      return shape;
+    },
+    checks: [],
+  });
+
+  return clone(schema, def) as any;
+}
+
+export function required(
+  Class: SchemaClass<schemas.$ZodNonOptional>,
+  schema: schemas.$ZodObject,
+  mask: object | undefined
+): any {
+  if (mask) assertMaskKeys(currDef.shape, mask);
+  const def = mergeDefs(schema._zod.def, {
+    get shape() {
+      const oldShape = schema._zod.def.shape;
+      const shape: Writeable<schemas.$ZodShape> = { ...oldShape };
+
+      if (mask) {
+        for (const key of Reflect.ownKeys(mask)) {
+          if (!Object.prototype.hasOwnProperty.call(shape, key)) {
+            throw new Error(`Unrecognized key: "${String(key)}"`);
+          }
+          if (!(mask as any)[key]) continue;
+          // overwrite with non-optional
+          (shape as any)[key] = new Class({
+            type: "nonoptional",

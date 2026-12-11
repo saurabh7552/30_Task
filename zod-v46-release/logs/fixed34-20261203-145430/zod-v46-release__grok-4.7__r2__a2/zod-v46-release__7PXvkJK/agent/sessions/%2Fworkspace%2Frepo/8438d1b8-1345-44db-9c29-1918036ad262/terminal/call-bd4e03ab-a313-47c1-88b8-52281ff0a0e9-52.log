@@ -1,0 +1,55 @@
+470- 
+471-         return newSh;
+472-       },
+473-     });
+474-   }
+475- 
+476-   const _normalized = util.cached(() => normalizeDef(def));
+477- 
+478:   util.defineLazyInternal(inst, "propValues", (zod) => {
+479-     const shape = zod.def.shape;
+480:     const propValues: util.PropValues = {};
+481-     for (const key in shape) {
+482-       const field = shape[key]!._zod;
+483-       if (field.values) {
+484:         if (!Object.prototype.hasOwnProperty.call(propValues, key)) {
+485:           util.assignProp(propValues, key, new Set());
+486-         }
+487:         for (const v of field.values) propValues[key].add(v);
+488--        // An omittable slot reads back as undefined at a discriminator lookup, so it has to claim undefined: two options that can both omit the key are not discriminable on it.
+489:-        if (field.optin !== undefined) propValues[key].add(undefined);
+490-       }
+491-     }
+492:     return propValues;
+493-   });
+494- 
+495-   const isObject = util.isObject;
+496-   const catchall = def.catchall;
+497- 
+498-   let value!: typeof _normalized.value;
+499-   const memo = core.globalConfig.memoizer;
+500-   memo?.attach(inst);
+--
+741-   unionFallback?: boolean;
+742- }
+743- 
+744- export interface $ZodDiscriminatedUnionInternals<
+745-   Options extends readonly SomeType[] = readonly $ZodType[],
+746-   Disc extends string = string,
+747- > extends $ZodUnionInternals<Options> {
+748-   def: $ZodDiscriminatedUnionDef<Options, Disc>;
+749:   propValues: util.PropValues;
+750-   bag: util.LoosePartial<{
+751-     optionsMap: Map<util.Primitive, $ZodType>;
+752-   }>;
+753- }
+754- 
+755:-/** The discriminator values a member of `Options` can declare. An omittable discriminator contributes `undefined`, matching what `propValues` claims for it. */
+756-+/** Whether this option's discriminator field may be absent (optional or defaulted), walking wrappers that preserve the object. */
+757-+function acceptsAbsentDiscriminator(option: $ZodType, discriminator: string): boolean {
+758-+  const def = option._zod.def as any;
+759-+  if (def.type === "object") {
+760-+    const field = def.shape?.[discriminator];
+761-+    return field?._zod?.optin !== undefined;
+762-+  }
+763-+  if (def.type === "lazy") {

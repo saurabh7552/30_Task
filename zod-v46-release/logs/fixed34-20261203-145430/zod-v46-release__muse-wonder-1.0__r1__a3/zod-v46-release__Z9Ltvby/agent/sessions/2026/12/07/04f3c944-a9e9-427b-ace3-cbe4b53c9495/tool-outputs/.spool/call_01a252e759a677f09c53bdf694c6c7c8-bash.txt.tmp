@@ -1,0 +1,36 @@
+995:    case "array":
+996:      typeAccessor = generateArrayCheck(doc, ctx, schema, accessor, buildsValue);
+1039:    case "map":
+1040:      typeAccessor = generateMapCheck(doc, ctx, schema, accessor);
+1042:    case "set":
+1043:      typeAccessor = generateSetCheck(doc, ctx, schema, accessor);
+1401:    case "array":
+1404:    case "map":
+1405:    case "set":
+1464:    case "array":
+function generateArrayCheck(
+  doc: Doc,
+  ctx: CompileContext,
+  schema: SomeType,
+  accessor: string,
+  buildsValue = true
+): string | null {
+  const def = schema._zod.def as unknown as { element: SomeType };
+  doc.write(`if (!Array.isArray(${accessor})) return INVALID;`);
+
+  // Build a new array with validated/transformed elements.
+  const outputVar = buildsValue ? newVar(ctx) : null;
+  const iVar = newVar(ctx);
+  const elemVar = newVar(ctx);
+
+  if (outputVar) doc.write(`const ${outputVar} = new Array(${accessor}.length);`);
+  doc.write(`for (let ${iVar} = 0; ${iVar} < ${accessor}.length; ${iVar}++) {`);
+  doc.indented((d) => {
+    d.write(`const ${elemVar} = ${accessor}[${iVar}];`);
+    const elemOutput = compileChild(d, ctx, def.element, elemVar, buildsValue);
+    if (outputVar && elemOutput !== null) d.write(`${outputVar}[${iVar}] = ${elemOutput};`);
+  });
+  doc.write(`}`);
+
+  return outputVar;
+}

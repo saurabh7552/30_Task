@@ -1,0 +1,36 @@
+    }
+
+    if (tags.length > 0) {
+      branches.push({ option, conditions: tags.map((value) => literalEquality(ctx, discVar, value)) });
+    }
+  }
+
+  if (branches.length === 0) {
+    // No tags anywhere: only absence can route, otherwise nothing matches.
+    doc.write(`return INVALID;`);
+    if (absenceAccepting.length === 1) {
+      doc.write(`}`);
+    }
+    return outputVar;
+  }
+
+  branches.forEach(({ option, conditions }, i) => {
+    doc.write(`${i === 0 ? "if" : "else if"} (${conditions.join(" || ")}) {`);
+    doc.indented((d) => {
+      const branchOutput = generateCheck(d, ctx, option, accessor);
+      d.write(`${outputVar} = ${branchOutput};`);
+    });
+    doc.write(`}`);
+  });
+
+  doc.write(`else { return INVALID; }`);
+  if (absenceAccepting.length === 1) {
+    doc.write(`}`);
+  }
+  return outputVar;
+}
+
+function literalEquality(ctx: CompileContext, accessor: string, value: unknown): string {
+  if (typeof value === "string") return `${accessor} === ${util.esc(value)}`;
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return `Number.isNaN(${accessor})`;
