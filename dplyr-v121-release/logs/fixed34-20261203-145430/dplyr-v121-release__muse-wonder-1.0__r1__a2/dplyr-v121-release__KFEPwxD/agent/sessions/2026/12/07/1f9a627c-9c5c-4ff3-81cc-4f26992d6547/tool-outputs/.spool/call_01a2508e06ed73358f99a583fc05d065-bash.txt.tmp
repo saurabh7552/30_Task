@@ -1,0 +1,70 @@
+})
+
+test_that("add = TRUE is deprecated", {
+  rlang::local_options(lifecycle_verbosity = "warning")
+
+  df <- tibble(x = 1, y = 2)
+
+  expect_warning(
+    out <- df %>% group_by(x) %>% group_by(y, add = TRUE),
+    "deprecated"
+  )
+  expect_equal(group_vars(out), c("x", "y"))
+})
+
+test_that("joins preserve grouping", {
+  df <- data.frame(x = rep(1:2, each = 4), y = rep(1:4, each = 2))
+  g <- group_by(df, x)
+
+  expect_equal(group_vars(inner_join(g, g, by = c("x", "y"), relationship = "many-to-many")), "x")
+  expect_equal(group_vars(left_join(g, g, by = c("x", "y"), relationship = "many-to-many")), "x")
+  expect_equal(group_vars(semi_join(g, g, by = c("x", "y"))), "x")
+  expect_equal(group_vars(anti_join(g, g, by = c("x", "y"))), "x")
+})
+
+test_that("constructors drops groups", {
+  df <- data.frame(x = 1:3) %>% group_by(x)
+  expect_equal(group_vars(as_tibble(df)), character())
+})
+
+test_that("grouping by constant adds column (#410)", {
+  grouped <- group_by(mtcars, "cyl") %>% summarise(foo = n())
+  expect_equal(names(grouped), c('"cyl"', "foo"))
+  expect_equal(nrow(grouped), 1L)
+})
+
+test_that("can partially `ungroup()` (#6606)", {
+  df <- tibble(g1 = 1:2, g2 = 3:4, x = 5:6)
+  gdf <- group_by(df, g1, g2)
+
+  expect_identical(ungroup(gdf, g1), group_by(df, g2))
+  expect_identical(ungroup(gdf, g1, g2), df)
+})
+
+test_that("can't rename while partially `ungroup()`-ing (#6606)", {
+  df <- tibble(g = 1:2, x = 3:4)
+  gdf <- group_by(df, g)
+
+  expect_snapshot(error = TRUE, {
+    ungroup(gdf, g2 = g)
+  })
+})
+
+test_that(".dots is soft deprecated", {
+  rlang::local_options(lifecycle_verbosity = "warning")
+
+  df <- tibble(x = 1, y = 1)
+  expect_warning(gf <- group_by(df, .dots = "x"), "deprecated")
+})
+
+# Test full range of variable types --------------------------------------------
+
+
+test_that("local group_by preserves variable types", {
+  df_var <- tibble(
+    l = c(T, F),
+    i = 1:2,
+ERR The `.dots` argument of `group_by()` was deprecated in dplyr 1.0.0 and
+is now defunct. 
+ERR The `.dots` argument of `group_by()` was deprecated in dplyr 1.0.0 and
+is now defunct. 

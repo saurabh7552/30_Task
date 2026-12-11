@@ -1,0 +1,63 @@
+R/conditions.R:43:    glue_data(peek_error_context(), "Did you mean: `{error_name} = list({quo_as_label(error_quo)})` ?")
+R/conditions.R:75:local_error_context <- function(dots, i, mask, frame = caller_env()) {
+R/conditions.R:76:  ctxt <- new_error_context(dots, i, mask = mask)
+R/conditions.R:77:  context_local("dplyr_error_context", ctxt, frame = frame)
+R/conditions.R:79:peek_error_context <- function() {
+R/conditions.R:80:  context_peek("dplyr_error_context", "dplyr error handling")
+R/conditions.R:83:new_error_context <- function(dots, i, mask) {
+R/conditions.R:102:# `local_error_context()` in charge of restoring.
+R/conditions.R:103:poke_error_context <- function(dots, i, mask) {
+R/conditions.R:104:  ctxt <- new_error_context(dots, i, mask = mask)
+R/conditions.R:105:  context_poke("dplyr_error_context", ctxt)
+R/conditions.R:119:ctxt_error_label <- function(ctxt = peek_error_context()) {
+R/conditions.R:130:ctxt_error_label_named <- function(ctxt = peek_error_context()) {
+R/conditions.R:142:  ctxt <- peek_error_context()
+R/conditions.R:219:    local_error_context(dots, i = frame[[i_sym]], mask = mask)
+R/conditions.R:299:      ctxt = peek_error_context(),
+R/filter.R:227:  local_error_context(dots, i = 0L, mask = mask)
+R/filter.R:232:      poke_error_context(dots, env_filter$current_expression, mask = mask)
+R/filter.R:269:      local_error_context(dots, i, mask)
+R/import-standalone-obj-type.R:290:#' @inheritParams args_error_context
+R/mutate.R:266:  local_error_context(dots, 0L, mask = mask)
+R/mutate.R:270:      poke_error_context(dots, i, mask = mask)
+R/slice.R:402:        local_error_context(dots, index, mask = mask)
+R/summarise.R:260:  local_error_context(dots, 0L, mask = mask)
+R/summarise.R:264:      poke_error_context(dots, i, mask = mask)
+R/summarise.R:415:  error_context <- peek_error_context()
+R/summarise.R:416:  error_name <- ctxt_error_label(error_context)
+# ngettext() does extra work, this function is a simpler version
+ntext <- function(n, msg1, msg2) {
+  if (n == 1) msg1 else msg2
+}
+
+fmt_pos_args <- function(x) {
+  args <- ntext(length(x), "Argument", "Arguments")
+  glue("{args} {fmt_comma(x)}")
+}
+
+fmt_cols <- function(x) {
+  cols <- ntext(length(x), "Column", "Columns")
+  glue("{cols} {fmt_obj(x)}")
+}
+
+fmt_obj <- function(x) {
+  fmt_comma(fmt_obj1(x))
+}
+
+fmt_obj1 <- function(x) {
+  paste0("`", x, "`")
+}
+
+fmt_classes <- function(x) {
+  paste(class(x), collapse = "/")
+}
+
+fmt_comma <- function(..., .max = 6) {
+  x <- paste0(...)
+  if (length(x) > .max) {
+    length(x) <- .max
+    x[[.max]] <- "..."
+  }
+
+  commas(x)
+}

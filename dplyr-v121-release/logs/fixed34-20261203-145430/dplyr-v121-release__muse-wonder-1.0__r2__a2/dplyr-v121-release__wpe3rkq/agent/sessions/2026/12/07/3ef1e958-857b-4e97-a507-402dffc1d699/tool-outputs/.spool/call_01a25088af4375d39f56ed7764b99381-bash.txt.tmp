@@ -1,0 +1,64 @@
+142:    summarise_deprecate_variable_size()
+143-  }
+144-
+145-  if (!is_tibble(.data)) {
+146-    # The `by` group data we build from is always a tibble,
+147-    # so we have to manually downcast as needed
+148-    out <- as.data.frame(out)
+149-  }
+150-
+151-  if (identical(.groups, "rowwise")) {
+152-    out <- rowwise_df(out, character())
+153-  }
+154-
+155-  out
+156-}
+157-
+--
+168:    summarise_deprecate_variable_size()
+169-  }
+170-
+171-  if (is.null(.groups)) {
+172-    if (cols$all_one) {
+173-      .groups <- "drop_last"
+174-    } else {
+175-      .groups <- "keep"
+176-    }
+177-  }
+178-
+179-  group_vars <- by$names
+180-  if (identical(.groups, "drop_last")) {
+181-    n <- length(group_vars)
+182-    if (n > 1) {
+183-      if (verbose) {
+--
+218:    summarise_deprecate_variable_size()
+219-  }
+220-
+221-  group_vars <- by$names
+222-  if (is.null(.groups) || identical(.groups, "keep")) {
+223-    if (verbose && length(group_vars)) {
+224-      new_groups <- glue_collapse(paste0("'", group_vars, "'"), sep = ", ")
+225-      summarise_inform("has grouped output by {new_groups}")
+226-    }
+227-    out <- grouped_df(out, group_vars)
+228-  } else if (identical(.groups, "rowwise")) {
+229-    out <- rowwise_df(out, group_vars)
+230-  } else if (!identical(.groups, "drop")) {
+231-    bullets <- c(
+232-      paste0("`.groups` can't be ", as_label(.groups)),
+233-      i = 'Possible values are NULL (default), "drop", "keep", and "rowwise"'
+--
+461:summarise_deprecate_variable_size <- function(env = caller_env(),
+462-                                              user_env = caller_env(2)) {
+463-  lifecycle::deprecate_stop(
+464-    when = "1.1.0",
+465-    what = I("Returning more (or less) than 1 row per `summarise()` group"),
+466-    with = "reframe()",
+467-    details = paste0(
+468-      "When switching from `summarise()` to `reframe()`, remember that ",
+469-      "`reframe()` always returns an ungrouped data frame and adjust accordingly."
+470-    ),
+471-    env = env,
+472-  )
+473-}
