@@ -1,0 +1,80 @@
+644:                    "rule": "secret-use-only",
+655:                "rule": "secret-use-only",
+676:            "rule": "secret-use-only",
+1294:    ("secret-use-only", "error",
+def _check_secret_use_only(parsed, source, ctx):
+    findings = []
+    for target_name, target in parsed.get("targets", {}).items():
+        def _visit(op, _tn=target_name):
+            for name in secrets.extract_secret_refs(_secret_non_sink_text(op)):
+                findings.append({
+                    "rule": "secret-use-only",
+                    "severity": "error",
+                    "block": _tn,
+                    "message": "Secret marker {{secret." + name
+                               + "}} appears in a '" + op.get("kind")
+                               + "' op position that is not a secret sink. A secret may only be injected into a shell(...) op or a '$ connector.tool' dispatch \u2014 never where its value could be read, bound, or emitted.",
+                })
+        _walk_ops(target.get("ops", []), _visit)
+    if parsed.get("outputTemplate") is not None:
+        for name in secrets.extract_secret_refs(parsed["outputTemplate"]):
+            findings.append({
+                "rule": "secret-use-only",
+                "severity": "error",
+                "message": "Secret marker {{secret." + name
+                           + "}} appears in the body-text-as-output template. A secret value must never reach an output surface; reference it only inside a shell(...) or '$ connector.tool' sink op.",
+            })
+    acc = [0]
+    for _, target in parsed.get("targets", {}).items():
+        def _visit2(op, _acc=acc):
+            _acc[0] += secrets.count_secret_markers(_secret_sink_text(op)) + \
+                secrets.count_secret_markers(_secret_non_sink_text(op))
+        _walk_ops(target.get("ops", []), _visit2)
+    accounted = acc[0]
+    if parsed.get("outputTemplate") is not None:
+        accounted += secrets.count_secret_markers(parsed["outputTemplate"])
+    body_count = 0
+    for line in source.split("\n"):
+        if jscompat.js_trim_start(line).startswith("#"):
+            continue
+        body_count += secrets.count_secret_markers(line)
+    if body_count - accounted > 0:
+        findings.append({
+            "rule": "secret-use-only",
+            "severity": "error",
+            "message": "A {{secret.\u2026}} marker appears outside any recognized op (e.g. a malformed `emit {{secret.X}}` without parentheses, or a dropped line). A secret may only be used inside a shell(...) op or a '$ connector.tool' dispatch.",
+        })
+    return findings
+
+
+def _check_secret_undeclared(parsed, source, ctx):
+    declared = set(parsed.get("secretRequires", []))
+    findings = []
+    seen = set()
+
+    def _check_text(text, block=None):
+        for name in secrets.extract_secret_refs(text):
+            if name in declared or name in seen:
+                continue
+            seen.add(name)
+            finding = {
+                "rule": "secret-undeclared",
+                "severity": "error",
+                "message": "Secret marker {{secret." + name
+                           + "}} is used but not declared. Add `# Requires: secret."
+                           + name + "` to the frontmatter so an approver can see which secrets this skill reaches.",
+            }
+            if block is not None:
+                finding["block"] = block
+            findings.append(finding)
+
+    for target_name, target in parsed.get("targets", {}).items():
+        def _visit(op, _tn=target_name):
+            _check_text(_secret_sink_text(op), _tn)
+            _check_text(_secret_non_sink_text(op), _tn)
+        _walk_ops(target.get("ops", []), _visit)
+    if parsed.get("outputTemplate") is not None:
+        _check_text(parsed["outputTemplate"])
+    return findings
+
+

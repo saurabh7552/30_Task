@@ -1,0 +1,126 @@
+const UNKNOWN_LLM_MODEL: LintRule = {
+  id: "unknown-llm-model",
+  severity: "warning",
+  description: "A `$ llm` op carries `model=\"X\"` where X is neither a registered LocalModel alias nor a model in any registered LocalModel's `models_available` manifest field.",
+  remediation: "Check the model name against the runtime's registered LocalModels — `runtime_capabilities()` lists every alias plus each instance's `manifest.models_available`. Either fix the typo, register the model under a runtime alias (e.g., `registry.registerLocalModel(\"<alias>\", <instance>)`), or wrap the value in a substitution if it's resolved at runtime.",
+  check: (ctx) => {
+    if (ctx.localModelAliases === undefined) return [];
+    const known = new Set<string>(ctx.localModelAliases);
+    if (ctx.localModelsAvailable !== undefined) {
+      for (const m of ctx.localModelsAvailable) known.add(m);
+    }
+    const findings: LintFinding[] = [];
+    const reported = new Set<string>();
+    for (const [targetName, target] of ctx.parsed.targets) {
+      walkOps(target.ops, (op) => {
+        if (op.kind !== "$") return;
+        // Bare-form `$ llm ...` puts `llm` as the first token of op.body
+        // with op.mcpConnector === undefined. Named-form `$ llm.run ...`
+        // would set op.mcpConnector === "llm" — match either.
+        const tokens = tokenizeKeywordArgs(op.body);
+        const head = tokens[0];
+        const isLlmDispatch =
+          op.mcpConnector === "llm" || (head === "llm" && op.mcpConnector === undefined);
+        if (!isLlmDispatch) return;
+        for (const tok of tokens) {
+          const eq = tok.indexOf("=");
+          if (eq === -1) continue;
+          const key = tok.slice(0, eq).trim();
+          if (key !== "model") continue;
+          let value = tok.slice(eq + 1).trim();
+          // Strip outer quotes if present.
+          if ((value.startsWith('"') && value.endsWith('"')) ||
+              (value.startsWith("'") && value.endsWith("'"))) {
+            value = value.slice(1, -1);
+          }
+          if (value === "") continue;
+          // Substitutions — `${TAG}` / `$(TAG)` — are runtime-resolved.
+          if (value.includes("$(") || value.includes("${")) continue;
+          if (known.has(value)) continue;
+          const dedupKey = `${targetName}:${value}`;
+          if (reported.has(dedupKey)) continue;
+          reported.add(dedupKey);
+          const knownDescr = known.size === 0
+            ? "(no LocalModels registered)"
+            : [...known].sort().join(", ");
+          findings.push({
+            rule: "unknown-llm-model",
+            severity: "warning",
+            message: `\`$ llm model="${value}"\` in target '${targetName}': '${value}' matches no registered LocalModel alias and no \`models_available\` entry from any registered LocalModel. Known: ${knownDescr}.`,
+            block: targetName,
+            extras: { referenced_model: value },
+          });
+        }
+      });
+    }
+    return findings;
+  },
+};
+
+// v0.16.5 — `$ llm` op with a kwarg outside the canonical closed set.
+// Catches authors leaking provider-API kwargs (e.g., `temperature=0.7`)
+// which the LocalModelMcpConnector bridge silently drops — LocalModel.run()
+// only consumes `{maxTokens, model}`. Tier-2 warning.
+//
+// Sibling to `unknown-llm-model` (v0.16.4) — same shape, different axis.
+// The `model=` axis validates a value against registered substrate state;
+// this rule validates a kwarg KEY against the documented closed surface.
+//
+// Per memory `9254a648`. Closed set lives in `LLM_KWARG_SURFACE`.
+const LLM_KWARG_SURFACE = new Set([
+  "prompt",
+  "maxTokens",
+====
+const SHELL_BINARY_NOT_ALLOWED: LintRule = {
+  id: "shell-binary-not-allowed",
+  severity: "error",
+  description: "A `shell(command=\"X ...\")` or `shell(argv=[\"X\", ...])` op's binary `X` is not in the operator's shell allowlist. The runtime refuses the op at execution time.",
+  remediation: "Refactor the skill to use an already-permitted binary, or ask the operator to add this one to the shell allowlist. If you are an agent, do NOT edit `.env` or `skillscript.config.json` yourself — the allowlist is a human-operator boundary; surface the need to the operator. (For the operator: `SKILLSCRIPT_SHELL_ALLOWLIST` env var or `shellAllowlist` in `skillscript.config.json`; `skillfile shell-audit` lists what the corpus uses.) Reminder: lint is a local advisory against your author-env allowlist; runtime enforcement is authoritative.",
+  check: (ctx) => {
+    if (ctx.shellAllowlist === undefined) return [];
+    const findings: LintFinding[] = [];
+    for (const [targetName, target] of ctx.parsed.targets) {
+      walkOps(target.ops, (op) => {
+        if (op.kind !== "shell") return;
+        // v1.0 (33bf53d3 P2.4): cover the argv form too. `shell(argv=[bin,...])`
+        // carries the binary in `op.argv[0]` (op.body is empty), so the
+        // command-form `firstShellToken(op.body)` returned null and the argv
+        // form silently bypassed the allowlist advisory at compile (Perry's
+        // `expr` cascade in cold-data-threshold). Skip argv[0] when it's a
+        // substitution — resolves at runtime, can't be checked statically,
+        // mirroring firstShellToken's command-form behavior.
+        let binary: string | null;
+        if (op.policy === "unsafe") {
+          binary = "bash";
+        } else if (op.argv !== undefined && op.argv.length > 0) {
+          const first = op.argv[0]!;
+          binary = first.startsWith("${") || first.startsWith("$(") ? null : first;
+        } else {
+          binary = firstShellToken(op.body);
+        }
+        if (binary === null) return;
+        if (ctx.shellAllowlist!.includes(binary)) return;
+        const displayed = op.policy === "unsafe" ? "bash" : binary;
+        findings.push({
+          rule: "shell-binary-not-allowed",
+          severity: "error",
+          message: `\`shell\` op in target '${targetName}': binary '${displayed}' is not in the configured allowlist (${ctx.shellAllowlist!.length === 0 ? "empty list" : ctx.shellAllowlist!.join(", ")}). ${op.policy === "unsafe" ? "Unsafe-mode shell runs as `bash -c`; 'bash' must be on the allowlist to permit ANY unsafe shell." : ""}`,
+          block: targetName,
+          extras: { binary: displayed, policy: op.policy ?? "safe" },
+        });
+      });
+    }
+    return findings;
+  },
+};
+
+/**
+ * v0.18.8 — extract the first whitespace-separated token from a shell
+ * body for allowlist comparison. Best-effort: bodies with `${VAR}`
+ * substitutions whose value would resolve to the binary at runtime
+ * can't be statically analyzed (runtime check is the authoritative
+ * gate). Returns null for empty / substitution-prefix bodies to skip
+ * the lint check for those cases.
+ */
+function firstShellToken(body: string): string | null {
+  const trimmed = body.trim();

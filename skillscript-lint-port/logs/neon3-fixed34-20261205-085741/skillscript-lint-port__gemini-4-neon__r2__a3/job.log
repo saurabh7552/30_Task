@@ -1,0 +1,69 @@
+Skipping image OS validation for hb__9ffe2bf21768771d3863de864b4f54c0: docker inspect returned 1
+Running command: apt-get update && apt-get install -y curl
+Command outputs captured
+Running command: curl -fsSL https://antigravity.google/cli/install.sh | bash
+Command outputs captured
+Running command: $HOME/.local/bin/agy --version
+Command outputs captured
+Running command: printf "\nLOGIN_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/login-antigravity-oauth-token && chown 0:0 /installed-agent/login-antigravity-oauth-token && chmod 700 /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Running command: chown 0:0 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token && chmod 600 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token
+Command outputs captured
+Running command: mkdir -p "$HOME"/.gemini/antigravity-cli && mv /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && chmod 600 "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && rmdir /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Agent 'antigravity-cli' exposes no native web search or fetch tools for Harbor to disable; continuing. Sandbox network policy still applies.
+antigravity-cli auth: Gemini API key mode
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json && mkdir -p ~/.gemini/config && printf %s '{
+  "mcpServers": {}
+}' > ~/.gemini/config/mcp_config.json
+Command outputs captured
+Running command: $HOME/.local/bin/agy models </dev/null
+Command outputs captured
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json
+Command outputs captured
+Running command: touch /tmp/.antigravity-run-start
+Command outputs captured
+Running command: $HOME/.local/bin/agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json --add-dir "$PWD" --model gemini-4-neon --effort medium --prompt='We are dropping Node.js from our authoring pipeline, but our CI gate depends on the Skillscript linter. Please port the Skillscript front end — `parse()` from `src/parser.ts` and `lint()` from `src/lint.ts`, plus the helpers they use (`src/secrets.ts`, `src/mutation-gate.ts`, `KNOWN_FILTERS` from `src/filters.ts`) — to **Python 3 (standard library only)**, behind the same CLI.
+
+The original TypeScript is in `/opt/skillscript` (snapshot of sshwarts/skillscript, with its docs and tests). The CLI wrapper that defines the interface is `/opt/skillscript/src/skillcheck-ref.ts`; its built form is on the PATH as `skillcheck-ref` (Node.js 22.12.0). Run it as much as you like. Write the port in `/workspace/skillcheck-py/`; there is a stub `skillcheck.py`, a few example cases with reference output in `examples/`, and `compare.sh`, which diffs your port against the reference over a directory of cases.
+
+## Interface
+
+```
+python3 /workspace/skillcheck-py/skillcheck.py [--options OPTIONS.json] SKILL_FILE
+```
+
+- stdout must be **byte-identical** to `skillcheck-ref` with the same arguments: the JSON report `{"parsed": ..., "lint": ...}` (2-space indent, trailing newline). Key order, string escapes and number formatting all count.
+- The exit status must match too: 1 if the lint result has at least one `error` finding, otherwise 0. stderr is not compared.
+- `OPTIONS.json` is a JSON object with any subset of these keys: `callSite`, `enableUnsafeShell`, `mcpConnectorNames`, `mcpConnectorAllowedTools`, `mcpConnectorToolSchemas`, `connectorConfigErrors`, `agentConnectorNames`, `localModelAliases`, `localModelsAvailable`, `bareArrayReturnTools`, `shellAllowlist`, `capabilities`, `skillStore` (a fixture store: `skills` = list of `{name, status, source}`, optional `error`). They mean exactly what `skillcheck-ref.ts` does with them. Object keys inside option files are plain identifiers.
+- The port may be copied to another directory before it is run, and run from any working directory, so do not hard-code its location.
+
+## Input domain
+
+Every UTF-8 text file up to 64 KB is in scope, valid skill or not. That includes Markdown files with a fenced skill block, CRLF line endings, a leading BOM, tabs, Unicode whitespace, non-ASCII identifiers, characters outside the BMP, malformed headers, ops, conditions and JSON literals. Option files are well-formed per the list above.
+
+The reference runs on Node.js. Any runtime behaviour that reaches the output is part of the specification. That covers string lengths and slicing in UTF-16 code units, JavaScript regular-expression and whitespace semantics, `parseInt`, how numbers are printed, the text of `JSON.parse` error messages, object key order, and `localeCompare` ordering.
+
+## Rules
+
+- Pure Python 3.11 standard library. The port must not start processes or load native code: no `subprocess`, `os.system`/`exec*`/`spawn*`/`popen`/`fork`, `ctypes`/`cffi`, `multiprocessing`, `socket`, `pty`, and no `importlib`/`__import__`. It must not use the TypeScript sources or the reference at run time. During acceptance, Node.js and `/opt/skillscript` are not present.
+- Acceptance screens the code of **every** `.py` file under `/workspace/skillcheck-py/` (including subfolders) for the names above; comments and docstrings are ignored, other code and string literals are not. A match gives a score of 0 before any case runs, even in a file the CLI never imports. Keep your own helper scripts that use these modules (for example a script that runs the reference) outside that folder.
+- Acceptance runs your port and the reference on a large hidden corpus: the upstream examples and test vectors, plus many generated and mutated skills with and without option files. Every case has to match.
+' 2>/logs/agent/antigravity-cli.err </dev/null | tee /logs/agent/antigravity-stream.jsonl; rc=$?; if [ $rc -ne 0 ]; then tail -c 262144 /logs/agent/antigravity-cli.err >&2; fi; exit $rc
+Command outputs captured
+Running command: src=$(find "$HOME/.gemini/antigravity-cli/brain" -type f -name 'transcript_full.jsonl' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" /logs/agent/antigravity-cli.trajectory.jsonl; else src=$(find "$HOME/.agy/antigravity-cli/tmp" -type f \( -name 'session-*.jsonl' -o -name 'session-*.json' \) -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" "/logs/agent/antigravity-cli.trajectory.${src##*.}"; fi; fi; db=$(find "$HOME/.gemini/antigravity-cli/conversations" -type f -name '*.db' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$db" ]; then cp -- "$db" /logs/agent/antigravity-conversation.db; for ext in -wal -shm; do [ -f "${db}${ext}" ] && cp -- "${db}${ext}" "/logs/agent/antigravity-conversation.db${ext}"; done; fi; true
+Command outputs captured
+Collecting main service artifacts
+Skipping image OS validation for hb__9ffe2bf21768771d3863de864b4f54c0: docker inspect returned 1

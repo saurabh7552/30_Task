@@ -1,0 +1,70 @@
+const UNKNOWN_CAPABILITY: LintRule = {
+  id: "unknown-capability",
+  severity: "error",
+  description: "A `# Requires:` capability clause names a feature flag no registered connector class provides.",
+  remediation: "Either remove the requirement, configure a connector class that provides the flag, or fix the typo in the flag name.",
+  check: (ctx) => {
+    if (ctx.parsed.requiredCapabilities.length === 0 || ctx.capabilityClasses === null) return [];
+    const provided = buildFeatureSet(ctx.capabilityClasses);
+    const findings: LintFinding[] = [];
+    for (const cap of ctx.parsed.requiredCapabilities) {
+      if (!provided.has(cap)) {
+        findings.push({
+          rule: "unknown-capability",
+          severity: "error",
+          message: `Skill requires capability '${cap}', but no registered connector class provides it. ` +
+            `Available: ${provided.size === 0 ? "(none)" : Array.from(provided).sort().join(", ")}.`,
+        });
+      }
+    }
+    return findings;
+  },
+};
+
+/**
+ * Tier-1 ambient refs per language reference §3 — runtime injects these
+ * automatically; authors don't declare them. The lint considers them
+ * pre-declared.
+ */
+const AMBIENT_VARS: readonly string[] = [
+  "NOW",
+  "USER",
+  "SESSION_CONTEXT",
+  "TRIGGER_TYPE",
+  "TRIGGER_PAYLOAD",
+  "ERROR_CONTEXT",
+];
+
+const UNDECLARED_VAR: LintRule = {
+====MINE
+375:def _check_unknown_capability(parsed, source, ctx):
+376-    req = parsed.get("requiredCapabilities", [])
+377-    classes = ctx.get("capabilityClasses")
+378-    if len(req) == 0 or classes is None:
+379-        return []
+380-    provided = _build_feature_set(classes)
+381-    findings = []
+382-    for cap in req:
+383-        if cap in provided:
+384-            continue
+385-        avail = "(none)" if len(provided) == 0 else ", ".join(
+386-            sorted(provided, key=jscompat.u16key))
+387-        findings.append({
+388-            "rule": "unknown-capability",
+389-            "severity": "error",
+390-            "message": "Skill requires capability '%s', but no registered connector class provides it. "
+391-                       "Available: %s." % (cap, avail),
+392-        })
+393-    return findings
+394-
+395-
+396-def _collect_bound_vars(parsed):
+397-    declared = {}
+398-    for v in parsed.get("vars", []):
+399-        declared[v["name"]] = True
+400-    for r in parsed.get("requires", []):
+401-        declared[r["target"]] = True
+402-    for target in parsed.get("targets", {}).values():
+403-        def _collect(op):
+404-            if op.get("setName") is not None:
+405-                declared[op["setName"]] = True

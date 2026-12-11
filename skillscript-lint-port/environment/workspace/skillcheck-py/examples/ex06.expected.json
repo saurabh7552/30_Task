@@ -1,0 +1,125 @@
+{
+  "parsed": {
+    "name": "helper",
+    "description": "(paren) it's \"quoted\" the a,b in — résumé 3:30 résumé",
+    "tags": [],
+    "type": "procedural",
+    "status": null,
+    "approvalToken": null,
+    "timeout": null,
+    "deadline": null,
+    "vars": [
+      {
+        "name": "PATH",
+        "default": "https://a.b/c,https://d.e,y_2",
+        "required": false
+      },
+      {
+        "name": "API_KEY",
+        "default": "https://a.b/c,https://d.e,A B=",
+        "required": false
+      }
+    ],
+    "returns": [],
+    "requires": [],
+    "secretRequires": [],
+    "requiredCapabilities": [],
+    "targets": [
+      {
+        "name": "b",
+        "deps": [],
+        "ops": [
+          {
+            "kind": "foreach",
+            "body": "foreach BODY in ${PATH.outputs}:",
+            "foreachIter": "BODY",
+            "foreachList": "${PATH.outputs}",
+            "foreachBody": [
+              {
+                "kind": "$",
+                "body": "delete_record mode=word name=\"${y_2}\""
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "deliver",
+        "deps": [],
+        "ops": [
+          {
+            "kind": "emit",
+            "body": "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghija🧪 status: issue in a,b it's issue the über \"quoted\""
+          }
+        ]
+      }
+    ],
+    "entryTarget": "deliver",
+    "entryTargetExplicit": false,
+    "triggers": [],
+    "outputs": [],
+    "outputTemplate": "b: deliver, missing_dep",
+    "templateAmbiguousLines": [],
+    "eventType": null,
+    "templates": [],
+    "autonomous": true,
+    "parseErrors": [
+      "Op line `$llm prompt=\"x\"` in target 'b' — `$llm` is missing the space between `$` and the tool/connector name. Did you mean `$ llm ...` (external MCP dispatch)? `$set` / `$append` are the only no-space `$`-prefix ops (mutation statements)."
+    ]
+  },
+  "lint": {
+    "findings": [
+      {
+        "rule": "missing-default-target",
+        "severity": "error",
+        "message": "Skill has no explicit `default:` declaration. Entry point resolves via fallback (last declared target). Add `default: <target-name>` to make the entry point explicit.",
+        "remediation": "Add `default: <target-name>` at the bottom of the skill to make the entry point explicit. The fallback is preserved for back-compat but the implicit form is no longer supported."
+      },
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "Op line `$llm prompt=\"x\"` in target 'b' — `$llm` is missing the space between `$` and the tool/connector name. Did you mean `$ llm ...` (external MCP dispatch)? `$set` / `$append` are the only no-space `$`-prefix ops (mutation statements).",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "orphan-target",
+        "severity": "warning",
+        "message": "Target 'b' is not reachable from entry target 'deliver'.",
+        "block": "b",
+        "remediation": "Declare a dependency (Make-style: `b: a` makes b depend on a), change `default:`, or fold the steps into the entry target."
+      },
+      {
+        "rule": "vars-space-separated",
+        "severity": "warning",
+        "message": "`# Vars: API_KEY=https://a.b/c,https://d.e,A B=` — the substring ` B=` looks like a space-separated additional declaration. `# Vars:` requires comma-separated declarations; did you mean `# Vars: API_KEY=..., B=...`? 'B' is undeclared because the parser absorbed it into API_KEY's default value.",
+        "extras": {
+          "vars_var": "API_KEY",
+          "vars_suspect": "B"
+        },
+        "remediation": "Use commas to separate declarations: `# Vars: A=1, B=2`. If the whitespace is intentional (a default value containing a space), wrap the value in quotes: `# Vars: NAME=\"Bob Jones\"`."
+      },
+      {
+        "rule": "body-template-detected",
+        "severity": "info",
+        "message": "Body-text-as-output template captured, but it has no `${...}` interpolations and the skill declares no text-consuming `# Output:` kind. If the lines were intended as documentation, prefix them with `#` to mark as comments; otherwise add an interpolation or a `# Output:` declaration to confirm intent.",
+        "remediation": "If the lines are intentional output template, add at least one `${VAR}` interpolation OR an explicit `# Output: text` / `# Output: agent: <name>` declaration. If they were intended as documentation, prefix with `#` so the parser treats them as comments."
+      },
+      {
+        "rule": "emit-with-template",
+        "severity": "info",
+        "message": "Skill has both a body-text-as-output template and `emit(text=...)` calls. Under v0.19.4 complementary-channels semantics, the template owns canonical output (`outputs.text` / agent delivery payload); `emit()` entries feed the transcript only. If you want emit() to be the canonical output, remove the template; otherwise this is the intended pattern.",
+        "remediation": "Confirm intent: if you want emit() to populate canonical output, remove the body template. If you want the template to populate canonical output and emit() to keep populating the transcript (debug log, reasoning trace), no change needed — this is the intended semantic."
+      },
+      {
+        "rule": "unbounded-no-deadline",
+        "severity": "info",
+        "message": "Unbounded external/effectful dispatch (target 'b') — no per-op `timeout=`, no `# Timeout:`, no `# Deadline:`. Bound the leg with `timeout=N` + `(fallback:)` (catchable, partial-tolerant); reserve `# Deadline:` for a hard whole-run cap — it's uncatchable and aborts healthy legs too.",
+        "block": "b",
+        "remediation": "Bound each external leg with a per-op `timeout=N` (seconds) + a `(fallback: ...)` to degrade gracefully — the catchable, partial-tolerant lever (a timed-out leg throws a catchable error, so the rest of the run continues). `# Timeout: N` sets a per-op default for every op in the skill. `# Deadline: N` is a *different* tool: a whole-run UNCATCHABLE cap that aborts every leg including healthy ones when it trips — use it only for a hard total ceiling, never as the per-leg bound for a partial-tolerant gather."
+      }
+    ],
+    "errorCount": 2,
+    "warningCount": 2,
+    "infoCount": 3
+  }
+}

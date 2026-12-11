@@ -1,0 +1,81 @@
+const SECRET_UNDECLARED: LintRule = {
+  id: "secret-undeclared",
+  severity: "error",
+  description: "A `{{secret.NAME}}` marker is used without a matching `# Requires: secret.NAME` declaration. Secrets are declared before use so an approver sees which credentials the skill reaches.",
+  remediation: "Add `# Requires: secret.NAME` to the frontmatter for every secret the skill references.",
+  check: (ctx) => {
+    const declared = new Set(ctx.parsed.secretRequires);
+    const findings: LintFinding[] = [];
+    const seen = new Set<string>();
+    const checkText = (text: string, block?: string): void => {
+      for (const name of extractSecretRefs(text)) {
+        if (declared.has(name) || seen.has(name)) continue;
+        seen.add(name);
+        findings.push({
+          rule: "secret-undeclared",
+          severity: "error",
+          message: `Secret marker {{secret.${name}}} is used but not declared. Add \`# Requires: secret.${name}\` to the frontmatter so an approver can see which secrets this skill reaches.`,
+          ...(block !== undefined ? { block } : {}),
+        });
+      }
+    };
+    for (const [targetName, target] of ctx.parsed.targets) {
+      walkOps(target.ops, (op) => {
+        checkText(secretSinkText(op), targetName);
+        checkText(secretNonSinkText(op), targetName);
+      });
+    }
+    if (ctx.parsed.outputTemplate !== null) checkText(ctx.parsed.outputTemplate);
+    return findings;
+  },
+};
+
+const SECRET_DYNAMIC_NAME: LintRule = {
+  id: "secret-dynamic-name",
+  severity: "error",
+  description: "A `{{secret.…}}` marker has a non-literal name (e.g. `{{secret.${VAR}}}`) or is otherwise malformed. The secret name must be a compile-time literal so the declare-before-spend gate and the approver-visible `# Requires` reach cannot be evaded by building the name at runtime.",
+  remediation: "Use a literal secret name: `{{secret.NAME}}` where NAME matches a `# Requires: secret.NAME` declaration. Do not interpolate (`{{secret.${VAR}}}`) — the runtime refuses dynamically-named secrets.",
+  check: (ctx) => {
+    const findings: LintFinding[] = [];
+    const seen = new Set<string>();
+====MINE
+285:def _is_builtin_non_sink_dollar(op):
+286-    if op.get("kind") != "$" or op.get("mcpConnector") is not None:
+287-        return False
+288-    m = _TOOL_NAME_RE.match(jscompat.js_trim_start(op.get("body") or ""))
+289-    if m is None:
+290-        return False
+291-    return m.group(1) in ("execute_skill", "json_parse")
+292-
+293-
+294:def _secret_sink_text(op):
+295-    if op.get("kind") == "shell":
+296-        return "%s %s" % (op.get("body") or "",
+297-                          " ".join(op.get("argv") or []))
+298:    if op.get("kind") == "$" and not _is_builtin_non_sink_dollar(op):
+299-        return op.get("body") or ""
+300-    return ""
+301-
+302-
+303:def _secret_non_sink_text(op):
+304-    parts = []
+305-    body_is_sink = op.get("kind") == "shell" or (
+306:        op.get("kind") == "$" and not _is_builtin_non_sink_dollar(op))
+307-    if not body_is_sink and op.get("body"):
+308-        parts.append(op["body"])
+309-    if op.get("setValue") is not None:
+310-        parts.append(op["setValue"])
+311-    if op.get("foreachList") is not None:
+312-        parts.append(op["foreachList"])
+313-    if op.get("fallback") is not None:
+314-        parts.append(op["fallback"])
+315-    if op.get("ifBranches") is not None:
+316-        for b in op["ifBranches"]:
+317-            parts.append(b["cond"])
+318-    return " ".join(parts)
+--
+642:            for name in secrets.extract_secret_refs(_secret_non_sink_text(op)):
+643-                findings.append({
+644-                    "rule": "secret-use-only",
+645-                    "severity": "error",
+646-                    "block": _tn,

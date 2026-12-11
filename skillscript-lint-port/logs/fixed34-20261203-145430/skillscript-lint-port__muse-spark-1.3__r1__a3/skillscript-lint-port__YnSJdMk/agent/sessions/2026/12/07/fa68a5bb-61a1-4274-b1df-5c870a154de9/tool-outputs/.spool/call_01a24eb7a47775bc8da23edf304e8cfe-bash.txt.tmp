@@ -1,0 +1,55 @@
+
+def strip_matched_quotes(s):
+    if jscompat.ulen(s) < 2:
+        return s
+    first = s[0]
+    last = s[-1]
+    if (first == '"' or first == "'") and first == last:
+        return jscompat.uslice(s, 1, -1)
+    return s
+            and trimmed.endswith('"""')):
+        return dedentTripleQuoteBody(
+            interpretDoubleQuotedEscapes(jscompat.uslice(trimmed, 3, -3)))
+    if jscompat.ulen(trimmed) >= 2:
+        first = trimmed[0]
+        last = trimmed[-1]
+        if first == '"' and last == '"':
+            return interpretDoubleQuotedEscapes(jscompat.uslice(trimmed, 1, -1))
+        if first == "'" and last == "'":
+===785
+        if line == "":
+            if current_target is None:
+                template_lines.append(raw_line)
+            continue
+        if not line.startswith("#"):
+            if not line[0] in _WS_SET:
+                if _TOP_IF.match(line) or _TOP_ELSE.match(line):
+                    pass
+                else:
+===1100
+        if _TOP_ELSE.match(line):
+            if current_target is None or len(scope_stack) == 0:
+                result["parseErrors"].append(
+                    "`else:` block has no preceding target body to attach to")
+                continue
+            top = scope_stack[-1]
+            if top["kind"] == "target-else":
+                result["parseErrors"].append(
+                    "Nested or duplicate `else:` block in target '"
+                    + current_target["name"] + "'")
+                continue
+            scope_stack.pop()
+            current_target["elseBlock"] = []
+            scope_stack.append({
+                "kind": "target-else",
+                "target": current_target,
+                "opsBucket": current_target["elseBlock"],
+                "depth": INDENT_STEP,
+            })
+            continue
+        if line[0] not in _WS_SET:
+            colon_idx = line.find(":")
+            if colon_idx == -1:
+                continue
+            tname = jscompat.js_trim(line[:colon_idx])
+            if not _TARGET_NAME.match(tname):

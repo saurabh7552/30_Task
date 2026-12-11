@@ -1,0 +1,71 @@
+{
+  "parsed": {
+    "name": "a",
+    "description": null,
+    "tags": [],
+    "type": "procedural",
+    "status": null,
+    "approvalToken": null,
+    "timeout": null,
+    "deadline": null,
+    "vars": [],
+    "returns": [],
+    "requires": [],
+    "secretRequires": [],
+    "requiredCapabilities": [],
+    "targets": [
+      {
+        "name": "run",
+        "deps": [],
+        "ops": [
+          {
+            "kind": "notify",
+            "body": "notify(agent=\"x\", connectors=[a])",
+            "notifyParams": {
+              "agent": "x"
+            }
+          }
+        ]
+      }
+    ],
+    "entryTarget": "run",
+    "entryTargetExplicit": true,
+    "triggers": [],
+    "outputs": [],
+    "outputTemplate": null,
+    "templateAmbiguousLines": [],
+    "eventType": null,
+    "templates": [],
+    "autonomous": null,
+    "parseErrors": [
+      "`shell(argv=...)` in target 'run': argv literal isn't valid JSON: Unexpected token 'a', \"[a]\" is not valid JSON. Shape: `argv=[\"bin\", \"arg1\", \"arg2\", ...]` with each element JSON-quoted.",
+      "notify(connectors=...) in target 'run' must be a JSON array literal (got: [a])."
+    ]
+  },
+  "lint": {
+    "findings": [
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "`shell(argv=...)` in target 'run': argv literal isn't valid JSON: Unexpected token 'a', \"[a]\" is not valid JSON. Shape: `argv=[\"bin\", \"arg1\", \"arg2\", ...]` with each element JSON-quoted.",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "notify(connectors=...) in target 'run' must be a JSON array literal (got: [a]).",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "unbounded-no-deadline",
+        "severity": "info",
+        "message": "Unbounded external/effectful dispatch (target 'run') — no per-op `timeout=`, no `# Timeout:`, no `# Deadline:`. Bound the leg with `timeout=N` + `(fallback:)` (catchable, partial-tolerant); reserve `# Deadline:` for a hard whole-run cap — it's uncatchable and aborts healthy legs too.",
+        "block": "run",
+        "remediation": "Bound each external leg with a per-op `timeout=N` (seconds) + a `(fallback: ...)` to degrade gracefully — the catchable, partial-tolerant lever (a timed-out leg throws a catchable error, so the rest of the run continues). `# Timeout: N` sets a per-op default for every op in the skill. `# Deadline: N` is a *different* tool: a whole-run UNCATCHABLE cap that aborts every leg including healthy ones when it trips — use it only for a hard total ceiling, never as the per-leg bound for a partial-tolerant gather."
+      }
+    ],
+    "errorCount": 2,
+    "warningCount": 0,
+    "infoCount": 1
+  }
+}

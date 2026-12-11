@@ -1,0 +1,15 @@
+    reported = set()
+    for target_name, target in parsed.get("targets", {}).items():
+        def _visit(op, _tn=target_name):
+            if op.get("kind") != "$" or op.get("mcpConnector") is None:
+                return
+            ref = op["mcpConnector"]
+            allowed = allow.get(ref)
+            if allowed is None:
+                return
+            m = _TOOL_NAME_RE.match(op.get("body") or "")
+            if m is None:
+                return
+            tool_name = m.group(1)
+            if jscompat.js_includes(allowed, tool_name):
+                return

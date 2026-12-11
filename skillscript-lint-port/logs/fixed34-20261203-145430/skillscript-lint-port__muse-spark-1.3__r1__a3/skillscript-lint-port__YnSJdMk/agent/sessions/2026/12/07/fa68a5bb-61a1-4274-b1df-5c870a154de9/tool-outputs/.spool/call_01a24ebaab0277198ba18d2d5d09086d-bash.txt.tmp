@@ -1,0 +1,18 @@
+                if dedup in reported:
+                    continue
+                reported.add(dedup)
+                known_descr = "(no LocalModels registered)" if len(known) == 0 else ", ".join(
+                    sorted(known, key=jscompat.u16key))
+                findings.append({
+                    "rule": "unknown-llm-model",
+                    "severity": "warning",
+                    "message": "`$ llm model=\"" + value + "\"` in target '" + _tn + "': '" + value + "' matches no registered LocalModel alias and no `models_available` entry from any registered LocalModel. Known: " + known_descr + ".",
+                    "block": _tn,
+                    "extras": {"referenced_model": value},
+                })
+        _walk_ops(target.get("ops", []), _visit)
+    return findings
+
+
+def _check_unknown_llm_arg(parsed, source, ctx):
+    surface = set(LLM_KWARG_SURFACE)

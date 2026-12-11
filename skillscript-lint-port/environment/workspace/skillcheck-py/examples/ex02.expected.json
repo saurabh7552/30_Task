@@ -1,0 +1,441 @@
+{
+  "parsed": {
+    "name": "default",
+    "description": "e.g. 𝔘 report 日本 it's key:value x=1 #tag in ok the",
+    "tags": [],
+    "type": "procedural",
+    "status": null,
+    "approvalToken": null,
+    "timeout": null,
+    "deadline": null,
+    "vars": [
+      {
+        "name": "BRIEF",
+        "default": "'unbalanced , A B , IT=5 , BODY=x=y",
+        "required": false
+      }
+    ],
+    "returns": [],
+    "requires": [],
+    "secretRequires": [],
+    "requiredCapabilities": [],
+    "targets": [
+      {
+        "name": "collect",
+        "deps": [
+          "missing_dep",
+          "collect"
+        ],
+        "ops": [
+          {
+            "kind": "$",
+            "body": "data_write api_key=\"count #tag —\" recipients=a,b ->P"
+          }
+        ],
+        "elseBlock": []
+      },
+      {
+        "name": "deliver",
+        "deps": [
+          "fetch",
+          "b"
+        ],
+        "ops": [
+          {
+            "kind": "$",
+            "body": "delete_record"
+          },
+          {
+            "kind": "if",
+            "body": "if not (${A.outputs} not in ${DOC} or $(P) == $(IT) or\t${BODY} < \"10\" and ${BRIEF}==\"ok\" and  $(BODY)):",
+            "ifBranches": [
+              {
+                "cond": "not (${A.outputs} not in ${DOC} or $(P) == $(IT) or\t${BODY} < \"10\" and ${BRIEF}==\"ok\" and  $(BODY))",
+                "body": [
+                  {
+                    "kind": "if",
+                    "body": "if ${P.outputs}:",
+                    "ifBranches": [
+                      {
+                        "cond": "${P.outputs}",
+                        "body": []
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "$set",
+                    "body": "$set PATH=for",
+                    "setName": "PATH",
+                    "setValue": "for"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "elseBlock": [
+          {
+            "kind": "if",
+            "body": "if (not ${P} or $(BRIEF | url|json_parse:\"\") < \"10\" and ${P} != \"ok\" or (${IT} or not $(API_KEY))):",
+            "ifBranches": [
+              {
+                "cond": "(not ${P} or $(BRIEF | url|json_parse:\"\") < \"10\" and ${P} != \"ok\" or (${IT} or not $(API_KEY)))",
+                "body": [
+                  {
+                    "kind": "$",
+                    "body": ""
+                  },
+                  {
+                    "kind": "notify",
+                    "body": "notify (agent=\"alice@session\" , message=\"\"\"the\"\"\" , connectors=[] , correlation_id=\"c-1\") ->P",
+                    "notifyParams": {
+                      "agent": "alice@session",
+                      "message": "the",
+                      "connectors": [],
+                      "correlation_id": "c-1"
+                    },
+                    "outputVar": "P"
+                  }
+                ]
+              },
+              {
+                "cond": "${DATA} == ${PATH.final_vars.X}",
+                "body": [
+                  {
+                    "kind": "notify",
+                    "body": "notify (agent=\"${AGENT}\",message=${P})  ->  RESULT(fallback:'n/a')",
+                    "notifyParams": {
+                      "agent": "${AGENT}",
+                      "message": "${P}"
+                    },
+                    "outputVar": "RESULT",
+                    "fallback": "n/a"
+                  }
+                ]
+              },
+              {
+                "cond": "not ${A | tail}",
+                "body": []
+              }
+            ]
+          },
+          {
+            "kind": "if",
+            "body": "if ${_tmp | url|first} or\t${A | fallback:\"\" | default:\"x\"} != $(IT):",
+            "ifBranches": [
+              {
+                "cond": "${_tmp | url|first} or\t${A | fallback:\"\" | default:\"x\"} != $(IT)",
+                "body": []
+              },
+              {
+                "cond": "${BODY|isodate | pluck}",
+                "body": []
+              }
+            ]
+          },
+          {
+            "kind": "$set",
+            "body": "$set RESULT = \"it's \"quoted\" for the today\"",
+            "setName": "RESULT",
+            "setValue": "it's \"quoted\" for the today"
+          }
+        ]
+      }
+    ],
+    "entryTarget": "deliver",
+    "entryTargetExplicit": false,
+    "triggers": [
+      {
+        "source": "cron",
+        "name": "30,45 9 * * 1-5"
+      },
+      {
+        "source": "event",
+        "name": "deploy"
+      }
+    ],
+    "outputs": [
+      {
+        "kind": "agent",
+        "target": "x@session"
+      },
+      {
+        "kind": "none"
+      }
+    ],
+    "outputTemplate": "fetch:",
+    "templateAmbiguousLines": [
+      8
+    ],
+    "eventType": null,
+    "templates": [],
+    "autonomous": null,
+    "parseErrors": [
+      "'default' is a reserved keyword and cannot be used as a skill name. Rename (e.g., default-task).",
+      "Mid-block indent change in target 'collect': line indented to 5 spaces but enclosing block expects 4. Use consistent indentation within a block.",
+      "`shell(...)` in target 'collect': `argv=[...]` and `command=\"...\"` are mutually exclusive. Pick one form: argv for explicit-token-list dispatch (safer; no shell), command for whitespace-tokenized OR (with unsafe=true) bash.",
+      "`shell(argv=...)` in target 'deliver': argv literal isn't valid JSON: Unterminated fractional number in JSON at position 3 (line 1 column 4). Shape: `argv=[\"bin\", \"arg1\", \"arg2\", ...]` with each element JSON-quoted.",
+      "Malformed `$append` op in target 'deliver' — expected `$append VAR <value>` (value can be a literal, `$(REF)`, or filtered ref)."
+    ]
+  },
+  "lint": {
+    "findings": [
+      {
+        "rule": "indentation",
+        "severity": "error",
+        "message": "Mid-block indent change in target 'collect': line indented to 5 spaces but enclosing block expects 4. Use consistent indentation within a block.",
+        "remediation": "Replace tabs with spaces (conventional indent is 4 spaces). Within a block, every non-sub-block line must use the same indent depth."
+      },
+      {
+        "rule": "malformed-op-grammar",
+        "severity": "error",
+        "message": "Malformed `$append` op in target 'deliver' — expected `$append VAR <value>` (value can be a literal, `$(REF)`, or filtered ref).",
+        "remediation": "Check the op's syntax against the language reference. `$ tool key=value ... -> VAR` for MCP dispatch; `verb(kwarg=value, ...) [-> VAR]` for runtime intrinsics."
+      },
+      {
+        "rule": "missing-default-target",
+        "severity": "error",
+        "message": "Skill has no explicit `default:` declaration. Entry point resolves via fallback (last declared target). Add `default: <target-name>` to make the entry point explicit.",
+        "remediation": "Add `default: <target-name>` at the bottom of the skill to make the entry point explicit. The fallback is preserved for back-compat but the implicit form is no longer supported."
+      },
+      {
+        "rule": "missing-dependency",
+        "severity": "error",
+        "message": "Target 'collect' depends on 'missing_dep', which isn't declared in this skill.",
+        "block": "collect",
+        "extras": {
+          "missing_dep": "missing_dep"
+        },
+        "remediation": "Add the target definition, or remove the reference. Targets are declared as `<name>: [deps]` at the top level of a skill."
+      },
+      {
+        "rule": "missing-dependency",
+        "severity": "error",
+        "message": "Target 'deliver' depends on 'fetch', which isn't declared in this skill.",
+        "block": "deliver",
+        "extras": {
+          "missing_dep": "fetch"
+        },
+        "remediation": "Add the target definition, or remove the reference. Targets are declared as `<name>: [deps]` at the top level of a skill."
+      },
+      {
+        "rule": "missing-dependency",
+        "severity": "error",
+        "message": "Target 'deliver' depends on 'b', which isn't declared in this skill.",
+        "block": "deliver",
+        "extras": {
+          "missing_dep": "b"
+        },
+        "remediation": "Add the target definition, or remove the reference. Targets are declared as `<name>: [deps]` at the top level of a skill."
+      },
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "`shell(...)` in target 'collect': `argv=[...]` and `command=\"...\"` are mutually exclusive. Pick one form: argv for explicit-token-list dispatch (safer; no shell), command for whitespace-tokenized OR (with unsafe=true) bash.",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "`shell(argv=...)` in target 'deliver': argv literal isn't valid JSON: Unterminated fractional number in JSON at position 3 (line 1 column 4). Shape: `argv=[\"bin\", \"arg1\", \"arg2\", ...]` with each element JSON-quoted.",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "reserved-keyword",
+        "severity": "error",
+        "message": "'default' is a reserved keyword and cannot be used as a skill name. Rename (e.g., default-task).",
+        "remediation": "Rename to a non-reserved identifier. The diagnostic includes a suggested rename."
+      },
+      {
+        "rule": "undeclared-var",
+        "severity": "error",
+        "message": "Reference to undeclared variable '$(DOC)' in op of target 'deliver'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "DOC"
+        },
+        "remediation": "Add the variable to `# Vars:` or `# Requires:`, or check the spelling against the declared variable list."
+      },
+      {
+        "rule": "undeclared-var",
+        "severity": "error",
+        "message": "Reference to undeclared variable '$(IT)' in op of target 'deliver'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "IT"
+        },
+        "remediation": "Add the variable to `# Vars:` or `# Requires:`, or check the spelling against the declared variable list."
+      },
+      {
+        "rule": "undeclared-var",
+        "severity": "error",
+        "message": "Reference to undeclared variable '$(BODY)' in op of target 'deliver'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "BODY"
+        },
+        "remediation": "Add the variable to `# Vars:` or `# Requires:`, or check the spelling against the declared variable list."
+      },
+      {
+        "rule": "credential-in-args",
+        "severity": "warning",
+        "message": "Op '$' in target 'collect': credential-like content detected ('data_write api_key=\"count #tag —\" recipients=a,b ->P').",
+        "block": "collect",
+        "remediation": "Move credentials to per-connector config (env vars in connectors.json, mounted secrets). Skill source should reference operator-managed values via `# Requires: user-var:NAME -> VAR`, not embed them."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(P)' in target 'deliver' uses the legacy v0.6.x form. Rewrite as '${P}'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "P",
+          "legacy_form": "$(P)",
+          "canonical_form": "${P}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(IT)' in target 'deliver' uses the legacy v0.6.x form. Rewrite as '${IT}'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "IT",
+          "legacy_form": "$(IT)",
+          "canonical_form": "${IT}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(BODY)' in target 'deliver' uses the legacy v0.6.x form. Rewrite as '${BODY}'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "BODY",
+          "legacy_form": "$(BODY)",
+          "canonical_form": "${BODY}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(BRIEF)' in target 'deliver' (else block) uses the legacy v0.6.x form. Rewrite as '${BRIEF}'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "BRIEF",
+          "legacy_form": "$(BRIEF)",
+          "canonical_form": "${BRIEF}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(API_KEY)' in target 'deliver' (else block) uses the legacy v0.6.x form. Rewrite as '${API_KEY}'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "API_KEY",
+          "legacy_form": "$(API_KEY)",
+          "canonical_form": "${API_KEY}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(IT)' in target 'deliver' (else block) uses the legacy v0.6.x form. Rewrite as '${IT}'.",
+        "block": "deliver",
+        "extras": {
+          "var_name": "IT",
+          "legacy_form": "$(IT)",
+          "canonical_form": "${IT}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "orphan-target",
+        "severity": "warning",
+        "message": "Target 'collect' is not reachable from entry target 'deliver'.",
+        "block": "collect",
+        "remediation": "Declare a dependency (Make-style: `b: a` makes b depend on a), change `default:`, or fold the steps into the entry target."
+      },
+      {
+        "rule": "template-looks-like-target",
+        "severity": "warning",
+        "message": "Line 8: a bare `<word>:` shape in the output template could read as a target header. Parser treats it as template prose (no following op-block), but the ambiguity is worth disambiguating: add content after the colon, rephrase, or indent an op-block to make it a real target.",
+        "extras": {
+          "line": 8
+        },
+        "remediation": "If you meant a target, add an indented op-block on the next line. If you meant template prose (e.g. a section header), add content after the colon (`Summary: today's outlook`) or rephrase to disambiguate."
+      },
+      {
+        "rule": "unconfirmed-mutation",
+        "severity": "warning",
+        "message": "`$` op in target 'collect' invokes 'data_write' (mutating shape) without authorization. Add `approved=\"...\"` kwarg or declare `# Autonomous: true`.",
+        "block": "collect",
+        "extras": {
+          "tool_name": "data_write"
+        },
+        "remediation": "Two ways to authorize: (1) add `# Autonomous: true` at the skill header for cron/agent-fired skills; (2) pass `approved=\"reason\"` kwarg on the mutation op itself (any non-empty string; presence is what matters, value not parsed semantically)."
+      },
+      {
+        "rule": "unconfirmed-mutation",
+        "severity": "warning",
+        "message": "`$` op in target 'deliver' invokes 'delete_record' (mutating shape) without authorization. Add `approved=\"...\"` kwarg or declare `# Autonomous: true`.",
+        "block": "deliver",
+        "extras": {
+          "tool_name": "delete_record"
+        },
+        "remediation": "Two ways to authorize: (1) add `# Autonomous: true` at the skill header for cron/agent-fired skills; (2) pass `approved=\"reason\"` kwarg on the mutation op itself (any non-empty string; presence is what matters, value not parsed semantically)."
+      },
+      {
+        "rule": "unguarded-dotted-ref-in-condition",
+        "severity": "warning",
+        "message": "In target 'deliver': `$(A.outputs)` is a dotted reference in an `if` condition. As of v0.40.0, a condition operand that cannot be resolved RAISES instead of evaluating false. Absence here would FIRE this branch.",
+        "block": "deliver",
+        "remediation": "Check first: should this reference always resolve?\n\n  • If the field is always present in a well-formed response, this warning is\n    EXPECTED and NO CHANGE IS NEEDED — raising is the behaviour you want, because\n    absence would mean something upstream is broken.\n\n  • Only if absence is a normal, expected state at this site, say so explicitly:\n        truthy       $(X.field|fallback:\"true\")\n        comparison   $(X.field|fallback:\"none\") != \"none\"\n\n  A fallback suppresses the raise. Do not add one to quiet this warning."
+      },
+      {
+        "rule": "unguarded-dotted-ref-in-condition",
+        "severity": "warning",
+        "message": "In target 'deliver': `$(P.outputs)` is a dotted reference in an `if` condition. As of v0.40.0, a condition operand that cannot be resolved RAISES instead of evaluating false. Absence here would SKIP this branch.",
+        "block": "deliver",
+        "remediation": "Check first: should this reference always resolve?\n\n  • If the field is always present in a well-formed response, this warning is\n    EXPECTED and NO CHANGE IS NEEDED — raising is the behaviour you want, because\n    absence would mean something upstream is broken.\n\n  • Only if absence is a normal, expected state at this site, say so explicitly:\n        truthy       $(X.field|fallback:\"true\")\n        comparison   $(X.field|fallback:\"none\") != \"none\"\n\n  A fallback suppresses the raise. Do not add one to quiet this warning."
+      },
+      {
+        "rule": "vars-space-separated",
+        "severity": "warning",
+        "message": "`# Vars: BRIEF='unbalanced , A B , IT=5 , BODY=x=y` — the substring ` IT=` looks like a space-separated additional declaration. `# Vars:` requires comma-separated declarations; did you mean `# Vars: BRIEF=..., IT=...`? 'IT' is undeclared because the parser absorbed it into BRIEF's default value.",
+        "extras": {
+          "vars_var": "BRIEF",
+          "vars_suspect": "IT"
+        },
+        "remediation": "Use commas to separate declarations: `# Vars: A=1, B=2`. If the whitespace is intentional (a default value containing a space), wrap the value in quotes: `# Vars: NAME=\"Bob Jones\"`."
+      },
+      {
+        "rule": "address-routed-wake",
+        "severity": "info",
+        "message": "`# Output: agent: x@session` — the `@session` suffix routes this lifecycle-hook dispatch to AgentConnector.wake() (wake-class interrupt), not deliver(). Substrate sees the opaque composite agent_id.",
+        "block": "(frontmatter)",
+        "extras": {
+          "agent": "x@session",
+          "surface": "output-agent"
+        },
+        "remediation": "This is informational, not an error. The `@session` suffix on the address is the wake signal (v0.18.5 — Perry thread c453afa2). To target a bare identity (mailbox-class deliver), drop the `@session` suffix; to target a specific live session (wake-class interrupt), keep it. Same rule across notify() + lifecycle hooks."
+      },
+      {
+        "rule": "unbounded-no-deadline",
+        "severity": "info",
+        "message": "Unbounded external/effectful dispatch (target 'collect') — no per-op `timeout=`, no `# Timeout:`, no `# Deadline:`. Bound the leg with `timeout=N` + `(fallback:)` (catchable, partial-tolerant); reserve `# Deadline:` for a hard whole-run cap — it's uncatchable and aborts healthy legs too.",
+        "block": "collect",
+        "remediation": "Bound each external leg with a per-op `timeout=N` (seconds) + a `(fallback: ...)` to degrade gracefully — the catchable, partial-tolerant lever (a timed-out leg throws a catchable error, so the rest of the run continues). `# Timeout: N` sets a per-op default for every op in the skill. `# Deadline: N` is a *different* tool: a whole-run UNCATCHABLE cap that aborts every leg including healthy ones when it trips — use it only for a hard total ceiling, never as the per-leg bound for a partial-tolerant gather."
+      }
+    ],
+    "errorCount": 12,
+    "warningCount": 14,
+    "infoCount": 2
+  }
+}

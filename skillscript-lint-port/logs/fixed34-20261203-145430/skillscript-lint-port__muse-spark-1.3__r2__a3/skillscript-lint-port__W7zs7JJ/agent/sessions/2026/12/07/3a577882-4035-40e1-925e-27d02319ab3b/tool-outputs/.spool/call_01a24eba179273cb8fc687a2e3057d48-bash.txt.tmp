@@ -1,0 +1,22 @@
+73c73
+<         "rule": "foreach-local-accumulator-target",
+---
+>         "rule": "uninitialized-append",
+75c75
+<         "message": "`$append ACC ...` in target 'go': `$set ACC = []` is in the same scope as the append (typically the same foreach body). Each iteration resets ACC, silently losing all but the last iteration's data. Move the `$set ACC = []` to the target body, before the foreach.",
+---
+>         "message": "`$append ACC ...` in target 'go': ACC's `$set` initialization is in a sibling or inner block, not visible at this append site. Move the init to the target body (or a common enclosing scope) before the `$append`.",
+80c80
+<         "remediation": "Move `$set VAR = []` outside the foreach (to the target body), so the append mutates a single outer-scope list that persists across iterations."
+---
+>         "remediation": "Add `$set VAR = []` before the `$append` (in the target body, not inside the foreach), or declare in `# Vars: VAR=[]`. If you meant a different variable, check the spelling against your declarations."
+====
+# Skill: t
+# Vars: A, ITEMS
+
+go:
+    foreach IT in ${ITEMS}:
+        $set ACC = []
+        $append ACC ${IT}
+    $set A = 1
+default: go

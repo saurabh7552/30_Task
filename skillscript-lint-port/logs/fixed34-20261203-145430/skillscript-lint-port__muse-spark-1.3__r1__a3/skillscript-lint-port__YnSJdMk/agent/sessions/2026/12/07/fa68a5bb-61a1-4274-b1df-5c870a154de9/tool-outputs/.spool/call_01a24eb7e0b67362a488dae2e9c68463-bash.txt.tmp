@@ -1,0 +1,95 @@
+function isBuiltinNonSinkDollar(op: SkillOp): boolean {
+  if (op.kind !== "$" || op.mcpConnector !== undefined) return false;
+  const tool = /^([A-Za-z_][\w:-]*)/.exec(op.body.trimStart())?.[1];
+  return tool === "execute_skill" || tool === "json_parse";
+}
+
+/** Text positions of `op` where a secret marker is a legal sink injection. */
+function secretSinkText(op: SkillOp): string {
+  if (op.kind === "shell") return `${op.body ?? ""} ${op.argv?.join(" ") ?? ""}`;
+  if (op.kind === "$" && !isBuiltinNonSinkDollar(op)) return op.body ?? "";
+  return "";
+}
+
+/** Text positions of `op` where a secret marker is ILLEGAL (would expose the
+ * value): every author-controlled field except the sink positions above —
+ * the body of a non-sink op, `$set`/`$append` values, foreach lists, op
+ * fallbacks, and condition expressions. */
+function secretNonSinkText(op: SkillOp): string {
+  const parts: string[] = [];
+  const bodyIsSink = op.kind === "shell" || (op.kind === "$" && !isBuiltinNonSinkDollar(op));
+  if (!bodyIsSink && op.body) parts.push(op.body);
+  if (op.setValue !== undefined) parts.push(op.setValue);
+  if (op.foreachList !== undefined) parts.push(op.foreachList);
+  if (op.fallback !== undefined) parts.push(op.fallback);
+  if (op.ifBranches !== undefined) for (const b of op.ifBranches) parts.push(b.cond);
+  return parts.join(" ");
+}
+
+const SECRET_USE_ONLY: LintRule = {
+  id: "secret-use-only",
+  severity: "error",
+  description: "A `{{secret.NAME}}` marker appears outside a secret sink (a `shell(...)` op or a `$ connector.tool` dispatch). Secrets are use-only: the runtime injects the value at the sink and never lets it reach a readable, bindable, or emittable surface.",
+  remediation: "Use the secret only inside a `shell(command=\"... {{secret.NAME}} ...\")` op or a `$ connector.tool arg={{secret.NAME}}` dispatch. Never put it in `$set`, `emit`, a condition, a `# Output:` template, a `file_*`/`notify` op, or an op `(fallback: ...)` — those would expose the value.",
+  check: (ctx) => {
+    const findings: LintFinding[] = [];
+    for (const [targetName, target] of ctx.parsed.targets) {
+      walkOps(target.ops, (op) => {
+        for (const name of extractSecretRefs(secretNonSinkText(op))) {
+          findings.push({
+            rule: "secret-use-only",
+            severity: "error",
+            block: targetName,
+            message: `Secret marker {{secret.${name}}} appears in a '${op.kind}' op position that is not a secret sink. A secret may only be injected into a shell(...) op or a '$ connector.tool' dispatch — never where its value could be read, bound, or emitted.`,
+          });
+        }
+      });
+    }
+    if (ctx.parsed.outputTemplate !== null) {
+      for (const name of extractSecretRefs(ctx.parsed.outputTemplate)) {
+        findings.push({
+          rule: "secret-use-only",
+          severity: "error",
+          message: `Secret marker {{secret.${name}}} appears in the body-text output template. A secret value must never reach an output surface; reference it only inside a shell(...) or '$ connector.tool' sink op.`,
+        });
+      }
+    }
+    // Source-level backstop (adopter finding 24ce83f8). The scans above walk the
+    // parsed op AST + template, so they miss a marker the parser DROPPED — e.g. a
+    // malformed `emit {{secret.X}}` (no parens) parses to no op, yet the marker
+    // sits in source. Compare body markers against the markers the AST scan
+    // accounted for (sink positions + non-sink positions + template); any surplus
+    // lives in a dropped/unrecognized op position and is still a use-only
+    // violation. Counts (not names) so repeats can't mask a leak.
+    //
+    // Frontmatter/`#`-header lines are EXCLUDED from the source count (regression
+    // 6655eac4): a `# Description:` that mentions `{{secret.NAME}}` as prose is
+    // legitimate documentation, never an executable position — counting it
+    // false-positived on every skill that documents its own secret. Op lines are
+    // indented (`shell(...)`, `emit(...)`, `$set`, …) and never start with `#`, so
+    // excluding `#`-leading lines drops only frontmatter + markdown-heading
+    // template lines (template markers are accounted separately).
+    let accounted = 0;
+    for (const [, target] of ctx.parsed.targets) {
+      walkOps(target.ops, (op) => {
+        accounted += countSecretMarkers(secretSinkText(op)) + countSecretMarkers(secretNonSinkText(op));
+      });
+    }
+    if (ctx.parsed.outputTemplate !== null) accounted += countSecretMarkers(ctx.parsed.outputTemplate);
+    const bodyMarkerCount = ctx.source
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("#"))
+      .reduce((n, line) => n + countSecretMarkers(line), 0);
+    if (bodyMarkerCount - accounted > 0) {
+      findings.push({
+        rule: "secret-use-only",
+        severity: "error",
+        message: `A {{secret.…}} marker appears outside any recognized op (e.g. a malformed \`emit {{secret.X}}\` without parentheses, or a dropped line). A secret may only be used inside a shell(...) op or a '$ connector.tool' dispatch.`,
+      });
+    }
+    return findings;
+  },
+};
+
+const SECRET_UNDECLARED: LintRule = {
+  id: "secret-undeclared",

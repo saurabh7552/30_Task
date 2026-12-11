@@ -1,0 +1,72 @@
+
+def _check_disallowed_tool(parsed, source, ctx):
+    allow = ctx.get("mcpConnectorAllowedTools") or {}
+    if len(allow) == 0:
+        return []
+    findings = []
+    reported = set()
+    for target_name, target in parsed.get("targets", {}).items():
+        def _visit(op, _tn=target_name):
+            if op.get("kind") != "$" or op.get("mcpConnector") is None:
+                return
+            ref = op["mcpConnector"]
+            allowed = allow.get(ref)
+            if allowed is None:
+                return
+            m = _TOOL_NAME_RE.match(op.get("body") or "")
+            if m is None:
+                return
+            tool_name = m.group(1)
+            if tool_name in allowed:
+                return
+            key = _tn + ":" + ref + ":" + tool_name
+            if key in reported:
+                return
+            reported.add(key)
+            if len(allowed) == 0:
+                tail = "Allowlist is empty (connector configured but no tools permitted). Either rewrite or grant access in connectors.json."
+            else:
+                tail = "Allowed: " + ", ".join(allowed) + ". Either rewrite or grant access in connectors.json."
+            findings.append({
+                "rule": "disallowed-tool",
+                "severity": "error",
+                "message": "`$ " + ref + "." + tool_name + "` in target '" + _tn + "' is not in the allowlist for connector '" + ref + "'. " + tail,
+                "block": _tn,
+                "extras": {"connector": ref, "tool": tool_name, "allowed": allowed},
+            })
+====
+            m = _TOOL_NAME_RE.match(op.get("body") or "")
+            if m is None:
+                return
+            tool_name = m.group(1)
+            if tool_name in declared:
+                return
+            allowed = allow.get(ref)
+            if allowed is not None and tool_name not in allowed:
+                return
+            key = _tn + ":" + ref + ":" + tool_name
+            if key in reported:
+                return
+            reported.add(key)
+            decl = "(none)" if len(declared) == 0 else ", ".join(declared)
+            findings.append({
+                "rule": "unknown-tool-on-connector",
+                "severity": "error",
+                "message": "`$ " + ref + "." + tool_name + "` in target '" + _tn + "' \u2014 tool '" + tool_name + "' is not declared on connector '" + ref + "'. Declared tools: " + decl + ". Use a declared tool, or wire a different connector that supports '" + tool_name + "'.",
+                "block": _tn,
+                "extras": {"connector": ref, "tool": tool_name, "declared_tools": declared},
+            })
+====
+
+
+def _check_object_iteration_advisory(parsed, source, ctx):
+    findings = []
+    origins = _build_binding_origins(parsed)
+    suppressed = set(ctx.get("bareArrayReturnTools") or [])
+    for target_name, target in parsed.get("targets", {}).items():
+        def _visit(op, _tn=target_name):
+            if op.get("kind") != "foreach" \
+                    or op.get("foreachList") is None:
+                return
+            m = _BARE_REF_RE.match(op["foreachList"])
+            if m is None:

@@ -1,0 +1,288 @@
+{
+  "parsed": {
+    "name": "x",
+    "description": "50% [list] notes => count 👩‍💻",
+    "tags": [],
+    "type": "procedural",
+    "status": null,
+    "approvalToken": null,
+    "timeout": null,
+    "deadline": null,
+    "vars": [
+      {
+        "name": "Name",
+        "default": "true",
+        "required": false
+      }
+    ],
+    "returns": [],
+    "requires": [],
+    "secretRequires": [],
+    "requiredCapabilities": [
+      "llm.prompt",
+      "skill_store.query"
+    ],
+    "targets": [
+      {
+        "name": "gather-data",
+        "deps": [
+          "_prep",
+          "run"
+        ],
+        "ops": [
+          {
+            "kind": "$",
+            "body": "get prompt=\"ok => 50%\" min_confidence=\"über\" text=5->_tmp",
+            "mcpConnector": "memory"
+          },
+          {
+            "kind": "emit",
+            "body": "abcdefghijabcdefghijabcdefghijabcde😀 résumé it's issue a,b résumé done key:value notes 3:30 key:value"
+          }
+        ]
+      },
+      {
+        "name": "run",
+        "deps": [
+          "run"
+        ],
+        "ops": [
+          {
+            "kind": "$",
+            "body": "x.y.z->LIST",
+            "mcpConnector": "web"
+          },
+          {
+            "kind": "$",
+            "body": "update_status approved=${CITY} limit=\"PM PM 'single'\" domain_tags=\"{obj} quick count\" filters=\"3:30 'single' key:value\"",
+            "outputVar": "MSG",
+            "mcpConnector": "slack"
+          },
+          {
+            "kind": "emit",
+            "body": "\"quoted\""
+          },
+          {
+            "kind": "$set",
+            "body": "$set MSG=$(R | lower|default:\"${IT.url}\")",
+            "setName": "MSG",
+            "setValue": "$(R | lower|default:\"${IT.url}\")"
+          }
+        ]
+      },
+      {
+        "name": "_prep",
+        "deps": [],
+        "ops": [
+          {
+            "kind": "if",
+            "body": "if ${Name|upper} != ${MSG}:",
+            "ifBranches": [
+              {
+                "cond": "${Name|upper} != ${MSG}",
+                "body": [
+                  {
+                    "kind": "$",
+                    "body": "set_flag query=$(CITY) temperature=\"naïve today [list] café\" ->ITEMS"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "$",
+            "body": "execute_skill skill_name=\"\" topic=\"quoted\" #tag \"quoted\" PM",
+            "outputVar": "TOPIC"
+          },
+          {
+            "kind": "notify",
+            "body": "notify (agent=\"ops\", message=\"\"\"for status: today\"\"\", correlation_id=\"c-1\")  ->  ROW",
+            "notifyParams": {
+              "agent": "ops",
+              "message": "for status: today",
+              "correlation_id": "c-1"
+            },
+            "outputVar": "ROW"
+          }
+        ]
+      }
+    ],
+    "entryTarget": "run",
+    "entryTargetExplicit": true,
+    "triggers": [],
+    "outputs": [],
+    "outputTemplate": "Intro with ```inline``` code.\n```skill  \n\n````",
+    "templateAmbiguousLines": [],
+    "eventType": null,
+    "templates": [],
+    "autonomous": null,
+    "parseErrors": [
+      "Malformed function-call op 'file_write(...)' in target '_prep' — unbalanced parens.",
+      "`shell(argv=...)` in target '_prep': argv must be a JSON array of strings. Got: {\"a\": \"b\"}.",
+      "Skill has body-text-as-output template content in two places (before targets AND after targets). Pick one location: put the template either above all targets OR below them, not both. Concatenating across regions silently would hide the structural ambiguity."
+    ]
+  },
+  "lint": {
+    "findings": [
+      {
+        "rule": "circular-dependency",
+        "severity": "error",
+        "message": "Dependency cycle in targets: run → run.",
+        "extras": {
+          "cycle": [
+            "run",
+            "run"
+          ]
+        },
+        "remediation": "Break the cycle by restructuring the dependency graph or extracting shared logic into a separate skill."
+      },
+      {
+        "rule": "malformed-op-grammar",
+        "severity": "error",
+        "message": "Malformed function-call op 'file_write(...)' in target '_prep' — unbalanced parens.",
+        "remediation": "Check the op's syntax against the language reference. `$ tool key=value ... -> VAR` for MCP dispatch; `verb(kwarg=value, ...) [-> VAR]` for runtime intrinsics."
+      },
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "Malformed function-call op 'file_write(...)' in target '_prep' — unbalanced parens.",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "`shell(argv=...)` in target '_prep': argv must be a JSON array of strings. Got: {\"a\": \"b\"}.",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "parse-error",
+        "severity": "error",
+        "message": "Skill has body-text-as-output template content in two places (before targets AND after targets). Pick one location: put the template either above all targets OR below them, not both. Concatenating across regions silently would hide the structural ambiguity.",
+        "remediation": "Fix the grammar error per the message. Check op syntax, header form, indent levels."
+      },
+      {
+        "rule": "undeclared-var",
+        "severity": "error",
+        "message": "Reference to undeclared variable '$(CITY)' in op of target 'run'.",
+        "block": "run",
+        "extras": {
+          "var_name": "CITY"
+        },
+        "remediation": "Add the variable to `# Vars:` or `# Requires:`, or check the spelling against the declared variable list."
+      },
+      {
+        "rule": "undeclared-var",
+        "severity": "error",
+        "message": "Reference to undeclared variable '$(R)' in op of target 'run'.",
+        "block": "run",
+        "extras": {
+          "var_name": "R"
+        },
+        "remediation": "Add the variable to `# Vars:` or `# Requires:`, or check the spelling against the declared variable list."
+      },
+      {
+        "rule": "unknown-filter",
+        "severity": "error",
+        "message": "Reference '$(Name|upper)' in target '_prep' uses unknown filter 'upper'.",
+        "block": "_prep",
+        "extras": {
+          "var_name": "Name",
+          "filter": "upper"
+        },
+        "remediation": "Use a known filter: url, shell, json, trim, length, fallback, isodate, contains, head, tail, lines, pluck. Or remove the filter to substitute the raw value."
+      },
+      {
+        "rule": "unknown-filter",
+        "severity": "error",
+        "message": "Reference '$(R|lower)' in target 'run' uses unknown filter 'lower'.",
+        "block": "run",
+        "extras": {
+          "var_name": "R",
+          "filter": "lower"
+        },
+        "remediation": "Use a known filter: url, shell, json, trim, length, fallback, isodate, contains, head, tail, lines, pluck. Or remove the filter to substitute the raw value."
+      },
+      {
+        "rule": "unknown-filter",
+        "severity": "error",
+        "message": "Reference '$(R|default)' in target 'run' uses unknown filter 'default'.",
+        "block": "run",
+        "extras": {
+          "var_name": "R",
+          "filter": "default"
+        },
+        "remediation": "Use a known filter: url, shell, json, trim, length, fallback, isodate, contains, head, tail, lines, pluck. Or remove the filter to substitute the raw value."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(CITY)' in target '_prep' uses the legacy v0.6.x form. Rewrite as '${CITY}'.",
+        "block": "_prep",
+        "extras": {
+          "var_name": "CITY",
+          "legacy_form": "$(CITY)",
+          "canonical_form": "${CITY}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "deprecated-substitution-shape",
+        "severity": "warning",
+        "message": "Substitution '$(R)' in target 'run' uses the legacy v0.6.x form. Rewrite as '${R}'.",
+        "block": "run",
+        "extras": {
+          "var_name": "R",
+          "legacy_form": "$(R)",
+          "canonical_form": "${R}"
+        },
+        "remediation": "Rewrite to `${VAR}` canonical form. Both forms produce identical results during the v0.7.x grace period; tier-1 promotion lands in v0.8/v0.9. The `$$(VAR)` escape (for `@ unsafe` shell literal pass-through) is unchanged."
+      },
+      {
+        "rule": "orphan-target",
+        "severity": "warning",
+        "message": "Target '_prep' is not reachable from entry target 'run'.",
+        "block": "_prep",
+        "remediation": "Declare a dependency (Make-style: `b: a` makes b depend on a), change `default:`, or fold the steps into the entry target."
+      },
+      {
+        "rule": "orphan-target",
+        "severity": "warning",
+        "message": "Target 'gather-data' is not reachable from entry target 'run'.",
+        "block": "gather-data",
+        "remediation": "Declare a dependency (Make-style: `b: a` makes b depend on a), change `default:`, or fold the steps into the entry target."
+      },
+      {
+        "rule": "unconfirmed-mutation",
+        "severity": "warning",
+        "message": "`$` op in target 'run' invokes 'update_status' (mutating shape) without authorization. Add `approved=\"...\"` kwarg or declare `# Autonomous: true`.",
+        "block": "run",
+        "extras": {
+          "tool_name": "update_status"
+        },
+        "remediation": "Two ways to authorize: (1) add `# Autonomous: true` at the skill header for cron/agent-fired skills; (2) pass `approved=\"reason\"` kwarg on the mutation op itself (any non-empty string; presence is what matters, value not parsed semantically)."
+      },
+      {
+        "rule": "body-template-detected",
+        "severity": "info",
+        "message": "Body-text-as-output template captured, but it has no `${...}` interpolations and the skill declares no text-consuming `# Output:` kind. If the lines were intended as documentation, prefix them with `#` to mark as comments; otherwise add an interpolation or a `# Output:` declaration to confirm intent.",
+        "remediation": "If the lines are intentional output template, add at least one `${VAR}` interpolation OR an explicit `# Output: text` / `# Output: agent: <name>` declaration. If they were intended as documentation, prefix with `#` so the parser treats them as comments."
+      },
+      {
+        "rule": "emit-with-template",
+        "severity": "info",
+        "message": "Skill has both a body-text-as-output template and `emit(text=...)` calls. Under v0.19.4 complementary-channels semantics, the template owns canonical output (`outputs.text` / agent delivery payload); `emit()` entries feed the transcript only. If you want emit() to be the canonical output, remove the template; otherwise this is the intended pattern.",
+        "remediation": "Confirm intent: if you want emit() to populate canonical output, remove the body template. If you want the template to populate canonical output and emit() to keep populating the transcript (debug log, reasoning trace), no change needed — this is the intended semantic."
+      },
+      {
+        "rule": "unbounded-no-deadline",
+        "severity": "info",
+        "message": "Unbounded external/effectful dispatch (target 'gather-data') — no per-op `timeout=`, no `# Timeout:`, no `# Deadline:`. Bound the leg with `timeout=N` + `(fallback:)` (catchable, partial-tolerant); reserve `# Deadline:` for a hard whole-run cap — it's uncatchable and aborts healthy legs too.",
+        "block": "gather-data",
+        "remediation": "Bound each external leg with a per-op `timeout=N` (seconds) + a `(fallback: ...)` to degrade gracefully — the catchable, partial-tolerant lever (a timed-out leg throws a catchable error, so the rest of the run continues). `# Timeout: N` sets a per-op default for every op in the skill. `# Deadline: N` is a *different* tool: a whole-run UNCATCHABLE cap that aborts every leg including healthy ones when it trips — use it only for a hard total ceiling, never as the per-leg bound for a partial-tolerant gather."
+      }
+    ],
+    "errorCount": 10,
+    "warningCount": 5,
+    "infoCount": 3
+  }
+}

@@ -1,0 +1,46 @@
+def _check_shell_binary_not_allowed(parsed, source, ctx):
+    allowlist = ctx.get("shellAllowlist")
+    if allowlist is None:
+        return []
+    findings = []
+    for target_name, target in parsed.get("targets", {}).items():
+        def _visit(op, _tn=target_name):
+            if op.get("kind") != "shell":
+                return
+            policy = op.get("policy")
+            if policy == "unsafe":
+                binary = "bash"
+            elif op.get("argv") is not None and len(op["argv"]) > 0:
+                first = op["argv"][0]
+                binary = None if (first.startswith("${") or first.startswith("$(")) else first
+            else:
+                binary = _first_shell_token(op.get("body") or "")
+            if binary is None:
+                return
+            if binary in allowlist:
+                return
+            displayed = "bash" if policy == "unsafe" else binary
+            tail = "Unsafe-mode shell runs as `bash -c`; 'bash' must be on the allowlist to permit ANY unsafe shell." \
+                if policy == "unsafe" else ""
+            findings.append({
+                "rule": "shell-binary-not-allowed",
+                "severity": "error",
+                "message": "`shell` op in target '" + _tn + "': binary '"
+                           + displayed + "' is not in the configured allowlist ("
+                           + ("empty list" if len(allowlist) == 0 else ", ".join(allowlist))
+                           + "). " + tail,
+                "block": _tn,
+                "extras": {"binary": displayed,
+                           "policy": policy if policy is not None else "safe"},
+            })
+        _walk_ops(target.get("ops", []), _visit)
+    return findings
+
+
+def _check_space_separated_vars(parsed, source, ctx):
+    findings = []
+    for v in parsed.get("vars", []):
+        if _WS_ANY_RE.search(v["name"]):
+            findings.append({
+                "rule": "space-separated-vars",
+                "severity": "warning",

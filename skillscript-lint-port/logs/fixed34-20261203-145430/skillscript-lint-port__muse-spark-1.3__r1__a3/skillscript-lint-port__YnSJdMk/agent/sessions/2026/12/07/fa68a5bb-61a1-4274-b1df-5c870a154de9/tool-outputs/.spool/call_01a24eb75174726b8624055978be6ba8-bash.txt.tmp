@@ -1,0 +1,73 @@
+    def _load_returns(skill_name):
+        if skill_name in returns_cache:
+            return returns_cache[skill_name]
+        try:
+            loaded = _store_load(ctx.get("skillStore"), skill_name)
+            result = list(dict.fromkeys(_child_returns_names(loaded)))
+        except (_StoreError, _SkillNotFound):
+            result = None
+        returns_cache[skill_name] = result
+        return result
+
+    findings = []
+    reported = set()
+    for target_name, target in parsed.get("targets", {}).items():
+        strings = []
+
+        def _collect(op):
+            if op.get("body") is not None:
+                strings.append(op["body"])
+            if op.get("setValue") is not None:
+                strings.append(op["setValue"])
+        _walk_ops(target.get("ops", []), _collect)
+        if target.get("elseBlock") is not None:
+            _walk_ops(target["elseBlock"], _collect)
+        for s in strings:
+            local_matches = []
+            for m in _RE_EXPLICIT.finditer(s):
+                local_matches.append((m.group(1), m.group(2), m.group(0),
+                                      "final_vars"))
+            for m in _RE_TOPLEVEL.finditer(s):
+                if m.group(2) == "final_vars":
+====TS
+const UNEXPORTED_FINAL_VAR_ACCESS: LintRule = {
+  id: "unexported-final-var-access",
+  severity: "warning",
+  description: "A `${R.final_vars.X}` reference accesses a name not declared in the called skill's `# Returns:` header. The runtime filter drops the value, so the reference raises UnresolvedVariableError at runtime (it does NOT silently render empty).",
+  remediation: "Add `X` to the called skill's `# Returns:` header (to export it), or remove the access (if you meant `${R.outputs.text}` or another always-exported field).",
+  check: async (ctx) => {
+    if (ctx.skillStore === undefined) return [];
+    // Step 1: build a map of execute_skill bindings — { boundVar: calledSkillName }
+    const bindings = new Map<string, string>();
+    for (const target of ctx.parsed.targets.values()) {
+      walkOps(target.ops, (op) => {
+        if (op.kind !== "$" || op.outputVar === undefined) return;
+        if (!/^execute_skill\b/.test(op.body)) return;
+        // v0.15.2 — accept either `name` or `skill_name` (back-compat alias).
+        const m = /\b(?:skill_name|name)\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z_][\w-]*))/.exec(op.body);
+        if (m === null) return;
+        const skillName = m[1] ?? m[2] ?? m[3];
+        if (skillName === undefined || skillName === "") return;
+        bindings.set(op.outputVar, skillName);
+      });
+    }
+    if (bindings.size === 0) return [];
+    // Step 2: load each referenced skill's parsed.returns. Cache the
+    // lookup so multiple references to the same child resolve once.
+    const returnsCache = new Map<string, Set<string> | null>();
+    const loadReturns = async (skillName: string): Promise<Set<string> | null> => {
+      if (returnsCache.has(skillName)) return returnsCache.get(skillName)!;
+      let result: Set<string> | null;
+      try {
+        const loaded = await ctx.skillStore!.load(skillName);
+        const parsed = parse(loaded.source);
+        result = new Set(parsed.returns);
+      } catch {
+        result = null; // missing skill — forward-reference deferred to unknown-skill-reference
+      }
+      returnsCache.set(skillName, result);
+      return result;
+    };
+    // Step 3: walk ops looking for both `${R.final_vars.X}` (iteration-view
+    // explicit path) and `${R.X}` (canonical top-level path per v0.17.5).
+    // For top-level: skip always-exported envelope fields (outputs,
