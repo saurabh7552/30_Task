@@ -1,0 +1,66 @@
+// sharedVisit records one visit of an entity at a property path.
+type sharedVisit struct {
+	path string
+}
+
+// sharedRefs maps the entities of every attachment walk to the property
+// paths they were visited at and the component stacks along those paths.
+type sharedRefs struct {
+	// nodePaths holds the visit paths of modified schema nodes.
+	nodePaths map[sharedEntity][]sharedVisit
+	// valuePaths holds the visit paths of added/deleted values.
+	valuePaths map[sharedEntity][]sharedVisit
+	// pathValue maps an added/deleted value's path back to its key.
+	pathValue map[sharedPath]any
+	// stacks holds the component stack resolved for each recorded path.
+	stacks map[sharedPath][]string
+	// branches holds the branch indexes resolved for each recorded path.
+	branches map[sharedPath][]int
+	// roots holds the attachment root values used to resolve paths.
+	roots map[shareAttach]*resolveRoot
+	// parents links each visited entity to the entity visited above it.
+	parents map[sharedEntity]any
+	// nodeComps maps a schema node to its innermost enclosing component.
+	nodeComps map[*diff.SchemaDiff]nodeComp
+	// components maps a component schema value to its name.
+	components map[*openapi3.Schema]string
+}
+
+// nodeComp names a schema node's enclosing component and how deep below it
+// the node sits; the shallowest enclosing component wins.
+type nodeComp struct {
+	name  string
+	depth int
+}
+
+// resolveRoot carries the attachment root values a path resolves from.
+type resolveRoot struct {
+	base *openapi3.Schema
+	rev  *openapi3.Schema
+}
+
+func (r *sharedRefs) empty() bool {
+	return len(r.nodePaths) == 0 && len(r.valuePaths) == 0
+}
+
+// matchSharedPath finds the finding's full property path: the longest string
+// arg that names a recorded visit path of the finding's node, and the node
+// path it extends. Findings whose args name no visit path are not grouped.
+func matchSharedPath(refs *sharedRefs, change ApiChange) (full, nodePath string) {
+	attach := change.share.attach
+	paths := map[string]bool{}
+	for _, visit := range refs.nodePaths[sharedEntity{attach: attach, key: change.share.node}] {
+		if visit.path != "" {
+			paths[visit.path] = true
+		}
+	}
+	for _, arg := range change.Args {
+		s, ok := arg.(string)
+		if !ok || s == "" {
+			continue
+		}
+		for path := range paths {
+			if s != path && !strings.HasPrefix(s, path+"/") {
+				continue
+			}
+			if len(s) > len(full) {

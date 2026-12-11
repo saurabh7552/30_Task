@@ -1,0 +1,58 @@
+func getEndpointsDiffInternal(config *Config, state *state, paths1, paths2 *openapi3.Paths) (*EndpointsDiff, error) {
+
+	result := newEndpointsDiff()
+
+	paths1Mod := rewritePrefix(paths1.Map(), config.PathStripPrefixBase, config.PathPrefixBase)
+	paths2Mod := rewritePrefix(paths2.Map(), config.PathStripPrefixRevision, config.PathPrefixRevision)
+
+	addedPaths, deletedPaths, otherPaths := getPathItemsDiff(config, paths1Mod, paths2Mod)
+
+	for path, pathItem := range addedPaths.Map() {
+		for method := range pathItem.Operations() {
+			result.addAddedPath(path, method)
+		}
+	}
+
+	for path, pathItem := range deletedPaths.Map() {
+		for method := range pathItem.Operations() {
+			result.addDeletedPath(path, method)
+		}
+	}
+
+	for path, pathItemPair := range otherPaths {
+		if err := result.addModifiedPaths(config, state, path, pathItemPair); err != nil {
+			return nil, err
+		}
+	}
+
+	return result, nil
+}
+
+func (diff *EndpointsDiff) addAddedPath(path string, method string) {
+	diff.Added = append(diff.Added, Endpoint{
+		Method: method,
+=== ep struct ===
+=== stringmap ===
+}
+
+func getStringMapDiffInternal(strings1, strings2 map[string]string) *StringMapDiff {
+	result := newStringMapDiffDiff()
+
+	for k1, v1 := range strings1 {
+		if v2, ok := strings2[k1]; ok {
+			if v1 != v2 {
+				result.Modified[k1] = getValueDiff(v1, v2)
+			}
+		} else {
+			result.Deleted = append(result.Deleted, k1)
+		}
+	}
+
+	for k2 := range strings2 {
+		if _, ok := strings1[k2]; !ok {
+			result.Added = append(result.Added, k2)
+		}
+	}
+
+	return result
+}

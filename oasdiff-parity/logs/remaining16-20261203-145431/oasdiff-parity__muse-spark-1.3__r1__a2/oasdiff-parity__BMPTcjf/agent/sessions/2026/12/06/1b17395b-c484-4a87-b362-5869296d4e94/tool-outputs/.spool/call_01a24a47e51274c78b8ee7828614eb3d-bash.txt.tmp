@@ -1,0 +1,61 @@
+		}
+	}
+	if len(props) == 0 {
+		props = sortedSharedPaths(refs, key.attach, slices.Collect(maps.Keys(nodePaths)))
+	}
+	name = sharedGroupName(refs, key.attach, props)
+	return props, name
+}
+
+// sortedSharedPaths orders property paths by the allOf/anyOf/oneOf branch
+// indexes taken along them, then lexically.
+func sortedSharedPaths(refs *sharedRefs, attach shareAttach, paths []string) []string {
+	slices.SortFunc(paths, func(a, b string) int {
+		if c := compareBranches(refs.pathBranches(attach, a), refs.pathBranches(attach, b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	return paths
+}
+
+// compareBranches compares branch index sequences element-wise; a prefix is
+// smaller than what extends it.
+func compareBranches(a, b []int) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if c := cmp.Compare(a[i], b[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// sharedGroupName names the shared schema: the first component of the
+// longest common suffix of the properties' component stacks.
+func sharedGroupName(refs *sharedRefs, attach shareAttach, props []string) string {
+	var common []string
+	for i, prop := range props {
+		stack := refs.stacks[sharedPath{attach: attach, path: prop}]
+		if i == 0 {
+			common = stack
+			continue
+		}
+		common = commonSuffix(common, stack)
+		if len(common) == 0 {
+			return ""
+		}
+	}
+	if len(common) == 0 {
+		return ""
+	}
+	return common[0]
+}
+
+// commonSuffix returns the longest common suffix of two component stacks.
+func commonSuffix(a, b []string) []string {
+	n := 0
+	for n < len(a) && n < len(b) && a[len(a)-1-n] == b[len(b)-1-n] {
+		n++
+	}
+	return a[len(a)-n:]
+}

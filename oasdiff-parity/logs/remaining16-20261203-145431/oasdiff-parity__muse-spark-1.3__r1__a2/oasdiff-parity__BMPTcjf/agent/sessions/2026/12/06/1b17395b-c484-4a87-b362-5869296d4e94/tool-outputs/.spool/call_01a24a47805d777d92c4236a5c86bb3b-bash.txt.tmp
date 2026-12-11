@@ -1,0 +1,121 @@
+	if diffReport.ComponentsDiff == nil || diffReport.ComponentsDiff.SchemasDiff == nil {
+		return
+	}
+	schemasDiff := diffReport.ComponentsDiff.SchemasDiff
+	for _, schemas := range []openapi3.Schemas{schemasDiff.Base, schemasDiff.Revision} {
+		for _, name := range slices.Sorted(maps.Keys(schemas)) {
+			if ref := schemas[name]; ref != nil && ref.Value != nil {
+				if _, ok := names[ref.Value]; !ok {
+					names[ref.Value] = name
+				}
+			}
+		}
+	}
+}
+
+// walkSharedSubtree visits a schema node and every schema node below it,
+// tracking depth. It mirrors the checkers' subschema walk so every node a
+// finding can be computed from is visited.
+func walkSharedSubtree(node *diff.SchemaDiff, depth int, visit func(node *diff.SchemaDiff, depth int)) {
+	if node == nil {
+		return
+	}
+	visit(node, depth)
+	eachSubschema := func(sub *diff.SubschemasDiff) {
+		if sub == nil {
+			return
+		}
+		for _, modified := range sub.Modified {
+			walkSharedSubtree(modified.Diff, depth+1, visit)
+		}
+	}
+	eachSubschema(node.AllOfDiff)
+	eachSubschema(node.AnyOfDiff)
+	eachSubschema(node.OneOfDiff)
+	eachSubschema(node.PrefixItemsDiff)
+	walkSharedSubtree(node.ItemsDiff, depth+1, visit)
+	if node.PropertiesDiff != nil {
+		for _, child := range node.PropertiesDiff.Modified {
+			walkSharedSubtree(child, depth+1, visit)
+		}
+	}
+	walkSharedSubtree(node.AdditionalPropertiesDiff, depth+1, visit)
+	walkSharedSubtree(node.ContainsDiff, depth+1, visit)
+	walkSharedSubtree(node.PropertyNamesDiff, depth+1, visit)
+	walkSharedSubtree(node.UnevaluatedItemsDiff, depth+1, visit)
+	walkSharedSubtree(node.UnevaluatedPropertiesDiff, depth+1, visit)
+	walkSharedSubtree(node.IfDiff, depth+1, visit)
+	walkSharedSubtree(node.ThenDiff, depth+1, visit)
+	walkSharedSubtree(node.ElseDiff, depth+1, visit)
+	walkSharedSubtree(node.NotDiff, depth+1, visit)
+	walkSharedSubtree(node.ContentSchemaDiff, depth+1, visit)
+	for _, childMap := range []*diff.SchemasDiff{node.PatternPropertiesDiff, node.DependentSchemasDiff, node.DefsDiff} {
+		if childMap == nil {
+			continue
+		}
+		for _, child := range childMap.Modified {
+			walkSharedSubtree(child, depth+1, visit)
+		}
+	}
+}
+
+// collectComponentNodes maps every schema node below a component schema to
+// its innermost enclosing component.
+func collectComponentNodes(diffReport *diff.Diff, refs *sharedRefs) {
+	if diffReport == nil || diffReport.ComponentsDiff == nil || diffReport.ComponentsDiff.SchemasDiff == nil {
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(diffReport.ComponentsDiff.SchemasDiff.Modified)) {
+		node := diffReport.ComponentsDiff.SchemasDiff.Modified[name]
+		walkSharedSubtree(node, 0, func(node *diff.SchemaDiff, depth int) {
+			if existing, ok := refs.nodeComps[node]; !ok || depth < existing.depth {
+				refs.nodeComps[node] = nodeComp{name: name, depth: depth}
+			}
+		})
+	}
+}
+
+// walkRoot records the visits under one attachment root: modified property
+// nodes with their paths, and added/deleted values with theirs. The walk
+// mirrors the checkers' property walks so recorded paths match finding
+// paths exactly.
+func (refs *sharedRefs) walkRoot(attach shareAttach, root *diff.SchemaDiff) {
+	if root == nil {
+		return
+	}
+	baseRoot, revRoot := schemaValues(root)
+	refs.roots[attach] = &resolveRoot{base: baseRoot, rev: revRoot}
+	checkModifiedPropertiesDiff(root, func(propertyPath, propertyName string, propertyDiff *diff.SchemaDiff, parent *diff.SchemaDiff) {
+		if propertyDiff == nil || propertyDiff.Base == nil || propertyDiff.Revision == nil {
+			return
+		}
+		refs.recordNode(attach, propertyDiff, parent, propertyFullName(propertyPath, propertyName))
+	})
+	checkAddedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, parent *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}
+		refs.recordValue(attach, propertyItem, parent, propertyFullName(propertyPath, propertyName))
+	})
+	checkDeletedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, parent *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}
+		refs.recordValue(attach, propertyItem, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+	})
+}
+
+// schemaValues returns the base and revision values of a schema node.
+func schemaValues(node *diff.SchemaDiff) (base, rev *openapi3.Schema) {
+	if node == nil {
+		return nil, nil
+	}
+	return node.Base, node.Revision
+}
+
+// recordNode records a modified node's visit at a path.
+func (refs *sharedRefs) recordNode(attach shareAttach, node *diff.SchemaDiff, base, rev *openapi3.Schema, path string) {
+	stack, branches := resolvePath(base, rev, path, refs.components)
+	refs.nodePaths[sharedEntity{attach: attach, key: node}] = append(
+		refs.nodePaths[sharedEntity{attach: attach, key: node}],
+		sharedVisit{path: path, stack: stack, branches: branches},

@@ -1,0 +1,33 @@
+		}
+	}
+	return full, nodePath
+}
+
+// sharedGroupInfo computes a group's display: the property paths it applies
+// at and the shared schema's name.
+func sharedGroupInfo(refs *sharedRefs, key shareGroup) (props []string, name string) {
+	nodePaths := map[string]bool{}
+	for _, visit := range refs.nodePaths[sharedEntity{attach: key.attach, key: key.node}] {
+		if visit.path != "" {
+			nodePaths[visit.path] = true
+		}
+	}
+	if len(nodePaths) == 0 {
+		return nil, ""
+	}
+	if key.rel != "" {
+		// An added or deleted property is recorded under its own path;
+		// anything else applies at the node's own paths.
+		collected := map[string]bool{}
+		for nodePath := range nodePaths {
+			if valueKey, ok := refs.pathValue[sharedPath{attach: key.attach, path: nodePath + "/" + key.rel}]; ok {
+				for _, visit := range refs.valuePaths[sharedEntity{attach: key.attach, key: valueKey}] {
+					collected[visit.path] = true
+				}
+			}
+		}
+		if len(collected) > 0 {
+			props = sortedSharedPaths(refs, key.attach, slices.Collect(maps.Keys(collected)))
+		}
+	}
+	if len(props) == 0 {

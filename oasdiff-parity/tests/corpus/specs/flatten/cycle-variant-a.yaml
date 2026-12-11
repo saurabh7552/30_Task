@@ -1,0 +1,72 @@
+openapi: 3.0.0
+info:
+  title: an allOf of an allOf in a cycle through oneOf
+  version: '1'
+paths:
+  /items:
+    get:
+      operationId: listItems
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                required:
+                - pagination
+                - data
+                properties:
+                  pagination:
+                    $ref: '#/components/schemas/Page'
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Entry'
+components:
+  schemas:
+    Site:
+      allOf:
+      - properties:
+          zones:
+            type: array
+            items:
+              $ref: '#/components/schemas/Area'
+          currentPeriod:
+            allOf:
+            - $ref: '#/components/schemas/Period'
+    AreaBase:
+      type: object
+    Period:
+      allOf:
+      - oneOf:
+        - $ref: '#/components/schemas/PZList'
+    Page:
+      type: object
+    PZItem:
+      allOf:
+      - $ref: '#/components/schemas/Area'
+    PZList:
+      properties:
+        zones:
+          type: array
+          items:
+            $ref: '#/components/schemas/PZItem'
+    Entry:
+      type: object
+      properties:
+        order:
+          allOf:
+          - $ref: '#/components/schemas/Order'
+    Area:
+      allOf:
+      - $ref: '#/components/schemas/AreaBase'
+      - properties:
+          periods:
+            type: array
+            items:
+              $ref: '#/components/schemas/Period'
+    Order:
+      allOf:
+      - properties:
+          site:
+            allOf:
+            - $ref: '#/components/schemas/Site'

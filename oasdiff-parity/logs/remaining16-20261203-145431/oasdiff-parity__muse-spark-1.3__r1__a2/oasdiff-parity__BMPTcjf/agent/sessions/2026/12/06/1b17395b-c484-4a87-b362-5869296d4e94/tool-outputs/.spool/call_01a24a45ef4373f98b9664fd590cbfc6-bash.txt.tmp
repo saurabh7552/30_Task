@@ -1,0 +1,38 @@
+	if diffReport == nil || diffReport.ComponentsDiff == nil || diffReport.ComponentsDiff.SchemasDiff == nil {
+		return
+	}
+}
+
+// walkRoot records the visits under one attachment root: modified property
+// nodes with their paths, and added/deleted values with theirs. The walk
+// mirrors the checkers' property walks so recorded paths match finding
+// paths exactly.
+func (refs *sharedRefs) walkRoot(attach shareAttach, root *diff.SchemaDiff) {
+	if root == nil {
+		return
+	}
+	baseRoot, revRoot := schemaValues(root)
+	refs.roots[attach] = &resolveRoot{base: baseRoot, rev: revRoot}
+	checkModifiedPropertiesDiff(root, func(propertyPath, propertyName string, propertyDiff *diff.SchemaDiff, parent *diff.SchemaDiff) {
+		if propertyDiff == nil || propertyDiff.Base == nil || propertyDiff.Revision == nil {
+			return
+		}
+		refs.recordNode(attach, propertyDiff, parent, propertyFullName(propertyPath, propertyName))
+	})
+	checkAddedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, parent *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}
+		refs.recordValue(attach, propertyItem, parent, propertyFullName(propertyPath, propertyName))
+	})
+	checkDeletedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, parent *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}
+		refs.recordValue(attach, propertyItem, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+	})
+}
+
+// schemaValues returns the base and revision values of a schema node.
+func schemaValues(node *diff.SchemaDiff) (base, rev *openapi3.Schema) {
+	if node == nil {

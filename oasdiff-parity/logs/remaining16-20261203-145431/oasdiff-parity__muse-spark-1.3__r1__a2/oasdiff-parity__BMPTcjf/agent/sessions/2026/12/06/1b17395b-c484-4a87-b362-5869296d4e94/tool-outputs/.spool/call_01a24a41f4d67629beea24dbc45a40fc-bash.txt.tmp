@@ -1,0 +1,100 @@
+11-	"github.com/spf13/cobra"
+12-)
+13-
+14-const changelogCmd = "changelog"
+15-
+16:func getChangelogCmd() *cobra.Command {
+17-
+18-	cmd := cobra.Command{
+19-		Use:   "changelog base revision [flags]",
+20-		Short: "Display changelog",
+21-		Long:  "Display changes between base and revision specs." + specHelp,
+22-		Args:  getParseArgs(),
+23-		RunE:  getRun(runChangelog),
+24-	}
+25-
+26-	addCommonDiffFlags(&cmd)
+27-	addComposedFlag(&cmd)
+28-	addCommonBreakingFlags(&cmd)
+29-	enumWithOptions(&cmd, newEnumValue(GetSupportedLevels(), ""), "fail-on", "o", "exit with return code 1 when output includes errors with this level or higher")
+30-	enumWithOptions(&cmd, newEnumValue(GetSupportedLevels(), LevelInfo), "level", "", "output errors with this level or higher")
+31-	addOpenFlags(&cmd, "changelog")
+32-
+33-	return &cmd
+34-}
+35-
+36-func enumWithOptions(cmd *cobra.Command, value enumVal, name, shorthand, usage string) {
+37-	cmd.PersistentFlags().VarP(value, name, shorthand, usage+": "+value.listOf())
+38-}
+39-
+40:func runChangelog(flags *Flags, stdout io.Writer) (bool, *ReturnError) {
+41-
+42-	level, err := checker.NewLevel(flags.getLevel())
+43-	if err != nil {
+44-		return false, getErrInvalidFlags(fmt.Errorf("invalid level value: %q", flags.getLevel()))
+45-	}
+46-
+47-	return getChangelog(flags, stdout, level, false)
+48-}
+49-
+50:func getChangelog(flags *Flags, stdout io.Writer, level checker.Level, isBreaking bool) (bool, *ReturnError) {
+51-
+52-	diffResult, returnErr := calcDiff(flags)
+53-	if returnErr != nil {
+54-		return false, returnErr
+55-	}
+56-
+57-	severityLevels, returnErr := getCustomSeverityLevels(flags.getSeverityLevelsFile())
+58-	if returnErr != nil {
+59-		return false, returnErr
+60-	}
+61-
+62-	bcConfig := checker.NewConfig(
+63-		checker.GetAllChecks(),
+64-		checker.WithSeverityLevels(severityLevels),
+65-		checker.WithDeprecation(flags.getDeprecationDaysBeta(), flags.getDeprecationDaysStable()),
+66-		checker.WithAttributes(flags.getAttributes()),
+67-		checker.WithStabilityLevel(flags.getStabilityLevel()),
+68-	)
+69-
+70-	errs, returnErr := filterIgnored(
+71-		checker.CheckBackwardCompatibilityUntilLevel(
+72-			bcConfig,
+73-			diffResult.diffReport,
+74-			diffResult.operationsSources,
+75-			level),
+76-		flags.getWarnIgnoreFile(),
+77-		flags.getErrIgnoreFile(),
+78-		checker.NewLocalizer(flags.getLang()))
+79-
+80-	if returnErr != nil {
+/workspace/repo/internal/breaking_changes.go
+/workspace/repo/internal/breaking_files.go
+/workspace/repo/internal/breaking_files_test.go
+/workspace/repo/internal/browser_stub_test.go
+/workspace/repo/internal/changelog.go
+/workspace/repo/internal/checks.go
+/workspace/repo/internal/checks_changelog.go
+/workspace/repo/internal/checks_changelog_test.go
+/workspace/repo/internal/checks_coverage.go
+/workspace/repo/internal/checks_coverage_test.go
+/workspace/repo/internal/checks_test.go
+/workspace/repo/internal/checks_validate.go
+/workspace/repo/internal/cmd_flags.go
+/workspace/repo/internal/config_coverage_test.go
+/workspace/repo/internal/diff.go
+/workspace/repo/internal/enum.go
+/workspace/repo/internal/enum_slice.go
+/workspace/repo/internal/enum_slice_test.go
+/workspace/repo/internal/enum_test.go
+/workspace/repo/internal/errors.go
+/workspace/repo/internal/flag_errors.go
+/workspace/repo/internal/flag_errors_test.go
+/workspace/repo/internal/flags.go
+/workspace/repo/internal/flatten.go
+/workspace/repo/internal/git_diff_driver.go
+/workspace/repo/internal/git_diff_driver_unix_test.go
+/workspace/repo/internal/handlers.go
+/workspace/repo/internal/level.go
+/workspace/repo/internal/level_test.go
+/workspace/repo/internal/open_review.go

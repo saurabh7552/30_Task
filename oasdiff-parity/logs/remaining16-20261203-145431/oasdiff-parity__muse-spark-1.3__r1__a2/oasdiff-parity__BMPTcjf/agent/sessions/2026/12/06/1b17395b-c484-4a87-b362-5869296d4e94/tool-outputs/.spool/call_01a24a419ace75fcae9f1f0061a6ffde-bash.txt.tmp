@@ -1,0 +1,61 @@
+===
+/workspace/repo/load/doc.go-22-Options can preprocess specs after loading to improve diff accuracy:
+/workspace/repo/load/doc.go-23-
+/workspace/repo/load/doc.go-24-	specInfo, err := load.NewSpecInfo(loader, source,
+/workspace/repo/load/doc.go:25:	    load.WithFlattenAllOf(),      // Merge allOf schemas into single schema
+/workspace/repo/load/doc.go-26-	    load.WithFlattenParams(),     // Move common path parameters to operations
+/workspace/repo/load/doc.go-27-	    load.WithLowercaseHeaders(),  // Normalize header names to lowercase
+/workspace/repo/load/doc.go-28-	)
+/workspace/repo/load/doc.go-29-
+/workspace/repo/load/doc.go-30-These options use the flatten subpackages:
+/workspace/repo/load/doc.go-31-  - flatten/allof: merges allOf schemas for more accurate breaking change detection
+/workspace/repo/load/doc.go-32-  - flatten/commonparams: moves path-level parameters to operations for consistent comparison
+/workspace/repo/load/doc.go-33-  - flatten/headers: lowercases header names since HTTP headers are case-insensitive
+/workspace/repo/load/doc.go-34-
+/workspace/repo/load/doc.go-35-# SpecInfo
+/workspace/repo/load/doc.go-36-
+/workspace/repo/load/doc.go-37-SpecInfo wraps a loaded spec with metadata:
+/workspace/repo/load/doc.go-38-  - Spec: the parsed openapi3.T object with resolved references
+/workspace/repo/load/doc.go-39-  - Url: the source path/URL the spec was loaded from
+/workspace/repo/load/doc.go-40-  - Version: the API version extracted from info.version
+/workspace/repo/load/doc.go-41-*/
+/workspace/repo/load/doc.go-42-package load
+--
+/workspace/repo/load/errors.go-2-
+/workspace/repo/load/errors.go-3-import "fmt"
+/workspace/repo/load/errors.go-4-
+/workspace/repo/load/errors.go:5:// FlattenError reports a failure to merge allOf during WithFlattenAllOf.
+/workspace/repo/load/errors.go-6-// Returned wrapped so callers can use errors.As to distinguish a flatten
+/workspace/repo/load/errors.go-7-// failure (which happens after the spec has loaded successfully) from a
+/workspace/repo/load/errors.go-8-// genuine load failure.
+/workspace/repo/load/errors.go-9-type FlattenError struct {
+/workspace/repo/load/errors.go-10-	Url string
+/workspace/repo/load/errors.go-11-	Err error
+/workspace/repo/load/errors.go-12-}
+/workspace/repo/load/errors.go-13-
+/workspace/repo/load/errors.go-14-func (e *FlattenError) Error() string {
+/workspace/repo/load/errors.go-15-	return fmt.Sprintf("failed to flatten allOf in %q: %s", e.Url, e.Err)
+/workspace/repo/load/errors.go-16-}
+/workspace/repo/load/errors.go-17-
+/workspace/repo/load/errors.go-18-func (e *FlattenError) Unwrap() error { return e.Err }
+/workspace/repo/load/errors.go-19-
+/workspace/repo/load/errors.go-20-// ExternalRefError reports that a spec resolved an external $ref (an http(s)
+/workspace/repo/load/errors.go-21-// URL or a local file outside the git tree) while external refs were disallowed
+/workspace/repo/load/errors.go-22-// (IsExternalRefsAllowed=false, i.e. --allow-external-refs=false). Returned as a
+/workspace/repo/load/errors.go-23-// distinct type so callers can use errors.As to map it to a dedicated exit code,
+/workspace/repo/load/errors.go-24-// rather than matching the message text.
+/workspace/repo/load/errors.go-25-type ExternalRefError struct {
+/workspace/repo/load/errors.go-26-	Ref string
+/workspace/repo/load/errors.go-27-}
+/workspace/repo/load/errors.go-28-
+/workspace/repo/load/errors.go-29-func (e *ExternalRefError) Error() string {
+/workspace/repo/load/errors.go-30-	return fmt.Sprintf("external $ref not allowed (enable --allow-external-refs to permit): %s", e.Ref)
+--
+/workspace/repo/load/option.go-20-	return option
+/workspace/repo/load/option.go-21-}
+/workspace/repo/load/option.go-22-
+/workspace/repo/load/option.go:23:// WithFlattenAllOf returns SpecInfos with flattened allOf
+/workspace/repo/load/option.go:24:func WithFlattenAllOf() Option {
+/workspace/repo/load/option.go-25-	return func(loader *openapi3.Loader, specInfos []*SpecInfo) ([]*SpecInfo, error) {
+/workspace/repo/load/option.go-26-		var err error
+/workspace/repo/load/option.go-27-		for _, specInfo := range specInfos {

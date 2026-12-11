@@ -1,0 +1,41 @@
+	}
+
+	return diff, nil
+}
+
+func getInterfaceMapDiffInternal(map1, map2 InterfaceMap) (*InterfaceMapDiff, error) {
+
+	result := newInterfaceMapDiff()
+
+	for name1, interface1 := range map1 {
+		if interface2, ok := map2[name1]; ok {
+			patch, err := compareJson(interface1, interface2)
+			if err != nil {
+				return nil, err
+			}
+			if !patch.Empty() {
+				result.Modified[name1] = patch
+			}
+		} else {
+			result.Deleted = append(result.Deleted, name1)
+		}
+	}
+
+	for name2 := range map2 {
+		if _, ok := map1[name2]; !ok {
+			result.Added = append(result.Added, name2)
+		}
+	}
+
+	return result, nil
+}
+=== ext ===
+43:	for name, value := range extensions {
+=== deppattern ===
+/workspace/repo/diff/dependent_required_diff.go:32:	for key, values2 := range dr2 {
+/workspace/repo/diff/dependent_required_diff.go:43:	for key, values1 := range dr1 {
+/workspace/repo/diff/string_map_diff.go:28:	for _, n := range []int{len(diff.Added), len(diff.Deleted), len(diff.Modified)} {
+/workspace/repo/diff/string_map_diff.go:60:	for k1, v1 := range strings1 {
+/workspace/repo/diff/string_map_diff.go:66:			result.Deleted = append(result.Deleted, k1)
+/workspace/repo/diff/string_map_diff.go:70:	for k2 := range strings2 {
+/workspace/repo/diff/string_map_diff.go:72:			result.Added = append(result.Added, k2)

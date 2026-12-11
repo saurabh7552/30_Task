@@ -1,0 +1,101 @@
+		n++
+	}
+	return a[len(a)-n:]
+}
+
+// collectSharedRefs walks every request/response body media-type schema and
+// every parameter schema in the diff, recording the property paths each
+// changed entity was visited at and the component stacks along those paths.
+func collectSharedRefs(diffReport *diff.Diff) *sharedRefs {
+	refs := &sharedRefs{
+		nodePaths:  map[sharedEntity][]sharedVisit{},
+		valuePaths: map[sharedEntity][]sharedVisit{},
+		pathValue:  map[sharedPath]any{},
+		stacks:     map[sharedPath][]string{},
+		branches:   map[sharedPath][]int{},
+		roots:      map[shareAttach]*resolveRoot{},
+		components: map[*openapi3.Schema]string{},
+	}
+	if diffReport == nil || diffReport.PathsDiff == nil {
+		return refs
+	}
+	collectComponentNames(diffReport, refs.components)
+	for _, pathItem := range diffReport.PathsDiff.Modified {
+		if pathItem.OperationsDiff == nil {
+			continue
+		}
+		for _, operationItem := range pathItem.OperationsDiff.Modified {
+			if operationItem.RequestBodyDiff != nil && operationItem.RequestBodyDiff.ContentDiff != nil {
+				for _, mediaTypeDiff := range operationItem.RequestBodyDiff.ContentDiff.MediaTypeModified {
+					refs.walkRoot(shareAttach{md: mediaTypeDiff, root: mediaTypeDiff.SchemaDiff}, mediaTypeDiff.SchemaDiff)
+					refs.walkRoot(shareAttach{md: mediaTypeDiff, root: mediaTypeDiff.ItemSchemaDiff}, mediaTypeDiff.ItemSchemaDiff)
+				}
+			}
+			if operationItem.ResponsesDiff != nil {
+				for _, responseDiff := range operationItem.ResponsesDiff.Modified {
+					if responseDiff.ContentDiff == nil {
+						continue
+					}
+					for _, mediaTypeDiff := range responseDiff.ContentDiff.MediaTypeModified {
+						refs.walkRoot(shareAttach{md: mediaTypeDiff, root: mediaTypeDiff.SchemaDiff}, mediaTypeDiff.SchemaDiff)
+						refs.walkRoot(shareAttach{md: mediaTypeDiff, root: mediaTypeDiff.ItemSchemaDiff}, mediaTypeDiff.ItemSchemaDiff)
+					}
+				}
+			}
+			if operationItem.ParametersDiff != nil {
+				for _, params := range operationItem.ParametersDiff.Modified {
+					for _, paramDiff := range params {
+						refs.walkRoot(shareAttach{param: paramDiff, root: paramDiff.SchemaDiff}, paramDiff.SchemaDiff)
+					}
+				}
+			}
+		}
+	}
+	return refs
+}
+
+// collectComponentNames maps every component schema value in the diff to its
+// component name, so value identity reveals which component a value belongs
+// to. When several names share one value the first in sorted order wins.
+func collectComponentNames(diffReport *diff.Diff, names map[*openapi3.Schema]string) {
+	if diffReport.ComponentsDiff == nil || diffReport.ComponentsDiff.SchemasDiff == nil {
+		return
+	}
+	schemasDiff := diffReport.ComponentsDiff.SchemasDiff
+	for _, schemas := range []openapi3.Schemas{schemasDiff.Base, schemasDiff.Revision} {
+		for _, name := range slices.Sorted(maps.Keys(schemas)) {
+			if ref := schemas[name]; ref != nil && ref.Value != nil {
+				if _, ok := names[ref.Value]; !ok {
+					names[ref.Value] = name
+				}
+			}
+		}
+	}
+}
+
+// walkRoot records the visits under one attachment root: modified property
+// nodes with their paths, and added/deleted values with theirs. The walk
+// mirrors the checkers' property walks so recorded paths match finding
+// paths exactly.
+func (refs *sharedRefs) walkRoot(attach shareAttach, root *diff.SchemaDiff) {
+	if root == nil {
+		return
+	}
+	baseRoot, revRoot := schemaValues(root)
+	refs.roots[attach] = &resolveRoot{base: baseRoot, rev: revRoot}
+	checkModifiedPropertiesDiff(root, func(propertyPath, propertyName string, propertyDiff *diff.SchemaDiff, _ *diff.SchemaDiff) {
+		if propertyDiff == nil || propertyDiff.Base == nil || propertyDiff.Revision == nil {
+			return
+		}
+		refs.recordNode(attach, propertyDiff, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+	})
+	checkAddedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, _ *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}
+		refs.recordValue(attach, propertyItem, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+	})
+	checkDeletedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, _ *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}

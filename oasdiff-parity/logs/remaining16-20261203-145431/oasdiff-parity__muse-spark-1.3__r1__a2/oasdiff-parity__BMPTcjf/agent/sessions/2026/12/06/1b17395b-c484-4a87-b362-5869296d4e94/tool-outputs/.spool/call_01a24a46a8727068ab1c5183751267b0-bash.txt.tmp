@@ -1,0 +1,81 @@
+	checkModifiedPropertiesDiff(root, func(propertyPath, propertyName string, propertyDiff *diff.SchemaDiff, parent *diff.SchemaDiff) {
+		if propertyDiff == nil || propertyDiff.Base == nil || propertyDiff.Revision == nil {
+			return
+		}
+		refs.recordNode(attach, propertyDiff, parent, propertyFullName(propertyPath, propertyName))
+	})
+	checkAddedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, parent *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}
+		refs.recordValue(attach, propertyItem, parent, propertyFullName(propertyPath, propertyName))
+	})
+	checkDeletedPropertiesDiff(root, func(propertyPath, propertyName string, propertyItem *openapi3.Schema, parent *diff.SchemaDiff, _ bool) {
+		if propertyItem == nil {
+			return
+		}
+		refs.recordValue(attach, propertyItem, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+	})
+}
+
+// schemaValues returns the base and revision values of a schema node.
+func schemaValues(node *diff.SchemaDiff) (base, rev *openapi3.Schema) {
+	if node == nil {
+		return nil, nil
+	}
+	return node.Base, node.Revision
+}
+
+// recordNode records a modified node's visit at a path.
+func (refs *sharedRefs) recordNode(attach shareAttach, node *diff.SchemaDiff, base, rev *openapi3.Schema, path string) {
+	stack, branches := resolvePath(base, rev, path, refs.components)
+	refs.nodePaths[sharedEntity{attach: attach, key: node}] = append(
+		refs.nodePaths[sharedEntity{attach: attach, key: node}],
+		sharedVisit{path: path, stack: stack, branches: branches},
+	)
+	refs.recordPath(attach, base, rev, path, stack, branches)
+}
+
+// recordValue records an added/deleted value's visit at a path.
+func (refs *sharedRefs) recordValue(attach shareAttach, value *openapi3.Schema, base, rev *openapi3.Schema, path string) {
+	stack, branches := resolvePath(base, rev, path, refs.components)
+	refs.valuePaths[sharedEntity{attach: attach, key: value}] = append(
+		refs.valuePaths[sharedEntity{attach: attach, key: value}],
+		sharedVisit{path: path, stack: stack, branches: branches},
+	)
+	refs.pathValue[sharedPath{attach: attach, path: path}] = value
+	refs.recordPath(attach, base, rev, path, stack, branches)
+}
+
+// recordPath remembers how a path resolves: its component stack and branch
+// indexes, and the roots to re-resolve it later.
+func (refs *sharedRefs) recordPath(attach shareAttach, base, rev *openapi3.Schema, path string, stack []string, branches []int) {
+	key := sharedPath{attach: attach, path: path}
+	if _, ok := refs.stacks[key]; !ok {
+		refs.stacks[key] = stack
+		refs.branches[key] = branches
+		refs.roots[attach] = &resolveRoot{base: base, rev: rev}
+	}
+}
+
+// pathBranches returns the branch indexes taken along a path, resolving it
+// on demand when it was not recorded during the walk.
+func (refs *sharedRefs) pathBranches(attach shareAttach, path string) []int {
+	if branches, ok := refs.branches[sharedPath{attach: attach, path: path}]; ok {
+		return branches
+	}
+	root, ok := refs.roots[attach]
+	if !ok {
+		return nil
+	}
+	_, branches := resolvePath(root.base, root.rev, path, refs.components)
+	return branches
+}
+
+// resolvePath resolves a property path from attachment root values to the
+// component stack along it (the names of the component schemas entered while
+// following the path; the root itself is never reported) and the
+// allOf/anyOf/oneOf branch indexes taken along it, in order. Segments are
+// resolved against the base side first, falling back to the revision side
+// for properties that only exist there.
+func resolvePath(base, rev *openapi3.Schema, path string, components map[*openapi3.Schema]string) (stack []string, branches []int) {

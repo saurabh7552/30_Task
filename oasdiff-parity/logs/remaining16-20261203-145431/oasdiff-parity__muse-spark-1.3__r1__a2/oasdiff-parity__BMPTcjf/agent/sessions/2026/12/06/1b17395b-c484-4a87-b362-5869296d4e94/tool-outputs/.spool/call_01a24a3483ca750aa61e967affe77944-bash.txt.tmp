@@ -1,0 +1,86 @@
+	}
+
+	filterPathsInternal(paths1, r, negate)
+	filterPathsInternal(paths2, r, negate)
+
+	return nil
+}
+
+func filterPathsInternal(paths *openapi3.Paths, r *regexp.Regexp, negate bool) {
+	for path := range paths.Map() {
+		match := r.MatchString(path)
+		if negate {
+			match = !match
+		}
+		if match {
+			paths.Delete(path)
+		}
+	}
+}
+
+func filterPathsByExtensions(filterExtension string, paths1, paths2 *openapi3.Paths) error {
+=== ops157 ===
+	filterOperationsByExtensionInternal(pathItemPair.PathItem1, r)
+	filterOperationsByExtensionInternal(pathItemPair.PathItem2, r)
+
+	return nil
+}
+
+func filterOperationsByExtensionInternal(pathItem *openapi3.PathItem, r *regexp.Regexp) {
+	for method, operation := range pathItem.Operations() {
+		for extension := range operation.Extensions {
+			if r.MatchString(extension) {
+				pathItem.SetOperation(method, nil)
+				break
+			}
+		}
+	}
+}
+=== oneof71 ===
+	// revision: a oneOf wrapper with no top-level type or properties.
+	if len(revision.OneOf) == 0 || len(revision.Properties) > 0 || len(revision.Type.Slice()) > 0 {
+		return nil
+	}
+
+	alts := make([]*openapi3.Schema, 0, len(revision.OneOf))
+	for _, ref := range revision.OneOf {
+		alts = append(alts, schemaValue(ref))
+	}
+
+	moved := make([]string, 0, len(base.Properties))
+	for name := range base.Properties {
+		if propertyInAnyAlternative(name, alts) {
+			moved = append(moved, name)
+		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+
+	sort.Strings(moved)
+=== sve116 ===
+	return &result
+}
+
+func schemasDiffWithoutAnnotationChanges(schemasDiff *SchemasDiff) *SchemasDiff {
+	if schemasDiff == nil {
+		return nil
+	}
+
+	result := *schemasDiff
+	result.Modified = ModifiedSchemasMap{}
+
+	for name, schemaDiff := range schemasDiff.Modified {
+		validationDiff := schemaDiffWithoutAnnotationChanges(schemaDiff)
+		if validationDiff == nil {
+			continue
+		}
+		result.Modified[name] = validationDiff
+	}
+
+	if result.Empty() {
+		return nil
+	}
+
+	return &result
+}

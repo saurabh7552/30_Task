@@ -1,0 +1,382 @@
+checker/check_request_parameter_became_nullable.go-16-	result := make(Changes, 0)
+checker/check_request_parameter_became_nullable.go-17-	walkModifiedParameters(diffReport, operationsSources, config, func(p paramInfo) {
+checker/check_request_parameter_became_nullable.go-18-		if p.paramDiff.SchemaDiff == nil {
+checker/check_request_parameter_became_nullable.go-19-			return
+checker/check_request_parameter_became_nullable.go-20-		}
+checker/check_request_parameter_became_nullable.go-21-
+checker/check_request_parameter_became_nullable.go-22-		if id := nullabilityChangeId(p.paramDiff.SchemaDiff, RequestParameterBecameNullableId, RequestParameterBecameNotNullableId); id != "" {
+checker/check_request_parameter_became_nullable.go-23-			baseSource, revisionSource := SchemaFieldSources(operationsSources, p.opInfo.methodDiff, p.paramDiff.SchemaDiff, "nullable")
+checker/check_request_parameter_became_nullable.go-24-			result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameter_became_nullable.go-25-				id,
+checker/check_request_parameter_became_nullable.go-26-				[]any{p.location, p.name},
+checker/check_request_parameter_became_nullable.go-27-				"",
+checker/check_request_parameter_became_nullable.go:28:			).WithSchema(nil, p.paramDiff.SchemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_request_parameter_became_nullable.go-29-		}
+checker/check_request_parameter_became_nullable.go-30-
+checker/check_request_parameter_became_nullable.go-31-		schemawalk.ModifiedProperties(
+checker/check_request_parameter_became_nullable.go-32-			p.paramDiff.SchemaDiff,
+checker/check_request_parameter_became_nullable.go-33-			func(propertyPath string, propertyName string, propertyDiff *diff.SchemaDiff, parent *diff.SchemaDiff) {
+checker/check_request_parameter_became_nullable.go-34-				if propertyDiff == nil || propertyDiff.Base == nil || propertyDiff.Revision == nil {
+checker/check_request_parameter_became_nullable.go-35-					return
+checker/check_request_parameter_became_nullable.go-36-				}
+checker/check_request_parameter_became_nullable.go-37-				if id := nullabilityChangeId(propertyDiff, RequestParameterPropertyBecameNullableId, RequestParameterPropertyBecameNotNullableId); id != "" {
+checker/check_request_parameter_became_nullable.go-38-					baseSource, revisionSource := SchemaFieldSources(operationsSources, p.opInfo.methodDiff, propertyDiff, "nullable")
+checker/check_request_parameter_became_nullable.go-39-					result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameter_became_nullable.go-40-						id,
+checker/check_request_parameter_became_nullable.go-41-						[]any{propertyFullName(propertyPath, propertyName), p.location, p.name},
+checker/check_request_parameter_became_nullable.go-42-						"",
+checker/check_request_parameter_became_nullable.go:43:					).WithSchema(nil, propertyDiff, "").WithSources(baseSource, revisionSource))
+checker/check_request_parameter_became_nullable.go-44-				}
+checker/check_request_parameter_became_nullable.go-45-			})
+checker/check_request_parameter_became_nullable.go-46-	})
+checker/check_request_parameter_enum_value_updated.go-57-) Changes {
+checker/check_request_parameter_enum_value_updated.go-58-	result := make(Changes, 0)
+checker/check_request_parameter_enum_value_updated.go-59-	if enumDiff == nil {
+checker/check_request_parameter_enum_value_updated.go-60-		return result
+checker/check_request_parameter_enum_value_updated.go-61-	}
+checker/check_request_parameter_enum_value_updated.go-62-
+checker/check_request_parameter_enum_value_updated.go-63-	for _, enumVal := range enumDiff.Deleted {
+checker/check_request_parameter_enum_value_updated.go-64-		baseSource, revisionSource := SchemaDeletedItemSources(opInfo.operationsSources, opInfo.methodDiff, schemaDiff, "enum", fmt.Sprintf("%v", enumVal))
+checker/check_request_parameter_enum_value_updated.go-65-		result = append(result, opInfo.NewApiChange(
+checker/check_request_parameter_enum_value_updated.go-66-			removedId,
+checker/check_request_parameter_enum_value_updated.go-67-			makeArgs(enumVal),
+checker/check_request_parameter_enum_value_updated.go-68-			"",
+checker/check_request_parameter_enum_value_updated.go:69:		).WithSchema(nil, schemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_request_parameter_enum_value_updated.go-70-	}
+checker/check_request_parameter_enum_value_updated.go-71-
+checker/check_request_parameter_enum_value_updated.go-72-	for _, enumVal := range enumDiff.Added {
+checker/check_request_parameter_enum_value_updated.go-73-		baseSource, revisionSource := SchemaAddedItemSources(opInfo.operationsSources, opInfo.methodDiff, schemaDiff, "enum", fmt.Sprintf("%v", enumVal))
+checker/check_request_parameter_enum_value_updated.go-74-		result = append(result, opInfo.NewApiChange(
+checker/check_request_parameter_enum_value_updated.go-75-			addedId,
+checker/check_request_parameter_enum_value_updated.go-76-			makeArgs(enumVal),
+checker/check_request_parameter_enum_value_updated.go-77-			"",
+checker/check_request_parameter_enum_value_updated.go:78:		).WithSchema(nil, schemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_request_parameter_enum_value_updated.go-79-	}
+checker/check_request_parameter_enum_value_updated.go-80-
+checker/check_request_parameter_enum_value_updated.go-81-	return result
+checker/check_request_parameters_type_changed.go-132-					// widening to a form/explode array is safe so the verdict is
+checker/check_request_parameters_type_changed.go-133-					// not surprising.
+checker/check_request_parameters_type_changed.go-134-					comment = RequestParameterTypeFormExplodeArrayCommentId
+checker/check_request_parameters_type_changed.go-135-				} else {
+checker/check_request_parameters_type_changed.go-136-					id = RequestParameterTypeChangedId
+checker/check_request_parameters_type_changed.go-137-				}
+checker/check_request_parameters_type_changed.go-138-			}
+checker/check_request_parameters_type_changed.go-139-
+checker/check_request_parameters_type_changed.go-140-			result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameters_type_changed.go-141-				id,
+checker/check_request_parameters_type_changed.go-142-				[]any{p.location, p.name, getTypeFormatDimension(schemaDiff), getBaseTypeFormat(schemaDiff), getRevisionTypeFormat(schemaDiff)},
+checker/check_request_parameters_type_changed.go-143-				comment,
+checker/check_request_parameters_type_changed.go:144:			).WithSchema(nil, schemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_request_parameters_type_changed.go-145-		}
+checker/check_request_parameters_type_changed.go-146-
+checker/check_request_parameters_type_changed.go-147-		schemawalk.ModifiedProperties(
+--
+checker/check_request_parameters_type_changed.go-152-				schemaDiff := propertyDiff
+checker/check_request_parameters_type_changed.go-153-				typeDiff := schemaDiff.TypeDiff
+checker/check_request_parameters_type_changed.go-154-				formatDiff := schemaDiff.FormatDiff
+checker/check_request_parameters_type_changed.go-155-
+checker/check_request_parameters_type_changed.go-156-				if !typeDiff.Empty() || !formatDiff.Empty() {
+checker/check_request_parameters_type_changed.go-157-
+checker/check_request_parameters_type_changed.go-158-					id, comment := checkRequestParameterPropertyTypeChanged(typeDiff, formatDiff, schemaDiff)
+checker/check_request_parameters_type_changed.go-159-
+checker/check_request_parameters_type_changed.go-160-					result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameters_type_changed.go-161-						id,
+checker/check_request_parameters_type_changed.go-162-						[]any{p.location, p.name, getTypeFormatDimension(schemaDiff), propertyFullName(propertyPath, propertyName), getBaseTypeFormat(schemaDiff), getRevisionTypeFormat(schemaDiff)},
+checker/check_request_parameters_type_changed.go-163-						comment,
+checker/check_request_parameters_type_changed.go:164:					).WithSchema(nil, schemaDiff, "").WithSources(propBaseSource, propRevisionSource))
+checker/check_request_parameters_type_changed.go-165-				}
+checker/check_request_parameters_type_changed.go-166-			})
+checker/check_request_parameters_type_changed.go-167-	})
+checker/check_request_parameter_became_enum.go-15-			return
+checker/check_request_parameter_became_enum.go-16-		}
+checker/check_request_parameter_became_enum.go-17-		baseSource, revisionSource := SchemaFieldSources(operationsSources, p.opInfo.methodDiff, p.paramDiff.SchemaDiff, "enum")
+checker/check_request_parameter_became_enum.go-18-
+checker/check_request_parameter_became_enum.go-19-		if enumDiff := p.paramDiff.SchemaDiff.EnumDiff; enumDiff == nil || !enumDiff.EnumAdded {
+checker/check_request_parameter_became_enum.go-20-			return
+checker/check_request_parameter_became_enum.go-21-		}
+checker/check_request_parameter_became_enum.go-22-
+checker/check_request_parameter_became_enum.go-23-		result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameter_became_enum.go-24-			RequestParameterBecameEnumId,
+checker/check_request_parameter_became_enum.go-25-			[]any{p.location, p.name},
+checker/check_request_parameter_became_enum.go-26-			"",
+checker/check_request_parameter_became_enum.go:27:		).WithSchema(nil, p.paramDiff.SchemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_request_parameter_became_enum.go-28-	})
+checker/check_request_parameter_became_enum.go-29-	return result
+checker/check_request_parameter_became_enum.go-30-}
+checker/check_response_optional_property_updated.go-39-				if w := parent.OneOfWrappingDiff; w != nil && slices.Contains(w.MovedProperties, propertyName) {
+checker/check_response_optional_property_updated.go-40-					return
+checker/check_response_optional_property_updated.go-41-				}
+checker/check_response_optional_property_updated.go-42-				id := ResponseOptionalPropertyRemovedId
+checker/check_response_optional_property_updated.go-43-				if propertyItem.WriteOnly {
+checker/check_response_optional_property_updated.go-44-					id = ResponseOptionalWriteOnlyPropertyRemovedId
+checker/check_response_optional_property_updated.go-45-				}
+checker/check_response_optional_property_updated.go-46-				baseSource := propertySource(operationsSources, info.operationItem.Base, propertyItem)
+checker/check_response_optional_property_updated.go-47-				result = append(result, info.newChange(
+checker/check_response_optional_property_updated.go-48-					id,
+checker/check_response_optional_property_updated.go-49-					[]any{propertyFullName(propertyPath, propertyName), info.responseStatus},
+checker/check_response_optional_property_updated.go-50-					"",
+checker/check_response_optional_property_updated.go:51:				).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(baseSource, nil))
+checker/check_response_optional_property_updated.go-52-			})
+checker/check_response_optional_property_updated.go-53-
+checker/check_response_optional_property_updated.go-54-		schemawalk.AddedProperties(
+--
+checker/check_response_optional_property_updated.go-58-					// covered by response-required-property-added
+checker/check_response_optional_property_updated.go-59-					return
+checker/check_response_optional_property_updated.go-60-				}
+checker/check_response_optional_property_updated.go-61-				id := ResponseOptionalPropertyAddedId
+checker/check_response_optional_property_updated.go-62-				if propertyItem.WriteOnly {
+checker/check_response_optional_property_updated.go-63-					id = ResponseOptionalWriteOnlyPropertyAddedId
+checker/check_response_optional_property_updated.go-64-				}
+checker/check_response_optional_property_updated.go-65-				revisionSource := propertySource(operationsSources, info.operationItem.Revision, propertyItem)
+checker/check_response_optional_property_updated.go-66-				result = append(result, info.newChange(
+checker/check_response_optional_property_updated.go-67-					id,
+checker/check_response_optional_property_updated.go-68-					[]any{propertyFullName(propertyPath, propertyName), info.responseStatus},
+checker/check_response_optional_property_updated.go-69-					"",
+checker/check_response_optional_property_updated.go:70:				).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(nil, revisionSource))
+checker/check_response_optional_property_updated.go-71-			})
+checker/check_response_optional_property_updated.go-72-	})
+checker/check_response_optional_property_updated.go-73-
+checker/check_response_header_type_changed.go-47-		// A header value is text on the wire, never a strongly typed
+checker/check_response_header_type_changed.go-48-		// media type, so stronglyTyped is false (like a scalar
+checker/check_response_header_type_changed.go-49-		// parameter); the compatible verdict carries a header-specific
+checker/check_response_header_type_changed.go-50-		// comment rather than the shared media-type (XML) one.
+checker/check_response_header_type_changed.go-51-		id, comment := responseTypeChangeId(typeDiff, formatDiff, false, ResponseHeaderTypeCompatibleCommentId, schemaDiff,
+checker/check_response_header_type_changed.go-52-			ResponseHeaderTypeSpecializedId, ResponseHeaderTypeCompatibleId, ResponseHeaderTypeGeneralizedId, ResponseHeaderTypeChangedId)
+checker/check_response_header_type_changed.go-53-
+checker/check_response_header_type_changed.go-54-		baseSource, revisionSource := headerSources(operationsSources, h.opInfo.methodDiff, h.responseDiff, h.name)
+checker/check_response_header_type_changed.go-55-		result = append(result, h.opInfo.NewApiChange(
+checker/check_response_header_type_changed.go-56-			id,
+checker/check_response_header_type_changed.go-57-			[]any{h.name, getTypeFormatDimension(schemaDiff), getBaseTypeFormat(schemaDiff), getRevisionTypeFormat(schemaDiff), h.responseStatus},
+checker/check_response_header_type_changed.go-58-			comment,
+checker/check_response_header_type_changed.go:59:		).WithSchema(nil, schemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_response_header_type_changed.go-60-	})
+checker/check_response_header_type_changed.go-61-	return result
+checker/check_response_header_type_changed.go-62-}
+checker/check_schema_became_false.go-163-
+checker/check_schema_became_false.go-164-	walkModifiedParameters(diffReport, operationsSources, config, func(p paramInfo) {
+checker/check_schema_became_false.go-165-		if p.paramDiff.SchemaDiff == nil {
+checker/check_schema_became_false.go-166-			return
+checker/check_schema_became_false.go-167-		}
+checker/check_schema_became_false.go-168-
+checker/check_schema_became_false.go-169-		if id := falseSchemaChangeId(p.paramDiff.SchemaDiff, RequestParameterSchemaBecameFalseId, RequestParameterSchemaBecameNotFalseId); id != "" {
+checker/check_schema_became_false.go-170-			baseSource, revisionSource := SchemaFieldSources(operationsSources, p.opInfo.methodDiff, p.paramDiff.SchemaDiff, "type")
+checker/check_schema_became_false.go-171-			result = append(result, p.opInfo.NewApiChange(
+checker/check_schema_became_false.go-172-				id,
+checker/check_schema_became_false.go-173-				[]any{p.location, p.name},
+checker/check_schema_became_false.go-174-				"",
+checker/check_schema_became_false.go:175:			).WithSchema(nil, p.paramDiff.SchemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_schema_became_false.go-176-		}
+checker/check_schema_became_false.go-177-
+checker/check_schema_became_false.go-178-		schemawalk.ModifiedProperties(
+checker/check_schema_became_false.go-179-			p.paramDiff.SchemaDiff,
+checker/check_schema_became_false.go-180-			func(propertyPath string, propertyName string, propertyDiff *diff.SchemaDiff, parent *diff.SchemaDiff) {
+checker/check_schema_became_false.go-181-				if id := falseSchemaChangeId(propertyDiff, RequestParameterPropertySchemaBecameFalseId, RequestParameterPropertySchemaBecameNotFalseId); id != "" {
+checker/check_schema_became_false.go-182-					baseSource, revisionSource := SchemaFieldSources(operationsSources, p.opInfo.methodDiff, propertyDiff, "type")
+checker/check_schema_became_false.go-183-					result = append(result, p.opInfo.NewApiChange(
+checker/check_schema_became_false.go-184-						id,
+checker/check_schema_became_false.go-185-						[]any{propertyFullName(propertyPath, propertyName), p.location, p.name},
+checker/check_schema_became_false.go-186-						"",
+checker/check_schema_became_false.go:187:					).WithSchema(nil, propertyDiff, "").WithSources(baseSource, revisionSource))
+checker/check_schema_became_false.go-188-				}
+checker/check_schema_became_false.go-189-			})
+checker/check_schema_became_false.go-190-	})
+--
+checker/check_schema_became_false.go-196-	result := make(Changes, 0)
+checker/check_schema_became_false.go-197-
+checker/check_schema_became_false.go-198-	walkModifiedResponseHeaders(diffReport, operationsSources, config, func(h headerInfo) {
+checker/check_schema_became_false.go-199-		if h.headerDiff.SchemaDiff == nil {
+checker/check_schema_became_false.go-200-			return
+checker/check_schema_became_false.go-201-		}
+checker/check_schema_became_false.go-202-		if id := falseSchemaChangeId(h.headerDiff.SchemaDiff, ResponseHeaderSchemaBecameFalseId, ResponseHeaderSchemaBecameNotFalseId); id != "" {
+checker/check_schema_became_false.go-203-			baseSource, revisionSource := SchemaFieldSources(operationsSources, h.opInfo.methodDiff, h.headerDiff.SchemaDiff, "type")
+checker/check_schema_became_false.go-204-			result = append(result, h.opInfo.NewApiChange(
+checker/check_schema_became_false.go-205-				id,
+checker/check_schema_became_false.go-206-				[]any{h.name, h.responseStatus},
+checker/check_schema_became_false.go-207-				"",
+checker/check_schema_became_false.go:208:			).WithSchema(nil, h.headerDiff.SchemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_schema_became_false.go-209-		}
+checker/check_schema_became_false.go-210-	})
+checker/check_schema_became_false.go-211-
+checker/check_response_required_property_updated.go-60-				// finding is a false positive. Suppress it; the breaking nature
+checker/check_response_required_property_updated.go-61-				// of the wrapping is reported once per body as
+checker/check_response_required_property_updated.go-62-				// response-body-wrapped-in-one-of.
+checker/check_response_required_property_updated.go-63-				if w := parent.OneOfWrappingDiff; w != nil && slices.Contains(w.MovedProperties, propertyName) {
+checker/check_response_required_property_updated.go-64-					return
+checker/check_response_required_property_updated.go-65-				}
+checker/check_response_required_property_updated.go-66-
+checker/check_response_required_property_updated.go-67-				baseSource := propertySource(operationsSources, info.operationItem.Base, propertyItem)
+checker/check_response_required_property_updated.go-68-				result = append(result, info.newChange(
+checker/check_response_required_property_updated.go-69-					id,
+checker/check_response_required_property_updated.go-70-					[]any{propertyFullName(propertyPath, propertyName), info.responseStatus},
+checker/check_response_required_property_updated.go-71-					"",
+checker/check_response_required_property_updated.go:72:				).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(baseSource, nil))
+checker/check_response_required_property_updated.go-73-			})
+checker/check_response_required_property_updated.go-74-		schemawalk.AddedProperties(
+checker/check_response_required_property_updated.go-75-			info.schemaDiff,
+--
+checker/check_response_required_property_updated.go-79-					id = ResponseRequiredWriteOnlyPropertyAddedId
+checker/check_response_required_property_updated.go-80-				}
+checker/check_response_required_property_updated.go-81-				if !slices.Contains(parent.Revision.Required, propertyName) {
+checker/check_response_required_property_updated.go-82-					// Covered by response-optional-property-added
+checker/check_response_required_property_updated.go-83-					return
+checker/check_response_required_property_updated.go-84-				}
+checker/check_response_required_property_updated.go-85-
+checker/check_response_required_property_updated.go-86-				revisionSource := propertySource(operationsSources, info.operationItem.Revision, propertyItem)
+checker/check_response_required_property_updated.go-87-				result = append(result, info.newChange(
+checker/check_response_required_property_updated.go-88-					id,
+checker/check_response_required_property_updated.go-89-					[]any{propertyFullName(propertyPath, propertyName), info.responseStatus},
+checker/check_response_required_property_updated.go-90-					"",
+checker/check_response_required_property_updated.go:91:				).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(nil, revisionSource))
+checker/check_response_required_property_updated.go-92-			})
+checker/check_response_required_property_updated.go-93-	})
+checker/check_response_required_property_updated.go-94-
+--
+checker/check_request_parameter_pattern_added_or_changed.go-21-		}
+checker/check_request_parameter_pattern_added_or_changed.go-22-		baseSource, revisionSource := SchemaFieldSources(operationsSources, p.opInfo.methodDiff, p.paramDiff.SchemaDiff, "pattern")
+checker/check_request_parameter_pattern_added_or_changed.go-23-		patternDiff := p.paramDiff.SchemaDiff.PatternDiff
+checker/check_request_parameter_pattern_added_or_changed.go-24-		if patternDiff == nil {
+checker/check_request_parameter_pattern_added_or_changed.go-25-			return
+checker/check_request_parameter_pattern_added_or_changed.go-26-		}
+checker/check_request_parameter_pattern_added_or_changed.go-27-
+checker/check_request_parameter_pattern_added_or_changed.go-28-		if patternDiff.From == "" {
+checker/check_request_parameter_pattern_added_or_changed.go-29-			result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameter_pattern_added_or_changed.go-30-				RequestParameterPatternAddedId,
+checker/check_request_parameter_pattern_added_or_changed.go-31-				[]any{patternDiff.To, p.location, p.name},
+checker/check_request_parameter_pattern_added_or_changed.go-32-				PatternAddedCommentId,
+checker/check_request_parameter_pattern_added_or_changed.go:33:			).WithSchema(nil, p.paramDiff.SchemaDiff, "").WithSources(nil, revisionSource))
+checker/check_request_parameter_pattern_added_or_changed.go-34-		} else if patternDiff.To == "" {
+checker/check_request_parameter_pattern_added_or_changed.go-35-			result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameter_pattern_added_or_changed.go-36-				RequestParameterPatternRemovedId,
+checker/check_request_parameter_pattern_added_or_changed.go-37-				[]any{patternDiff.From, p.location, p.name},
+checker/check_request_parameter_pattern_added_or_changed.go-38-				"",
+checker/check_request_parameter_pattern_added_or_changed.go:39:			).WithSchema(nil, p.paramDiff.SchemaDiff, "").WithSources(baseSource, nil))
+checker/check_request_parameter_pattern_added_or_changed.go-40-		} else {
+checker/check_request_parameter_pattern_added_or_changed.go-41-			id := RequestParameterPatternChangedId
+checker/check_request_parameter_pattern_added_or_changed.go-42-			comment := PatternChangedCommentId
+checker/check_request_parameter_pattern_added_or_changed.go-43-
+checker/check_request_parameter_pattern_added_or_changed.go-44-			if patternDiff.To == ".*" {
+checker/check_request_parameter_pattern_added_or_changed.go-45-				id = RequestParameterPatternGeneralizedId
+checker/check_request_parameter_pattern_added_or_changed.go-46-				comment = ""
+checker/check_request_parameter_pattern_added_or_changed.go-47-			}
+checker/check_request_parameter_pattern_added_or_changed.go-48-
+checker/check_request_parameter_pattern_added_or_changed.go-49-			result = append(result, p.opInfo.NewApiChange(
+checker/check_request_parameter_pattern_added_or_changed.go-50-				id,
+checker/check_request_parameter_pattern_added_or_changed.go-51-				[]any{p.location, p.name, patternDiff.From, patternDiff.To},
+checker/check_request_parameter_pattern_added_or_changed.go-52-				comment,
+checker/check_request_parameter_pattern_added_or_changed.go:53:			).WithSchema(nil, p.paramDiff.SchemaDiff, "").WithSources(baseSource, revisionSource))
+checker/check_request_parameter_pattern_added_or_changed.go-54-		}
+checker/check_request_parameter_pattern_added_or_changed.go-55-	})
+checker/check_request_parameter_pattern_added_or_changed.go-56-	return result
+checker/check_request_property_updated.go-66-				// removed from the contract, so the raw "property removed" finding
+checker/check_request_property_updated.go-67-				// is a false positive. Suppress it; the breaking nature of the
+checker/check_request_property_updated.go-68-				// wrapping is reported once per body as request-body-wrapped-in-one-of.
+checker/check_request_property_updated.go-69-				if w := parent.OneOfWrappingDiff; w != nil && slices.Contains(w.MovedProperties, propertyName) {
+checker/check_request_property_updated.go-70-					return
+checker/check_request_property_updated.go-71-				}
+checker/check_request_property_updated.go-72-
+checker/check_request_property_updated.go-73-				baseSource := propertySource(operationsSources, info.operationItem.Base, propertyItem)
+checker/check_request_property_updated.go-74-				result = append(result, info.newChange(
+checker/check_request_property_updated.go-75-					RequestPropertyRemovedId,
+checker/check_request_property_updated.go-76-					[]any{propertyFullName(propertyPath, propertyName)},
+checker/check_request_property_updated.go-77-					"",
+checker/check_request_property_updated.go:78:				).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(baseSource, nil))
+checker/check_request_property_updated.go-79-			})
+checker/check_request_property_updated.go-80-
+checker/check_request_property_updated.go-81-		schemawalk.AddedProperties(
+--
+checker/check_request_property_updated.go-85-					return
+checker/check_request_property_updated.go-86-				}
+checker/check_request_property_updated.go-87-
+checker/check_request_property_updated.go-88-				propName := propertyFullName(propertyPath, propertyName)
+checker/check_request_property_updated.go-89-				revisionSource := propertySource(operationsSources, info.operationItem.Revision, propertyItem)
+checker/check_request_property_updated.go-90-
+checker/check_request_property_updated.go-91-				if slices.Contains(parent.Revision.Required, propertyName) {
+checker/check_request_property_updated.go-92-					if propertyItem.Default == nil {
+checker/check_request_property_updated.go-93-						result = append(result, info.newChange(
+checker/check_request_property_updated.go-94-							NewRequiredRequestPropertyId,
+checker/check_request_property_updated.go-95-							[]any{propName},
+checker/check_request_property_updated.go-96-							"",
+checker/check_request_property_updated.go:97:						).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(nil, revisionSource))
+checker/check_request_property_updated.go-98-					} else {
+checker/check_request_property_updated.go-99-						result = append(result, info.newChange(
+checker/check_request_property_updated.go-100-							NewRequiredRequestPropertyWithDefaultId,
+checker/check_request_property_updated.go-101-							[]any{propName},
+checker/check_request_property_updated.go-102-							RequiredRequestPropertyWithDefaultCommentId,
+checker/check_request_property_updated.go:103:						).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(nil, revisionSource))
+checker/check_request_property_updated.go-104-					}
+checker/check_request_property_updated.go-105-				} else {
+checker/check_request_property_updated.go-106-					result = append(result, info.newChange(
+checker/check_request_property_updated.go-107-						NewOptionalRequestPropertyId,
+checker/check_request_property_updated.go-108-						[]any{propName},
+checker/check_request_property_updated.go-109-						"",
+checker/check_request_property_updated.go:110:					).WithSchema(nil, parent, "").WithDisclaimers(allOfDisclaimers(underAllOf, nil)).WithSources(nil, revisionSource))
+checker/check_request_property_updated.go-111-				}
+checker/check_request_property_updated.go-112-			})
+checker/check_request_property_updated.go-113-	})
+checker/list_of_types_core.go-41-			args = []any{propertyFullName(propertyPath, propertyName), joinTypes(listDiff.Added), mediaType, responseStatus}
+checker/list_of_types_core.go-42-		} else {
+checker/list_of_types_core.go-43-			messageId = ResponsePropertyListOfTypesNarrowedId
+checker/list_of_types_core.go-44-			args = []any{propertyFullName(propertyPath, propertyName), joinTypes(listDiff.Deleted), mediaType, responseStatus}
+checker/list_of_types_core.go-45-		}
+checker/list_of_types_core.go-46-	}
+checker/list_of_types_core.go-47-
+checker/list_of_types_core.go-48-	baseSource, revisionSource := SchemaFieldSources(opInfo.operationsSources, opInfo.methodDiff, propertyDiff, "type")
+checker/list_of_types_core.go-49-	result = append(result, opInfo.NewApiChange(
+checker/list_of_types_core.go-50-		messageId,
+checker/list_of_types_core.go-51-		args,
+checker/list_of_types_core.go-52-		"",
+checker/list_of_types_core.go:53:	).WithSchema(nil, propertyDiff, "").WithSources(baseSource, revisionSource))
+checker/list_of_types_core.go-54-
+checker/list_of_types_core.go-55-	return result
+checker/list_of_types_core.go-56-}
+--
+checker/list_of_types_core.go-87-			args = []any{joinTypes(listDiff.Added), mediaType, responseStatus}
+checker/list_of_types_core.go-88-		} else {
+checker/list_of_types_core.go-89-			messageId = ResponseBodyListOfTypesNarrowedId
+checker/list_of_types_core.go-90-			args = []any{joinTypes(listDiff.Deleted), mediaType, responseStatus}
+checker/list_of_types_core.go-91-		}
+checker/list_of_types_core.go-92-	}
+checker/list_of_types_core.go-93-
+checker/list_of_types_core.go-94-	baseSource, revisionSource := SchemaFieldSources(opInfo.operationsSources, opInfo.methodDiff, schemaDiff, "type")
+checker/list_of_types_core.go-95-	result = append(result, opInfo.NewApiChange(
+checker/list_of_types_core.go-96-		messageId,
+checker/list_of_types_core.go-97-		args,
+checker/list_of_types_core.go-98-		"",
+checker/list_of_types_core.go:99:	).WithSchema(nil, schemaDiff, "").WithSources(baseSource, revisionSource))
+checker/list_of_types_core.go-100-
+checker/list_of_types_core.go-101-	return result
+checker/list_of_types_core.go-102-}
+--
+checker/list_of_types_core.go-120-		messageId = RequestParameterListOfTypesNarrowedId
+checker/list_of_types_core.go-121-		args = []any{param.In, param.Name, joinTypes(listDiff.Deleted)}
+checker/list_of_types_core.go-122-	} else {
+checker/list_of_types_core.go-123-		messageId = RequestParameterListOfTypesWidenedId
+checker/list_of_types_core.go-124-		args = []any{param.In, param.Name, joinTypes(listDiff.Added)}
+checker/list_of_types_core.go-125-	}
+checker/list_of_types_core.go-126-
+checker/list_of_types_core.go-127-	baseSource, revisionSource := SchemaFieldSources(opInfo.operationsSources, opInfo.methodDiff, paramDiff.SchemaDiff, "type")
+checker/list_of_types_core.go-128-	result = append(result, opInfo.NewApiChange(
+checker/list_of_types_core.go-129-		messageId,
+checker/list_of_types_core.go-130-		args,
+checker/list_of_types_core.go-131-		"",
+checker/list_of_types_core.go:132:	).WithSchema(nil, paramDiff.SchemaDiff, "").WithSources(baseSource, revisionSource))
+checker/list_of_types_core.go-133-
+checker/list_of_types_core.go-134-	return result
+checker/list_of_types_core.go-135-}
+--
+checker/list_of_types_core.go-154-		messageId = RequestParameterPropertyListOfTypesNarrowedId
+checker/list_of_types_core.go-155-		args = []any{propertyFullName(propertyPath, propertyName), param.In, param.Name, joinTypes(listDiff.Deleted)}
+checker/list_of_types_core.go-156-	} else {
+checker/list_of_types_core.go-157-		messageId = RequestParameterPropertyListOfTypesWidenedId
+checker/list_of_types_core.go-158-		args = []any{propertyFullName(propertyPath, propertyName), param.In, param.Name, joinTypes(listDiff.Added)}
+checker/list_of_types_core.go-159-	}
+checker/list_of_types_core.go-160-
+checker/list_of_types_core.go-161-	baseSource, revisionSource := SchemaFieldSources(opInfo.operationsSources, opInfo.methodDiff, propertyDiff, "type")
+checker/list_of_types_core.go-162-	result = append(result, opInfo.NewApiChange(
+checker/list_of_types_core.go-163-		messageId,
+checker/list_of_types_core.go-164-		args,
+checker/list_of_types_core.go-165-		"",
+checker/list_of_types_core.go:166:	).WithSchema(nil, propertyDiff, "").WithSources(baseSource, revisionSource))
+checker/list_of_types_core.go-167-
+checker/list_of_types_core.go-168-	return result
+checker/list_of_types_core.go-169-}

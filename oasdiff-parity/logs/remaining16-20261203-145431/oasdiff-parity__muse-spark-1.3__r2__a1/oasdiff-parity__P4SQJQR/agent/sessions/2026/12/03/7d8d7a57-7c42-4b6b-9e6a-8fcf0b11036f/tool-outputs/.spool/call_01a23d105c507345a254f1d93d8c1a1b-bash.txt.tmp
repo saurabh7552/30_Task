@@ -1,0 +1,56 @@
+^I^I^I^IoperationItem.RequestBodyDiff.ContentDiff.MediaTypeModified == nil {$
+^I^I^I^Icontinue$
+^I^I^I}$
+^I^I^ImodifiedMediaTypes := operationItem.RequestBodyDiff.ContentDiff.MediaTypeModified$
+^I^I^Ifor mediaType, mediaTypeDiff := range modifiedMediaTypes {$
+^I^I^I^IwalkMediaTypeSchemas(mediaTypeDiff, mediaTypeInfo{$
+^I^I^I^I^Ipath:              path,$
+^I^I^I^I^Imethod:            method,$
+^I^I^I^I^IoperationItem:     operationItem,$
+^I^I^I^I^ImediaType:         mediaType,$
+^I^I^I^I^ImediaTypeDetails:  formatMediaTypeDetails(mediaType, len(modifiedMediaTypes)),$
+^I^I^I^I^Iconfig:            config,$
+^I^I^I^I^IoperationsSources: operationsSources,$
+^I^I^I^I}, processor)$
+^I^I^I}$
+^I^I}$
+^I}$
+}$
+$
+// walkModifiedResponseSchemas mirrors walkModifiedRequestBodySchemas for$
+// response bodies, setting responseStatus on the info it passes.$
+func walkModifiedResponseSchemas($
+^IdiffReport *diff.Diff,$
+^IoperationsSources *diff.OperationsSourcesMap,$
+^Iconfig *Config,$
+^Iprocessor func(info mediaTypeInfo),$
+) {$
+^Iif diffReport == nil || diffReport.PathsDiff == nil {$
+^I^Ireturn$
+^I}$
+$
+^Ifor path, pathItem := range diffReport.PathsDiff.Modified {$
+^I^Iif pathItem.OperationsDiff == nil {$
+^I^I^Icontinue$
+^I^I}$
+^I^Ifor method, operationItem := range pathItem.OperationsDiff.Modified {$
+^I^I^Iif operationItem.ResponsesDiff == nil || operationItem.ResponsesDiff.Modified == nil {$
+^I^I^I^Icontinue$
+^I^I^I}$
+^I^I^Ifor responseStatus, responseDiff := range operationItem.ResponsesDiff.Modified {$
+^I^I^I^Iif responseDiff.ContentDiff == nil || responseDiff.ContentDiff.MediaTypeModified == nil {$
+^I^I^I^I^Icontinue$
+^I^I^I^I}$
+^I^I^I^ImodifiedMediaTypes := responseDiff.ContentDiff.MediaTypeModified$
+^I^I^I^Ifor mediaType, mediaTypeDiff := range modifiedMediaTypes {$
+^I^I^I^I^IwalkMediaTypeSchemas(mediaTypeDiff, mediaTypeInfo{$
+^I^I^I^I^I^Ipath:              path,$
+^I^I^I^I^I^Imethod:            method,$
+^I^I^I^I^I^IresponseStatus:    responseStatus,$
+^I^I^I^I^I^IoperationItem:     operationItem,$
+^I^I^I^I^I^ImediaType:         mediaType,$
+^I^I^I^I^I^ImediaTypeDetails:  formatMediaTypeDetails(mediaType, len(modifiedMediaTypes)),$
+^I^I^I^I^I^Iconfig:            config,$
+^I^I^I^I^I^IoperationsSources: operationsSources,$
+^I^I^I^I^I}, processor)$
+^I^I^I^I}$

@@ -1,0 +1,36 @@
+110:			if c := compareBranches(refs.pathBranches(key.attach, a.full), refs.pathBranches(key.attach, b.full)); c != 0 {
+175:// sharedVisit records one visit of an entity at a property path, with the
+177:type sharedVisit struct {
+190:	nodePaths map[sharedEntity][]sharedVisit
+192:	valuePaths map[sharedEntity][]sharedVisit
+281:		if c := compareBranches(refs.pathBranches(attach, a), refs.pathBranches(attach, b)); c != 0 {
+305:		stack := refs.stacks[sharedPath{attach: attach, path: prop}]
+335:		nodePaths:  map[sharedEntity][]sharedVisit{},
+336:		valuePaths: map[sharedEntity][]sharedVisit{},
+409:	refs.roots[attach] = &resolveRoot{base: baseRoot, rev: revRoot}
+414:		refs.recordNode(attach, propertyDiff, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+420:		refs.recordValue(attach, propertyItem, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+426:		refs.recordValue(attach, propertyItem, baseRoot, revRoot, propertyFullName(propertyPath, propertyName))
+438:// recordNode records a modified node's visit at a path.
+439:func (refs *sharedRefs) recordNode(attach shareAttach, node *diff.SchemaDiff, base, rev *openapi3.Schema, path string) {
+440:	stack, branches := resolvePath(base, rev, path, refs.components)
+443:		sharedVisit{path: path, stack: stack, branches: branches},
+445:	refs.recordPath(attach, base, rev, path, stack, branches)
+448:// recordValue records an added/deleted value's visit at a path.
+449:func (refs *sharedRefs) recordValue(attach shareAttach, value *openapi3.Schema, base, rev *openapi3.Schema, path string) {
+450:	stack, branches := resolvePath(base, rev, path, refs.components)
+453:		sharedVisit{path: path, stack: stack, branches: branches},
+456:	refs.recordPath(attach, base, rev, path, stack, branches)
+459:// recordPath remembers how a path resolves: its component stack and branch
+461:func (refs *sharedRefs) recordPath(attach shareAttach, base, rev *openapi3.Schema, path string, stack []string, branches []int) {
+463:	if _, ok := refs.stacks[key]; !ok {
+464:		refs.stacks[key] = stack
+465:		refs.branches[key] = branches
+466:		refs.roots[attach] = &resolveRoot{base: base, rev: rev}
+470:// pathBranches returns the branch indexes taken along a path, resolving it
+472:func (refs *sharedRefs) pathBranches(attach shareAttach, path string) []int {
+473:	if branches, ok := refs.branches[sharedPath{attach: attach, path: path}]; ok {
+476:	root, ok := refs.roots[attach]
+480:	_, branches := resolvePath(root.base, root.rev, path, refs.components)
+484:// resolvePath resolves a property path from attachment root values to the
+490:func resolvePath(base, rev *openapi3.Schema, path string, components map[*openapi3.Schema]string) (stack []string, branches []int) {

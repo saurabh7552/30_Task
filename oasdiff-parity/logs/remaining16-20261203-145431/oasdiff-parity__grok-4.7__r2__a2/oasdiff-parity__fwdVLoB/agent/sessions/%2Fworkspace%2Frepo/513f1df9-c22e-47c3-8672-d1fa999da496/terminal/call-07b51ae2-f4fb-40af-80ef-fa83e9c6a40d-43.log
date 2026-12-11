@@ -1,0 +1,126 @@
+ checker/api_change.go                              | 25 ++++++++++++--
+ checker/changes.go                                 | 14 ++++++++
+ .../check_new_requried_request_header_property.go  |  2 +-
+ .../check_request_header_property_became_enum.go   |  4 +--
+ ...heck_request_header_property_became_required.go |  4 +--
+ checker/check_types.go                             |  5 ++-
+ checker/checker.go                                 |  5 +++
+ checker/localizations/localizations.go             | 16 +++++++++
+ diff/list_of_types_diff.go                         |  7 ++++
+ flatten/allof/merge_allof.go                       | 37 ++++++++++++++++++++-
+ formatters/changes.go                              | 38 ++++++++++++++--------
+ 11 files changed, 132 insertions(+), 25 deletions(-)
+ 11 files changed, 132 insertions(+), 25 deletions(-)
+20589	checker/shared_schema.go
+20589 checker/shared_schema.go
+pairs 131
+FAIL ['diff', 'data/openapi-test7.yaml', 'data/pattern-base-recursive.yaml', '-f', 'json'] ref 0 cur 0 outlen 329 329
+
+FAIL ['diff', 'data/openapi-test7.yaml', 'data/pattern-base-recursive.yaml', '-f', 'yaml', '--flatten-allof'] ref 0 cur 0 outlen 544 544
+--- 
++++ 
+@@ -12,4 +12,4 @@
+     added:
++        - /api/v1.0/groups
+         - /api/v1.0/groups/{groupId}
+-        - /api/v1.0/groups
+ endpoints:
+
+FAIL ['diff', 'data/circular2.yaml', 'data/different_component_same_header.yaml', '-f', 'yaml', '--flatten-allof'] ref 0 cur 0 outlen 461 461
+--- 
++++ 
+@@ -15,2 +15,3 @@
+         deleted:
++            - circular4
+             - circular5
+@@ -20,7 +21,6 @@
+             - circular3
+-            - circular4
+     headers:
+         added:
++            - differentComponentName_B
+             - differentComponentName_A
+-            - differentComponentName_B
+ 
+
+FAIL ['diff', 'data/circular-inline-ref2.yaml', 'data/simple1.yaml', '-f', 'json'] ref 0 cur 0 outlen 224 224
+--- 
++++ 
+@@ -1 +1 @@
+-{"openAPI":{"from":"3.1.0","to":"3.0.3"},"info":{"title":{"from":"circular inline ref","to":"Tufin"},"version":{"from":"1","to":"1.0.0"}},"paths":{"added":["/api/test"]},"components":{"schemas":{"deleted":["Link","Node"]}}}
++{"openAPI":{"from":"3.1.0","to":"3.0.3"},"info":{"title":{"from":"circular inline ref","to":"Tufin"},"version":{"from":"1","to":"1.0.0"}},"paths":{"added":["/api/test"]},"components":{"schemas":{"deleted":["Node","Link"]}}}
+
+FAIL ['diff', 'data/allof/two-recursive-branches.yaml', 'data/allof/webhook.yaml', '-f', 'yaml', '--flatten-allof'] ref 0 cur 0 outlen 435 435
+--- 
++++ 
+@@ -23,5 +23,5 @@
+         deleted:
++            - AllOfMerged_NodeA_NodeB
+             - NodeA
+             - NodeB
+-            - AllOfMerged_NodeA_NodeB
+ 
+
+FAIL ['diff', 'data/oas32/base.yaml', 'data/oas32/method-order.yaml', '-f', 'json'] ref 0 cur 0 outlen 124 124
+
+FAIL ['diff', 'data/oas32/method-order.yaml', 'data/oas32/revision.yaml', '-f', 'json'] ref 0 cur 0 outlen 123 123
+--- 
++++ 
+@@ -1 +1 @@
+-{"info":{"title":{"from":"method order","to":"custom methods"}},"paths":{"added":["/new","/search"],"deleted":["/order"]}}
++{"info":{"title":{"from":"method order","to":"custom methods"}},"paths":{"added":["/search","/new"],"deleted":["/order"]}}
+
+FAIL ['diff', 'data/new_endpoints/base_with_path_param.yaml', 'data/new_endpoints/revision.yaml', '-f', 'json'] ref 0 cur 0 outlen 90 90
+--- 
++++ 
+@@ -1 +1 @@
+-{"paths":{"added":["/api/test3","/api/test1","/api/test2"],"deleted":["/api/test/{id}"]}}
++{"paths":{"added":["/api/test1","/api/test2","/api/test3"],"deleted":["/api/test/{id}"]}}
+
+FAIL ['changelog', 'data/x-of-titles/spec1.yaml', 'data/x-of-titles/spec4.yaml'] ref 0 cur 0 outlen 468 468
+--- 
++++ 
+@@ -3,3 +3,3 @@
+ 	in API GET /test
+-		response body list-of-types was widened by adding types `number and boolean` to media type `application/json` of response `200`
++		response body list-of-types was widened by adding types `boolean and number` to media type `application/json` of response `200`
+ 
+
+FAIL ['changelog', 'data/x-of-titles/spec1.yaml', 'data/x-of-titles/spec4.yaml', '-f', 'json'] ref 0 cur 0 outlen 679 679
+--- 
++++ 
+@@ -1 +1 @@
+-[{"id":"response-body-list-of-types-widened","text":"response body list-of-types was widened by adding types `number and boolean` to media type `application/json` of response `200`","level":3,"operation":"GET","path":"/test","section":"paths","fingerprint":"932c58c63d36"},{"id":"response-property-type-changed","text":"the `anyOf[subschema #2: Title 2]/` response's property `type` changed from `string` to `number` for status `200`","level":3,"operation":"GET","path":"/test","section":"paths","baseSource":{"file":"data/x-of-titles/spec1.yaml","line":18,"column":21},"revisionSource":{"file":"data/x-of-titles/spec4.yaml","line":18,"column":21},"fingerprint":"d90e5fbfd295"}]
++[{"id":"response-body-list-of-types-widened","text":"response body list-of-types was widened by a
+FAIL ['changelog', 'data/x-of-titles/spec1.yaml', 'data/x-of-titles/spec4.yaml', '--flatten-allof'] ref 0 cur 0 outlen 468 468
+--- 
++++ 
+@@ -3,3 +3,3 @@
+ 	in API GET /test
+-		response body list-of-types was widened by adding types `number and boolean` to media type `application/json` of response `200`
++		response body list-of-types was widened by adding types `boolean and number` to media type `application/json` of response `200`
+ 
+
+FAIL ['breaking', 'data/x-of-titles/spec1.yaml', 'data/x-of-titles/spec4.yaml'] ref 0 cur 0 outlen 468 468
+--- 
++++ 
+@@ -3,3 +3,3 @@
+ 	in API GET /test
+-		response body list-of-types was widened by adding types `number and boolean` to media type `application/json` of response `200`
++		response body list-of-types was widened by adding types `boolean and number` to media type `application/json` of response `200`
+ 
+
+FAIL ['breaking', 'data/x-of-titles/spec1.yaml', 'data/x-of-titles/spec4.yaml', '-f', 'json'] ref 0 cur 0 outlen 679 679
+--- 
++++ 
+@@ -1 +1 @@
+-[{"id":"response-body-list-of-types-widened","text":"response body list-of-types was widened by adding types `number and boolean` to media type `application/json` of response `200`","level":3,"operation":"GET","path":"/test","section":"paths","fingerprint":"932c58c63d36"},{"id":"response-property-type-changed","text":"the `anyOf[subschema #2: Title 2]/` response's property `type` changed from `string` to `number` for status `200`","level":3,"operation":"GET","path":"/test","section":"paths","baseSource":{"file":"data/x-of-titles/spec1.yaml","line":18,"column":21},"revisionSource":{"file":"data/x-of-titles/spec4.yaml","line":18,"column":21},"fingerprint":"d90e5fbfd295"}]
++[{"id":"response-body-list-of-types-widened","text":"response body list-of-types was widened by a
+FAIL ['diff', 'data/x-of-titles/spec1.yaml', 'data/x-of-titles/spec4.yaml', '-f', 'json'] ref 0 cur 0 outlen 409 409
+--- 
++++ 
+@@ -1 +1 @@
+-{"paths":{"modified":{"/test":{"operations":{"modified":{"GET":{"responses":{"modified":{"200":{"content":{"modified":{"application/json":{"schema":{"anyOf":{"added":[{"index":2,"title":"Title 3"}],"modified":[{"base":{"index":1,"title":"Title 2"},"revision":{"index":1,"title":"Title 2"},"diff":{"type":{"added":["number"],"deleted":["string"]}}}]},"listOfTypes":{"added":["number","boolean"]}}}}}}}}}}}}}}}
++{"paths":{"modified":{"/test":{"operations":{"modified":{"GET":{"responses":{"modified":{"200":{"content":{"modified":{"application/json":{"schema":{"anyOf":{"added":[{"index":2,"title":"Title 3"}],"modified":[{"base":{"index":1,"title":"Title 2"},"revision":{"index":1,"title":"Title 2"},"diff":{"type":{"added":["number"],"deleted":["string"]}}}]},"listOfTypes":{"a
+FAIL ['diff', 'data/x-of-titles/spec1.yaml', 'data/x-of-titles/spec4.yaml', '-f', 'yaml', '--flatten-allof'] ref 0 cur 0 outlen 3497 3497
+checked 917 bad 36 unstable_ref 54

@@ -1,0 +1,81 @@
+16:type Source struct {
+package checker
+
+import (
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/oasdiff/oasdiff/diff"
+	"github.com/oasdiff/oasdiff/load"
+)
+
+// displayFilePath strips any git revision prefix from a file path.
+// e.g. "HEAD:openapi.yaml" → "openapi.yaml", "openapi.yaml" → "openapi.yaml"
+func displayFilePath(file string) string {
+	return load.NewSource(file).DisplayPath()
+}
+
+// Source represents the location of a change in an OpenAPI spec file
+type Source struct {
+	File      string `json:"file,omitempty" yaml:"file,omitempty"`           // File path (relative or absolute)
+	Line      int    `json:"line,omitempty" yaml:"line,omitempty"`           // Line number (1-based)
+	Column    int    `json:"column,omitempty" yaml:"column,omitempty"`       // Column number (1-based)
+	EndLine   int    `json:"endLine,omitempty" yaml:"endLine,omitempty"`     // End line (1-based, inclusive); 0 if unknown/single
+	EndColumn int    `json:"endColumn,omitempty" yaml:"endColumn,omitempty"` // End column (1-based); 0 if unknown
+}
+
+func NewSource(file string, line int, column int) *Source {
+	return &Source{
+		File:   file,
+		Line:   line,
+		Column: column,
+	}
+}
+
+// WithEnd sets the origin's end span and returns the receiver, so end-bearing
+// sources keep the NewSource constructor. Unset for a point source.
+func (s *Source) WithEnd(endLine, endColumn int) *Source {
+	s.EndLine = endLine
+	s.EndColumn = endColumn
+	return s
+}
+
+func NewSourceFromOrigin(operationsSources *diff.OperationsSourcesMap, operation *openapi3.Operation, origin *openapi3.Origin) *Source {
+	if origin == nil || origin.Key == nil {
+		return &Source{File: (*operationsSources)[operation]}
+	}
+
+	file := displayFilePath(origin.Key.File)
+	if file == "" {
+		file = (*operationsSources)[operation]
+	}
+
+	return &Source{
+		File:      file,
+		Line:      origin.Key.Line,
+		Column:    origin.Key.Column,
+		EndLine:   origin.Key.EndLine,
+		EndColumn: origin.Key.EndColumn,
+	}
+}
+
+func NewSourceFromField(operationsSources *diff.OperationsSourcesMap, operation *openapi3.Operation, origin *openapi3.Origin, field string) *Source {
+	if origin == nil {
+		return nil
+	}
+
+	if location, ok := origin.Fields.Lookup(field); ok {
+		file := displayFilePath(location.File)
+		if file == "" {
+			file = (*operationsSources)[operation]
+		}
+		return &Source{
+			File:      file,
+			Line:      location.Line,
+			Column:    location.Column,
+			EndLine:   location.EndLine,
+			EndColumn: location.EndColumn,
+		}
+	}
+
+	return nil
+}
+

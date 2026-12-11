@@ -1,0 +1,123 @@
+/workspace/repo/diff/callbacks_diff.go:10:type CallbacksDiff struct {
+/workspace/repo/diff/components_diff.go:8:type ComponentsDiff struct {
+/workspace/repo/diff/content_diff.go:8:type ContentDiff struct {
+/workspace/repo/diff/dependent_required_diff.go:6:type DependentRequiredDiff struct {
+/workspace/repo/diff/discriminator_diff.go:8:type DiscriminatorDiff struct {
+/workspace/repo/diff/encoding_diff.go:10:type EncodingDiff struct {
+/workspace/repo/diff/encodings_diff.go:8:type EncodingsDiff struct {
+/workspace/repo/diff/endpoints_diff.go:15:type EndpointsDiff struct {
+/workspace/repo/diff/enum_diff.go:9:type EnumDiff struct {
+/workspace/repo/diff/example_diff.go:8:type ExampleDiff struct {
+/workspace/repo/diff/examples_diff.go:10:type ExamplesDiff struct {
+/workspace/repo/diff/external_docs_diff.go:8:type ExternalDocsDiff struct {
+/workspace/repo/diff/header_diff.go:8:type HeaderDiff struct {
+/workspace/repo/diff/headers_diff.go:10:type HeadersDiff struct {
+/workspace/repo/diff/info_diff.go:8:type InfoDiff struct {
+/workspace/repo/diff/interface_map_diff.go:7:type InterfaceMapDiff struct {
+/workspace/repo/diff/license_diff.go:8:type LicenseDiff struct {
+/workspace/repo/diff/link_diff.go:8:type LinkDiff struct {
+/workspace/repo/diff/links_diff.go:10:type LinksDiff struct {
+/workspace/repo/diff/list_of_types_diff.go:12:type ListOfTypesDiff struct {
+/workspace/repo/diff/media_type_diff.go:10:type MediaTypeDiff struct {
+/workspace/repo/diff/media_type_name_diff.go:3:type MediaTypeNameDiff struct {
+/workspace/repo/diff/method_diff.go:8:type MethodDiff struct {
+/workspace/repo/diff/nullable_wrapping_diff.go:25:type NullableWrappingDiff struct {
+/workspace/repo/diff/one_of_wrapping_diff.go:29:type OneOfWrappingDiff struct {
+/workspace/repo/diff/operations_diff.go:13:type OperationsDiff struct {
+/workspace/repo/diff/parameter_diff.go:8:type ParameterDiff struct {
+/workspace/repo/diff/parameters_diff.go:8:type ParametersDiff struct {
+/workspace/repo/diff/path_diff.go:10:type PathDiff struct {
+/workspace/repo/diff/paths_diff.go:11:type PathsDiff struct {
+35:	Modified ModifiedSubschemas `json:"modified,omitempty" yaml:"modified,omitempty"`
+49:		Modified: ModifiedSubschemas{},
+73:func (diff *SubschemasDiff) appendModified(config *Config, state *state, schemaRef1, schemaRef2 *openapi3.SchemaRef, index1, index2 int) error {
+75:	diff.Modified, err = diff.Modified.addSchemaDiff(config, state, schemaRef1, schemaRef2, index1, index2)
+94:		len(diff.Modified) == 0
+118:		Modified: append(diff.Modified, other.Modified...),
+184:		Modified: combined.Modified,
+226:			if err := result.appendModified(config, state, schemaRef1, schemaRef2, index1, index2); err != nil {
+268:	if isSingleModifiedCase(schemaRefs1, schemaRefs2, addedIdx, deletedIdx) {
+281:		Modified: modifiedSchemas,
+285:func isSingleModifiedCase(schemaRefs1, schemaRefs2 openapi3.SchemaRefs, addedIdx, deletedIdx []int) bool {
+292:func compareByTitle(u *unroller, addedIdx, deletedIdx []int, schemaRefs1, schemaRefs2 openapi3.SchemaRefs) ([]int, []int, ModifiedSubschemas, error) {
+296:	modifiedSchemas := ModifiedSubschemas{}
+package diff
+
+import (
+	"strings"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/oasdiff/oasdiff/utils"
+)
+
+/*
+SubschemasDiff describes the changes between a pair of subschemas under AllOf, AnyOf or OneOf
+[oneOf, anyOf, allOf]: https://swagger.io/docs/specification/data-models/oneof-anyof-allof-not/
+[Schema Objects]: https://swagger.io/specification/#schema-object
+SubschemasDiff is a combination of three diffs:
+
+ 1. Diff of referenced schemas: subschemas under AllOf, AnyOf or OneOf defined as references to schemas under components/schemas
+    - schemas with the same $ref across base and revision are compared to each other and based on the result are considered as modified or unmodified
+    - other schemas are considered added/deleted
+
+ 2. Diff of inline schemas: subschemas defined directly under AllOf, AnyOf or OneOf, without a reference to components/schemas
+    Unlike referenced schemas, inline schemas cannot be matched by a unique name and are therefor compared by their content.
+    - syntactically identical schemas across base and revision are considered unmodified
+    - schemas with the same title across base and revision are compared to each other and based on the result are considered as modified or unmodified
+    - other schemas are considered added/deleted
+
+ 3. Reconciliation of inline/$ref refactors (AnyOf and OneOf only, when Config.MatchInlineRefs is true):
+    after passes 1 and 2, any unmatched Added/Deleted pair that crosses the inline/$ref boundary and is validation-equivalent (annotation-only differences ignored) is paired and removed from Added and Deleted. Matching is pair-based: each Deleted matches at most one Added.
+
+Special case (in pass 2):
+If there remains exactly one added schema and one deleted schema without a reference and without a title, they will be be compared to eachother and considered as modified or unmodified
+*/
+type SubschemasDiff struct {
+	Added    Subschemas         `json:"added,omitempty" yaml:"added,omitempty"`
+	Deleted  Subschemas         `json:"deleted,omitempty" yaml:"deleted,omitempty"`
+	Modified ModifiedSubschemas `json:"modified,omitempty" yaml:"modified,omitempty"`
+
+	// In a node of the schema diff graph, passes 2 and 3 are still pending
+	// (unroller.subschemas runs them, since they compare pairs whose diff can
+	// depend on the path) and base and revision are the lists they compare.
+	pending        bool
+	base, revision openapi3.SchemaRefs
+}
+
+// NewSubschemasDiff creates a new SubschemasDiff
+func NewSubschemasDiff() *SubschemasDiff {
+	return &SubschemasDiff{
+		Added:    Subschemas{},
+		Deleted:  Subschemas{},
+		Modified: ModifiedSubschemas{},
+	}
+}
+
+func (diff *SubschemasDiff) appendAdded(index int, schemaRef *openapi3.SchemaRef, title string) {
+	diff.Added = append(diff.Added,
+		Subschema{
+			Index:     index,
+			Component: getComponentName(schemaRef),
+			Title:     title,
+		},
+	)
+}
+
+func (diff *SubschemasDiff) appendDeleted(index int, schemaRef *openapi3.SchemaRef, title string) {
+	diff.Deleted = append(diff.Deleted,
+		Subschema{
+			Index:     index,
+			Component: getComponentName(schemaRef),
+			Title:     title,
+		},
+	)
+}
+
+func (diff *SubschemasDiff) appendModified(config *Config, state *state, schemaRef1, schemaRef2 *openapi3.SchemaRef, index1, index2 int) error {
+	var err error
+	diff.Modified, err = diff.Modified.addSchemaDiff(config, state, schemaRef1, schemaRef2, index1, index2)
+	if err != nil {
+		return err
+	}
+	return nil
+}

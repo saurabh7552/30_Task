@@ -1,0 +1,62 @@
+}
+
+// requireChange asserts that changes contains a change with the given id and
+// returns it, so callers can chain assertions on the change (its text, level,
+// sources, ...) without depending on its position in the slice.
+func requireChange(t *testing.T, changes checker.Changes, id string) checker.Change {
+	t.Helper()
+	change := findChange(changes, id)
+	require.NotNil(t, change, "expected a change with id %q", id)
+	return change
+}
+
+// requireSingleChange asserts changes has exactly one change, with the given id,
+// and returns it. Folds require.Len(t, errs, 1) + requireChange(...) into one.
+func requireSingleChange(t *testing.T, changes checker.Changes, id string) checker.Change {
+	t.Helper()
+	require.Len(t, changes, 1)
+	return requireChange(t, changes, id)
+}
+
+// requireNoChange asserts that changes contains no change with the given id.
+func requireNoChange(t *testing.T, changes checker.Changes, id string) {
+	t.Helper()
+	require.Nil(t, findChange(changes, id), "unexpected change with id %q", id)
+}
+
+// requireApiChange asserts actual equals expected, ignoring fields cleared by normalizeApiChange.
+func requireApiChange(t *testing.T, expected checker.ApiChange, actual checker.Change) {
+	t.Helper()
+	ac, ok := actual.(checker.ApiChange)
+	require.True(t, ok, "expected a checker.ApiChange, got %T", actual)
+	require.Equal(t, expected, normalizeApiChange(ac))
+}
+
+// requireSingleApiChange asserts changes has exactly one change, equal to expected.
+func requireSingleApiChange(t *testing.T, expected checker.ApiChange, changes checker.Changes) {
+	t.Helper()
+	require.Len(t, changes, 1)
+	requireApiChange(t, expected, changes[0])
+}
+
+// requireApiChanges asserts changes equal expected as an unordered set.
+func requireApiChanges(t *testing.T, expected []checker.ApiChange, actual checker.Changes) {
+	t.Helper()
+	got := make([]checker.ApiChange, 0, len(actual))
+	for _, c := range actual {
+		ac, ok := c.(checker.ApiChange)
+		require.True(t, ok, "expected a checker.ApiChange, got %T", c)
+		got = append(got, normalizeApiChange(ac))
+	}
+	require.ElementsMatch(t, expected, got)
+}
+
+// normalizeApiChange clears fields that are not part of a change's test identity.
+func normalizeApiChange(c checker.ApiChange) checker.ApiChange {
+	c.Level = 0 // derived from the id via the rule registry, not part of test identity
+	return c
+}
+
+// singleChange compares the two specs and asserts they produce exactly the one
+// change named, which is what makes the level assertions in these tests mean
+161:	require.Equal(t, expected, normalizeApiChange(ac))

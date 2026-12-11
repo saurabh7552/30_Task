@@ -1,0 +1,51 @@
+67-	_, _ = fmt.Fprintf(stdout, "%s\n", bytes)
+68-
+69-	return nil
+70-}
+71-
+72:func calcDiff(flags *Flags) (*diffResult, *ReturnError) {
+73-
+74-	loader := openapi3.NewLoader()
+75-	loader.IncludeOrigin = true
+76-	loader.IsExternalRefsAllowed = flags.getAllowExternalRefs()
+77-
+78-	if flags.getComposed() {
+79-		return composedDiff(loader, flags)
+80-	}
+81-
+82-	return normalDiff(loader, flags)
+83-}
+84-
+85-type diffResult struct {
+86-	diffReport        *diff.Diff
+87-	operationsSources *diff.OperationsSourcesMap
+88-	specInfoPair      *load.SpecInfoPair
+89-	// The spec sets per side (one for a normal diff, N for composed); on the
+90-	// --open path each SpecInfo.Sources carries its captured file texts.
+91-	baseSpecs []*load.SpecInfo
+92-	revSpecs  []*load.SpecInfo
+93-}
+94-
+95-func newDiffResult(d *diff.Diff, o *diff.OperationsSourcesMap, s *load.SpecInfoPair) *diffResult {
+96-	return &diffResult{
+97-		diffReport:        d,
+98-		operationsSources: o,
+99-		specInfoPair:      s,
+100-	}
+101-}
+102-
+103-// loaderForOpen returns the capturing loader variant when --open is set, and the
+104-// plain one otherwise. --open renders a side-by-side review whose blocks are
+105-// sliced from source text, so it needs every contributing file (root + $ref'd)
+106-// recorded; ordinary runs skip the recorder. normalDiff and composedDiff pass
+107-// their respective loader pairs.
+108-func loaderForOpen[F any](open bool, plain, capture F) F {
+109-	if open {
+110-		return capture
+111-	}
+112-	return plain
+113-}
+114-
+115-func normalDiff(loader *openapi3.Loader, flags *Flags) (*diffResult, *ReturnError) {
+116-
+117-	flattenAllOf := load.GetOption(load.WithFlattenAllOf(), flags.getFlattenAllOf())

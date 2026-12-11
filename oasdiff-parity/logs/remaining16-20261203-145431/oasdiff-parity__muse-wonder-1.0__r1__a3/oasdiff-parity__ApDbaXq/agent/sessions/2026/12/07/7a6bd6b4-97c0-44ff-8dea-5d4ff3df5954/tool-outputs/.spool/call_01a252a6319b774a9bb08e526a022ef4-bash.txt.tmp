@@ -1,0 +1,31 @@
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go:27:type Origin struct {
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-28-	Key       *Location             `json:"key,omitempty" yaml:"key,omitempty"`
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-29-	Fields    FieldLocations        `json:"fields,omitempty" yaml:"fields,omitempty"`
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-30-	Sequences map[string][]Location `json:"sequences,omitempty" yaml:"sequences,omitempty"`
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-31-}
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-32-
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-33-// FieldLocations holds the locations of a collection's scalar fields, in the
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-34-// order they appear in the document.
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-35-//
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-36-// It is a slice rather than a map[string]Location because a collection carries
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-37-// only a handful of fields, while a Go map allocates a whole bucket per
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-38-// collection whatever it holds. On a large document that overhead dominated
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-39-// the retained size of a parsed spec. Each Location already carries its Name,
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-40-// so the lookup key costs nothing extra here.
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-41-type FieldLocations []Location
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-42-
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-43-// Get returns the location of the named field, or the zero Location when the
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-44-// field has none. Use Lookup to tell an absent field from a zero location.
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-45-func (f FieldLocations) Get(name string) Location {
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-46-	loc, _ := f.Lookup(name)
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-47-	return loc
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-48-}
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-49-
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-50-// Lookup returns the location of the named field and whether it was found.
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-51-// The scan is linear: collections have few fields, and a linear scan over a
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-52-// contiguous slice beats a map lookup at these sizes.
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-53-//
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-54-// Deliberately a hand-written loop rather than slices.IndexFunc: the closure
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-55-// does not inline, so IndexFunc pays a call per element. Measured on 3/6/12
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-56-// fields it is 5-100% slower on a hit and 2-3x slower on a miss, and misses
+/go/pkg/mod/github.com/getkin/kin-openapi@v0.149.0/openapi3/origin.go-57-// are the common case here (most fields carry no recorded location).
