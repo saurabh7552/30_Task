@@ -1,0 +1,26 @@
+    CHECK(std::vector<int>({1, 2, 3}) == callback_order);
+}
+
+// Test the fallthrough for extra arguments
+TEST_CASE_METHOD(ManyGroups, "ExtrasFallDown", "[optiongroup]") {
+    // only 1 group can be used if remove_required not used
+    remove_required();
+
+    args = {"--test1", "--flag", "extra"};
+    CHECK_THROWS_AS(run(), CLI::ExtrasError);
+    main->allow_extras();
+    CHECK_NOTHROW(run());
+
+    CHECK(3u == app.remaining_size(true));
+    CHECK(3u == main->remaining_size());
+
+    std::vector<std::string> extras{"--test1", "--flag", "extra"};
+    CHECK(extras == app.remaining(true));
+    CHECK(extras == main->remaining());
+}
+
+// Test the option Inheritance
+TEST_CASE_METHOD(ManyGroups, "Inheritance", "[optiongroup]") {
+    remove_required();
+    g1->ignore_case();
+    g1->ignore_underscore();

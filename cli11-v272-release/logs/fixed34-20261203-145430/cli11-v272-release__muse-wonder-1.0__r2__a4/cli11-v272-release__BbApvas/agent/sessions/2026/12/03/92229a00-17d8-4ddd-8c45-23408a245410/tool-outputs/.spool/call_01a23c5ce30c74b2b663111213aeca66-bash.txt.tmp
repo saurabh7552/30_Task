@@ -1,0 +1,57 @@
+    app.parse(R"raw(/string:"this is my quoted string" /t 'qstring 2' -m=`"quoted string"`)raw");
+    CHECK("this is my quoted string" == str);
+    CHECK("qstring 2" == str2);
+    CHECK("\"quoted string\"" == str3);
+}
+
+TEST_CASE_METHOD(TApp, "OneStringEqualVersionSingleStringQuotedMultipleInMiddle", "[app]") {
+    std::string str, str2, str3;
+    app.add_option("-s,--string", str);
+    app.add_option("-t,--tstr", str2);
+    app.add_option("-m,--mstr", str3);
+    app.parse(R"raw(--string="this is my quoted string" -t "qst\"ring 2" -m=`"quoted string"`)raw");
+    CHECK("this is my quoted string" == str);
+    CHECK("qst\"ring 2" == str2);
+    CHECK("\"quoted string\"" == str3);
+}
+
+TEST_CASE_METHOD(TApp, "OneStringEqualVersionSingleStringQuotedEscapedCharacters", "[app]") {
+    std::string str, str2, str3;
+    app.add_option("-s,--string", str);
+    app.add_option("-t,--tstr", str2);
+    app.add_option("-m,--mstr", str3);
+    app.parse(R"raw(--string="this is my \n\"quoted\" string" -t 'qst\ring 2' -m=`"quoted\n string"`")raw");
+    CHECK("this is my \n\"quoted\" string" == str);  // escaped
+    CHECK("qst\\ring 2" == str2);                    // literal
+    CHECK("\"quoted\\n string\"" == str3);           // double quoted literal
+}
+
+TEST_CASE_METHOD(TApp, "OneStringEqualVersionSingleStringQuotedMultipleWithEqual", "[app]") {
+    std::string str, str2, str3, str4;
+    app.add_option("-s,--string", str);
+// Test horrible error
+TEST_CASE_METHOD(TApp, "CheckOtherFail", "[app]") {
+    args = {"-t"};
+
+    CHECK_THROWS_AS(CLI::detail::AppFriend::parse_arg(&app, args, CLI::detail::Classifier::NONE, false),
+                    CLI::HorribleError);
+}
+
+// Test horrible error
+TEST_CASE_METHOD(TApp, "CheckSubcomFail", "[app]") {
+    args = {"subcom"};
+
+    CHECK_THROWS_AS(CLI::detail::AppFriend::parse_subcommand(&app, args), CLI::HorribleError);
+}
+
+TEST_CASE_METHOD(TApp, "FallthroughParentFail", "[app]") {
+    CHECK_THROWS_AS(CLI::detail::AppFriend::get_fallthrough_parent(&app), CLI::HorribleError);
+}
+
+TEST_CASE_METHOD(TApp, "FallthroughParents", "[app]") {
+    auto *sub = app.add_subcommand("test");
+    CHECK(&app == CLI::detail::AppFriend::get_fallthrough_parent(sub));
+
+    auto *ssub = sub->add_subcommand("sub2");
+    CHECK(sub == CLI::detail::AppFriend::get_fallthrough_parent(ssub));
+
