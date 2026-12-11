@@ -1,0 +1,400 @@
+diff --git a/box/box.py b/box/box.py
+index 322b313..df9d19a 100644
+--- a/box/box.py
++++ b/box/box.py
+@@ -18,27 +18,23 @@ try:
+ except ImportError:
+     from collections.abc import Callable, Iterable, Mapping
+ 
+-try:
+-    from IPython import get_ipython
+-except ImportError:
+-    ipython = False
+-else:
+-    ipython = True if get_ipython() else False
+-
+ import box
+ from box.converters import (
+     BOX_PARAMETERS,
+     _from_json,
+     _from_msgpack,
+     _from_toml,
++    _from_toon,
+     _from_yaml,
+     _to_json,
+     _to_msgpack,
+     _to_toml,
++    _to_toon,
+     _to_yaml,
+     msgpack_available,
+     toml_read_library,
+     toml_write_library,
++    toon_available,
+     yaml_available,
+ )
+ from box.exceptions import BoxError, BoxKeyError, BoxTypeError, BoxValueError, BoxWarning
+@@ -91,11 +87,40 @@ def _recursive_tuples(iterable, box_class, recreate_tuples=False, **kwargs):
+     return tuple(out_list)
+ 
+ 
++def _compile_dots_exclude(pattern):
++    if pattern is None:
++        return None
++    if isinstance(pattern, re.Pattern):
++        return pattern
++    return re.compile(pattern)
++
++
++def _dots_excluded(bx, item):
++    if not isinstance(item, str) or "." not in item:
++        return False
++    config = getattr(bx, "_box_config", None)
++    if not isinstance(config, dict):
++        return False
++    pattern = config.get("box_dots_exclude")
++    if pattern is None:
++        return False
++    if hasattr(pattern, "match"):
++        return bool(pattern.match(item))
++    return bool(re.match(pattern, item))
++
++
+ def _parse_box_dots(bx, item, setting=False):
++    first_dot = None
+     for idx, char in enumerate(item):
+         if char == "[":
++            if item[:idx] in bx:
++                return item[:idx], item[idx:]
++            if first_dot is not None:
++                return item[:first_dot], item[first_dot + 1 :]
+             return item[:idx], item[idx:]
+         elif char == ".":
++            if first_dot is None:
++                first_dot = idx
+             if item[:idx] in bx:
+                 return item[:idx], item[idx + 1 :]
+     if setting and "." in item:
+@@ -200,6 +225,7 @@ class Box(dict):
+         box_intact_types: Union[Tuple, List] = (),
+         box_recast: Optional[Dict] = None,
+         box_dots: bool = False,
++        box_dots_exclude: Optional[str] = None,
+         box_class: Optional[Union[Dict, Type["Box"]]] = None,
+         box_namespace: Tuple[str, ...] = (),
+         **kwargs: Any,
+@@ -225,6 +251,7 @@ class Box(dict):
+                 "box_intact_types": tuple(box_intact_types),
+                 "box_recast": box_recast,
+                 "box_dots": box_dots,
++                "box_dots_exclude": _compile_dots_exclude(box_dots_exclude),
+                 "box_class": box_class if box_class is not None else Box,
+                 "box_namespace": box_namespace,
+             }
+@@ -247,6 +274,7 @@ class Box(dict):
+         box_intact_types: Union[Tuple, List] = (),
+         box_recast: Optional[Dict] = None,
+         box_dots: bool = False,
++        box_dots_exclude: Optional[str] = None,
+         box_class: Optional[Union[Dict, Type["Box"]]] = None,
+         box_namespace: Tuple[str, ...] = (),
+         **kwargs: Any,
+@@ -268,6 +296,7 @@ class Box(dict):
+                 "box_intact_types": tuple(box_intact_types),
+                 "box_recast": box_recast,
+                 "box_dots": box_dots,
++                "box_dots_exclude": _compile_dots_exclude(box_dots_exclude),
+                 "box_class": box_class if box_class is not None else self.__class__,
+                 "box_namespace": box_namespace,
+             }
+@@ -299,13 +328,24 @@ class Box(dict):
+ 
+         self._box_config["__created"] = True
+ 
++    def _set_frozen_recursive(self):
++        self._box_config["frozen_box"] = True
++        for v in list(self.values()):
++            if isinstance(v, Box):
++                v._set_frozen_recursive()
++            elif isinstance(v, box.BoxList):
++                v.box_options["frozen_box"] = True
++                for item in v:
++                    if isinstance(item, Box):
++                        item._set_frozen_recursive()
++
+     def __add__(self, other: Mapping[Any, Any]):
+         if not isinstance(other, dict):
+             raise BoxTypeError("Box can only merge two boxes or a box and a dictionary.")
+         new_box = self.copy()
+-        new_box._box_config["frozen_box"] = False
+-        new_box.merge_update(other)  # type: ignore[attr-defined]
+-        new_box._box_config["frozen_box"] = self._box_config["frozen_box"]
++        new_box.merge_update(other, _force_unfrozen=True)  # type: ignore[attr-defined]
++        if self._box_config["frozen_box"]:
++            new_box._set_frozen_recursive()
+         return new_box
+ 
+     def __radd__(self, other: Mapping[Any, Any]):
+@@ -315,9 +355,10 @@ class Box(dict):
+         new_box = other.copy()
+         if not isinstance(other, Box):
+             new_box = self._box_config["box_class"](new_box)
+-        new_box._box_config["frozen_box"] = False  # type: ignore[attr-defined]
+-        new_box.merge_update(self)  # type: ignore[attr-defined]
++        new_box.merge_update(self, _force_unfrozen=True)  # type: ignore[attr-defined]
+         new_box._box_config["frozen_box"] = self._box_config["frozen_box"]  # type: ignore[attr-defined]
++        if self._box_config["frozen_box"]:
++            new_box._set_frozen_recursive()
+         return new_box
+ 
+     def __iadd__(self, other: Mapping[Any, Any]):
+@@ -399,18 +440,23 @@ class Box(dict):
+ 
+     def __contains__(self, item):
+         in_me = super().__contains__(item)
+-        if not self._box_config["box_dots"] or not isinstance(item, str):
++        if not self._box_config["box_dots"] or not isinstance(item, str) or _dots_excluded(self, item):
+             return in_me
+         if in_me:
+             return True
+-        if "." not in item:
++        if "." not in item and "[" not in item:
+             return False
+         try:
+             first_item, children = _parse_box_dots(self, item)
+         except BoxError:
+             return False
+         else:
+-            return children in self[first_item]
++            if not super().__contains__(first_item):
++                return False
++            try:
++                return children in self[first_item]
++            except Exception:
++                return False
+ 
+     def keys(self, dotted: Union[bool] = False):
+         if not dotted:
+@@ -483,8 +529,14 @@ class Box(dict):
+         self.__dict__.update(state)
+ 
+     def __get_default(self, item, attr=False):
+-        if ipython and item in ("getdoc", "shape"):
+-            return None
++        if item in ("getdoc", "shape"):
++            try:
++                from IPython import get_ipython
++            except ImportError:
++                pass
++            else:
++                if get_ipython():
++                    return None
+         default_value = self._box_config["default_box_attr"]
+         if default_value in (self._box_config["box_class"], dict):
+             value = self._box_config["box_class"](**self.__box_config(extra_namespace=item))
+@@ -519,16 +571,37 @@ class Box(dict):
+             value = default_value
+         if self._box_config["default_box_create_on_get"]:
+             if not attr or not (item.startswith("_") and item.endswith("_")):
+-                if self._box_config["box_dots"] and isinstance(item, str) and ("." in item or "[" in item):
+-                    first_item, children = _parse_box_dots(self, item, setting=True)
+-                    if first_item in self.keys():
+-                        if hasattr(self[first_item], "__setitem__"):
+-                            self[first_item].__setitem__(children, value)
++                if (
++                    self._box_config["box_dots"]
++                    and isinstance(item, str)
++                    and ("." in item or "[" in item)
++                    and not _dots_excluded(self, item)
++                ):
++                    try:
++                        first_item, children = _parse_box_dots(self, item, setting=True)
++                    except BoxError:
++                        super().__setitem__(item, value)
+                     else:
+-                        super().__setitem__(
+-                            first_item, self._box_config["box_class"](**self.__box_config(extra_namespace=first_item))
+-                        )
+-                        self[first_item].__setitem__(children, value)
++                        if not first_item:
++                            pass
++                        elif first_item in self.keys():
++                            if hasattr(self[first_item], "__setitem__"):
++                                try:
++                                    self[first_item].__setitem__(children, value)
++                                except Exception:
++                                    pass
++                        else:
++                            if children.startswith("["):
++                                container = box.BoxList(**self.__box_config(extra_namespace=first_item))
++                            else:
++                                container = self._box_config["box_class"](
++                                    **self.__box_config(extra_namespace=first_item)
++                                )
++                            super().__setitem__(first_item, container)
++                            try:
++                                self[first_item].__setitem__(children, value)
++                            except Exception:
++                                pass
+                 else:
+                     super().__setitem__(item, value)
+         return value
+@@ -583,13 +656,30 @@ class Box(dict):
+         super().__setitem__(item, value)
+ 
+     def __getitem__(self, item, _ignore_default=False):
++        if isinstance(item, slice):
++            config = self.__box_config()
++            config.pop("box_namespace", None)
++            frozen = config.get("frozen_box", False)
++            config["frozen_box"] = False
++            new_box = self._box_config["box_class"](**config)
++            for x in list(super().keys())[item]:
++                new_box[x] = super().__getitem__(x)
++            new_box._box_config["frozen_box"] = frozen
++            if frozen:
++                new_box._set_frozen_recursive()
++            return new_box
+         try:
+             return super().__getitem__(item)
+         except KeyError as err:
+             if item == "_box_config":
+                 cause = _exception_cause(err)
+                 raise BoxKeyError("_box_config should only exist as an attribute and is never defaulted") from cause
+-            if self._box_config["box_dots"] and isinstance(item, str) and ("." in item or "[" in item):
++            if (
++                self._box_config["box_dots"]
++                and isinstance(item, str)
++                and ("." in item or "[" in item)
++                and not _dots_excluded(self, item)
++            ):
+                 try:
+                     first_item, children = _parse_box_dots(self, item)
+                 except BoxError:
+@@ -639,16 +729,35 @@ class Box(dict):
+     def __setitem__(self, key, value):
+         if key != "_box_config" and self._box_config["frozen_box"] and self._box_config["__created"]:
+             raise BoxError("Box is frozen")
+-        if self._box_config["box_dots"] and isinstance(key, str) and ("." in key or "[" in key):
++        if (
++            self._box_config["box_dots"]
++            and isinstance(key, str)
++            and ("." in key or "[" in key)
++            and not _dots_excluded(self, key)
++        ):
+             first_item, children = _parse_box_dots(self, key, setting=True)
++            if not first_item:
++                raise BoxKeyError(f"'{self.__class__}' object has no attribute {first_item}")
+             if first_item in self.keys():
+-                if hasattr(self[first_item], "__setitem__"):
+-                    return self[first_item].__setitem__(children, value)
++                existing = super().__getitem__(first_item)
++                if hasattr(existing, "__setitem__"):
++                    # If existing value is None (e.g. padded), replace with appropriate container
++                    if existing is None:
++                        container = (
++                            box.BoxList(**self.__box_config(extra_namespace=first_item))
++                            if children.startswith("[")
++                            else self._box_config["box_class"](**self.__box_config(extra_namespace=first_item))
++                        )
++                        super().__setitem__(first_item, container)
++                        return container.__setitem__(children, value)
++                    return existing.__setitem__(children, value)
+             elif self._box_config["default_box"]:
+-                super().__setitem__(
+-                    first_item, self._box_config["box_class"](**self.__box_config(extra_namespace=first_item))
+-                )
+-                return self[first_item].__setitem__(children, value)
++                if children.startswith("["):
++                    container = box.BoxList(**self.__box_config(extra_namespace=first_item))
++                else:
++                    container = self._box_config["box_class"](**self.__box_config(extra_namespace=first_item))
++                super().__setitem__(first_item, container)
++                return container.__setitem__(children, value)
+             else:
+                 raise BoxKeyError(f"'{self.__class__}' object has no attribute {first_item}")
+         value = self.__recast(key, value)
+@@ -685,11 +794,14 @@ class Box(dict):
+             and self._box_config["box_dots"]
+             and isinstance(key, str)
+             and ("." in key or "[" in key)
++            and not _dots_excluded(self, key)
+         ):
+             try:
+                 first_item, children = _parse_box_dots(self, key)
+             except BoxError:
+                 raise BoxKeyError(str(key)) from None
++            if not super().__contains__(first_item):
++                raise BoxKeyError(str(key)) from None
+             if hasattr(self[first_item], "__delitem__"):
+                 return self[first_item].__delitem__(children)
+         if key not in self.keys() and self._box_config["camel_killer_box"]:
+@@ -766,7 +878,7 @@ class Box(dict):
+         return key, self.pop(key)
+ 
+     def __repr__(self) -> str:
+-        return f"Box({self})"
++        return f"{self.__class__.__name__}({self})"
+ 
+     def __str__(self) -> str:
+         return str(self.to_dict())
+@@ -811,45 +923,65 @@ class Box(dict):
+         for k in kwargs:
+             self.__convert_and_store(k, kwargs[k])
+ 
+-    def merge_update(self, *args, **kwargs):
++    def merge_update(self, *args, _force_unfrozen=False, **kwargs):
+         merge_type = None
+         if "box_merge_lists" in kwargs:
+             merge_type = kwargs.pop("box_merge_lists")
++        if "_force_unfrozen" in kwargs:
++            _force_unfrozen = kwargs.pop("_force_unfrozen")
+ 
+-        def convert_and_set(k, v):
+-            intact_type = self._box_config["box_intact_types"] and isinstance(v, self._box_config["box_intact_types"])
+-            if isinstance(v, dict) and not intact_type:
+-                # Box objects must be created in case they are already
+-                # in the `converted` box_config set
+-                v = self._box_config["box_class"](v, **self.__box_config(extra_namespace=k))
+-                if k in self and isinstance(self[k], dict):
+-                    self[k].merge_update(v)
+-                    return
+-            if isinstance(v, list) and not intact_type:
+-                v = box.BoxList(v, **self.__box_config(extra_namespace=k))
+-                if merge_type == "extend" and k in self and isinstance(self[k], list):
+-                    self[k].extend(v)
+-                    return
+-                if merge_type == "unique" and k in self and isinstance(self[k], list):
+-                    for item in v:
+-                        if item not in self[k]:
+-                            self[k].append(item)
+-                    return
+-            self.__setitem__(k, v)
++        _previous_frozen = self._box_config.get("frozen_box", False)
++        if _force_unfrozen:
++            self._box_config["frozen_box"] = False
++        try:
+ 
+-        if (len(args) + int(bool(kwargs))) > 1:
+-            raise BoxTypeError(f"merge_update expected at most 1 argument, got {len(args) + int(bool(kwargs))}")
+-        single_arg = next(iter(args), None)
+-        if single_arg:
+-            if hasattr(single_arg, "keys"):
+-                for k in single_arg:
+-                    convert_and_set(k, single_arg[k])
+-            else:
+-                for k, v in single_arg:
+-                    convert_and_set(k, v)
++            def convert_and_set(k, v):
++                intact_type = self._box_config["box_intact_types"] and isinstance(
++                    v, self._box_config["box_intact_types"]
++                )
++                if isinstance(v, dict) and not intact_type:
++                    v = self._box_config["box_class"](v, **self.__box_config(extra_namespace=k))
++                    if k in self and isinstance(self[k], dict):
++                        if isinstance(self[k], Box):
++                            self[k].merge_update(v, box_merge_lists=merge_type, _force_unfrozen=_force_unfrozen)
++                        else:
++                            # plain dict target
++                            self[k].update(v)  # type: ignore
++                        return
++                if isinstance(v, list) and not intact_type:

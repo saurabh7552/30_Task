@@ -1,0 +1,2869 @@
+diff --git a/.black.toml b/.black.toml
+index 9414fb7..bedc251 100644
+--- a/.black.toml
++++ b/.black.toml
+@@ -1,6 +1,6 @@
+ [tool.black]
+ line-length = 120
+-target-version = ['py36', 'py37', 'py38']
++target-version = ['py37', 'py38', 'py39', 'py310', 'py311']
+ exclude = '''
+ /(
+     \.eggs
+diff --git a/.github/workflows/pythonpublish.yml b/.github/workflows/pythonpublish.yml
+index 9f0cd6e..e385f04 100644
+--- a/.github/workflows/pythonpublish.yml
++++ b/.github/workflows/pythonpublish.yml
+@@ -13,25 +13,18 @@ jobs:
+     runs-on: ubuntu-latest
+ 
+     steps:
+-    - uses: actions/checkout@v3
++    - uses: actions/checkout@v4
+ 
+     - name: Set up Python
+-      uses: actions/setup-python@v4
++      uses: actions/setup-python@v5
+       with:
+-        python-version: '3.10'
++        python-version: '3.14'
+ 
+     - name: Install Dependencies
+       run: |
+         python -m pip install --upgrade pip
+-        pip install poetry --upgrade
+-        poetry config virtualenvs.create false --local
++        pip install setuptools wheel twine --upgrade
+ 
+-    - name: Poetry Install
+-      run: poetry install --with dev
+-      continue-on-error: true
+-
+-    - name: Poetry Install 2
+-      run: poetry install --with dev
+ 
+     - name: Build and Publish
+       env:
+@@ -39,38 +32,60 @@ jobs:
+         TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
+ 
+       run: |
+-        poetry build
++        python setup.py sdist bdist_wheel
+         twine upload dist/*
+ 
+   deploy-cython:
+     strategy:
+       matrix:
+-        os: [ ubuntu-latest, macos-12, windows-latest ]
++        os: [macos-latest, windows-latest]
++        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+     runs-on: ${{ matrix.os }}
+ 
+     steps:
+-      - uses: actions/checkout@v3
+-      - name: Set up Python 3.11
+-        uses: actions/setup-python@v4
+-        with:
+-          python-version: "3.11"
+-
+-      - name: Install Dependencies
+-        run: |
+-          python -m pip install --upgrade pip
+-          python -m pip install cibuildwheel twine --upgrade
++    - uses: actions/checkout@v4
++    - name: Set up Python ${{ matrix.python-version }}
++      uses: actions/setup-python@v5
++      with:
++        python-version: ${{ matrix.python-version }}
++    - name: Install dependencies
++      run: |
++        python -m pip install --upgrade pip
++        pip install setuptools wheel twine Cython>=3.0.11 --upgrade
++    - name: Build and publish
++      env:
++        TWINE_USERNAME: ${{ secrets.PYPI_USERNAME }}
++        TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
++      run: |
++        python setup.py bdist_wheel
++        twine upload dist/*
+ 
+-      - name: Build Wheels
+-        env:
+-          CIBW_SKIP: "cp36-* pp* *i686"
+-          CIBW_BUILD_VERBOSITY: 1
+-          CIBW_TEST_REQUIRES: "pytest msgpack ruamel.yaml tomli tomli-w"
+-          CIBW_TEST_COMMAND: "pytest {package}/test"
+-        run: python -m cibuildwheel --output-dir wheels
++  deploy-cython-manylinux:
++    runs-on: ubuntu-latest
++    steps:
++    - uses: actions/checkout@v4
++    - name: Set up Python 3.13
++      uses: actions/setup-python@v5
++      with:
++        python-version: "3.13"
+ 
+-      - name: Publish Wheels
+-        env:
+-          TWINE_USERNAME: ${{ secrets.PYPI_USERNAME }}
+-          TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
+-        run: |
+-          twine upload wheels/*
++    - name: Build wheels
++      run: |
++        python -m pip install --upgrade pip
++        pip install cibuildwheel setuptools wheel
++        python -m cibuildwheel --output-dir dist
++      env:
++        CIBW_BUILD: cp310-manylinux_x86_64 cp311-manylinux_x86_64 cp312-manylinux_x86_64 cp313-manylinux_x86_64
++        CIBW_BEFORE_BUILD: pip install Cython>=3.0.11 setuptools wheel
++        CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
++        CIBW_BEFORE_TEST: pip install -r requirements.txt -r requirements-test.txt setuptools wheel twine Cython>=3.0.11
++        CIBW_BUILD_VERBOSITY: 1
++        CIBW_TEST_COMMAND: pytest {package}/test -vv
++
++    - name: Publish
++      env:
++        TWINE_USERNAME: ${{ secrets.PYPI_USERNAME }}
++        TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
++      run: |
++        pip install twine
++        twine upload dist/*-manylinux*.whl
+diff --git a/.github/workflows/tests.yml b/.github/workflows/tests.yml
+index d40f647..e06da9a 100644
+--- a/.github/workflows/tests.yml
++++ b/.github/workflows/tests.yml
+@@ -10,117 +10,112 @@ on:
+     branches: [ master, development, develop, test, tests ]
+ 
+ jobs:
+-  build-checks:
++  package-checks:
+     strategy:
+       matrix:
+-        os: [ubuntu-latest, macos-12, windows-latest]
++        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "pypy-3.11"]
++        os: [ubuntu-latest, macos-latest, windows-latest]
+     runs-on: ${{ matrix.os }}
+-
+     steps:
+-      - uses: actions/checkout@v3
+-
+-      - name: Set up Python 3.11
+-        uses: actions/setup-python@v4
++      - uses: actions/checkout@v4
++      - name: Set up Python ${{ matrix.python-version }}
++        uses: actions/setup-python@v5
+         with:
+-          python-version: "3.11"
+-
+-      - name: Build Wheels
+-        env:
+-          CIBW_SKIP: "cp36-* pp* *i686"
+-          CIBW_BUILD_VERBOSITY: 1
+-          CIBW_TEST_REQUIRES: "pytest msgpack ruamel.yaml tomli tomli-w"
+-          CIBW_TEST_COMMAND: "pytest {package}/test"
++          python-version: ${{ matrix.python-version }}
++#      - uses: actions/cache@v3
++#        with:
++#          path: ~/.cache/pip
++#          key: package-check-${{ hashFiles('requirements.txt') }}-${{ hashFiles('requirements-test.txt') }}
++      - name: Install dependencies
+         run: |
+           python -m pip install --upgrade pip
+-          python -m pip install cibuildwheel --upgrade
+-          python -m cibuildwheel --output-dir wheels
+-
++          pip install -r requirements.txt
++          pip install -r requirements-test.txt
++          pip install coveralls mypy setuptools wheel twine Cython>=3.0.11
++      - name: Run mypy
++        if: "!startsWith(matrix.python-version, 'pypy')"
++        run: mypy box
++      - name: Build Wheel and check distribution log description
++        run: |
++          python setup.py sdist bdist_wheel
++          twine check dist/*
++      - name: Test packaged wheel on *nix
++        if: matrix.os != 'windows-latest'
++        run: |
++          pip install dist/*.whl
++          rm -rf box
++          python -m pytest -vv
++      - name: Test packaged wheel on Windows
++        if: matrix.os == 'windows-latest'
++        run: |
++          $wheel = (Get-ChildItem dist\*.whl | Sort lastWriteTime | Select-Object -last 1).Name
++          pip install dist\${wheel}
++          Remove-item box -recurse -force
++          python -m pytest -vv
+       - name: Upload wheel artifact
+-        uses: actions/upload-artifact@v2
++        uses: actions/upload-artifact@v4
+         with:
+-          name: python_box
+-          path: wheels/*.whl
++          name: python_box_${{matrix.os}}_${{ matrix.python-version }}
++          path: dist/*.whl
+ 
+-  lint-and-mypy:
++  package-manylinux-checks:
+     runs-on: ubuntu-latest
+     steps:
+-    - uses: actions/checkout@v3
+-
+-    - name: Set up Python 3.11
+-      uses: actions/setup-python@v4
+-      with:
+-        python-version: "3.11"
+-
+-    - uses: actions/cache@v2
+-      with:
+-        path: ~/.cache/pip
+-        key: lint-and-mypy-${{ hashFiles('pyproject.toml') }}
+-
+-    - name: Install Dependencies
+-      run: |
+-        python -m pip install poetry --upgrade
+-        poetry config virtualenvs.create false --local
+-
+-    - name: Poetry Install
+-      run: poetry install --with dev
+-      continue-on-error: true
+-
+-    - name: Poetry Install 2
+-      run: poetry install --with dev
++      - uses: actions/checkout@v4
++      - name: Set up Python 3.13
++        uses: actions/setup-python@v5
++        with:
++          python-version: "3.13"
+ 
+-    - name: Lint with flake8
+-      run: |
+-        # stop the build if there are Python syntax errors, undefined names or print statements
+-        python -m flake8 box --count --select=E9,F63,F7,F82,T001,T002,T003,T004 --show-source --statistics
+-        # exit-zero treats all errors as warnings.
+-        python -m flake8 . --count --exit-zero --max-complexity=20 --max-line-length=120 --statistics --extend-ignore E203
++#      - uses: actions/cache@v3
++#        with:
++#          path: ~/.cache/pip
++#          key: package-manylinux-check-${{ hashFiles('requirements.txt') }}-${{ hashFiles('requirements-test.txt') }}
+ 
+-    - name: Run mypy
+-      run: python -m mypy box
++      - name: Build wheels
++        run: |
++          python -m pip install --upgrade pip
++          pip install cibuildwheel
++          python -m cibuildwheel --output-dir dist
++        env:
++          CIBW_BUILD: cp310-manylinux_x86_64 cp311-manylinux_x86_64 cp312-manylinux_x86_64 cp313-manylinux_x86_64
++          CIBW_BEFORE_BUILD: pip install Cython>=3.0.11 setuptools wheel
++          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
++          CIBW_BEFORE_TEST: pip install -r requirements.txt -r requirements-test.txt setuptools wheel twine Cython>=3.0.11
++          CIBW_BUILD_VERBOSITY: 1
++          CIBW_TEST_COMMAND: pytest {package}/test -vv
+ 
+-    - name: Build Wheel and Check Distribution Log Description
+-      run: |
+-        poetry build
+-        python -m twine check dist/*
++      - name: Upload wheel artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: python_box_manylinux
++          path: dist/*-manylinux*.whl
+ 
+-  test-non-cython:
++  test:
+     strategy:
+       matrix:
+-        python-version: ["3.7", "3.8", "3.9", "3.10", "3.11"]
++        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+         os: [ubuntu-latest, macos-latest, windows-latest]
+     runs-on: ${{ matrix.os }}
+     steps:
+-    - uses: actions/checkout@v3
+-
++    - uses: actions/checkout@v4
+     - name: Set up Python ${{ matrix.python-version }}
+-      uses: actions/setup-python@v4
++      uses: actions/setup-python@v5
+       with:
+         python-version: ${{ matrix.python-version }}
+-
+-    - uses: actions/cache@v2
+-      with:
+-        path: ~/.cache/pip
+-        key: test-${{ hashFiles('pyproject.toml') }}
+-
+-    - name: Install Dependencies
++#    - uses: actions/cache@v3
++#      with:
++#        path: ~/.cache/pip
++#        key: test-${{ hashFiles('requirements.txt') }}-${{ hashFiles('requirements-test.txt') }}
++    - name: Install dependencies
+       run: |
+         python -m pip install --upgrade pip
+-        pip install poetry --upgrade
+-        poetry config virtualenvs.create false --local
+-
+-    - name: Poetry Install
+-      run: poetry install --with dev --with test
+-      continue-on-error: true
+-
+-    - name: Poetry Install 2
+-      run: poetry install --with dev --with test
+-
+-    - name: Poetry Build
+-      run: poetry build
+-      continue-on-error: true
+-
++        pip install -r requirements.txt
++        pip install -r requirements-test.txt
++        pip install setuptools wheel Cython>=3.0.11
++        python setup.py build_ext --inplace
+     - name: Test with pytest
+       env:
+         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+       run: |
+-        python -m pytest --cov=box test/
++        pytest --cov=box -vv test/
+diff --git a/.gitignore b/.gitignore
+index e75de53..a9543e8 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -97,3 +97,7 @@ coverage/
+ # don't upload cython files
+ box/*.c
+ .pytest_cache/
++
++box/*.rst
++box/LICENSE
++box/*png
+diff --git a/.pre-commit-config.yaml b/.pre-commit-config.yaml
+index a9ab210..cee0904 100644
+--- a/.pre-commit-config.yaml
++++ b/.pre-commit-config.yaml
+@@ -1,6 +1,6 @@
+ repos:
+ - repo: https://github.com/pre-commit/pre-commit-hooks
+-  rev: v4.4.0
++  rev: v5.0.0
+   hooks:
+     # Identify invalid files
+     - id: check-ast
+@@ -20,8 +20,8 @@ repos:
+     - id: fix-encoding-pragma
+     - id: fix-byte-order-marker
+     # General quality checks
+-    - id: mixed-line-ending
+-      args: [--fix=lf]
++#    - id: mixed-line-ending
++#      args: [--fix=lf]
+     - id: trailing-whitespace
+       args: [--markdown-linebreak-ext=md]
+     - id: check-executables-have-shebangs
+@@ -29,7 +29,7 @@ repos:
+       exclude: ^test/data/.+
+ 
+ - repo: https://github.com/ambv/black
+-  rev: 22.12.0
++  rev: 24.10.0
+   hooks:
+     - id: black
+       args: [--config=.black.toml]
+@@ -38,7 +38,7 @@ repos:
+   hooks:
+     - id: cythonize-check
+       name: Cythonize
+-      entry: python -m poetry build
++      entry: pip install -e .
+       language: system
+       types: [python]
+       pass_filenames: false
+@@ -51,7 +51,7 @@ repos:
+       always_run: true
+ 
+ - repo: https://github.com/pre-commit/mirrors-mypy
+-  rev: 'v0.991'
++  rev: 'v1.13.0'
+   hooks:
+     - id: mypy
+       types: [python]
+diff --git a/AUTHORS.rst b/AUTHORS.rst
+index 1fb7e2d..6b44851 100644
+--- a/AUTHORS.rst
++++ b/AUTHORS.rst
+@@ -29,6 +29,14 @@ Code contributions:
+ - Ivan Pepelnjak (ipspace)
+ - Michał Górny (mgorny)
+ - Serge Lu (Serge45)
++- Eric Prestat (ericpre)
++- Gabriel Mitelman Tkacz (gtkacz)
++- Muspi Merol (CNSeniorious000)
++- YISH (mokeyish)
++- Bit0r
++- Jesper Schlegel (jesperschlegel)
++- J vanBemmel (jbemmel)
++- m-janicki
+ 
+ 
+ Suggestions and bug reporting:
+@@ -76,7 +84,6 @@ Suggestions and bug reporting:
+ - Hitz (hitengajjar)
+ - David Aronchick (aronchick)
+ - Alexander Kapustin (dyens)
+-- Marcelo Huerta (richieadler)
+ - Tim Schwenke (trallnag)
+ - Marcos Dione (mdione-cloudian)
+ - Varun Madiath (vamega)
+@@ -87,3 +94,7 @@ Suggestions and bug reporting:
+ - Peter B (barmettl)
+ - Ash A. (dragonpaw)
+ - Коптев Роман Викторович (romikforest)
++- lei wang (191801737)
++- d00m514y3r
++- Sébastien Weber (seb5g)
++- Ward Loos (wrdls)
+diff --git a/CHANGES.rst b/CHANGES.rst
+index 681554b..07f555f 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -1,6 +1,65 @@
+ Changelog
+ =========
+ 
++Version 7.4.0
++-------------
++
++* Adding #297 'box_dots_exclude' parameter to keep certain keys with dots from being broken down (thanks to J vanBemmel)
++* Adding #301 support for TOON serialization format (thanks to richieadler)
++* Adding support for YAML width
++* Adding support for Python 3.14
++* Fixing #291 adding frozen boxes (thanks to m-janicki)
++* Removing support for Python 3.9 as it is EOL
++
++Version 7.3.2
++-------------
++
++* Fixing #288 default get value error when using box_dots (thanks to Sébastien Weber)
++
++Version 7.3.1
++-------------
++
++* Fixing #275 default_box_create_on_get is ignored with from_yaml (thanks to Ward Loos)
++* Fixing #285 Infinite Recursion when accessing non existent list index in a DefaultBox with box_dots (thanks to Jesper Schlegel)
++
++
++Version 7.3.0
++-------------
++
++* Adding tests and Cython releases for Python 3.13
++* Fixing #281 consistent error message about missing YAML parser (thanks to J vanBemmel)
++* Removing support for Python 3.8 as it is EOL
++
++Version 7.2.0
++-------------
++
++* Adding #266 support for accessing nested items in BoxList using numpy-style tuple indexing (thanks to Bit0r)
++* Adding tests and Cython releases for Python 3.12
++* Fixing #251 support for circular references in lists (thanks to Muspi Merol)
++* Fixing #261 altering all `__repr__` methods so that subclassing will output the correct class name (thanks to Gabriel Tkacz)
++* Fixing #267 Fix type 'int' not iterable (thanks to YISH)
++
++Version 7.1.1
++-------------
++
++* Fixing Cython optimized build deployments for linux
++
++Version 7.1.0
++-------------
++
++* Adding #255 defer ipython import for large import speed improvements (thanks to Eric Prestat)
++* Adding testing for Python 3.12
++* Fixing #253 merge_update box list merge types not populated to sub dictionaries (thanks to lei wang)
++* Fixing #257 Two test failures due to arguments having incorrect types (thanks to Michał Górny)
++* Fixing stub files to match latest code signatures
++* Removing #251 support for circular references in lists (thanks to d00m514y3r)
++* Removing support for Python 3.7 as it is EOL
++
++Version 7.0.1
++-------------
++
++* Switching off of poetry due to multiple build issues
++
+ Version 7.0.0
+ -------------
+ 
+diff --git a/LICENSE b/LICENSE
+index 1cd0118..8d34381 100644
+--- a/LICENSE
++++ b/LICENSE
+@@ -1,6 +1,6 @@
+ MIT License
+ 
+-Copyright (c) 2017-2023 Chris Griffith
++Copyright (c) 2017-2026 Chris Griffith
+ 
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+diff --git a/MANIFEST.in b/MANIFEST.in
+index 462abbb..916f2ad 100644
+--- a/MANIFEST.in
++++ b/MANIFEST.in
+@@ -6,3 +6,11 @@ include box/*.c
+ include box/*.so
+ include box/*.pyd
+ include box/*.pyi
++include test/__init__.py
++include test/common.py
++include test/data/*.csv
++include test/data/*.json
++include test/data/*.msgpack
++include test/data/*.tml
++include test/data/*.txt
++include test/data/*.yaml
+diff --git a/README.rst b/README.rst
+index 456dc40..9fc9f31 100644
+--- a/README.rst
++++ b/README.rst
+@@ -139,7 +139,7 @@ Also special shout-out to PythonBytes_, who featured Box on their podcast.
+ License
+ =======
+ 
+-MIT License, Copyright (c) 2017-2023 Chris Griffith. See LICENSE_ file.
++MIT License, Copyright (c) 2017-2026 Chris Griffith. See LICENSE_ file.
+ 
+ 
+ .. |BoxImage| image:: https://raw.githubusercontent.com/cdgriffith/Box/master/box_logo.png
+diff --git a/box/__init__.py b/box/__init__.py
+index a1795a1..8d9d2b5 100644
+--- a/box/__init__.py
++++ b/box/__init__.py
+@@ -2,7 +2,7 @@
+ # -*- coding: utf-8 -*-
+ 
+ __author__ = "Chris Griffith"
+-__version__ = "7.0.0"
++__version__ = "7.3.3"
+ 
+ from box.box import Box
+ from box.box_list import BoxList
+diff --git a/box/box.py b/box/box.py
+index 322b313..8252643 100644
+--- a/box/box.py
++++ b/box/box.py
+@@ -1,29 +1,21 @@
+ #!/usr/bin/env python
+ # -*- coding: utf-8 -*-
+ #
+-# Copyright (c) 2017-2023 - Chris Griffith - MIT License
++# Copyright (c) 2017-2026 - Chris Griffith - MIT License
+ """
+ Improved dictionary access through dot notation with additional tools.
+ """
++from __future__ import annotations
++
+ import copy
+ import re
+ import warnings
++from collections.abc import Callable, Generator, Iterable, Mapping
++from inspect import signature
+ from keyword import iskeyword
+ from os import PathLike
+-from typing import Any, Dict, Generator, List, Optional, Tuple, Type, Union
+-from inspect import signature
++from typing import Any, Literal
+ 
+-try:
+-    from typing import Callable, Iterable, Mapping
+-except ImportError:
+-    from collections.abc import Callable, Iterable, Mapping
+-
+-try:
+-    from IPython import get_ipython
+-except ImportError:
+-    ipython = False
+-else:
+-    ipython = True if get_ipython() else False
+ 
+ import box
+ from box.converters import (
+@@ -31,12 +23,15 @@ from box.converters import (
+     _from_json,
+     _from_msgpack,
+     _from_toml,
++    _from_toon,
+     _from_yaml,
+     _to_json,
+     _to_msgpack,
+     _to_toml,
++    _to_toon,
+     _to_yaml,
+     msgpack_available,
++    toon_available,
+     toml_read_library,
+     toml_write_library,
+     yaml_available,
+@@ -56,6 +51,17 @@ NO_DEFAULT = object()
+ NO_NAMESPACE = object()
+ 
+ 
++def _is_ipython():
++    try:
++        from IPython import get_ipython
++    except ImportError:
++        ipython = False
++    else:
++        ipython = True if get_ipython() else False
++
++    return ipython
++
++
+ def _exception_cause(e):
+     """
+     Unwrap BoxKeyError and BoxValueError errors to their cause.
+@@ -96,8 +102,7 @@ def _parse_box_dots(bx, item, setting=False):
+         if char == "[":
+             return item[:idx], item[idx:]
+         elif char == ".":
+-            if item[:idx] in bx:
+-                return item[:idx], item[idx + 1 :]
++            return item[:idx], item[idx + 1 :]
+     if setting and "." in item:
+         return item.split(".", 1)
+     raise BoxError("Could not split box dots properly")
+@@ -167,11 +172,12 @@ class Box(dict):
+     :param box_intact_types: tuple of types to ignore converting
+     :param box_recast: cast certain keys to a specified type
+     :param box_dots: access nested Boxes by period separated keys in string
++    :param box_dots_exclude: optional regular expression for dotted keys to exclude
+     :param box_class: change what type of class sub-boxes will be created as
+     :param box_namespace: the namespace this (possibly nested) Box lives within
+     """
+ 
+-    _box_config: Dict[str, Any]
++    _box_config: dict[str, Any]
+ 
+     _protected_keys = [
+         "to_dict",
+@@ -197,11 +203,12 @@ class Box(dict):
+         modify_tuples_box: bool = False,
+         box_safe_prefix: str = "x",
+         box_duplicates: str = "ignore",
+-        box_intact_types: Union[Tuple, List] = (),
+-        box_recast: Optional[Dict] = None,
++        box_intact_types: tuple | list = (),
++        box_recast: dict | None = None,
+         box_dots: bool = False,
+-        box_class: Optional[Union[Dict, Type["Box"]]] = None,
+-        box_namespace: Tuple[str, ...] = (),
++        box_dots_exclude: str | None = None,
++        box_class: dict | type[Box] | None = None,
++        box_namespace: tuple[str, ...] | Literal[False] = (),
+         **kwargs: Any,
+     ):
+         """
+@@ -225,6 +232,7 @@ class Box(dict):
+                 "box_intact_types": tuple(box_intact_types),
+                 "box_recast": box_recast,
+                 "box_dots": box_dots,
++                "box_dots_exclude": re.compile(box_dots_exclude) if box_dots_exclude else None,
+                 "box_class": box_class if box_class is not None else Box,
+                 "box_namespace": box_namespace,
+             }
+@@ -244,11 +252,12 @@ class Box(dict):
+         modify_tuples_box: bool = False,
+         box_safe_prefix: str = "x",
+         box_duplicates: str = "ignore",
+-        box_intact_types: Union[Tuple, List] = (),
+-        box_recast: Optional[Dict] = None,
++        box_intact_types: tuple | list = (),
++        box_recast: dict | None = None,
+         box_dots: bool = False,
+-        box_class: Optional[Union[Dict, Type["Box"]]] = None,
+-        box_namespace: Tuple[str, ...] = (),
++        box_dots_exclude: str | None = None,
++        box_class: dict | type[Box] | None = None,
++        box_namespace: tuple[str, ...] | Literal[False] = (),
+         **kwargs: Any,
+     ):
+         super().__init__()
+@@ -268,6 +277,7 @@ class Box(dict):
+                 "box_intact_types": tuple(box_intact_types),
+                 "box_recast": box_recast,
+                 "box_dots": box_dots,
++                "box_dots_exclude": re.compile(box_dots_exclude) if box_dots_exclude else None,
+                 "box_class": box_class if box_class is not None else self.__class__,
+                 "box_namespace": box_namespace,
+             }
+@@ -303,9 +313,7 @@ class Box(dict):
+         if not isinstance(other, dict):
+             raise BoxTypeError("Box can only merge two boxes or a box and a dictionary.")
+         new_box = self.copy()
+-        new_box._box_config["frozen_box"] = False
+-        new_box.merge_update(other)  # type: ignore[attr-defined]
+-        new_box._box_config["frozen_box"] = self._box_config["frozen_box"]
++        new_box.merge_update(other, _force_unfrozen=True)  # type: ignore[attr-defined]
+         return new_box
+ 
+     def __radd__(self, other: Mapping[Any, Any]):
+@@ -315,8 +323,7 @@ class Box(dict):
+         new_box = other.copy()
+         if not isinstance(other, Box):
+             new_box = self._box_config["box_class"](new_box)
+-        new_box._box_config["frozen_box"] = False  # type: ignore[attr-defined]
+-        new_box.merge_update(self)  # type: ignore[attr-defined]
++        new_box.merge_update(self, _force_unfrozen=True)  # type: ignore[attr-defined]
+         new_box._box_config["frozen_box"] = self._box_config["frozen_box"]  # type: ignore[attr-defined]
+         return new_box
+ 
+@@ -380,7 +387,7 @@ class Box(dict):
+             return hashing
+         raise BoxTypeError('unhashable type: "Box"')
+ 
+-    def __dir__(self):
++    def __dir__(self) -> list[str]:
+         items = set(super().__dir__())
+         # Only show items accessible by dot notation
+         for key in self.keys():
+@@ -410,9 +417,12 @@ class Box(dict):
+         except BoxError:
+             return False
+         else:
+-            return children in self[first_item]
++            if not super().__contains__(first_item):
++                return False
++            it = self[first_item]
++            return isinstance(it, Iterable) and children in it
+ 
+-    def keys(self, dotted: Union[bool] = False):
++    def keys(self, dotted: bool = False):
+         if not dotted:
+             return super().keys()
+ 
+@@ -435,7 +445,7 @@ class Box(dict):
+                     keys.add(key)
+         return sorted(keys, key=lambda x: str(x))
+ 
+-    def items(self, dotted: Union[bool] = False):
++    def items(self, dotted: bool = False):
+         if not dotted:
+             return super().items()
+ 
+@@ -458,15 +468,15 @@ class Box(dict):
+             return default
+         return self[key]
+ 
+-    def copy(self) -> "Box":
++    def copy(self) -> Box:
+         config = self.__box_config()
+         config.pop("box_namespace")  # Detach namespace; it will be reassigned if we nest again
+         return Box(super().copy(), **config)
+ 
+-    def __copy__(self) -> "Box":
++    def __copy__(self) -> Box:
+         return self.copy()
+ 
+-    def __deepcopy__(self, memodict=None) -> "Box":
++    def __deepcopy__(self, memodict=None) -> Box:
+         frozen = self._box_config["frozen_box"]
+         config = self.__box_config()
+         config["frozen_box"] = False
+@@ -482,8 +492,16 @@ class Box(dict):
+         self._box_config = state["_box_config"]
+         self.__dict__.update(state)
+ 
++    def __process_dotted_key(self, item):
++        if self._box_config["box_dots"] and isinstance(item, str):
++            return ("[" in item) or (
++                "." in item
++                and not (self._box_config["box_dots_exclude"] and self._box_config["box_dots_exclude"].match(item))
++            )
++        return False
++
+     def __get_default(self, item, attr=False):
+-        if ipython and item in ("getdoc", "shape"):
++        if item in ("getdoc", "shape") and _is_ipython():
+             return None
+         default_value = self._box_config["default_box_attr"]
+         if default_value in (self._box_config["box_class"], dict):
+@@ -519,7 +537,7 @@ class Box(dict):
+             value = default_value
+         if self._box_config["default_box_create_on_get"]:
+             if not attr or not (item.startswith("_") and item.endswith("_")):
+-                if self._box_config["box_dots"] and isinstance(item, str) and ("." in item or "[" in item):
++                if self.__process_dotted_key(item):
+                     first_item, children = _parse_box_dots(self, item, setting=True)
+                     if first_item in self.keys():
+                         if hasattr(self[first_item], "__setitem__"):
+@@ -533,7 +551,7 @@ class Box(dict):
+                     super().__setitem__(item, value)
+         return value
+ 
+-    def __box_config(self, extra_namespace: Any = NO_NAMESPACE) -> Dict:
++    def __box_config(self, extra_namespace: Any = NO_NAMESPACE) -> dict:
+         out = {}
+         for k, v in self._box_config.copy().items():
+             if not k.startswith("__"):
+@@ -589,7 +607,13 @@ class Box(dict):
+             if item == "_box_config":
+                 cause = _exception_cause(err)
+                 raise BoxKeyError("_box_config should only exist as an attribute and is never defaulted") from cause
+-            if self._box_config["box_dots"] and isinstance(item, str) and ("." in item or "[" in item):
++            if isinstance(item, slice):
++                # In Python 3.12 this changes to a KeyError instead of TypeError
++                new_box = self._box_config["box_class"](**self.__box_config())
++                for x in list(super().keys())[item.start : item.stop : item.step]:
++                    new_box[x] = self[x]
++                return new_box
++            if self.__process_dotted_key(item):
+                 try:
+                     first_item, children = _parse_box_dots(self, item)
+                 except BoxError:
+@@ -639,15 +663,18 @@ class Box(dict):
+     def __setitem__(self, key, value):
+         if key != "_box_config" and self._box_config["frozen_box"] and self._box_config["__created"]:
+             raise BoxError("Box is frozen")
+-        if self._box_config["box_dots"] and isinstance(key, str) and ("." in key or "[" in key):
++        if self.__process_dotted_key(key):
+             first_item, children = _parse_box_dots(self, key, setting=True)
+             if first_item in self.keys():
+                 if hasattr(self[first_item], "__setitem__"):
+                     return self[first_item].__setitem__(children, value)
+             elif self._box_config["default_box"]:
+-                super().__setitem__(
+-                    first_item, self._box_config["box_class"](**self.__box_config(extra_namespace=first_item))
+-                )
++                if children[0] == "[":
++                    super().__setitem__(first_item, box.BoxList(**self.__box_config(extra_namespace=first_item)))
++                else:
++                    super().__setitem__(
++                        first_item, self._box_config["box_class"](**self.__box_config(extra_namespace=first_item))
++                    )
+                 return self[first_item].__setitem__(children, value)
+             else:
+                 raise BoxKeyError(f"'{self.__class__}' object has no attribute {first_item}")
+@@ -680,12 +707,7 @@ class Box(dict):
+     def __delitem__(self, key):
+         if self._box_config["frozen_box"]:
+             raise BoxError("Box is frozen")
+-        if (
+-            key not in self.keys()
+-            and self._box_config["box_dots"]
+-            and isinstance(key, str)
+-            and ("." in key or "[" in key)
+-        ):
++        if key not in self.keys() and self.__process_dotted_key(key):
+             try:
+                 first_item, children = _parse_box_dots(self, key)
+             except BoxError:
+@@ -766,20 +788,20 @@ class Box(dict):
+         return key, self.pop(key)
+ 
+     def __repr__(self) -> str:
+-        return f"Box({self})"
++        return f"{self.__class__.__name__}({self})"
+ 
+     def __str__(self) -> str:
+         return str(self.to_dict())
+ 
+-    def __iter__(self) -> Generator:
++    def __iter__(self) -> Generator:  # type: ignore[type-arg]
+         for key in self.keys():
+             yield key
+ 
+-    def __reversed__(self) -> Generator:
++    def __reversed__(self) -> Generator:  # type: ignore[type-arg]
+         for key in reversed(list(self.keys())):
+             yield key
+ 
+-    def to_dict(self) -> Dict:
++    def to_dict(self) -> dict:
+         """
+         Turn the Box and sub Boxes back into a native python dictionary.
+ 
+@@ -815,41 +837,54 @@ class Box(dict):
+         merge_type = None
+         if "box_merge_lists" in kwargs:
+             merge_type = kwargs.pop("box_merge_lists")
++        force_unfrozen = kwargs.pop("_force_unfrozen", False)
+ 
+-        def convert_and_set(k, v):
+-            intact_type = self._box_config["box_intact_types"] and isinstance(v, self._box_config["box_intact_types"])
+-            if isinstance(v, dict) and not intact_type:
+-                # Box objects must be created in case they are already
+-                # in the `converted` box_config set
+-                v = self._box_config["box_class"](v, **self.__box_config(extra_namespace=k))
+-                if k in self and isinstance(self[k], dict):
+-                    self[k].merge_update(v)
+-                    return
+-            if isinstance(v, list) and not intact_type:
+-                v = box.BoxList(v, **self.__box_config(extra_namespace=k))
+-                if merge_type == "extend" and k in self and isinstance(self[k], list):
+-                    self[k].extend(v)
+-                    return
+-                if merge_type == "unique" and k in self and isinstance(self[k], list):
+-                    for item in v:
+-                        if item not in self[k]:
+-                            self[k].append(item)
+-                    return
+-            self.__setitem__(k, v)
++        was_frozen = self._box_config["frozen_box"]
++        if force_unfrozen:
++            self._box_config["frozen_box"] = False
+ 
+-        if (len(args) + int(bool(kwargs))) > 1:
+-            raise BoxTypeError(f"merge_update expected at most 1 argument, got {len(args) + int(bool(kwargs))}")
+-        single_arg = next(iter(args), None)
+-        if single_arg:
+-            if hasattr(single_arg, "keys"):
+-                for k in single_arg:
+-                    convert_and_set(k, single_arg[k])
+-            else:
+-                for k, v in single_arg:
+-                    convert_and_set(k, v)
++        try:
+ 
+-        for key in kwargs:
+-            convert_and_set(key, kwargs[key])
++            def convert_and_set(k, v):
++                intact_type = self._box_config["box_intact_types"] and isinstance(
++                    v, self._box_config["box_intact_types"]
++                )
++                if isinstance(v, dict) and not intact_type:
++                    # Box objects must be created in case they are already
++                    # in the `converted` box_config set
++                    v = self._box_config["box_class"](v, **self.__box_config(extra_namespace=k))
++                    if k in self and isinstance(self[k], dict):
++                        self[k].merge_update(v, box_merge_lists=merge_type, _force_unfrozen=force_unfrozen)
++                        return
++                if isinstance(v, list) and not intact_type:
++                    v = box.BoxList(v, **self.__box_config(extra_namespace=k))
++                    if merge_type == "extend" and k in self and isinstance(self[k], list):
++                        self[k].extend(v)
++                        return
++                    if merge_type == "unique" and k in self and isinstance(self[k], list):
++                        for item in v:
++                            if item not in self[k]:
++                                self[k].append(item)
++                        return
++                self.__setitem__(k, v)
++
++            if (len(args) + int(bool(kwargs))) > 1:
++                raise BoxTypeError(f"merge_update expected at most 1 argument, got {len(args) + int(bool(kwargs))}")
++            single_arg = next(iter(args), None)
++            if single_arg:
++                if hasattr(single_arg, "keys"):
++                    for k in single_arg:
++                        convert_and_set(k, single_arg[k])
++                else:
++                    for k, v in single_arg:
++                        convert_and_set(k, v)
++
++            for key in kwargs:
++                convert_and_set(key, kwargs[key])
++
++        finally:
++            if force_unfrozen:
++                self._box_config["frozen_box"] = was_frozen
+ 
+     def setdefault(self, item, default=None):
+         if item in self:
+@@ -931,7 +966,7 @@ class Box(dict):
+ 
+     def to_json(
+         self,
+-        filename: Optional[Union[str, PathLike]] = None,
++        filename: str | PathLike | None = None,
+         encoding: str = "utf-8",
+         errors: str = "strict",
+         **json_kwargs,
+@@ -950,12 +985,12 @@ class Box(dict):
+     @classmethod
+     def from_json(
+         cls,
+-        json_string: Optional[str] = None,
+-        filename: Optional[Union[str, PathLike]] = None,
++        json_string: str | None = None,
++        filename: str | PathLike | None = None,
+         encoding: str = "utf-8",
+         errors: str = "strict",
+         **kwargs,
+-    ) -> "Box":
++    ) -> Box:
+         """
+         Transform a json object string into a Box object. If the incoming
+         json is a list, you must use BoxList.from_json.
+@@ -982,10 +1017,11 @@ class Box(dict):
+ 
+         def to_yaml(
+             self,
+-            filename: Optional[Union[str, PathLike]] = None,
++            filename: str | PathLike | None = None,
+             default_flow_style: bool = False,
+             encoding: str = "utf-8",
+             errors: str = "strict",
++            width: int = 120,
+             **yaml_kwargs,
+         ):
+             """
+@@ -995,6 +1031,7 @@ class Box(dict):
+             :param default_flow_style: False will recursively dump dicts
+             :param encoding: File encoding
+             :param errors: How to handle encoding errors
++            :param width: Line width for YAML output
+             :param yaml_kwargs: additional arguments to pass to yaml.dump
+             :return: string of YAML (if no filename provided)
+             """
+@@ -1004,18 +1041,19 @@ class Box(dict):
+                 default_flow_style=default_flow_style,
+                 encoding=encoding,
+                 errors=errors,
++                width=width,
+                 **yaml_kwargs,
+             )
+ 
+         @classmethod
+         def from_yaml(
+             cls,
+-            yaml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            yaml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+-        ) -> "Box":
++        ) -> Box:
+             """
+             Transform a yaml object string into a Box object. By default will use SafeLoader.
+ 
+@@ -1042,10 +1080,11 @@ class Box(dict):
+ 
+         def to_yaml(
+             self,
+-            filename: Optional[Union[str, PathLike]] = None,
++            filename: str | PathLike | None = None,
+             default_flow_style: bool = False,
+             encoding: str = "utf-8",
+             errors: str = "strict",
++            width: int = 120,
+             **yaml_kwargs,
+         ):
+             raise BoxError('yaml is unavailable on this system, please install the "ruamel.yaml" or "PyYAML" package')
+@@ -1053,19 +1092,17 @@ class Box(dict):
+         @classmethod
+         def from_yaml(
+             cls,
+-            yaml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            yaml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+-        ) -> "Box":
++        ) -> Box:
+             raise BoxError('yaml is unavailable on this system, please install the "ruamel.yaml" or "PyYAML" package')
+ 
+     if toml_write_library is not None:
+ 
+-        def to_toml(
+-            self, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict"
+-        ):
++        def to_toml(self, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict"):
+             """
+             Transform the Box object into a toml string.
+ 
+@@ -1078,9 +1115,7 @@ class Box(dict):
+ 
+     else:
+ 
+-        def to_toml(
+-            self, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict"
+-        ):
++        def to_toml(self, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict"):
+             raise BoxError('toml is unavailable on this system, please install the "tomli-w" package')
+ 
+     if toml_read_library is not None:
+@@ -1088,12 +1123,12 @@ class Box(dict):
+         @classmethod
+         def from_toml(
+             cls,
+-            toml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            toml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+-        ) -> "Box":
++        ) -> Box:
+             """
+             Transforms a toml string or file into a Box object
+ 
+@@ -1117,17 +1152,17 @@ class Box(dict):
+         @classmethod
+         def from_toml(
+             cls,
+-            toml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            toml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+-        ) -> "Box":
++        ) -> Box:
+             raise BoxError('toml is unavailable on this system, please install the "tomli" package')
+ 
+     if msgpack_available:
+ 
+-        def to_msgpack(self, filename: Optional[Union[str, PathLike]] = None, **kwargs):
++        def to_msgpack(self, filename: str | PathLike | None = None, **kwargs):
+             """
+             Transform the Box object into a msgpack string.
+ 
+@@ -1140,10 +1175,10 @@ class Box(dict):
+         @classmethod
+         def from_msgpack(
+             cls,
+-            msgpack_bytes: Optional[bytes] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            msgpack_bytes: bytes | None = None,
++            filename: str | PathLike | None = None,
+             **kwargs,
+-        ) -> "Box":
++        ) -> Box:
+             """
+             Transforms msgpack bytes or file into a Box object
+ 
+@@ -1164,16 +1199,79 @@ class Box(dict):
+ 
+     else:
+ 
+-        def to_msgpack(self, filename: Optional[Union[str, PathLike]] = None, **kwargs):
++        def to_msgpack(self, filename: str | PathLike | None = None, **kwargs):
+             raise BoxError('msgpack is unavailable on this system, please install the "msgpack" package')
+ 
+         @classmethod
+         def from_msgpack(
+             cls,
+-            msgpack_bytes: Optional[bytes] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            msgpack_bytes: bytes | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+-        ) -> "Box":
++        ) -> Box:
+             raise BoxError('msgpack is unavailable on this system, please install the "msgpack" package')
++
++    if toon_available:
++
++        def to_toon(
++            self, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict", **kwargs
++        ):
++            """
++            Transform the Box object into a TOON string.
++
++            :param filename: File to write TOON object too
++            :param encoding: File encoding
++            :param errors: How to handle encoding errors
++            :param kwargs: parameters to pass to `toon_format.encode`
++            :return: string of TOON (if no filename provided)
++            """
++            return _to_toon(self.to_dict(), filename=filename, encoding=encoding, errors=errors, **kwargs)
++
++        @classmethod
++        def from_toon(
++            cls,
++            toon_string: str | None = None,
++            filename: str | PathLike | None = None,
++            encoding: str = "utf-8",
++            errors: str = "strict",
++            **kwargs,
++        ) -> Box:
++            """
++            Transforms a TOON string or file into a Box object
++
++            :param toon_string: string to pass to `toon_format.decode`
++            :param filename: filename to open and pass to `toon_format.decode`
++            :param encoding: File encoding
++            :param errors: How to handle encoding errors
++            :param kwargs: parameters to pass to `Box()`
++            :return: Box object
++            """
++            box_args = {}
++            for arg in kwargs.copy():
++                if arg in BOX_PARAMETERS:
++                    box_args[arg] = kwargs.pop(arg)
++
++            data = _from_toon(toon_string=toon_string, filename=filename, encoding=encoding, errors=errors, **kwargs)
++            if not isinstance(data, dict):
++                raise BoxError(f"toon data not returned as a dictionary but rather a {type(data).__name__}")
++            return cls(data, **box_args)
++
++    else:
++
++        def to_toon(
++            self, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict", **kwargs
++        ):
++            raise BoxError('toon is unavailable on this system, please install the "toon_format" package')
++
++        @classmethod
++        def from_toon(
++            cls,
++            toon_string: str | None = None,
++            filename: str | PathLike | None = None,
++            encoding: str = "utf-8",
++            errors: str = "strict",
++            **kwargs,
++        ) -> Box:
++            raise BoxError('toon is unavailable on this system, please install the "toon_format" package')
+diff --git a/box/box.pyi b/box/box.pyi
+index 02ba3d4..05f0906 100644
+--- a/box/box.pyi
++++ b/box/box.pyi
+@@ -1,10 +1,11 @@
+-from collections.abc import Mapping
++from _typeshed import Incomplete
++from collections.abc import Generator, Mapping
+ from os import PathLike
+-from typing import Any, Dict, Generator, List, Optional, Tuple, Union
++from typing import Any, Literal
+ 
+ class Box(dict):
+     def __new__(
+-        cls: Any,
++        cls,
+         *args: Any,
+         default_box: bool = ...,
+         default_box_attr: Any = ...,
+@@ -16,12 +17,14 @@ class Box(dict):
+         modify_tuples_box: bool = ...,
+         box_safe_prefix: str = ...,
+         box_duplicates: str = ...,
+-        box_intact_types: Union[Tuple, List] = ...,
+-        box_recast: Dict = ...,
++        box_intact_types: tuple | list = ...,
++        box_recast: dict | None = ...,
+         box_dots: bool = ...,
+-        box_class: Union[Dict, Box] = ...,
++        box_dots_exclude: str | None = ...,
++        box_class: dict | type[Box] | None = ...,
++        box_namespace: tuple[str, ...] | Literal[False] = ...,
+         **kwargs: Any,
+-    ) -> Any: ...
++    ): ...
+     def __init__(
+         self,
+         *args: Any,
+@@ -35,83 +38,95 @@ class Box(dict):
+         modify_tuples_box: bool = ...,
+         box_safe_prefix: str = ...,
+         box_duplicates: str = ...,
+-        box_intact_types: Union[Tuple, List] = ...,
+-        box_recast: Dict = ...,
++        box_intact_types: tuple | list = ...,
++        box_recast: dict | None = ...,
+         box_dots: bool = ...,
+-        box_class: Union[Dict, Box] = ...,
++        box_dots_exclude: str | None = ...,
++        box_class: dict | type[Box] | None = ...,
++        box_namespace: tuple[str, ...] | Literal[False] = ...,
+         **kwargs: Any,
+     ) -> None: ...
+-    def __add__(self, other: Mapping[Any, Any]) -> Any: ...
+-    def __radd__(self, other: Mapping[Any, Any]) -> Any: ...
+-    def __iadd__(self, other: Mapping[Any, Any]) -> Any: ...
+-    def __or__(self, other: Mapping[Any, Any]) -> Any: ...
+-    def __ror__(self, other: Mapping[Any, Any]) -> Any: ...
+-    def __ior__(self, other: Mapping[Any, Any]) -> Any: ...  # type: ignore[override]
+-    def __sub__(self, other: Mapping[Any, Any]) -> Any: ...
+-    def __hash__(self) -> Any: ...  # type: ignore[override]
+-    def __dir__(self): ...
+-    def keys(self, dotted: Union[bool] = ...) -> Any: ...
+-    def items(self, dotted: Union[bool] = ...) -> Any: ...
+-    def get(self, key: Any, default: Any = ...): ...
++    def __add__(self, other: Mapping[Any, Any]): ...
++    def __radd__(self, other: Mapping[Any, Any]): ...
++    def __iadd__(self, other: Mapping[Any, Any]): ...
++    def __or__(self, other: Mapping[Any, Any]): ...
++    def __ror__(self, other: Mapping[Any, Any]): ...
++    def __ior__(self, other: Mapping[Any, Any]): ...  # type: ignore[override]
++    def __sub__(self, other: Mapping[Any, Any]): ...
++    def __hash__(self): ...
++    def __dir__(self) -> list[str]: ...
++    def __contains__(self, item) -> bool: ...
++    def keys(self, dotted: bool = ...): ...
++    def items(self, dotted: bool = ...): ...
++    def get(self, key, default=...): ...
+     def copy(self) -> Box: ...
+     def __copy__(self) -> Box: ...
+-    def __deepcopy__(self, memodict: Any = ...) -> Box: ...
+-    def __getitem__(self, item: Any, _ignore_default: bool = ...) -> Any: ...
+-    def __getattr__(self, item: Any) -> Any: ...
+-    def __setitem__(self, key: Any, value: Any): ...
+-    def __setattr__(self, key: Any, value: Any): ...
+-    def __delitem__(self, key: Any): ...
+-    def __delattr__(self, item: Any) -> None: ...
+-    def pop(self, key: Any, *args: Any): ...
++    def __deepcopy__(self, memodict: Incomplete | None = ...) -> Box: ...
++    def __getitem__(self, item, _ignore_default: bool = ...): ...
++    def __getattr__(self, item): ...
++    def __setitem__(self, key, value): ...
++    def __setattr__(self, key, value): ...
++    def __delitem__(self, key): ...
++    def __delattr__(self, item) -> None: ...
++    def pop(self, key, *args): ...
+     def clear(self) -> None: ...
+     def popitem(self): ...
+     def __iter__(self) -> Generator: ...
+     def __reversed__(self) -> Generator: ...
+-    def to_dict(self) -> Dict: ...
+-    def update(self, __m: Optional[Any] = ..., **kwargs: Any) -> None: ...
+-    def merge_update(self, __m: Optional[Any] = ..., **kwargs: Any) -> None: ...
+-    def setdefault(self, item: Any, default: Optional[Any] = ...): ...
+-    def to_json(
+-        self, filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ..., **json_kwargs: Any
+-    ) -> Any: ...
++    def to_dict(self) -> dict: ...
++    def update(self, *args, **kwargs) -> None: ...
++    def merge_update(self, *args, **kwargs) -> None: ...
++    def setdefault(self, item, default: Incomplete | None = ...): ...
++    def to_json(self, filename: str | PathLike | None = ..., encoding: str = ..., errors: str = ..., **json_kwargs): ...
+     @classmethod
+     def from_json(
+-        cls: Any,
+-        json_string: str = ...,
+-        filename: Union[str, PathLike] = ...,
++        cls,
++        json_string: str | None = ...,
++        filename: str | PathLike | None = ...,
+         encoding: str = ...,
+         errors: str = ...,
+-        **kwargs: Any,
++        **kwargs,
+     ) -> Box: ...
+     def to_yaml(
+         self,
+-        filename: Union[str, PathLike] = ...,
++        filename: str | PathLike | None = ...,
+         default_flow_style: bool = ...,
+         encoding: str = ...,
+         errors: str = ...,
+-        **yaml_kwargs: Any,
+-    ) -> Any: ...
++        width: int = ...,
++        **yaml_kwargs,
++    ): ...
+     @classmethod
+     def from_yaml(
+-        cls: Any,
+-        yaml_string: str = ...,
+-        filename: Union[str, PathLike] = ...,
++        cls,
++        yaml_string: str | None = ...,
++        filename: str | PathLike | None = ...,
+         encoding: str = ...,
+         errors: str = ...,
+-        **kwargs: Any,
++        **kwargs,
+     ) -> Box: ...
+-    def to_toml(self, filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ...) -> Any: ...
++    def to_toml(self, filename: str | PathLike | None = ..., encoding: str = ..., errors: str = ...): ...
+     @classmethod
+     def from_toml(
+-        cls: Any,
+-        toml_string: str = ...,
+-        filename: Union[str, PathLike] = ...,
++        cls,
++        toml_string: str | None = ...,
++        filename: str | PathLike | None = ...,
+         encoding: str = ...,
+         errors: str = ...,
+-        **kwargs: Any,
++        **kwargs,
+     ) -> Box: ...
+-    def to_msgpack(self, filename: Union[str, PathLike] = ..., **kwargs: Any) -> Any: ...
++    def to_msgpack(self, filename: str | PathLike | None = ..., **kwargs): ...
+     @classmethod
+     def from_msgpack(
+-        cls: Any, msgpack_bytes: bytes = ..., filename: Union[str, PathLike] = ..., **kwargs: Any
++        cls, msgpack_bytes: bytes | None = ..., filename: str | PathLike | None = ..., **kwargs
++    ) -> Box: ...
++    def to_toon(self, filename: str | PathLike | None = ..., encoding: str = ..., errors: str = ..., **kwargs): ...
++    @classmethod
++    def from_toon(
++        cls,
++        toon_string: str | None = ...,
++        filename: str | PathLike | None = ...,
++        encoding: str = ...,
++        errors: str = ...,
++        **kwargs,
+     ) -> Box: ...
+diff --git a/box/box_list.py b/box/box_list.py
+index 750f3f0..72609ff 100644
+--- a/box/box_list.py
++++ b/box/box_list.py
+@@ -1,11 +1,14 @@
+ #!/usr/bin/env python
+ # -*- coding: utf-8 -*-
+ #
+-# Copyright (c) 2017-2023 - Chris Griffith - MIT License
++# Copyright (c) 2017-2026 - Chris Griffith - MIT License
++from __future__ import annotations
++
+ import copy
+ import re
++from collections.abc import Iterable
+ from os import PathLike
+-from typing import Optional, Iterable, Type, Union
++from typing import Any
+ 
+ import box
+ from box.converters import (
+@@ -14,15 +17,17 @@ from box.converters import (
+     _from_json,
+     _from_msgpack,
+     _from_toml,
++    _from_toon,
+     _from_yaml,
+     _to_csv,
+     _to_json,
+     _to_msgpack,
+     _to_toml,
++    _to_toon,
+     _to_yaml,
+     msgpack_available,
++    toon_available,
+     toml_read_library,
+-    toml_write_library,
+     yaml_available,
+ )
+ from box.exceptions import BoxError, BoxTypeError
+@@ -41,16 +46,17 @@ class BoxList(list):
+         # This is required for pickling to work correctly
+         obj.box_options = {"box_class": box.Box}
+         obj.box_options.update(kwargs)
+-        obj.box_org_ref = 0
++        obj.box_org_ref = None
+         return obj
+ 
+-    def __init__(self, iterable: Optional[Iterable] = None, box_class: Type[box.Box] = box.Box, **box_options):
++    def __init__(self, iterable: Iterable | None = None, box_class: type[box.Box] = box.Box, **box_options):
+         self.box_options = box_options
+         self.box_options["box_class"] = box_class
+-        self.box_org_ref = id(iterable) if iterable else 0
++        self.box_org_ref = iterable
+         if iterable:
+             for x in iterable:
+                 self.append(x)
++        self.box_org_ref = None
+         if box_options.get("frozen_box"):
+ 
+             def frozen(*args, **kwargs):
+@@ -66,6 +72,14 @@ class BoxList(list):
+             if len(list_pos.group()) == len(item):
+                 return value
+             return value.__getitem__(item[len(list_pos.group()) :].lstrip("."))
++        if isinstance(item, tuple):
++            result = self
++            for idx in item:
++                if isinstance(result, list):
++                    result = result[idx]
++                else:
++                    raise BoxTypeError(f"Cannot numpy-style indexing on {type(result).__name__}.")
++            return result
+         return super().__getitem__(item)
+ 
+     def __delitem__(self, key):
+@@ -86,9 +100,17 @@ class BoxList(list):
+         if self.box_options.get("box_dots") and isinstance(key, str) and key.startswith("["):
+             list_pos = _list_pos_re.search(key)
+             pos = int(list_pos.groups()[0])
++            if pos >= len(self) and self.box_options.get("default_box"):
++                self.extend([None] * (pos - len(self) + 1))
+             if len(list_pos.group()) == len(key):
+                 return super().__setitem__(pos, value)
+-            return super().__getitem__(pos).__setitem__(key[len(list_pos.group()) :].lstrip("."), value)
++            children = key[len(list_pos.group()) :].lstrip(".")
++            if self.box_options.get("default_box"):
++                if children[0] == "[":
++                    super().__setitem__(pos, box.BoxList(**self.box_options))
++                else:
++                    super().__setitem__(pos, self.box_options.get("box_class")(**self.box_options))
++            return super().__getitem__(pos).__setitem__(children, value)
+         super().__setitem__(key, value)
+ 
+     def _is_intact_type(self, obj):
+@@ -102,7 +124,11 @@ class BoxList(list):
+         elif isinstance(p_object, box.Box):
+             p_object._box_config.update(self.box_options)
+         if isinstance(p_object, list) and not self._is_intact_type(p_object):
+-            p_object = self if id(p_object) == self.box_org_ref else self.__class__(p_object, **self.box_options)
++            p_object = (
++                self
++                if p_object is self or p_object is self.box_org_ref
++                else self.__class__(p_object, **self.box_options)
++            )
+         elif isinstance(p_object, BoxList):
+             p_object.box_options.update(self.box_options)
+         return p_object
+@@ -117,7 +143,7 @@ class BoxList(list):
+     def insert(self, index, p_object):
+         super().insert(index, self._convert(p_object))
+ 
+-    def _dotted_helper(self):
++    def _dotted_helper(self) -> list[str]:
+         keys = []
+         for idx, item in enumerate(self):
+             added = False
+@@ -134,7 +160,7 @@ class BoxList(list):
+         return keys
+ 
+     def __repr__(self):
+-        return f"BoxList({self.to_list()})"
++        return f"{self.__class__.__name__}({self.to_list()})"
+ 
+     def __str__(self):
+         return str(self.to_list())
+@@ -150,15 +176,15 @@ class BoxList(list):
+             out.append(copy.deepcopy(k, memo=memo))
+         return out
+ 
+-    def __hash__(self):
++    def __hash__(self) -> int:  # type: ignore[override]
+         if self.box_options.get("frozen_box"):
+             hashing = 98765
+             hashing ^= hash(tuple(self))
+             return hashing
+         raise BoxTypeError("unhashable type: 'BoxList'")
+ 
+-    def to_list(self):
+-        new_list = []
++    def to_list(self) -> list:
++        new_list: list[Any] = []
+         for x in self:
+             if x is self:
+                 new_list.append(new_list)
+@@ -172,7 +198,7 @@ class BoxList(list):
+ 
+     def to_json(
+         self,
+-        filename: Optional[Union[str, PathLike]] = None,
++        filename: str | PathLike | None = None,
+         encoding: str = "utf-8",
+         errors: str = "strict",
+         multiline: bool = False,
+@@ -198,8 +224,8 @@ class BoxList(list):
+     @classmethod
+     def from_json(
+         cls,
+-        json_string: Optional[str] = None,
+-        filename: Optional[Union[str, PathLike]] = None,
++        json_string: str | None = None,
++        filename: str | PathLike | None = None,
+         encoding: str = "utf-8",
+         errors: str = "strict",
+         multiline: bool = False,
+@@ -234,10 +260,11 @@ class BoxList(list):
+ 
+         def to_yaml(
+             self,
+-            filename: Optional[Union[str, PathLike]] = None,
++            filename: str | PathLike | None = None,
+             default_flow_style: bool = False,
+             encoding: str = "utf-8",
+             errors: str = "strict",
++            width: int = 120,
+             **yaml_kwargs,
+         ):
+             """
+@@ -247,6 +274,7 @@ class BoxList(list):
+             :param default_flow_style: False will recursively dump dicts
+             :param encoding: File encoding
+             :param errors: How to handle encoding errors
++            :param width: Line width for YAML output
+             :param yaml_kwargs: additional arguments to pass to yaml.dump
+             :return: string of YAML or return of `yaml.dump`
+             """
+@@ -256,14 +284,15 @@ class BoxList(list):
+                 default_flow_style=default_flow_style,
+                 encoding=encoding,
+                 errors=errors,
++                width=width,
+                 **yaml_kwargs,
+             )
+ 
+         @classmethod
+         def from_yaml(
+             cls,
+-            yaml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            yaml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+@@ -294,10 +323,11 @@ class BoxList(list):
+ 
+         def to_yaml(
+             self,
+-            filename: Optional[Union[str, PathLike]] = None,
++            filename: str | PathLike | None = None,
+             default_flow_style: bool = False,
+             encoding: str = "utf-8",
+             errors: str = "strict",
++            width: int = 120,
+             **yaml_kwargs,
+         ):
+             raise BoxError('yaml is unavailable on this system, please install the "ruamel.yaml" or "PyYAML" package')
+@@ -305,8 +335,8 @@ class BoxList(list):
+         @classmethod
+         def from_yaml(
+             cls,
+-            yaml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            yaml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+@@ -317,7 +347,7 @@ class BoxList(list):
+ 
+         def to_toml(
+             self,
+-            filename: Optional[Union[str, PathLike]] = None,
++            filename: str | PathLike | None = None,
+             key_name: str = "toml",
+             encoding: str = "utf-8",
+             errors: str = "strict",
+@@ -338,7 +368,7 @@ class BoxList(list):
+ 
+         def to_toml(
+             self,
+-            filename: Optional[Union[str, PathLike]] = None,
++            filename: str | PathLike | None = None,
+             key_name: str = "toml",
+             encoding: str = "utf-8",
+             errors: str = "strict",
+@@ -350,8 +380,8 @@ class BoxList(list):
+         @classmethod
+         def from_toml(
+             cls,
+-            toml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            toml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             key_name: str = "toml",
+             encoding: str = "utf-8",
+             errors: str = "strict",
+@@ -384,8 +414,8 @@ class BoxList(list):
+         @classmethod
+         def from_toml(
+             cls,
+-            toml_string: Optional[str] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            toml_string: str | None = None,
++            filename: str | PathLike | None = None,
+             key_name: str = "toml",
+             encoding: str = "utf-8",
+             errors: str = "strict",
+@@ -395,7 +425,7 @@ class BoxList(list):
+ 
+     if msgpack_available:
+ 
+-        def to_msgpack(self, filename: Optional[Union[str, PathLike]] = None, **kwargs):
++        def to_msgpack(self, filename: str | PathLike | None = None, **kwargs):
+             """
+             Transform the BoxList object into a toml string.
+ 
+@@ -405,9 +435,7 @@ class BoxList(list):
+             return _to_msgpack(self.to_list(), filename=filename, **kwargs)
+ 
+         @classmethod
+-        def from_msgpack(
+-            cls, msgpack_bytes: Optional[bytes] = None, filename: Optional[Union[str, PathLike]] = None, **kwargs
+-        ):
++        def from_msgpack(cls, msgpack_bytes: bytes | None = None, filename: str | PathLike | None = None, **kwargs):
+             """
+             Transforms a toml string or file into a BoxList object
+ 
+@@ -428,28 +456,91 @@ class BoxList(list):
+ 
+     else:
+ 
+-        def to_msgpack(self, filename: Optional[Union[str, PathLike]] = None, **kwargs):
++        def to_msgpack(self, filename: str | PathLike | None = None, **kwargs):
+             raise BoxError('msgpack is unavailable on this system, please install the "msgpack" package')
+ 
+         @classmethod
+         def from_msgpack(
+             cls,
+-            msgpack_bytes: Optional[bytes] = None,
+-            filename: Optional[Union[str, PathLike]] = None,
++            msgpack_bytes: bytes | None = None,
++            filename: str | PathLike | None = None,
+             encoding: str = "utf-8",
+             errors: str = "strict",
+             **kwargs,
+         ):
+             raise BoxError('msgpack is unavailable on this system, please install the "msgpack" package')
+ 
+-    def to_csv(self, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict"):
++    if toon_available:
++
++        def to_toon(
++            self, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict", **kwargs
++        ):
++            """
++            Transform the BoxList object into a TOON string.
++
++            :param filename: File to write TOON object too
++            :param encoding: File encoding
++            :param errors: How to handle encoding errors
++            :param kwargs: parameters to pass to `toon_format.encode`
++            :return: string of TOON (if no filename provided)
++            """
++            return _to_toon(self.to_list(), filename=filename, encoding=encoding, errors=errors, **kwargs)
++
++        @classmethod
++        def from_toon(
++            cls,
++            toon_string: str | None = None,
++            filename: str | PathLike | None = None,
++            encoding: str = "utf-8",
++            errors: str = "strict",
++            **kwargs,
++        ):
++            """
++            Transforms a TOON string or file into a BoxList object
++
++            :param toon_string: string to pass to `toon_format.decode`
++            :param filename: filename to open and pass to `toon_format.decode`
++            :param encoding: File encoding
++            :param errors: How to handle encoding errors
++            :param kwargs: parameters to pass to `BoxList()`
++            :return: BoxList object
++            """
++            box_args = {}
++            for arg in list(kwargs.keys()):
++                if arg in BOX_PARAMETERS:
++                    box_args[arg] = kwargs.pop(arg)
++
++            data = _from_toon(toon_string=toon_string, filename=filename, encoding=encoding, errors=errors, **kwargs)
++            if not isinstance(data, list):
++                raise BoxError(f"toon data not returned as a list but rather a {type(data).__name__}")
++            return cls(data, **box_args)
++
++    else:
++
++        def to_toon(
++            self, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict", **kwargs
++        ):
++            raise BoxError('toon is unavailable on this system, please install the "toon_format" package')
++
++        @classmethod
++        def from_toon(
++            cls,
++            toon_string: str | None = None,
++            filename: str | PathLike | None = None,
++            encoding: str = "utf-8",
++            errors: str = "strict",
++            **kwargs,
++        ):
++            raise BoxError('toon is unavailable on this system, please install the "toon_format" package')
++
++    def to_csv(self, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict"):
+         return _to_csv(self, filename=filename, encoding=encoding, errors=errors)
+ 
+     @classmethod
+     def from_csv(
+         cls,
+-        csv_string: Optional[str] = None,
+-        filename: Optional[Union[str, PathLike]] = None,
++        csv_string: str | None = None,
++        filename: str | PathLike | None = None,
+         encoding: str = "utf-8",
+         errors: str = "strict",
+     ):
+diff --git a/box/box_list.pyi b/box/box_list.pyi
+index dbd2007..a9e769e 100644
+--- a/box/box_list.pyi
++++ b/box/box_list.pyi
+@@ -1,33 +1,34 @@
+ import box
+ from box.converters import (
+-    BOX_PARAMETERS,
+-    msgpack_available,
+-    yaml_available,
+-    toml_read_library,
+-    toml_write_library,
++    BOX_PARAMETERS as BOX_PARAMETERS,
++    msgpack_available as msgpack_available,
++    toml_read_library as toml_read_library,
++    toml_write_library as toml_write_library,
++    yaml_available as yaml_available,
+ )
+-from box.exceptions import BoxError as BoxError, BoxTypeError as BoxTypeError
++from collections.abc import Iterable
+ from os import PathLike as PathLike
+-from typing import Any, Iterable, Optional, Type, Union
++from typing import Any
+ 
+ class BoxList(list):
+     def __new__(cls, *args: Any, **kwargs: Any): ...
+-    box_options: Any = ...
+-    box_org_ref: Any = ...
+-    def __init__(self, iterable: Iterable = ..., box_class: Type[box.Box] = ..., **box_options: Any) -> None: ...
++    box_options: Any
++    box_org_ref: Any
++    def __init__(self, iterable: Iterable = ..., box_class: type[box.Box] = ..., **box_options: Any) -> None: ...
+     def __getitem__(self, item: Any): ...
+     def __delitem__(self, key: Any): ...
+     def __setitem__(self, key: Any, value: Any): ...
+     def append(self, p_object: Any) -> None: ...
+     def extend(self, iterable: Any) -> None: ...
+     def insert(self, index: Any, p_object: Any) -> None: ...
+-    def __copy__(self): ...
+-    def __deepcopy__(self, memo: Optional[Any] = ...): ...
+-    def __hash__(self) -> Any: ...  # type: ignore[override]
+-    def to_list(self): ...
++    def __copy__(self) -> BoxList: ...
++    def __deepcopy__(self, memo: Any | None = ...) -> BoxList: ...
++    def __hash__(self) -> int: ...  # type: ignore[override]
++    def to_list(self) -> list: ...
++    def _dotted_helper(self) -> list[str]: ...
+     def to_json(
+         self,
+-        filename: Union[str, PathLike] = ...,
++        filename: str | PathLike = ...,
+         encoding: str = ...,
+         errors: str = ...,
+         multiline: bool = ...,
+@@ -35,9 +36,9 @@ class BoxList(list):
+     ) -> Any: ...
+     @classmethod
+     def from_json(
+-        cls: Any,
++        cls,
+         json_string: str = ...,
+-        filename: Union[str, PathLike] = ...,
++        filename: str | PathLike = ...,
+         encoding: str = ...,
+         errors: str = ...,
+         multiline: bool = ...,
+@@ -45,42 +46,50 @@ class BoxList(list):
+     ) -> Any: ...
+     def to_yaml(
+         self,
+-        filename: Union[str, PathLike] = ...,
++        filename: str | PathLike = ...,
+         default_flow_style: bool = ...,
+         encoding: str = ...,
+         errors: str = ...,
++        width: int = ...,
+         **yaml_kwargs: Any,
+     ) -> Any: ...
+     @classmethod
+     def from_yaml(
+-        cls: Any,
++        cls,
+         yaml_string: str = ...,
+-        filename: Union[str, PathLike] = ...,
++        filename: str | PathLike = ...,
+         encoding: str = ...,
+         errors: str = ...,
+         **kwargs: Any,
+     ) -> Any: ...
+     def to_toml(
+-        self, filename: Union[str, PathLike] = ..., key_name: str = ..., encoding: str = ..., errors: str = ...
++        self, filename: str | PathLike = ..., key_name: str = ..., encoding: str = ..., errors: str = ...
+     ) -> Any: ...
+     @classmethod
+     def from_toml(
+-        cls: Any,
++        cls,
+         toml_string: str = ...,
+-        filename: Union[str, PathLike] = ...,
++        filename: str | PathLike = ...,
+         key_name: str = ...,
+         encoding: str = ...,
+         errors: str = ...,
+         **kwargs: Any,
+     ) -> Any: ...
+-    def to_msgpack(self, filename: Union[str, PathLike] = ..., **kwargs: Any) -> Any: ...
++    def to_msgpack(self, filename: str | PathLike = ..., **kwargs: Any) -> Any: ...
+     @classmethod
+-    def from_msgpack(
+-        cls: Any, msgpack_bytes: bytes = ..., filename: Union[str, PathLike] = ..., **kwargs: Any
++    def from_msgpack(cls, msgpack_bytes: bytes = ..., filename: str | PathLike = ..., **kwargs: Any) -> Any: ...
++    def to_toon(self, filename: str | PathLike = ..., encoding: str = ..., errors: str = ..., **kwargs: Any) -> Any: ...
++    @classmethod
++    def from_toon(
++        cls,
++        toon_string: str = ...,
++        filename: str | PathLike = ...,
++        encoding: str = ...,
++        errors: str = ...,
++        **kwargs: Any,
+     ) -> Any: ...
+-    def to_csv(self, filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ...) -> Any: ...
++    def to_csv(self, filename: str | PathLike = ..., encoding: str = ..., errors: str = ...) -> Any: ...
+     @classmethod
+     def from_csv(
+-        cls: Any, csv_string: str = ..., filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ...
++        cls, csv_string: str = ..., filename: str | PathLike = ..., encoding: str = ..., errors: str = ...
+     ) -> Any: ...
+-    def _dotted_helper(self) -> Any: ...
+diff --git a/box/config_box.py b/box/config_box.py
+index 0d42b3b..5f8ad55 100644
+--- a/box/config_box.py
++++ b/box/config_box.py
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env python
+ # -*- coding: utf-8 -*-
++from __future__ import annotations
+ 
+ from box.box import Box
+ 
+@@ -29,7 +30,7 @@ class ConfigBox(Box):
+         except AttributeError:
+             return super().__getattr__(item.lower())
+ 
+-    def __dir__(self):
++    def __dir__(self) -> list[str]:
+         return super().__dir__() + ["bool", "int", "float", "list", "getboolean", "getfloat", "getint"]
+ 
+     def bool(self, item, default=None):
+@@ -123,7 +124,7 @@ class ConfigBox(Box):
+         return self.float(item, default)
+ 
+     def __repr__(self):
+-        return "ConfigBox({0})".format(str(self.to_dict()))
++        return f"{self.__class__.__name__}({str(self.to_dict())})"
+ 
+     def copy(self):
+         return ConfigBox(super().copy())
+diff --git a/box/config_box.pyi b/box/config_box.pyi
+index 75afb44..6d72f27 100644
+--- a/box/config_box.pyi
++++ b/box/config_box.pyi
+@@ -1,15 +1,15 @@
+ from box.box import Box as Box
+-from typing import Any, Optional
++from typing import Any
+ 
+ class ConfigBox(Box):
+     def __getattr__(self, item: Any): ...
+-    def __dir__(self): ...
+-    def bool(self, item: Any, default: Optional[Any] = ...): ...
+-    def int(self, item: Any, default: Optional[Any] = ...): ...
+-    def float(self, item: Any, default: Optional[Any] = ...): ...
+-    def list(self, item: Any, default: Optional[Any] = ..., spliter: str = ..., strip: bool = ..., mod: Optional[Any] = ...): ...  # type: ignore
+-    def getboolean(self, item: Any, default: Optional[Any] = ...): ...
+-    def getint(self, item: Any, default: Optional[Any] = ...): ...
+-    def getfloat(self, item: Any, default: Optional[Any] = ...): ...
+-    def copy(self): ...
+-    def __copy__(self): ...
++    def __dir__(self) -> list[str]: ...
++    def bool(self, item: Any, default: Any | None = ...): ...
++    def int(self, item: Any, default: Any | None = ...): ...
++    def float(self, item: Any, default: Any | None = ...): ...
++    def list(self, item: Any, default: Any | None = ..., spliter: str = ..., strip: bool = ..., mod: Any | None = ...): ...  # type: ignore
++    def getboolean(self, item: Any, default: Any | None = ...): ...
++    def getint(self, item: Any, default: Any | None = ...): ...
++    def getfloat(self, item: Any, default: Any | None = ...): ...
++    def copy(self) -> ConfigBox: ...
++    def __copy__(self) -> ConfigBox: ...
+diff --git a/box/converters.py b/box/converters.py
+index 29da488..bb91ba6 100644
+--- a/box/converters.py
++++ b/box/converters.py
+@@ -1,15 +1,16 @@
+ #!/usr/bin/env python
+ # -*- coding: utf-8 -*-
++from __future__ import annotations
+ 
+ # Abstract converter functions for use in any Box class
+ 
+ import csv
+ import json
+-import sys
++from collections.abc import Callable
+ from io import StringIO
+ from os import PathLike
+ from pathlib import Path
+-from typing import Union, Optional, Dict, Any, Callable
++from typing import Any
+ 
+ from box.exceptions import BoxError
+ 
+@@ -30,9 +31,26 @@ try:
+ except ImportError:
+     pyyaml_available = False
+ 
+-toml_read_library: Optional[Any] = None
+-toml_write_library: Optional[Any] = None
+-toml_decode_error: Optional[Callable] = None
++MISSING_PARSER_ERROR = "No YAML Parser available, please install ruamel.yaml>=0.17 or PyYAML"
++
++toml_read_library: Any | None = None
++toml_write_library: Any | None = None
++toml_decode_error: Callable | None = None
++
++__all__ = [
++    "_to_json",
++    "_to_yaml",
++    "_to_toml",
++    "_to_csv",
++    "_to_msgpack",
++    "_to_toon",
++    "_from_json",
++    "_from_yaml",
++    "_from_toml",
++    "_from_csv",
++    "_from_msgpack",
++    "_from_toon",
++]
+ 
+ 
+ class BoxTomlDecodeError(BoxError):
+@@ -90,25 +108,36 @@ except ImportError:
+     msgpack = None  # type: ignore
+     msgpack_available = False
+ 
++toon_available = True
++
++try:
++    from toon_format import encode as toon_encode, decode as toon_decode
++except ImportError:
++    toon_available = False
++
+ yaml_available = pyyaml_available or ruamel_available
+ 
+ BOX_PARAMETERS = (
+     "default_box",
+     "default_box_attr",
+-    "conversion_box",
++    "default_box_none_transform",
++    "default_box_create_on_get",
+     "frozen_box",
+     "camel_killer_box",
++    "conversion_box",
++    "modify_tuples_box",
+     "box_safe_prefix",
+     "box_duplicates",
+-    "default_box_none_transform",
+-    "box_dots",
+-    "modify_tuples_box",
+     "box_intact_types",
++    "box_dots",
++    "box_dots_exclude",
+     "box_recast",
++    "box_class",
++    "box_namespace",
+ )
+ 
+ 
+-def _exists(filename: Union[str, PathLike], create: bool = False) -> Path:
++def _exists(filename: str | PathLike, create: bool = False) -> Path:
+     path = Path(filename)
+     if create:
+         try:
+@@ -125,7 +154,7 @@ def _exists(filename: Union[str, PathLike], create: bool = False) -> Path:
+ 
+ 
+ def _to_json(
+-    obj, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict", **json_kwargs
++    obj, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict", **json_kwargs
+ ):
+     if filename:
+         _exists(filename, create=True)
+@@ -136,8 +165,8 @@ def _to_json(
+ 
+ 
+ def _from_json(
+-    json_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
++    json_string: str | None = None,
++    filename: str | PathLike | None = None,
+     encoding: str = "utf-8",
+     errors: str = "strict",
+     multiline: bool = False,
+@@ -162,12 +191,13 @@ def _from_json(
+ 
+ def _to_yaml(
+     obj,
+-    filename: Optional[Union[str, PathLike]] = None,
++    filename: str | PathLike | None = None,
+     default_flow_style: bool = False,
+     encoding: str = "utf-8",
+     errors: str = "strict",
+     ruamel_typ: str = "rt",
+-    ruamel_attrs: Optional[Dict] = None,
++    ruamel_attrs: dict | None = None,
++    width: int = 120,
+     **yaml_kwargs,
+ ):
+     if not ruamel_attrs:
+@@ -178,36 +208,38 @@ def _to_yaml(
+             if ruamel_available:
+                 yaml_dumper = YAML(typ=ruamel_typ)
+                 yaml_dumper.default_flow_style = default_flow_style
++                yaml_dumper.width = width
+                 for attr, value in ruamel_attrs.items():
+                     setattr(yaml_dumper, attr, value)
+                 return yaml_dumper.dump(obj, stream=f, **yaml_kwargs)
+             elif pyyaml_available:
+-                return yaml.dump(obj, stream=f, default_flow_style=default_flow_style, **yaml_kwargs)
++                return yaml.dump(obj, stream=f, default_flow_style=default_flow_style, width=width, **yaml_kwargs)
+             else:
+-                raise BoxError("No YAML Parser available, please install ruamel.yaml>0.17 or PyYAML")
++                raise BoxError(MISSING_PARSER_ERROR)
+ 
+     else:
+         if ruamel_available:
+             yaml_dumper = YAML(typ=ruamel_typ)
+             yaml_dumper.default_flow_style = default_flow_style
++            yaml_dumper.width = width
+             for attr, value in ruamel_attrs.items():
+                 setattr(yaml_dumper, attr, value)
+             with StringIO() as string_stream:
+                 yaml_dumper.dump(obj, stream=string_stream, **yaml_kwargs)
+                 return string_stream.getvalue()
+         elif pyyaml_available:
+-            return yaml.dump(obj, default_flow_style=default_flow_style, **yaml_kwargs)
++            return yaml.dump(obj, default_flow_style=default_flow_style, width=width, **yaml_kwargs)
+         else:
+-            raise BoxError("No YAML Parser available, please install ruamel.yaml>0.17 or PyYAML")
++            raise BoxError(MISSING_PARSER_ERROR)
+ 
+ 
+ def _from_yaml(
+-    yaml_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
++    yaml_string: str | None = None,
++    filename: str | PathLike | None = None,
+     encoding: str = "utf-8",
+     errors: str = "strict",
+     ruamel_typ: str = "rt",
+-    ruamel_attrs: Optional[Dict] = None,
++    ruamel_attrs: dict | None = None,
+     **kwargs,
+ ):
+     if not ruamel_attrs:
+@@ -225,7 +257,7 @@ def _from_yaml(
+                     kwargs["Loader"] = yaml.SafeLoader
+                 data = yaml.load(f, **kwargs)
+             else:
+-                raise BoxError("No YAML Parser available, please install ruamel.yaml>0.15 or PyYAML")
++                raise BoxError(MISSING_PARSER_ERROR)
+     elif yaml_string:
+         if ruamel_available:
+             yaml_loader = YAML(typ=ruamel_typ)
+@@ -237,13 +269,13 @@ def _from_yaml(
+                 kwargs["Loader"] = yaml.SafeLoader
+             data = yaml.load(yaml_string, **kwargs)
+         else:
+-            raise BoxError("No YAML Parser available, please install ruamel.yaml>0.17 or PyYAML")
++            raise BoxError(MISSING_PARSER_ERROR)
+     else:
+         raise BoxError("from_yaml requires a string or filename")
+     return data
+ 
+ 
+-def _to_toml(obj, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict"):
++def _to_toml(obj, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict"):
+     if filename:
+         _exists(filename, create=True)
+         if toml_write_library.__name__ == "toml":  # type: ignore
+@@ -266,8 +298,8 @@ def _to_toml(obj, filename: Optional[Union[str, PathLike]] = None, encoding: str
+ 
+ 
+ def _from_toml(
+-    toml_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
++    toml_string: str | None = None,
++    filename: str | PathLike | None = None,
+     encoding: str = "utf-8",
+     errors: str = "strict",
+ ):
+@@ -286,7 +318,7 @@ def _from_toml(
+     return data
+ 
+ 
+-def _to_msgpack(obj, filename: Optional[Union[str, PathLike]] = None, **kwargs):
++def _to_msgpack(obj, filename: str | PathLike | None = None, **kwargs):
+     if filename:
+         _exists(filename, create=True)
+         with open(filename, "wb") as f:
+@@ -295,7 +327,7 @@ def _to_msgpack(obj, filename: Optional[Union[str, PathLike]] = None, **kwargs):
+         return msgpack.packb(obj, **kwargs)
+ 
+ 
+-def _from_msgpack(msgpack_bytes: Optional[bytes] = None, filename: Optional[Union[str, PathLike]] = None, **kwargs):
++def _from_msgpack(msgpack_bytes: bytes | None = None, filename: str | PathLike | None = None, **kwargs):
+     if filename:
+         _exists(filename)
+         with open(filename, "rb") as f:
+@@ -307,8 +339,35 @@ def _from_msgpack(msgpack_bytes: Optional[bytes] = None, filename: Optional[Unio
+     return data
+ 
+ 
++def _to_toon(obj, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict", **kwargs):
++    if filename:
++        _exists(filename, create=True)
++        with open(filename, "w", encoding=encoding, errors=errors) as f:
++            f.write(toon_encode(obj, **kwargs))
++    else:
++        return toon_encode(obj, **kwargs)
++
++
++def _from_toon(
++    toon_string: str | None = None,
++    filename: str | PathLike | None = None,
++    encoding: str = "utf-8",
++    errors: str = "strict",
++    **kwargs,
++):
++    if filename:
++        _exists(filename)
++        with open(filename, "r", encoding=encoding, errors=errors) as f:
++            data = toon_decode(f.read(), **kwargs)
++    elif toon_string:
++        data = toon_decode(toon_string, **kwargs)
++    else:
++        raise BoxError("from_toon requires a string or filename")
++    return data
++
++
+ def _to_csv(
+-    box_list, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict", **kwargs
++    box_list, filename: str | PathLike | None = None, encoding: str = "utf-8", errors: str = "strict", **kwargs
+ ):
+     csv_column_names = list(box_list[0].keys())
+     for row in box_list:
+@@ -330,8 +389,8 @@ def _to_csv(
+ 
+ 
+ def _from_csv(
+-    csv_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
++    csv_string: str | None = None,
++    filename: str | PathLike | None = None,
+     encoding: str = "utf-8",
+     errors: str = "strict",
+     **kwargs,
+diff --git a/box/converters.pyi b/box/converters.pyi
+index 5f94f33..975b902 100644
+--- a/box/converters.pyi
++++ b/box/converters.pyi
+@@ -1,66 +1,67 @@
+-from box.exceptions import BoxError as BoxError
+-from os import PathLike as PathLike
+-from typing import Any, Union, Optional, Dict, Callable
++from collections.abc import Callable
++from os import PathLike
++from typing import Any
+ 
+ yaml_available: bool
+ toml_available: bool
+ msgpack_available: bool
++toon_available: bool
+ BOX_PARAMETERS: Any
+-toml_read_library: Optional[Any]
+-toml_write_library: Optional[Any]
+-toml_decode_error: Optional[Callable]
++toml_read_library: Any | None
++toml_write_library: Any | None
++toml_decode_error: Callable | None
+ 
+-def _exists(filename: Union[str, PathLike], create: bool = False) -> Any: ...
+-def _to_json(
+-    obj, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict", **json_kwargs
+-) -> Any: ...
++def _to_json(obj, filename: str | PathLike | None = ..., encoding: str = ..., errors: str = ..., **json_kwargs): ...
+ def _from_json(
+-    json_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
+-    encoding: str = "utf-8",
+-    errors: str = "strict",
+-    multiline: bool = False,
++    json_string: str | None = ...,
++    filename: str | PathLike | None = ...,
++    encoding: str = ...,
++    errors: str = ...,
++    multiline: bool = ...,
+     **kwargs,
+-) -> Any: ...
++): ...
+ def _to_yaml(
+     obj,
+-    filename: Optional[Union[str, PathLike]] = None,
+-    default_flow_style: bool = False,
+-    encoding: str = "utf-8",
+-    errors: str = "strict",
+-    ruamel_typ: str = "rt",
+-    ruamel_attrs: Optional[Dict] = None,
++    filename: str | PathLike | None = ...,
++    default_flow_style: bool = ...,
++    encoding: str = ...,
++    errors: str = ...,
++    ruamel_typ: str = ...,
++    ruamel_attrs: dict | None = ...,
++    width: int = ...,
+     **yaml_kwargs,
+-) -> Any: ...
++): ...
+ def _from_yaml(
+-    yaml_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
+-    encoding: str = "utf-8",
+-    errors: str = "strict",
+-    ruamel_typ: str = "rt",
+-    ruamel_attrs: Optional[Dict] = None,
++    yaml_string: str | None = ...,
++    filename: str | PathLike | None = ...,
++    encoding: str = ...,
++    errors: str = ...,
++    ruamel_typ: str = ...,
++    ruamel_attrs: dict | None = ...,
+     **kwargs,
+-) -> Any: ...
+-def _to_toml(
+-    obj, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict"
+-) -> Any: ...
++): ...
++def _to_toml(obj, filename: str | PathLike | None = ..., encoding: str = ..., errors: str = ...): ...
+ def _from_toml(
+-    toml_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
+-    encoding: str = "utf-8",
+-    errors: str = "strict",
+-) -> Any: ...
+-def _to_msgpack(obj, filename: Optional[Union[str, PathLike]] = None, **kwargs) -> Any: ...
+-def _from_msgpack(
+-    msgpack_bytes: Optional[bytes] = None, filename: Optional[Union[str, PathLike]] = None, **kwargs
+-) -> Any: ...
+-def _to_csv(
+-    box_list, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict", **kwargs
+-) -> Any: ...
++    toml_string: str | None = ...,
++    filename: str | PathLike | None = ...,
++    encoding: str = ...,
++    errors: str = ...,
++): ...
++def _to_msgpack(obj, filename: str | PathLike | None = ..., **kwargs): ...
++def _from_msgpack(msgpack_bytes: bytes | None = ..., filename: str | PathLike | None = ..., **kwargs): ...
++def _to_toon(obj, filename: str | PathLike | None = ..., encoding: str = ..., errors: str = ..., **kwargs): ...
++def _from_toon(
++    toon_string: str | None = ...,
++    filename: str | PathLike | None = ...,
++    encoding: str = ...,
++    errors: str = ...,
++    **kwargs,
++): ...
++def _to_csv(box_list, filename: str | PathLike | None = ..., encoding: str = ..., errors: str = ..., **kwargs): ...
+ def _from_csv(
+-    csv_string: Optional[str] = None,
+-    filename: Optional[Union[str, PathLike]] = None,
+-    encoding: str = "utf-8",
+-    errors: str = "strict",
++    csv_string: str | None = ...,
++    filename: str | PathLike | None = ...,
++    encoding: str = ...,
++    errors: str = ...,
+     **kwargs,
+-) -> Any: ...
++): ...
+diff --git a/box/from_file.py b/box/from_file.py
+index 8f4ce68..3fb7a6e 100644
+--- a/box/from_file.py
++++ b/box/from_file.py
+@@ -1,14 +1,16 @@
+ #!/usr/bin/env python
+ # -*- coding: utf-8 -*-
++from __future__ import annotations
++
++import sys
++from collections.abc import Callable
+ from json import JSONDecodeError
+ from os import PathLike
+ from pathlib import Path
+-from typing import Optional, Callable, Dict, Union
+-import sys
+ 
+ from box.box import Box
+ from box.box_list import BoxList
+-from box.converters import msgpack_available, toml_read_library, yaml_available, toml_decode_error
++from box.converters import msgpack_available, toon_available, toml_read_library, yaml_available, toml_decode_error
+ from box.exceptions import BoxError
+ 
+ try:
+@@ -24,6 +26,11 @@ try:
+ except ImportError:
+     UnpackException = False  # type: ignore
+ 
++try:
++    from toon_format import ToonDecodeError  # type: ignore
++except ImportError:
++    ToonDecodeError = False  # type: ignore
++
+ 
+ __all__ = ["box_from_file", "box_from_string"]
+ 
+@@ -74,6 +81,17 @@ def _to_msgpack(file, _, __, **kwargs):
+         return BoxList.from_msgpack(filename=file, **kwargs)
+ 
+ 
++def _to_toon(file, encoding, errors, **kwargs):
++    if not toon_available:
++        raise BoxError(f'File "{file}" is toon but no package is available to open it. Please install "toon_format"')
++    try:
++        return Box.from_toon(filename=file, encoding=encoding, errors=errors, **kwargs)
++    except (ToonDecodeError, ValueError):
++        raise BoxError("File is not TOON as expected")
++    except BoxError:
++        return BoxList.from_toon(filename=file, encoding=encoding, errors=errors, **kwargs)
++
++
+ converters = {
+     "json": _to_json,
+     "jsn": _to_json,
+@@ -81,19 +99,20 @@ converters = {
+     "yml": _to_yaml,
+     "toml": _to_toml,
+     "tml": _to_toml,
++    "toon": _to_toon,
+     "msgpack": _to_msgpack,
+     "pack": _to_msgpack,
+     "csv": _to_csv,
+-}  # type: Dict[str, Callable]
++}  # type: dict[str, Callable]
+ 
+ 
+ def box_from_file(
+-    file: Union[str, PathLike],
+-    file_type: Optional[str] = None,
++    file: str | PathLike,
++    file_type: str | None = None,
+     encoding: str = "utf-8",
+     errors: str = "strict",
+     **kwargs,
+-) -> Union[Box, BoxList]:
++) -> Box | BoxList:
+     """
+     Loads the provided file and tries to parse it into a Box or BoxList object as appropriate.
+ 
+@@ -112,10 +131,10 @@ def box_from_file(
+     file_type = file_type.lower().lstrip(".")
+     if file_type.lower() in converters:
+         return converters[file_type.lower()](file, encoding, errors, **kwargs)  # type: ignore
+-    raise BoxError(f'"{file_type}" is an unknown type. Please use either csv, toml, msgpack, yaml or json')
++    raise BoxError(f'"{file_type}" is an unknown type. Please use either csv, toon, toml, msgpack, yaml or json')
+ 
+ 
+-def box_from_string(content: str, string_type: str = "json") -> Union[Box, BoxList]:
++def box_from_string(content: str, string_type: str = "json") -> Box | BoxList:
+     """
+     Parse the provided string into a Box or BoxList object as appropriate.
+ 
+@@ -145,5 +164,14 @@ def box_from_string(content: str, string_type: str = "json") -> Union[Box, BoxLi
+             raise BoxError("File is not YAML as expected")
+         except BoxError:
+             return BoxList.from_yaml(yaml_string=content)
++    elif string_type == "toon":
++        if not toon_available:
++            raise BoxError('toon is unavailable on this system, please install the "toon_format" package')
++        try:
++            return Box.from_toon(toon_string=content)
++        except (ToonDecodeError, ValueError):
++            raise BoxError("String is not TOON as expected")
++        except BoxError:
++            return BoxList.from_toon(toon_string=content)
+     else:
+         raise BoxError(f"Unsupported string_string of {string_type}")
+diff --git a/box/from_file.pyi b/box/from_file.pyi
+index 00657eb..bae0c57 100644
+--- a/box/from_file.pyi
++++ b/box/from_file.pyi
+@@ -1,9 +1,16 @@
+-from box.box import Box
+-from box.box_list import BoxList
++from box.box import Box as Box
++from box.box_list import BoxList as BoxList
+ from os import PathLike
+-from typing import Any, Union
++from typing import Any
+ 
+ def box_from_file(
+-    file: Union[str, PathLike], file_type: str = ..., encoding: str = ..., errors: str = ..., **kwargs: Any
+-) -> Union[Box, BoxList]: ...
+-def box_from_string(content: str, string_type: str = ...) -> Union[Box, BoxList]: ...
++    file: str | PathLike,
++    file_type: str = ...,
++    encoding: str = ...,
++    errors: str = ...,
++    **kwargs: Any,
++) -> Box | BoxList: ...
++def box_from_string(
++    content: str,
++    string_type: str = ...,
++) -> Box | BoxList: ...
+diff --git a/box/shorthand_box.py b/box/shorthand_box.py
+index 5d24604..aecfcc5 100644
+--- a/box/shorthand_box.py
++++ b/box/shorthand_box.py
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env python
+ # -*- coding: utf-8 -*-
++from __future__ import annotations
+ 
+ from box.box import Box
+ 
+@@ -27,28 +28,28 @@ class SBox(Box):
+     ]
+ 
+     @property
+-    def dict(self):
++    def dict(self) -> dict:
+         return self.to_dict()
+ 
+     @property
+-    def json(self):
++    def json(self) -> str:
+         return self.to_json()
+ 
+     @property
+-    def yaml(self):
++    def yaml(self) -> str:
+         return self.to_yaml()
+ 
+     @property
+-    def toml(self):
++    def toml(self) -> str:
+         return self.to_toml()
+ 
+     def __repr__(self):
+-        return f"SBox({self})"
++        return f"{self.__class__.__name__}({self})"
+ 
+-    def copy(self):
++    def copy(self) -> SBox:
+         return SBox(super(SBox, self).copy())
+ 
+-    def __copy__(self):
++    def __copy__(self) -> SBox:
+         return SBox(super(SBox, self).copy())
+ 
+ 
+@@ -64,5 +65,5 @@ class DDBox(SBox):
+         obj._box_config["default_box"] = True
+         return obj
+ 
+-    def __repr__(self):
+-        return f"DDBox({self})"
++    def __repr__(self) -> str:
++        return f"{self.__class__.__name__}({self})"
+diff --git a/box/shorthand_box.pyi b/box/shorthand_box.pyi
+index 4b86f73..be577f2 100644
+--- a/box/shorthand_box.pyi
++++ b/box/shorthand_box.pyi
+@@ -2,14 +2,14 @@ from box.box import Box as Box
+ 
+ class SBox(Box):
+     @property
+-    def dict(self): ...
++    def dict(self) -> dict: ...
+     @property
+-    def json(self): ...
++    def json(self) -> str: ...
+     @property
+-    def yaml(self): ...
++    def yaml(self) -> str: ...
+     @property
+-    def toml(self): ...
+-    def copy(self): ...
+-    def __copy__(self): ...
++    def toml(self) -> str: ...
++    def copy(self) -> SBox: ...
++    def __copy__(self) -> SBox: ...
+ 
+ class DDBox(Box): ...
+diff --git a/build.py b/build.py
+deleted file mode 100644
+index 1ca7ea0..0000000
+--- a/build.py
++++ /dev/null
+@@ -1,34 +0,0 @@
+-#!/usr/bin/env python
+-# -*- coding: utf-8 -*-
+-import os
+-from distutils.command.build_ext import build_ext
+-
+-from pathlib import Path
+-
+-root = os.path.abspath(os.path.dirname(__file__))
+-
+-try:
+-    from Cython.Build import cythonize
+-except ImportError:
+-    # Got to provide this function. Otherwise, poetry will fail
+-    def build(setup_kwargs):
+-        pass
+-
+-
+-# Cython is installed. Compile
+-else:
+-    # This function will be executed in setup.py:
+-    def build(setup_kwargs):
+-        # Build
+-        setup_kwargs.update(
+-            {
+-                "ext_modules": cythonize(
+-                    [
+-                        str(file.relative_to(root))
+-                        for file in Path(root, "box").glob("*.py")
+-                        if file.name != "__init__.py"
+-                    ],
+-                    compiler_directives={"language_level": 3},
+-                ),
+-            }
+-        )
+diff --git a/pyproject.toml b/pyproject.toml
+deleted file mode 100644
+index dd9cda5..0000000
+--- a/pyproject.toml
++++ /dev/null
+@@ -1,97 +0,0 @@
+-[tool.black]
+-line-length = 120
+-target-version = ['py37', 'py38', 'py39', 'py310', 'py311']
+-exclude = '''
+-/(
+-    \.eggs
+-  | \.git
+-  | \.idea
+-  | \.pytest_cache
+-  | _build
+-  | build
+-  | dist
+-  | venv
+-)/
+-'''
+-
+-[tool.poetry]
+-name = "python-box"
+-version = "7.0.0"
+-description = "Advanced Python dictionaries with dot notation access"
+-license = "MIT"
+-authors = ["Chris Griffith <chris@cdgriffith.com>", ]
+-include = ["box_logo.png", "AUTHORS.rst", "CHANGES.rst", "LICENSE"]
+-readme = "README.rst"
+-repository = "https://github.com/cdgriffith/Box"
+-build = "build.py"
+-packages = [ { include = "box" }]
+-classifiers = [
+-        "Programming Language :: Python",
+-        "Programming Language :: Python :: 3",
+-        "Programming Language :: Python :: 3.7",
+-        "Programming Language :: Python :: 3.8",
+-        "Programming Language :: Python :: 3.9",
+-        "Programming Language :: Python :: 3.10",
+-        "Programming Language :: Python :: 3.11",
+-        "Programming Language :: Python :: Implementation :: CPython",
+-        "Development Status :: 5 - Production/Stable",
+-        "Natural Language :: English",
+-        "Intended Audience :: Developers",
+-        "License :: OSI Approved :: MIT License",
+-        "Operating System :: OS Independent",
+-        "Topic :: Utilities",
+-        "Topic :: Software Development",
+-        "Topic :: Software Development :: Libraries :: Python Modules"
+-]
+-
+-[tool.poetry.dependencies]
+-python = ">=3.7"
+-msgpack = {version = ">=1.0.0", optional = true}
+-"ruamel.yaml" = {version = ">=0.17", optional = true}
+-tomli = {version = ">=1.2.3", python = '<3.11', optional = true}
+-tomli-w = {version = ">=1.0.0", optional = true}
+-PyYAML = {version = ">=6.0", optional = true}
+-toml = {version = ">=0.10.2", optional = true}
+-
+-[tool.poetry.group.dev]
+-optional = true
+-
+-[tool.poetry.group.dev.dependencies]
+-black = ">=22.10.0"
+-Cython = ">=0.29"
+-pre-commit = ">=2.20"
+-coveralls = ">=3.3.1"
+-flake8 = ">=5.0.4"
+-flake8-print = ">=5.0.0"
+-mypy = ">=0.991"
+-setuptools = ">=67.0.0"
+-wheel = ">=0.38.4"
+-twine = ">=4.0.2"
+-
+-[tool.poetry.group.test]
+-optional = true
+-
+-[tool.poetry.group.test.dependencies]
+-coverage = ">=5.0.4"
+-pytest = ">=7.1.3"
+-pytest-cov = ">=2.8.1"
+-msgpack = ">=1.0.0"
+-"ruamel.yaml" =">=0.17"
+-tomli = {version = ">=1.2.3", python = '<3.11'}
+-tomli-w = ">=1.0.0"
+-types-PyYAML = ">=6.0.3"
+-wheel = ">=0.34.2"
+-
+-
+-[tool.poetry.extras]
+-all = ["ruamel.yaml", "tomli", "tomli-w", "msgpack"]
+-yaml = ["ruamel.yaml"]
+-"ruamel.yaml" = ["ruamel.yaml"]
+-PyYAML = ["PyYAML"]
+-tomli = ["tomli", "tomli-w"]
+-toml = ["toml"]
+-msgpack=  ["msgpack"]
+-
+-[build-system]
+-requires = ["poetry>=0.12", "Cython", "setuptools", "wheel"]
+-build-backend = "poetry.masonry.api"
+diff --git a/requirements-dev.txt b/requirements-dev.txt
+new file mode 100644
+index 0000000..0a430f9
+--- /dev/null
++++ b/requirements-dev.txt
+@@ -0,0 +1,7 @@
++# Files needed for pre-commit hooks
++black>=23.1.0
++Cython>=3.0.11
++mypy>=1.0.1
++pre-commit>=2.21.0
++setuptools>=75.6.0
++toon_format @ git+https://github.com/toon-format/toon-python.git
+diff --git a/requirements-test.txt b/requirements-test.txt
+new file mode 100644
+index 0000000..071ec6d
+--- /dev/null
++++ b/requirements-test.txt
+@@ -0,0 +1,10 @@
++coverage>=7.6.9
++msgpack>=1.0
++pytest>=7.1.3
++pytest-cov<6.0.0
++ruamel.yaml>=0.19.1
++tomli>=1.2.3; python_version < '3.11'
++tomli-w>=1.0.0
++toon_format @ git+https://github.com/toon-format/toon-python.git
++types-PyYAML>=6.0.3
++wheel>=0.34.2
+diff --git a/requirements.txt b/requirements.txt
+new file mode 100644
+index 0000000..8a77de2
+--- /dev/null
++++ b/requirements.txt
+@@ -0,0 +1,4 @@
++msgpack>=1.0.0
++ruamel.yaml>=0.19.1
++tomli>=1.2.3; python_version < '3.11'
++tomli-w
+diff --git a/setup.py b/setup.py
+new file mode 100644
+index 0000000..3898da7
+--- /dev/null
++++ b/setup.py
+@@ -0,0 +1,81 @@
++#!/usr/bin/env python
++# -*- coding: utf-8 -*-
++
++# Must import multiprocessing as a fix for issues with testing, experienced on win10
++import multiprocessing  # noqa: F401
++import os
++import re
++from pathlib import Path
++import sys
++import shutil
++
++from setuptools import setup
++
++root = os.path.abspath(os.path.dirname(__file__))
++
++try:
++    from Cython.Build import cythonize
++except ImportError:
++    extra = None
++else:
++    extra = cythonize(
++        [str(file.relative_to(root)) for file in Path(root, "box").glob("*.py") if file.name != "__init__.py"],
++        compiler_directives={"language_level": 3},
++    )
++
++with open(os.path.join(root, "box", "__init__.py"), "r") as init_file:
++    init_content = init_file.read()
++
++attrs = dict(re.findall(r"__([a-z]+)__ *= *['\"](.+)['\"]", init_content))
++
++with open("README.rst", "r") as readme_file:
++    long_description = readme_file.read()
++
++setup(
++    name="python-box",
++    version=attrs["version"],
++    url="https://github.com/cdgriffith/Box",
++    license="MIT",
++    author=attrs["author"],
++    install_requires=[],
++    author_email="chris@cdgriffith.com",
++    description="Advanced Python dictionaries with dot notation access",
++    long_description=long_description,
++    long_description_content_type="text/x-rst",
++    py_modules=["box"],
++    packages=["box"],
++    ext_modules=extra,
++    python_requires=">=3.9",
++    include_package_data=True,
++    platforms="any",
++    classifiers=[
++        "Programming Language :: Python",
++        "Programming Language :: Python :: 3",
++        "Programming Language :: Python :: 3.10",
++        "Programming Language :: Python :: 3.11",
++        "Programming Language :: Python :: 3.12",
++        "Programming Language :: Python :: 3.13",
++        "Programming Language :: Python :: 3.14",
++        "Programming Language :: Python :: Implementation :: CPython",
++        "Development Status :: 5 - Production/Stable",
++        "Natural Language :: English",
++        "Intended Audience :: Developers",
++        "License :: OSI Approved :: MIT License",
++        "Operating System :: OS Independent",
++        "Topic :: Utilities",
++        "Topic :: Software Development",
++        "Topic :: Software Development :: Libraries :: Python Modules",
++    ],
++    extras_require={
++        "all": ["ruamel.yaml>=0.19.1", "toml", "msgpack"],
++        "yaml": ["ruamel.yaml>=0.19.1"],
++        "ruamel.yaml": ["ruamel.yaml>=0.19.1"],
++        "PyYAML": ["PyYAML"],
++        "tomli": ["tomli; python_version < '3.11'", "tomli-w"],
++        "toml": ["toml"],
++        "msgpack": ["msgpack"],
++    },
++)
++
++if not extra:
++    print("WARNING: Cython not installed, could not optimize box.", file=sys.stderr)

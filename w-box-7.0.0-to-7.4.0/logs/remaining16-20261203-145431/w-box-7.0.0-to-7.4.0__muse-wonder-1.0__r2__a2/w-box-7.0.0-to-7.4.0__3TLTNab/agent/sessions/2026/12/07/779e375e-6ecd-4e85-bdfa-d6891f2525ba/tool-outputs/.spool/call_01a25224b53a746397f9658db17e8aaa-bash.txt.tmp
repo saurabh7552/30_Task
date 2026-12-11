@@ -1,0 +1,89 @@
+diff --git a/box/box.pyi b/box/box.pyi
+index 02ba3d4..b81c22d 100644
+--- a/box/box.pyi
++++ b/box/box.pyi
+@@ -19,6 +19,7 @@ class Box(dict):
+         box_intact_types: Union[Tuple, List] = ...,
+         box_recast: Dict = ...,
+         box_dots: bool = ...,
++        box_dots_exclude: str = ...,
+         box_class: Union[Dict, Box] = ...,
+         **kwargs: Any,
+     ) -> Any: ...
+@@ -38,6 +39,7 @@ class Box(dict):
+         box_intact_types: Union[Tuple, List] = ...,
+         box_recast: Dict = ...,
+         box_dots: bool = ...,
++        box_dots_exclude: str = ...,
+         box_class: Union[Dict, Box] = ...,
+         **kwargs: Any,
+     ) -> None: ...
+@@ -69,7 +71,7 @@ class Box(dict):
+     def __reversed__(self) -> Generator: ...
+     def to_dict(self) -> Dict: ...
+     def update(self, __m: Optional[Any] = ..., **kwargs: Any) -> None: ...
+-    def merge_update(self, __m: Optional[Any] = ..., **kwargs: Any) -> None: ...
++    def merge_update(self, __m: Optional[Any] = ..., _force_unfrozen: bool = ..., **kwargs: Any) -> None: ...
+     def setdefault(self, item: Any, default: Optional[Any] = ...): ...
+     def to_json(
+         self, filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ..., **json_kwargs: Any
+@@ -89,6 +91,7 @@ class Box(dict):
+         default_flow_style: bool = ...,
+         encoding: str = ...,
+         errors: str = ...,
++        width: int = ...,
+         **yaml_kwargs: Any,
+     ) -> Any: ...
+     @classmethod
+@@ -115,3 +118,6 @@ class Box(dict):
+     def from_msgpack(
+         cls: Any, msgpack_bytes: bytes = ..., filename: Union[str, PathLike] = ..., **kwargs: Any
+     ) -> Box: ...
++    def to_toon(self, filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ..., **kwargs: Any) -> Any: ...
++    @classmethod
++    def from_toon(cls: Any, toon_string: str = ..., filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ..., **kwargs: Any) -> Box: ...
+diff --git a/box/box_list.pyi b/box/box_list.pyi
+index dbd2007..5e398fb 100644
+--- a/box/box_list.pyi
++++ b/box/box_list.pyi
+@@ -49,6 +49,7 @@ class BoxList(list):
+         default_flow_style: bool = ...,
+         encoding: str = ...,
+         errors: str = ...,
++        width: int = ...,
+         **yaml_kwargs: Any,
+     ) -> Any: ...
+     @classmethod
+@@ -84,3 +85,6 @@ class BoxList(list):
+         cls: Any, csv_string: str = ..., filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ...
+     ) -> Any: ...
+     def _dotted_helper(self) -> Any: ...
++    def to_toon(self, filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ..., **kwargs: Any) -> Any: ...
++    @classmethod
++    def from_toon(cls: Any, toon_string: str = ..., filename: Union[str, PathLike] = ..., encoding: str = ..., errors: str = ..., **kwargs: Any) -> Any: ...
+diff --git a/box/converters.pyi b/box/converters.pyi
+index 5f94f33..ceb728b 100644
+--- a/box/converters.pyi
++++ b/box/converters.pyi
+@@ -5,6 +5,7 @@ from typing import Any, Union, Optional, Dict, Callable
+ yaml_available: bool
+ toml_available: bool
+ msgpack_available: bool
++toon_available: bool
+ BOX_PARAMETERS: Any
+ toml_read_library: Optional[Any]
+ toml_write_library: Optional[Any]
+@@ -28,6 +29,7 @@ def _to_yaml(
+     default_flow_style: bool = False,
+     encoding: str = "utf-8",
+     errors: str = "strict",
++    width: int = 120,
+     ruamel_typ: str = "rt",
+     ruamel_attrs: Optional[Dict] = None,
+     **yaml_kwargs,
+@@ -64,3 +66,5 @@ def _from_csv(
+     errors: str = "strict",
+     **kwargs,
+ ) -> Any: ...
++def _to_toon(obj, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict", **kwargs) -> Any: ...
++def _from_toon(toon_string: Optional[str] = None, filename: Optional[Union[str, PathLike]] = None, encoding: str = "utf-8", errors: str = "strict", **kwargs) -> Any: ...

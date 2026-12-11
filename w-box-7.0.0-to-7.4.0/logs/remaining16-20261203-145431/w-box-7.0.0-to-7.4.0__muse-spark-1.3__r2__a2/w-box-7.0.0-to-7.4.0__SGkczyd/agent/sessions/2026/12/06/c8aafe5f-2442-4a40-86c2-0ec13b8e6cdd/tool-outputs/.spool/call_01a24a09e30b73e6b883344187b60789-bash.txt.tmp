@@ -1,0 +1,60 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+# Test files gathered from json.org and yaml.org
+
+import json
+import os
+import shutil
+from pathlib import Path
+from io import StringIO
+from test.common import test_root, tmp_dir
+
+import pytest
+from ruamel.yaml import YAML
+
+from box import Box, BoxError, BoxList
+from box.converters import toml_read_library, toml_write_library
+
+
+class TestBoxList:
+    @pytest.fixture(autouse=True)
+    def temp_dir_cleanup(self):
+        shutil.rmtree(str(tmp_dir), ignore_errors=True)
+        try:
+            os.mkdir(str(tmp_dir))
+        except OSError:
+            pass
+        yield
+        shutil.rmtree(str(tmp_dir), ignore_errors=True)
+
+    def test_box_list(self):
+        new_list = BoxList({"item": x} for x in range(0, 10))
+        new_list.extend([{"item": 22}])
+        assert new_list[-1].item == 22
+        new_list.append([{"bad_item": 33}])
+        assert new_list[-1][0].bad_item == 33
+        assert repr(new_list).startswith("BoxList(")
+        for x in new_list.to_list():
+            assert not isinstance(x, (BoxList, Box))
+        new_list.insert(0, {"test": 5})
+        new_list.insert(1, ["a", "b"])
+        new_list.append("x")
+        assert new_list[0].test == 5
+        assert isinstance(str(new_list), str)
+        assert isinstance(new_list[1], BoxList)
+        assert not isinstance(new_list.to_list(), BoxList)
+
+    def test_frozen_list(self):
+        bl = BoxList([5, 4, 3], frozen_box=True)
+        with pytest.raises(BoxError):
+            bl.pop(1)
+        with pytest.raises(BoxError):
+            bl.remove(4)
+        with pytest.raises(BoxError):
+            bl.sort()
+        with pytest.raises(BoxError):
+            bl.reverse()
+        with pytest.raises(BoxError):
+            bl.append("test")
+        with pytest.raises(BoxError):
+            bl.extend([4])

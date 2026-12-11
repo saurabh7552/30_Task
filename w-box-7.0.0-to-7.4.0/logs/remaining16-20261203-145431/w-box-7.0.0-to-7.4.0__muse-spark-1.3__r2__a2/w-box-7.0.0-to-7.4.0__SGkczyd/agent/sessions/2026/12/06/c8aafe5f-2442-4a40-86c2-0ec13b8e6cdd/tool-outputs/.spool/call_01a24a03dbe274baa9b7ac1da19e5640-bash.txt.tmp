@@ -1,0 +1,103 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+____________________________ TestBox.test_box_slice ____________________________
+
+self = Box({'qwe': 123, 'asd': 234, 'q': 1}), item = slice(None, -1, None)
+_ignore_default = False
+
+    def __getitem__(self, item, _ignore_default=False):
+        try:
+>           return super().__getitem__(item)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: slice(None, -1, None)
+
+box/box.py:587: KeyError
+
+The above exception was the direct cause of the following exception:
+
+self = <test.test_box.TestBox object at 0x788e939e85c0>
+
+    def test_box_slice(self):
+        data = Box(qwe=123, asd=234, q=1)
+>       assert data[:-1] == Box(qwe=123, asd=234)
+               ^^^^^^^^^
+
+test/test_box.py:1319: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = Box({'qwe': 123, 'asd': 234, 'q': 1}), item = slice(None, -1, None)
+_ignore_default = False
+
+    def __getitem__(self, item, _ignore_default=False):
+        try:
+            return super().__getitem__(item)
+        except KeyError as err:
+            if item == "_box_config":
+                cause = _exception_cause(err)
+                raise BoxKeyError("_box_config should only exist as an attribute and is never defaulted") from cause
+            if self._box_config["box_dots"] and isinstance(item, str) and ("." in item or "[" in item):
+                try:
+                    first_item, children = _parse_box_dots(self, item)
+                except BoxError:
+                    if self._box_config["default_box"] and not _ignore_default:
+                        return self.__get_default(item)
+                    raise BoxKeyError(str(item)) from _exception_cause(err)
+                if first_item in self.keys():
+                    if hasattr(self[first_item], "__getitem__"):
+                        return self[first_item][children]
+            if self._box_config["camel_killer_box"] and isinstance(item, str):
+                converted = _camel_killer(item)
+                if converted in self.keys():
+                    return super().__getitem__(converted)
+            if self._box_config["default_box"] and not _ignore_default:
+                return self.__get_default(item)
+>           raise BoxKeyError(str(err)) from _exception_cause(err)
+E           box.exceptions.BoxKeyError: 'slice(None, -1, None)'
+
+box/box.py:608: BoxKeyError
+______________________ TestConverters.test_to_yaml_ruamel ______________________
+
+self = <test.test_converters.TestConverters object at 0x788e939e9880>
+===
+test/test_box.py:1317:    def test_box_slice(self):
+test/test_box.py-1318-        data = Box(qwe=123, asd=234, q=1)
+test/test_box.py-1319-        assert data[:-1] == Box(qwe=123, asd=234)
+test/test_box.py-1320-
+test/test_box.py-1321-    def test_box_kwargs_should_not_be_included(self):
+test/test_box.py-1322-        params = {
+test/test_box.py-1323-            "default_box": True,
+test/test_box.py-1324-            "default_box_attr": True,
+test/test_box.py-1325-            "conversion_box": True,
+test/test_box.py-1326-            "frozen_box": True,
+test/test_box.py-1327-            "camel_killer_box": True,
+test/test_box.py-1328-            "box_safe_prefix": "x",
+test/test_box.py-1329-            "box_duplicates": "error",
+test/test_box.py-1330-            "default_box_none_transform": True,
+test/test_box.py-1331-            "box_dots": True,
+test/test_box.py-1332-            "modify_tuples_box": True,
+test/test_box.py-1333-            "box_intact_types": (),
+test/test_box.py-1334-            "box_recast": True,
+test/test_box.py-1335-        }
+test/test_box.py-1336-
+test/test_box.py-1337-        bx = Box(**params)
+test/test_box.py-1338-        assert bx == Box()
+test/test_box.py-1339-
+test/test_box.py-1340-        for param in BOX_PARAMETERS:
+test/test_box.py-1341-            assert param in params
+test/test_box.py-1342-
+test/test_box.py-1343-    def test_box_greek(self):
+test/test_box.py-1344-        # WARNING μ is ord 956 whereas µ is ord 181 and will not work due to python NFKC normalization
+test/test_box.py-1345-        a = Box()
+test/test_box.py-1346-        a.σeq = 1
+test/test_box.py-1347-        a.µeq = 2
+--
+test/test_converters.py:95:    def test_to_yaml_ruamel(self):
+test/test_converters.py-96-        movie_string = _to_yaml(movie_data, ruamel_attrs={"width": 12})
+test/test_converters.py-97-        multiline_except = """    - name: Roger
+test/test_converters.py-98-        Rees
+test/test_converters.py-99-      imdb: nm0715953
+test/test_converters.py-100-      role: Sheriff
+test/test_converters.py-101-        of Rottingham
+test/test_converters.py-102-    - name: Amy
+test/test_converters.py-103-        Yasbeck"""
+test/test_converters.py-104-        assert multiline_except in movie_string
