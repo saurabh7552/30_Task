@@ -1,0 +1,108 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// This file is licensed under the BSD-Clause 2 license.
+// See the license.txt file in the project root for more information.
+
+using Markdig.Helpers;
+using Markdig.Parsers;
+using Markdig.Renderers;
+using Markdig.Renderers.Html;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
+
+namespace Markdig.Extensions.AutoIdentifiers;
+
+/// <summary>
+/// The auto-identifier extension
+/// </summary>
+/// <seealso cref="IMarkdownExtension" />
+public class AutoIdentifierExtension : IMarkdownExtension
+{
+    private const string AutoIdentifierKey = "AutoIdentifier";
+
+    private static readonly StripRendererCache _rendererCache = new();
+
+    private readonly AutoIdentifierOptions _options;
+    private readonly ProcessInlineDelegate _processInlinesBegin;
+    private readonly ProcessInlineDelegate _processInlinesEnd;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AutoIdentifierExtension"/> class.
+    /// </summary>
+    /// <param name="options">The options.</param>
+    public AutoIdentifierExtension(AutoIdentifierOptions options)
+    {
+        _options = options;
+        _processInlinesBegin = DocumentOnProcessInlinesBegin;
+        _processInlinesEnd = HeadingBlock_ProcessInlinesEnd;
+    }
+
+    /// <summary>
+    /// Configures this extension for the specified pipeline stage.
+    /// </summary>
+    public void Setup(MarkdownPipelineBuilder pipeline)
+    {
+        var headingBlockParser = pipeline.BlockParsers.Find<HeadingBlockParser>();
+        if (headingBlockParser != null)
+        {
+            // Install a hook on the HeadingBlockParser when a HeadingBlock is actually processed
+            headingBlockParser.Closed -= HeadingBlockParser_Closed;
+            headingBlockParser.Closed += HeadingBlockParser_Closed;
+        }
+        var paragraphBlockParser = pipeline.BlockParsers.FindExact<ParagraphBlockParser>();
+        if (paragraphBlockParser != null)
+        {
+            // Install a hook on the ParagraphBlockParser when a HeadingBlock is actually processed as a Setex heading
+            paragraphBlockParser.Closed -= HeadingBlockParser_Closed;
+            paragraphBlockParser.Closed += HeadingBlockParser_Closed;
+        }
+    }
+
+    /// <summary>
+    /// Configures this extension for the specified pipeline stage.
+    /// </summary>
+    public void Setup(MarkdownPipeline pipeline, IMarkdownRenderer renderer)
+    {
+    }
+
+    /// <summary>
+    /// Process on a new <see cref="HeadingBlock"/>
+    /// </summary>
+    /// <param name="processor">The processor.</param>
+    /// <param name="block">The heading block.</param>
+    private void HeadingBlockParser_Closed(BlockProcessor processor, Block block)
+    {
+        // We may have a ParagraphBlock here as we have a hook on the ParagraphBlockParser
+        if (!(block is HeadingBlock headingBlock))
+        {
+            return;
+        }
+
+        // If the AutoLink options is set, we register a LinkReferenceDefinition at the document level
+14:public sealed class AutolinkInline : LeafInline
+15-{
+16-    /// <summary>
+17-    /// Initializes a new instance of the AutolinkInline class.
+18-    /// </summary>
+19-    public AutolinkInline(string url)
+20-    {
+21-        Url = url;
+22-    }
+23-
+24-    /// <summary>
+25-    /// Gets or sets a value indicating whether this instance is an email link.
+26-    /// </summary>
+27-    public bool IsEmail { get; set; }
+28-
+29-    /// <summary>
+30-    /// Gets or sets the URL of this link.
+31-    /// </summary>
+32-    public string Url { get; set; }
+33-
+34-    /// <summary>
+35-    /// Performs the to string operation.
+36-    /// </summary>
+37-    public override string ToString()
+38-    {
+39-        return Url;
+40-    }
+41-}

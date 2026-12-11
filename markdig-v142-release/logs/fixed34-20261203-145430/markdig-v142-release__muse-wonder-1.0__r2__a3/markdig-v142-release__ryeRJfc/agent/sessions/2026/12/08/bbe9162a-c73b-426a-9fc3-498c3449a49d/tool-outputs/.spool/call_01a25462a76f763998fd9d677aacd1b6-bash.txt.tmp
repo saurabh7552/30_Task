@@ -1,0 +1,187 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// This file is licensed under the BSD-Clause 2 license.
+// See the license.txt file in the project root for more information.
+
+using System.Diagnostics;
+using Markdig.Helpers;
+using Markdig.Parsers;
+
+namespace Markdig.Syntax;
+
+/// <summary>
+/// Represents a heading.
+/// </summary>
+[DebuggerDisplay("{GetType().Name} Line: {Line}, {Lines} Level: {Level}")]
+public class HeadingBlock : LeafBlock
+{
+    private TriviaProperties? _trivia => TryGetDerivedTrivia<TriviaProperties>();
+    private TriviaProperties Trivia => GetOrSetDerivedTrivia<TriviaProperties>();
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="HeadingBlock"/> class.
+    /// </summary>
+    /// <param name="parser">The parser.</param>
+    public HeadingBlock(BlockParser parser) : base(parser)
+    {
+        ProcessInlines = true;
+    }
+
+    /// <summary>
+    /// Gets or sets the header character used to defines this heading (usually #)
+    /// </summary>
+    public char HeaderChar { get; set; }
+
+    /// <summary>
+    /// Gets or sets the level of heading (starting at 1 for the lowest level).
+    /// </summary>
+    public int Level { get; set; }
+
+    /// <summary>
+    /// True if this heading is a Setext heading.
+    /// </summary>
+    public bool IsSetext { get; set; }
+
+    /// <summary>
+    /// Gets or sets the amount of - or = characters when <see cref="IsSetext"/> is true.
+    /// </summary>
+    public int HeaderCharCount { get; set; }
+
+    /// <summary>
+    /// Gets or sets the newline of the first line when <see cref="IsSetext"/> is true.
+    /// Trivia: only parsed when <see cref="MarkdownPipeline.TrackTrivia"/> is enabled.
+    /// </summary>
+    public NewLine SetextNewline { get => _trivia?.SetextNewline ?? NewLine.None; set => Trivia.SetextNewline = value; }
+
+    /// <summary>
+    /// Gets or sets the whitespace after the # character when <see cref="IsSetext"/> is false.
+    /// Trivia: only parsed when <see cref="MarkdownPipeline.TrackTrivia"/> is enabled, otherwise
+    /// <see cref="StringSlice.Empty"/>.
+    /// </summary>
+    public StringSlice TriviaAfterAtxHeaderChar { get => _trivia?.TriviaAfterAtxHeaderChar ?? StringSlice.Empty; set => Trivia.TriviaAfterAtxHeaderChar = value; }
+
+    private sealed class TriviaProperties
+    {
+        public NewLine SetextNewline;
+        public StringSlice TriviaAfterAtxHeaderChar;
+    }
+}        leafBlock.Inline = Root;
+        Inline = null;
+        Block = leafBlock;
+        BlockNew = null;
+        LineIndex = leafBlock.Line;
+
+        previousSliceOffset = 0;
+        previousLineIndexForSliceOffset = 0;
+        lineOffsets.Clear();
+        var text = leafBlock.Lines.ToSlice(lineOffsets);
+        var textEnd = text.End;
+        leafBlock.Lines.Release();
+        int previousStart = -1;
+
+        while (!text.IsEmpty)
+        {
+            // Security check so that the parser can't go into a crazy infinite loop if one extension is messing
+            if (previousStart == text.Start)
+            {
+                ThrowHelper.InvalidOperationException($"The parser is in an invalid infinite loop while trying to parse inlines for block [{leafBlock.GetType().Name}] at position ({leafBlock.ToPositionText()}");
+            }
+            previousStart = text.Start;
+
+            var c = text.CurrentChar;
+
+            var textSaved = text;
+            var parsers = Parsers.GetParsersForOpeningCharacter(c);
+            if (parsers != null)
+            {
+                for (int i = 0; i < parsers.Length; i++)
+                {
+                    text = textSaved;
+                    if (parsers[i].Match(this, ref text))
+                    {
+                        goto done;
+                    }
+                }
+            }
+            parsers = Parsers.GlobalParsers;
+            if (parsers != null)
+            {
+                for (int i = 0; i < parsers.Length; i++)
+                {
+                    text = textSaved;
+                    if (parsers[i].Match(this, ref text))
+                    {
+                        goto done;
+                    }
+                }
+            }
+
+            text = textSaved;
+            // Else match using the default literal inline parser
+            LiteralInlineParser.Match(this, ref text);
+
+            done:
+            var nextInline = Inline;
+            if (nextInline != null)
+            {
+                if (nextInline.Parent is null)
+                {
+                    // Get deepest container
+                    var container = FindLastContainer();
+                    if (!ReferenceEquals(container, nextInline))
+                    {
+                        container.AppendChild(nextInline);
+                    }
+
+                    if (container == Root)
+                    {
+                        if (container.Span.IsEmpty)
+                        {
+                            container.Span = nextInline.Span;
+                        }
+                        container.Span.End = nextInline.Span.End;
+                    }
+
+                }
+            }
+            else
+            {
+                // Get deepest container
+                var container = FindLastContainer();
+
+                Inline = container.LastChild is LeafInline ? container.LastChild : container;
+                if (Inline == Root)
+                {
+                    Inline = null;
+                }
+            }
+
+            //if (DebugLog != null)
+            //{
+            //    DebugLog.WriteLine($"** Dump: char '{c}");
+            //    leafBlock.Inline.DumpTo(DebugLog);
+            //}
+        }
+
+        if (TrackTrivia)
+        {
+            if (!(leafBlock is HeadingBlock))
+            {
+                var newLine = leafBlock.NewLine;
+                if (newLine != NewLine.None)
+                {
+                    var position = GetSourcePosition(textEnd + 1, out int line, out int column);
+                    leafBlock.Inline.AppendChild(new LineBreakInline { NewLine = newLine, Line = line, Column = column, Span = { Start = position, End = position + (newLine == NewLine.CarriageReturnLineFeed ? 1 : 0) } });
+                }
+            }
+        }
+
+        Inline = null;
+        //if (DebugLog != null)
+        //{
+        //    DebugLog.WriteLine("** Dump before Emphasis:");
+        //    leafBlock.Inline.DumpTo(DebugLog);
+        //}
+
+        // PostProcess all inlines
+        PostProcessInlines(0, Root, null, true);
+

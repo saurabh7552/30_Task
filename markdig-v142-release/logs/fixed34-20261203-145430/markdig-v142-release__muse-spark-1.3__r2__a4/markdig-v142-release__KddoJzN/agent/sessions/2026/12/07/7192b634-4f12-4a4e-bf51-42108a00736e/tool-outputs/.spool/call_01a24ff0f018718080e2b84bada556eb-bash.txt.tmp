@@ -1,0 +1,43 @@
+69:                Transcoded = new StringSlice(literal),
+===
+30:    public static bool TryParse(ref StringSlice slice, [NotNullWhen(true)] out string? literal, out int match)
+31-    {
+32-        literal = null;
+33-        match = HtmlHelper.ScanEntity(slice, out int entityValue, out int entityNameStart, out int entityNameLength);
+34-        if (match == 0)
+35-        {
+36-            return false;
+37-        }
+38-
+39-        if (entityNameLength > 0)
+40-        {
+41-            literal = EntityHelper.DecodeEntity(slice.Text.AsSpan(entityNameStart, entityNameLength));
+42-        }
+43-        else if (entityValue >= 0)
+44-        {
+45-            literal = EntityHelper.DecodeEntity(entityValue);
+46-        }
+47-        return literal != null;
+48-    }
+49-
+50-    /// <summary>
+51-    /// Attempts to match the parser at the current position.
+52-    /// </summary>
+53-    public override bool Match(InlineProcessor processor, ref StringSlice slice)
+54-    {
+55-        if (!TryParse(ref slice, out string? literal, out int match))
+56-        {
+57-            return false;
+58-        }
+59-
+60-        var startPosition = slice.Start;
+61-
+62-        if (literal != null)
+63-        {
+64-            var matched = slice;
+65-            matched.End = slice.Start + match - 1;
+66-            processor.Inline = new HtmlEntityInline()
+67-            {
+68-                Original = matched,
+69-                Transcoded = new StringSlice(literal),
+70-                Span = new SourceSpan(processor.GetSourcePosition(startPosition, out int line, out int column), processor.GetSourcePosition(matched.End)),

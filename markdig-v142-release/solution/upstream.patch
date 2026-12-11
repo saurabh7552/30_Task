@@ -1,0 +1,2745 @@
+diff --git a/src/Markdig/Extensions/AutoIdentifiers/AutoIdentifierExtension.cs b/src/Markdig/Extensions/AutoIdentifiers/AutoIdentifierExtension.cs
+index 5236358..8e01543 100644
+--- a/src/Markdig/Extensions/AutoIdentifiers/AutoIdentifierExtension.cs
++++ b/src/Markdig/Extensions/AutoIdentifiers/AutoIdentifierExtension.cs
+@@ -115,7 +115,7 @@ private void DocumentOnProcessInlinesBegin(InlineProcessor processor, Inline? in
+             // If it is the case, we skip the auto identifier for the Heading
+             if (!doc.TryGetLinkReferenceDefinition(keyPair.Key, out var linkDef))
+             {
+-                doc.SetLinkReferenceDefinition(keyPair.Key, keyPair.Value, true);
++                doc.SetLinkReferenceDefinition(keyPair.Key, keyPair.Value, false);
+             }
+         }
+         // Once we are done, we don't need to keep the intermediate dictionary around
+diff --git a/src/Markdig/Extensions/AutoIdentifiers/HeadingLinkReferenceDefinition.cs b/src/Markdig/Extensions/AutoIdentifiers/HeadingLinkReferenceDefinition.cs
+index 32562cc..13a2566 100644
+--- a/src/Markdig/Extensions/AutoIdentifiers/HeadingLinkReferenceDefinition.cs
++++ b/src/Markdig/Extensions/AutoIdentifiers/HeadingLinkReferenceDefinition.cs
+@@ -18,6 +18,9 @@ public class HeadingLinkReferenceDefinition : LinkReferenceDefinition
+     public HeadingLinkReferenceDefinition(HeadingBlock headling)
+     {
+         Heading = headling;
++        // Created implicitly, so it must not resolve inside another still-open
++        // link bracket, e.g. [Some text [Heading]](url).
++        AllowResolutionInsideOpenLink = false;
+     }
+ 
+     /// <summary>
+diff --git a/src/Markdig/Extensions/DefinitionLists/DefinitionListParser.cs b/src/Markdig/Extensions/DefinitionLists/DefinitionListParser.cs
+index 85eb808..470beb2 100644
+--- a/src/Markdig/Extensions/DefinitionLists/DefinitionListParser.cs
++++ b/src/Markdig/Extensions/DefinitionLists/DefinitionListParser.cs
+@@ -2,6 +2,7 @@
+ // This file is licensed under the BSD-Clause 2 license. 
+ // See the license.txt file in the project root for more information.
+ 
++using Markdig.Helpers;
+ using Markdig.Parsers;
+ using Markdig.Syntax;
+ 
+@@ -33,17 +34,18 @@ public override BlockState TryOpen(BlockProcessor processor)
+         }
+ 
+         var startPosition = processor.Start;
++        var startColumn = processor.Column;
+ 
+         var column = processor.ColumnBeforeIndent;
+-        processor.NextChar();
++        var c = processor.NextChar();
+         processor.ParseIndent();
+         var delta = processor.Column - column;
+ 
+-        // We expect to have a least
+-        if (delta < 4)
++        // The marker must be followed by at least one space or tab
++        if (!c.IsSpaceOrTab())
+         {
+             // Return back to original position
+-            processor.GoToColumn(column);
++            processor.GoToColumn(startColumn);
+             return BlockState.None;
+         }
+ 
+@@ -143,14 +145,17 @@ public override BlockState TryContinue(BlockProcessor processor, Block block)
+         if (Array.IndexOf(OpeningCharacters!, processor.CurrentChar) >= 0)
+         {
+             var startPosition = processor.Start;
++            var startColumn = processor.Column;
+             var column = processor.ColumnBeforeIndent;
+-            processor.NextChar();
++            var c = processor.NextChar();
+             processor.ParseIndent();
+             var delta = processor.Column - column;
+ 
+-            // We expect to have a least
+-            if (delta < 4)
++            // The marker must be followed by at least one space or tab
++            if (!c.IsSpaceOrTab())
+             {
++                processor.GoToColumn(startColumn);
++
+                 // Remove the blankline before breaking this definition item
+                 if (lastBlankLine != null)
+                 {
+diff --git a/src/Markdig/Extensions/DefinitionLists/HtmlDefinitionListRenderer.cs b/src/Markdig/Extensions/DefinitionLists/HtmlDefinitionListRenderer.cs
+index 769b5fc..11ed3f3 100644
+--- a/src/Markdig/Extensions/DefinitionLists/HtmlDefinitionListRenderer.cs
++++ b/src/Markdig/Extensions/DefinitionLists/HtmlDefinitionListRenderer.cs
+@@ -61,10 +61,11 @@ protected override void Write(HtmlRenderer renderer, DefinitionList list)
+                     bool isSimpleParagraph = (nextTerm is null || nextTerm is DefinitionItem) && countdd == 0 &&
+                                              definitionTermOrContent is ParagraphBlock;
+ 
++                    // Don't inherit the state of an enclosing tight list: only a simple definition omits <p>
+                     var saveImplicitParagraph = renderer.ImplicitParagraph;
++                    renderer.ImplicitParagraph = isSimpleParagraph;
+                     if (isSimpleParagraph)
+                     {
+-                        renderer.ImplicitParagraph = true;
+                         lastWasSimpleParagraph = true;
+                     }
+                     renderer.Write(definitionTermOrContent);
+diff --git a/src/Markdig/Extensions/Emoji/EmojiExtension.cs b/src/Markdig/Extensions/Emoji/EmojiExtension.cs
+index 41db589..94ea369 100644
+--- a/src/Markdig/Extensions/Emoji/EmojiExtension.cs
++++ b/src/Markdig/Extensions/Emoji/EmojiExtension.cs
+@@ -2,6 +2,7 @@
+ // This file is licensed under the BSD-Clause 2 license. 
+ // See the license.txt file in the project root for more information.
+ 
++using Markdig.Parsers.Inlines;
+ using Markdig.Renderers;
+ 
+ namespace Markdig.Extensions.Emoji;
+@@ -32,8 +33,9 @@ public void Setup(MarkdownPipelineBuilder pipeline)
+     {
+         if (!pipeline.InlineParsers.Contains<EmojiParser>())
+         {
+-            // Insert the parser before any other parsers
+-            pipeline.InlineParsers.Insert(0, new EmojiParser(EmojiMapping));
++            // Insert before emphasis so emoji shortcodes are parsed early, while preserving
++            // precedence for structural parsers registered earlier in the pipeline.
++            pipeline.InlineParsers.InsertBefore<EmphasisInlineParser>(new EmojiParser(EmojiMapping));
+         }
+     }
+ 
+diff --git a/src/Markdig/Extensions/Emoji/EmojiParser.cs b/src/Markdig/Extensions/Emoji/EmojiParser.cs
+index 4484b05..c915a86 100644
+--- a/src/Markdig/Extensions/Emoji/EmojiParser.cs
++++ b/src/Markdig/Extensions/Emoji/EmojiParser.cs
+@@ -4,6 +4,8 @@
+ 
+ using Markdig.Helpers;
+ using Markdig.Parsers;
++using Markdig.Parsers.Inlines;
++using Markdig.Syntax.Inlines;
+ 
+ namespace Markdig.Extensions.Emoji;
+ 
+@@ -11,7 +13,7 @@ namespace Markdig.Extensions.Emoji;
+ /// The inline parser used for emojis.
+ /// </summary>
+ /// <seealso cref="InlineParser" />
+-public class EmojiParser : InlineParser
++public class EmojiParser : InlineParser, IPostInlineProcessor
+ {
+     private readonly EmojiMapping _emojiMapping;
+ 
+@@ -42,6 +44,33 @@ public override bool Match(InlineProcessor processor, ref StringSlice slice)
+             return false;
+         }
+ 
++        // Leave a trailing emphasis delimiter run to the emphasis parser. Only convert
++        // the candidate after emphasis processing, if the whole match remains literal.
++        var lastChar = match.Key[match.Key.Length - 1];
++        if (processor.Parsers.Find<EmphasisInlineParser>() is { } emphasisParser && emphasisParser.HasEmphasisChar(lastChar))
++        {
++            int prefixLength = match.Key.Length - 1;
++            while (prefixLength > 0 && match.Key[prefixLength - 1] == lastChar)
++            {
++                prefixLength--;
++            }
++            // Mappings made entirely of this delimiter character retain their existing priority.
++            if (prefixLength > 0)
++            {
++                processor.Inline = new PendingEmoji(match)
++                {
++                    Content = new StringSlice(slice.Text, slice.Start, slice.Start + prefixLength - 1),
++                    Span = new(processor.GetSourcePosition(slice.Start, out int pendingLine, out int pendingColumn),
++                        processor.GetSourcePosition(slice.Start + prefixLength - 1)),
++                    Line = pendingLine,
++                    Column = pendingColumn
++                };
++                processor.ParserStates[Index] = this;
++                slice.Start += prefixLength;
++                return true;
++            }
++        }
++
+         // Push the EmojiInline
+         processor.Inline = new EmojiInline(match.Value)
+         {
+@@ -60,4 +89,71 @@ public override bool Match(InlineProcessor processor, ref StringSlice slice)
+ 
+         return true;
+     }
++
++    /// <summary>
++    /// Converts deferred emoji candidates whose trailing delimiters were not used by emphasis.
++    /// </summary>
++    public bool PostProcess(InlineProcessor state, Inline? root, Inline? lastChild, int postInlineProcessorIndex, bool isFinalProcessing)
++    {
++        if (state.ParserStates[Index] is null || root is not ContainerInline container)
++        {
++            return true;
++        }
++
++        state.PostProcessInlines(postInlineProcessorIndex + 1, root, lastChild, isFinalProcessing);
++        foreach (var pending in container.FindDescendants<PendingEmoji>())
++        {
++            int end = pending.Content.Start + pending.Match.Key.Length - 1;
++            LiteralInline? suffix = pending;
++            if (pending.Content.End < end)
++            {
++                suffix = pending.NextSibling as LiteralInline;
++                if (suffix is null || suffix.IsFirstCharacterEscaped ||
++                    !ReferenceEquals(suffix.Content.Text, pending.Content.Text) ||
++                    suffix.Content.Start != pending.Content.End + 1 || suffix.Content.End < end)
++                {
++                    // Emphasis consumed some of the candidate (possibly across a container boundary).
++                    if (isFinalProcessing)
++                    {
++                        pending.ReplaceBy(new LiteralInline(pending.Content)
++                        {
++                            Span = pending.Span, Line = pending.Line, Column = pending.Column
++                        });
++                    }
++                    continue;
++                }
++            }
++
++            var emoji = new EmojiInline(pending.Match.Value)
++            {
++                Match = pending.Match.Key,
++                Span = new(pending.Span.Start, pending.Span.Start + pending.Match.Key.Length - 1),
++                Line = pending.Line,
++                Column = pending.Column
++            };
++            if (suffix.Content.End > end)
++            {
++                // Literal parsing may have coalesced following text into the candidate or its suffix.
++                var remainder = new LiteralInline(new StringSlice(suffix.Content.Text, end + 1, suffix.Content.End))
++                {
++                    Span = new(state.GetSourcePosition(end + 1, out int line, out int column), suffix.Span.End),
++                    Line = line,
++                    Column = column
++                };
++                suffix.InsertAfter(remainder);
++            }
++            if (suffix != pending)
++            {
++                suffix.Remove();
++            }
++            pending.ReplaceBy(emoji);
++        }
++        // Subsequent processors have already run above.
++        return false;
++    }
++
++    private sealed class PendingEmoji(KeyValuePair<string, string> match) : LiteralInline
++    {
++        public KeyValuePair<string, string> Match { get; } = match;
++    }
+ }
+diff --git a/src/Markdig/Extensions/Tables/GfmPipeTableParser.cs b/src/Markdig/Extensions/Tables/GfmPipeTableParser.cs
+new file mode 100644
+index 0000000..9e773d9
+--- /dev/null
++++ b/src/Markdig/Extensions/Tables/GfmPipeTableParser.cs
+@@ -0,0 +1,311 @@
++// Copyright (c) Alexandre Mutel. All rights reserved.
++// This file is licensed under the BSD-Clause 2 license.
++// See the license.txt file in the project root for more information.
++
++using Markdig.Helpers;
++using Markdig.Parsers;
++using Markdig.Syntax;
++
++namespace Markdig.Extensions.Tables;
++
++// GFM cell boundaries precede *all* inline parsing, including code, HTML and links.
++// Keep this block parser separate from the legacy inline-based parser so opting in
++// does not change the deliberately more permissive default syntax.
++internal sealed class GfmPipeTableParser : BlockParser
++{
++    private static readonly object _headerVisitedKey = new();
++    private readonly PipeTableOptions _options;
++
++    public GfmPipeTableParser(PipeTableOptions options)
++    {
++        _options = options;
++        // ListBlockParser is a global parser. Stay in the same phase so list
++        // markers such as "- | -" get their normal precedence over tables.
++    }
++
++    public override BlockState TryOpen(BlockProcessor processor)
++    {
++        if (processor.CurrentChar is not ('|' or '-' or ':' or '\v' or '\f')
++            || processor.IsCodeIndent || processor.HasUnmatchedBlocks
++            || processor.CurrentBlock is not ParagraphBlock paragraph || paragraph.Lines.Count == 0
++            || paragraph.ContainsData(_headerVisitedKey))
++        {
++            return BlockState.None;
++        }
++
++        for (int i = processor.Line.Start; i <= processor.Line.End; i++)
++        {
++            if (processor.Line.Text[i] is not ('|' or '-' or ':' or ' ' or '\t' or '\v' or '\f'))
++            {
++                return BlockState.None;
++            }
++        }
++        // A bare run of dashes belongs to the setext heading parser. Colons or
++        // pipes disambiguate a one-column table with optional outer pipes.
++        // Vertical tabs/form feeds are allowed by the table scanner, but not setext.
++        if (processor.Line.IndexOf('|') < 0 && processor.Line.IndexOf(':') < 0
++            && processor.Line.IndexOf('\v') < 0 && processor.Line.IndexOf('\f') < 0)
++        {
++            return BlockState.None;
++        }
++        var separators = SplitRow(processor.Line);
++        if (separators.Count == 0) return BlockState.None;
++        var definitions = new List<TableColumnDefinition>(separators.Count);
++        int totalDashes = 0;
++        foreach (var separator in separators)
++        {
++            var cell = separator;
++            while (!cell.IsEmpty && IsScannerSpace(cell.CurrentChar)) cell.SkipChar();
++            while (!cell.IsEmpty && IsScannerSpace(cell.Text[cell.End])) cell.End--;
++            bool left = cell.CurrentChar == ':';
++            if (left) cell.SkipChar();
++            int dashes = cell.CountAndSkipChar('-');
++            bool right = cell.CurrentChar == ':';
++            if (right) cell.SkipChar();
++            if (dashes == 0 || !cell.IsEmpty)
++            {
++                return BlockState.None;
++            }
++            definitions.Add(new TableColumnDefinition
++            {
++                // The native scanner accepts VT/FF around markers, but its cell
++                // trimmer does not remove them when determining alignment.
++                Alignment = separator.CurrentChar == ':'
++                    ? (separator.Text[separator.End] == ':' ? TableColumnAlign.Center : TableColumnAlign.Left)
++                    : separator.Text[separator.End] == ':' ? TableColumnAlign.Right : null,
++                SeparatorDashCount = dashes
++            });
++            totalDashes += dashes;
++        }
++
++        var header = paragraph.Lines.Lines[paragraph.Lines.Count - 1];
++        var headerCells = SplitRow(header.Slice);
++        if (headerCells.Count != definitions.Count)
++        {
++            // cmark-gfm attempts a syntactically valid delimiter only once per paragraph.
++            paragraph.SetData(_headerVisitedKey, true);
++            return BlockState.None;
++        }
++
++        var table = new Table(this)
++        {
++            Line = header.Line,
++            Column = header.Column,
++            Span = new SourceSpan(header.Slice.Start, processor.Line.End)
++        };
++        foreach (var definition in definitions)
++        {
++            int dashes = definition.SeparatorDashCount.GetValueOrDefault();
++            if (_options.InferColumnWidthsFromSeparator)
++            {
++                definition.Width = dashes * 100.0f / totalDashes;
++                definition.SeparatorDashCount = dashes;
++            }
++            else
++            {
++                definition.SeparatorDashCount = null;
++            }
++            table.ColumnDefinitions.Add(definition);
++        }
++        AddRow(table, header, headerCells, true);
++
++        paragraph.Lines.RemoveAt(paragraph.Lines.Count - 1);
++        if (paragraph.Lines.Count == 0)
++        {
++            table.LinesBefore = paragraph.LinesBefore;
++        }
++        else
++        {
++            paragraph.Span.End = paragraph.Lines.Lines[paragraph.Lines.Count - 1].Slice.End;
++            // cmark-gfm inserts this text directly, without interpreting link
++            // reference definitions when the original paragraph becomes a table.
++            var preceding = new ParagraphBlock(this)
++            {
++                Lines = paragraph.Lines,
++                Line = paragraph.Line,
++                Column = paragraph.Column,
++                Span = paragraph.Span,
++                LinesBefore = paragraph.LinesBefore,
++                IsOpen = false
++            };
++            for (int i = 0; i < preceding.Lines.Count; i++)
++            {
++                ref var slice = ref preceding.Lines.Lines[i].Slice;
++                while (!slice.IsEmpty && slice.CurrentChar.IsSpaceOrTab()) slice.SkipChar();
++            }
++            ref var last = ref preceding.Lines.Lines[preceding.Lines.Count - 1].Slice;
++            while (!last.IsEmpty && last.Text[last.End].IsSpaceOrTab()) last.End--;
++            paragraph.Parent!.Insert(paragraph.Parent.IndexOf(paragraph), preceding);
++            paragraph.Lines = new StringLineGroup(1);
++        }
++        processor.Close(paragraph);
++
++        // A temporary leaf lets the normal block parsers decide whether the
++        // next line interrupts the table. RowParser handles only the remaining lines.
++        // Replace it on close, before the document's inline parsing pass.
++        processor.NewBlocks.Push(new TableBlock(this, table));
++        return BlockState.ContinueDiscard;
++    }
++
++    public override bool Close(BlockProcessor processor, Block block)
++    {
++        if (block is TableBlock pending)
++        {
++            var parent = pending.Parent!;
++            pending.Table.IsOpen = false;
++            parent.Insert(parent.IndexOf(pending), pending.Table);
++            return false;
++        }
++        return true;
++    }
++
++    public override BlockState TryContinue(BlockProcessor processor, Block block)
++    {
++        // Reached only when all enclosing containers matched this line. Defer
++        // consuming it until other block openers have had their normal precedence.
++        ((TableBlock)block).MatchedLine = processor.LineIndex;
++        return BlockState.None;
++    }
++
++    private static List<StringSlice> SplitRow(StringSlice line)
++    {
++        while (!line.IsEmpty && line.CurrentChar.IsSpaceOrTab()) line.SkipChar();
++        var cells = new List<StringSlice>();
++        if (line.CurrentChar == '|')
++        {
++            line.SkipChar();
++            while (!line.IsEmpty && IsScannerSpace(line.CurrentChar)) line.SkipChar();
++        }
++        int start = line.Start;
++        for (int i = start; i <= line.End; i++)
++        {
++            char c = line.Text[i];
++            if (c == '\\' && i < line.End && line.Text[i + 1] == '|')
++            {
++                i++;
++            }
++            else if (c == '|')
++            {
++                var cell = new StringSlice(line.Text, start, i - 1);
++                TrimCell(ref cell);
++                cells.Add(cell);
++                if (cells.Count > ushort.MaxValue) return [];
++                while (i < line.End && IsScannerSpace(line.Text[i + 1])) i++;
++                start = i + 1;
++            }
++        }
++        if (start <= line.End)
++        {
++            var cell = new StringSlice(line.Text, start, line.End);
++            TrimCell(ref cell);
++            cells.Add(cell);
++        }
++        return cells.Count > ushort.MaxValue ? [] : cells;
++    }
++
++    private static bool IsScannerSpace(char c) => c is ' ' or '\t' or '\v' or '\f';
++
++    private static void TrimCell(ref StringSlice cell)
++    {
++        while (!cell.IsEmpty && cell.CurrentChar.IsSpaceOrTab()) cell.SkipChar();
++        while (!cell.IsEmpty && cell.Text[cell.End].IsSpaceOrTab()) cell.End--;
++    }
++
++    private static void AddRow(Table table, StringLine line, List<StringSlice> cells, bool isHeader)
++    {
++        var row = new TableRow
++        {
++            IsHeader = isHeader,
++            Line = line.Line,
++            Column = line.Column,
++            Span = new SourceSpan(line.Slice.Start, line.Slice.End)
++        };
++        for (int i = 0; i < table.ColumnDefinitions.Count; i++)
++        {
++            var content = i < cells.Count ? cells[i] : new StringSlice(line.Slice.Text, line.Slice.End + 1, line.Slice.End);
++            int column = line.Column + content.Start - line.Slice.Start;
++            var paragraph = new ParagraphBlock(table.Parser)
++            {
++                Line = line.Line,
++                Column = column,
++                Span = new SourceSpan(content.Start, content.End)
++            };
++            paragraph.AppendLine(ref content, column, line.Line, content.Start, false);
++            var cell = new TableCell { Line = paragraph.Line, Column = column, ColumnIndex = i, Span = paragraph.Span };
++            cell.Add(paragraph);
++            row.Add(cell);
++        }
++        table.Add(row);
++        table.Span.End = Math.Max(table.Span.End, line.Slice.End);
++    }
++
++    // Pipe unescaping precedes *all* inline parsing (including reference lookup
++    // and autolinks). Retain a map into the original slice for source locations.
++    internal static int[]? UnescapePipes(ref StringSlice text)
++    {
++        if (text.AsSpan().IndexOf("\\|".AsSpan()) < 0) return null;
++        var builder = new ValueStringBuilder(stackalloc char[ValueStringBuilder.StackallocThreshold]);
++        var offsets = new int[text.Length + 1];
++        for (int i = text.Start; i <= text.End; i++)
++        {
++            if (text.Text[i] == '\\' && i < text.End && text.Text[i + 1] == '|') i++;
++            offsets[builder.Length] = i;
++            builder.Append(text.Text[i]);
++        }
++        offsets[builder.Length] = text.End + 1;
++        Array.Resize(ref offsets, builder.Length + 1);
++        text = new StringSlice(builder.ToString());
++        return offsets;
++    }
++
++    private sealed class TableBlock : LeafBlock
++    {
++        public TableBlock(BlockParser parser, Table table) : base(parser)
++        {
++            Table = table;
++            ProcessInlines = false;
++            Span = table.Span;
++            Lines = new StringLineGroup(1);
++        }
++
++        public Table Table { get; }
++
++        public int MatchedLine { get; set; } = -1;
++
++        public int AutocompletedCells { get; set; }
++    }
++
++    internal sealed class RowParser : BlockParser
++    {
++        public override BlockState TryOpen(BlockProcessor processor)
++        {
++            if (processor.CurrentBlock is not TableBlock pending || processor.IsBlankLine) return BlockState.None;
++            // Tables, unlike paragraphs, cannot lazily continue a quote/list.
++            if (pending.MatchedLine != processor.LineIndex) return BlockState.None;
++            // Match cmark-gfm's bound on amplification from padding short rows.
++            if (pending.AutocompletedCells > 0x80000) return BlockState.None;
++            var line = new StringLine(processor.Line, processor.LineIndex, processor.Column, processor.Line.Start, processor.Line.NewLine);
++            var cells = SplitRow(line.Slice);
++            if (cells.Count == 0) return BlockState.None;
++            pending.AutocompletedCells += Math.Max(0, pending.Table.ColumnDefinitions.Count - cells.Count);
++            AddRow(pending.Table, line, cells, false);
++            pending.IsOpen = true;
++            return BlockState.BreakDiscard;
++        }
++    }
++
++    internal static void UpdateListTightness(MarkdownDocument document)
++    {
++        foreach (var table in document.Descendants<Table>())
++        {
++            // cmark-gfm marks a header-only table as ending in a blank line.
++            // Only direct list-item children affect list tightness this way.
++            if (table.Parser is GfmPipeTableParser && table.Count == 1
++                && table.Parent is ListItemBlock item && item.Parent is ListBlock list
++                && (item.LastChild != table || list.LastChild != item))
++            {
++                list.IsLoose = true;
++            }
++        }
++    }
++}
+diff --git a/src/Markdig/Extensions/Tables/GridTableParser.cs b/src/Markdig/Extensions/Tables/GridTableParser.cs
+index 35de6f1..20aec86 100644
+--- a/src/Markdig/Extensions/Tables/GridTableParser.cs
++++ b/src/Markdig/Extensions/Tables/GridTableParser.cs
+@@ -279,7 +279,7 @@ private BlockState HandleContents(BlockProcessor processor, GridTableState table
+             else
+             {
+                 var columnEnd = columns[columns.Count - 1].End;
+-                var columnEndChar = line.PeekCharExtra(columnEnd);
++                var columnEndChar = line.PeekChar(columnEnd);
+                 // If there is a `|` (or a `+` in the case that we are dealing with a row line 
+                 // with spanned contents) exactly at the expected end of the table row, we cut the line
+                 // otherwise we allow to have the last cell of a row to be open for longer cell content
+diff --git a/src/Markdig/Extensions/Tables/NormalizeTableRenderer.cs b/src/Markdig/Extensions/Tables/NormalizeTableRenderer.cs
+new file mode 100644
+index 0000000..76b8b89
+--- /dev/null
++++ b/src/Markdig/Extensions/Tables/NormalizeTableRenderer.cs
+@@ -0,0 +1,85 @@
++using System.Linq;
++using Markdig.Renderers.Normalize;
++
++namespace Markdig.Extensions.Tables;
++
++/// <summary>
++/// A Normalize renderer for a <see cref="Table"/> in normalized form.
++/// </summary>
++/// <seealso cref="NormalizeObjectRenderer{Table}" />
++public class NormalizeTableRenderer : NormalizeObjectRenderer<Table>
++{
++    private const string PipeSeparator = "|";
++    private const string AlignmentChar = ":";
++    private const string MarginSeparator = " ";
++
++    /// <summary>
++    /// Writes the object to the specified renderer.
++    /// </summary>
++    protected override void Write(NormalizeRenderer renderer, Table obj)
++    {
++        renderer.EnsureLine();
++
++        bool firstRow = true;
++
++        foreach (var row in obj.OfType<TableRow>())
++        {
++            if (!firstRow)
++            {
++                renderer.WriteLine();
++            }
++            firstRow = false;
++
++            renderer.Write(PipeSeparator);
++
++            foreach (var tableCell in row)
++            {
++                renderer.Write(MarginSeparator);
++
++                bool previousEscapeTablePipes = renderer.EscapeTablePipes;
++                renderer.EscapeTablePipes = obj.Parser is GfmPipeTableParser;
++                try
++                {
++                    renderer.Render(tableCell);
++                }
++                finally
++                {
++                    renderer.EscapeTablePipes = previousEscapeTablePipes;
++                }
++
++                renderer.Write(MarginSeparator);
++                renderer.Write(PipeSeparator);
++            }
++
++            if (row.IsHeader)
++            {
++                renderer.WriteLine();
++
++                renderer.Write(PipeSeparator);
++
++                for (var columnIndex = 0; columnIndex < row.Count; columnIndex++)
++                {
++                    var column = columnIndex < obj.ColumnDefinitions.Count ? obj.ColumnDefinitions[columnIndex] : null;
++                    // Match the HTML renderer's alignment fallback for expanded rows.
++                    var alignment = obj.ColumnDefinitions.Count > 0
++                        ? obj.ColumnDefinitions[Math.Min(columnIndex, obj.ColumnDefinitions.Count - 1)].Alignment
++                        : null;
++                    renderer.Write(MarginSeparator);
++                    if (alignment == TableColumnAlign.Left || alignment == TableColumnAlign.Center)
++                    {
++                        renderer.Write(AlignmentChar);
++                    }
++                    renderer.Write('-', column?.SeparatorDashCount ?? 3);
++                    if (alignment == TableColumnAlign.Right || alignment == TableColumnAlign.Center)
++                    {
++                        renderer.Write(AlignmentChar);
++                    }
++                    renderer.Write(MarginSeparator);
++                    renderer.Write(PipeSeparator);
++                }
++            }
++        }
++
++        renderer.FinishBlock(true);
++    }
++}
+diff --git a/src/Markdig/Extensions/Tables/PipeTableExtension.cs b/src/Markdig/Extensions/Tables/PipeTableExtension.cs
+index bea6dff..dd6fb5a 100644
+--- a/src/Markdig/Extensions/Tables/PipeTableExtension.cs
++++ b/src/Markdig/Extensions/Tables/PipeTableExtension.cs
+@@ -2,8 +2,11 @@
+ // This file is licensed under the BSD-Clause 2 license. 
+ // See the license.txt file in the project root for more information.
+ 
++using Markdig.Extensions.Emoji;
++using Markdig.Parsers;
+ using Markdig.Parsers.Inlines;
+ using Markdig.Renderers;
++using Markdig.Renderers.Normalize;
+ 
+ namespace Markdig.Extensions.Tables;
+ 
+@@ -34,6 +37,16 @@ public void Setup(MarkdownPipelineBuilder pipeline)
+     {
+         // Pipe tables require precise source location
+         pipeline.PreciseSourceLocation = true;
++        if (Options.UseGfmRules)
++        {
++            if (!pipeline.BlockParsers.Contains<GfmPipeTableParser>())
++            {
++                pipeline.BlockParsers.InsertBefore<ParagraphBlockParser>(new GfmPipeTableParser(Options));
++                pipeline.BlockParsers.InsertBefore<ParagraphBlockParser>(new GfmPipeTableParser.RowParser());
++                pipeline.DocumentProcessed += GfmPipeTableParser.UpdateListTightness;
++            }
++            return;
++        }
+         if (!pipeline.BlockParsers.Contains<PipeTableBlockParser>())
+         {
+             pipeline.BlockParsers.Insert(0, new PipeTableBlockParser());
+@@ -41,7 +54,16 @@ public void Setup(MarkdownPipelineBuilder pipeline)
+         var lineBreakParser = pipeline.InlineParsers.FindExact<LineBreakInlineParser>();
+         if (!pipeline.InlineParsers.Contains<PipeTableParser>())
+         {
+-            pipeline.InlineParsers.InsertAfter<EmphasisInlineParser>(new PipeTableParser(lineBreakParser!, Options));
++            // Pipe table post-processing must split the paragraph into isolated table cells before emphasis
++            // post-processing can pair delimiters across the paragraph. Otherwise an unmatched emphasis-extra
++            // delimiter inside a cell, e.g. the subscript `~` in `**~$1.50**`, can leave pipe delimiters nested
++            // in an emphasis delimiter tree and make the table parser see phantom cells. PipeTableParser re-runs
++            // inline post-processors inside each extracted cell after the table structure has been fixed.
++            var pipeTableParser = new PipeTableParser(lineBreakParser!, Options);
++            if (!pipeline.InlineParsers.InsertBefore<EmojiParser>(pipeTableParser))
++            {
++                pipeline.InlineParsers.InsertBefore<EmphasisInlineParser>(pipeTableParser);
++            }
+         }
+     }
+ 
+@@ -54,5 +76,10 @@ public void Setup(MarkdownPipeline pipeline, IMarkdownRenderer renderer)
+         {
+             htmlRenderer.ObjectRenderers.Add(new HtmlTableRenderer());
+         }
++
++        if (renderer is NormalizeRenderer normalizeRenderer && !normalizeRenderer.ObjectRenderers.Contains<NormalizeTableRenderer>())
++        {
++            normalizeRenderer.ObjectRenderers.AddIfNotAlready<NormalizeTableRenderer>();
++        }
+     }
+ }
+diff --git a/src/Markdig/Extensions/Tables/PipeTableOptions.cs b/src/Markdig/Extensions/Tables/PipeTableOptions.cs
+index bbeafac..65d9a60 100644
+--- a/src/Markdig/Extensions/Tables/PipeTableOptions.cs
++++ b/src/Markdig/Extensions/Tables/PipeTableOptions.cs
+@@ -40,4 +40,16 @@ public PipeTableOptions()
+     /// in the header separator row. Each column's width will be proportional to the dash count in its respective column.
+     /// </summary>
+     public bool InferColumnWidthsFromSeparator { get; set; }
+-}
+\ No newline at end of file
++
++    /// <summary>
++    /// Gets or sets a value indicating whether to use GitHub Flavored Markdown table parsing rules.
++    /// <c>false</c> by default, preserving the permissive pipe-table syntax.
++    /// </summary>
++    /// <remarks>
++    /// Requires a nonempty delimiter for every header cell and matching header/delimiter cell counts.
++    /// Splits cells before parsing inlines, supports escaped pipes in code spans, and pads or truncates
++    /// body rows to the header width. Overrides <see cref="RequireHeaderSeparator"/> and
++    /// <see cref="UseHeaderForColumnCount"/>. <see cref="InferColumnWidthsFromSeparator"/> remains available.
++    /// </remarks>
++    public bool UseGfmRules { get; set; }
++}
+diff --git a/src/Markdig/Extensions/Tables/PipeTableParser.cs b/src/Markdig/Extensions/Tables/PipeTableParser.cs
+index c3bbb95..cc2c0c2 100644
+--- a/src/Markdig/Extensions/Tables/PipeTableParser.cs
++++ b/src/Markdig/Extensions/Tables/PipeTableParser.cs
+@@ -29,7 +29,7 @@ public class PipeTableParser : InlineParser, IPostInlineProcessor
+     public PipeTableParser(LineBreakInlineParser lineBreakParser, PipeTableOptions? options = null)
+     {
+         _lineBreakParser = lineBreakParser ?? throw new ArgumentNullException(nameof(lineBreakParser));
+-        OpeningCharacters = ['|', '\n', '\r'];
++        OpeningCharacters = ['|', '\n', '\r', ':'];
+         Options = options ?? new PipeTableOptions();
+     }
+ 
+@@ -51,6 +51,18 @@ public override bool Match(InlineProcessor processor, ref StringSlice slice)
+ 
+         var c = slice.CurrentChar;
+ 
++        if (c == ':')
++        {
++            var tableStateForColon = processor.ParserStates[Index] as TableState;
++            if (tableStateForColon is null || !IsHeaderSeparatorColonBeforePipe(slice))
++            {
++                return false;
++            }
++
++            MatchLiteralColon(processor, ref slice);
++            return true;
++        }
++
+         // If we have not a delimiter on the first line of a paragraph, don't bother to continue
+         // tracking other delimiters on following lines
+         var tableState = processor.ParserStates[Index] as TableState;
+@@ -116,6 +128,142 @@ public override bool Match(InlineProcessor processor, ref StringSlice slice)
+         return true;
+     }
+ 
++    private static bool IsHeaderSeparatorColonBeforePipe(StringSlice slice)
++    {
++        if (slice.PeekChar() != '|')
++        {
++            return false;
++        }
++
++        var text = slice.Text;
++        int currentLineStart = FindLineStart(text, slice.Start);
++        int currentLineEnd = FindLineEnd(text, slice.Start, slice.End);
++
++        if (!IsHeaderSeparatorLine(text, currentLineStart, currentLineEnd))
++        {
++            return false;
++        }
++
++        int previousLineStart = FindPreviousLineStart(text, currentLineStart);
++        return previousLineStart >= 0 && LineHasPipe(text, previousLineStart, currentLineStart - 1);
++    }
++
++    private static void MatchLiteralColon(InlineProcessor processor, ref StringSlice slice)
++    {
++        int position = processor.GetSourcePosition(slice.Start, out int line, out int column);
++        if (processor.Inline is LiteralInline previousLiteral
++            && ReferenceEquals(previousLiteral.Content.Text, slice.Text)
++            && previousLiteral.Content.End + 1 == slice.Start)
++        {
++            previousLiteral.Content.End = slice.Start;
++            previousLiteral.Span.End = position;
++            processor.Inline = previousLiteral;
++        }
++        else
++        {
++            processor.Inline = new LiteralInline
++            {
++                Content = new StringSlice(slice.Text, slice.Start, slice.Start),
++                Span = new SourceSpan(position, position),
++                Line = line,
++                Column = column,
++            };
++        }
++
++        slice.SkipChar();
++    }
++
++    private static int FindLineStart(string text, int position)
++    {
++        for (int i = position - 1; i >= 0; i--)
++        {
++            if (text[i] == '\r' || text[i] == '\n')
++            {
++                return i + 1;
++            }
++        }
++
++        return 0;
++    }
++
++    private static int FindLineEnd(string text, int position, int sliceEnd)
++    {
++        int end = Math.Min(sliceEnd, text.Length - 1);
++        for (int i = position; i <= end; i++)
++        {
++            if (text[i] == '\r' || text[i] == '\n')
++            {
++                return i - 1;
++            }
++        }
++
++        return end;
++    }
++
++    private static int FindPreviousLineStart(string text, int currentLineStart)
++    {
++        int previousLineEnd = currentLineStart - 2;
++        if (previousLineEnd >= 0 && text[previousLineEnd] == '\r')
++        {
++            previousLineEnd--;
++        }
++
++        if (previousLineEnd < 0)
++        {
++            return -1;
++        }
++
++        for (int i = previousLineEnd; i >= 0; i--)
++        {
++            if (text[i] == '\r' || text[i] == '\n')
++            {
++                return i + 1;
++            }
++        }
++
++        return 0;
++    }
++
++    private static bool IsHeaderSeparatorLine(string text, int start, int end)
++    {
++        bool hasPipe = false;
++        bool hasDash = false;
++
++        for (int i = start; i <= end; i++)
++        {
++            switch (text[i])
++            {
++                case '|':
++                    hasPipe = true;
++                    break;
++                case '-':
++                    hasDash = true;
++                    break;
++                case ':':
++                case ' ':
++                case '\t':
++                    break;
++                default:
++                    return false;
++            }
++        }
++
++        return hasPipe && hasDash;
++    }
++
++    private static bool LineHasPipe(string text, int start, int end)
++    {
++        for (int i = start; i <= end; i++)
++        {
++            if (text[i] == '|')
++            {
++                return true;
++            }
++        }
++
++        return false;
++    }
++
+     /// <summary>
+     /// Performs the post process operation.
+     /// </summary>
+@@ -240,9 +388,17 @@ public bool PostProcess(InlineProcessor state, Inline? root, Inline? lastChild,
+         var cells = tableState.Cells;
+         cells.Clear();
+ 
+-        // Pipes may end up nested inside unmatched emphasis delimiters, e.g.:
+-        //     *a | b*|
+-        // Promote them to root level so we have a flat sibling structure.
++        // Pipe tables are post-processed before emphasis is resolved so that table boundaries win over
++        // emphasis/subscript spans. At this point unmatched emphasis-extra delimiters may still be open
++        // containers; for example `**~$0.0015**` leaves an unresolved `~` delimiter inside the delimiter
++        // structure for the bold cell.
++        // If a pipe or line break was emitted while such a container was open, it is not a root-level
++        // sibling and cannot be used reliably as a cell/row boundary. Normalize these delimiters first;
++        // cell contents are post-processed for emphasis again after each cell has been isolated.
++        if (HasNestedDelimiters(delimiters, container))
++        {
++            PromoteNestedLineBreaksToRootLevel(container);
++        }
+         PromoteNestedPipesToRootLevel(delimiters, container);
+ 
+         // The inline tree is now flat: all pipes and line breaks are siblings at root level.
+@@ -288,8 +444,11 @@ public bool PostProcess(InlineProcessor state, Inline? root, Inline? lastChild,
+ 
+                 firstRow ??= row;
+ 
+-                // Skip leading pipe at start of row (e.g., `| a | b` or `| a | b |`)
+-                if (pipeSeparator != null && (delimiter.PreviousSibling is null || delimiter.PreviousSibling is LineBreakInline))
++                // Skip leading pipe at start of row (e.g., `| a | b` or `| a | b |`). Delimiter promotion
++                // can leave empty wrapper inlines before the pipe; ignore them so a leading pipe is not
++                // mistaken for an empty first cell.
++                var previousSignificantSibling = SkipPreviousEmptyInlines(delimiter.PreviousSibling);
++                if (pipeSeparator != null && (previousSignificantSibling is null || previousSignificantSibling is LineBreakInline))
+                 {
+                     delimiter.Remove();
+                     if (table.Span.IsEmpty)
+@@ -325,13 +484,10 @@ public bool PostProcess(InlineProcessor state, Inline? root, Inline? lastChild,
+                 cellContentIt = cellContentIt.PreviousSibling;
+             }
+ 
+-            // If the current delimiter is a pipe `|` OR
+-            // the beginOfCell/endOfCell are not null and
+-            // either they are:
+-            // - different
+-            // - they contain a single element, but it is not a line break (\n) or an empty/whitespace Literal.
+-            // Then we can add a cell to the current row
+-            if (!isLine || (beginOfCell != null && endOfCell != null && ( beginOfCell != endOfCell || !(beginOfCell is LineBreakInline || (beginOfCell is LiteralInline beingOfCellLiteral && beingOfCellLiteral.Content.IsEmptyOrWhitespace())))))
++            // A pipe delimiter always starts a new cell. A line break only closes a cell when there is real
++            // content between it and the previous boundary. Delimiter promotion may leave only whitespace or
++            // empty plain containers in that range; treating those as empty avoids phantom cells at row ends.
++            if (!isLine || (beginOfCell != null && endOfCell != null && !IsEmptyInlineRange(beginOfCell, endOfCell)))
+             {
+                 // We trim whitespace at the beginning and ending of the cell
+                 TrimStart(beginOfCell);
+@@ -346,8 +502,8 @@ public bool PostProcess(InlineProcessor state, Inline? root, Inline? lastChild,
+                 {
+                     var nextSibling = cellIt.NextSibling;
+ 
+-                    // Skip empty literals (can result from trimming)
+-                    if (cellIt is LiteralInline { Content.IsEmpty: true })
++                    // Skip empty inlines (can result from trimming or delimiter promotion)
++                    if (IsEmptyInline(cellIt))
+                     {
+                         cellIt.Remove();
+                         cellIt = nextSibling;
+@@ -355,17 +511,14 @@ public bool PostProcess(InlineProcessor state, Inline? root, Inline? lastChild,
+                     }
+ 
+                     cellIt.Remove();
+-                    if (cellContainer.Span.IsEmpty)
+-                    {
+-                        cellContainer.Line = cellIt.Line;
+-                        cellContainer.Column = cellIt.Column;
+-                        cellContainer.Span = cellIt.Span;
+-                    }
+-                    cellContainer.AppendChild(cellIt);
+-                    cellContainer.Span.End = cellIt.Span.End;
++                    AppendCellInline(cellContainer, cellIt);
+                     cellIt = nextSibling;
+                 }
+ 
++                TrimStart(cellContainer.FirstChild);
++                TrimEnd(cellContainer.LastChild);
++                RemoveEmptyBoundaryInlines(cellContainer);
++
+                 if (!isLine)
+                 {
+                     // Remove the pipe delimiter AFTER copying cell content
+@@ -437,9 +590,10 @@ public bool PostProcess(InlineProcessor state, Inline? root, Inline? lastChild,
+             table.ColumnDefinitions.AddRange(aligns);
+         }
+ 
+-        // Perform all post-processors on cell content
+-        // With InsertAfter, emphasis runs before pipe table, so we need to re-run from index 0
+-        // to ensure emphasis delimiters in cells are properly matched
++        // Perform all post-processors on cell content. The first pass deliberately ran pipe tables before
++        // emphasis so an unresolved emphasis/subscript delimiter could not claim pipes from neighboring
++        // cells. Now each cell has its own inline root, so re-running from index 0 lets emphasis, links, and
++        // other post-processors resolve normally, but only within that cell.
+         foreach (var cell in cells)
+         {
+             var paragraph = (ParagraphBlock) cell[0];
+@@ -616,7 +770,9 @@ private static bool ParseHeaderString(Inline? inline, out TableColumnAlign? alig
+         {
+             foreach (var columnDefinition in columnDefinitions)
+             {
++                var dashCount = (int)columnDefinition.Width;
+                 columnDefinition.Width = (columnDefinition.Width * 100) / totalDelimiterCount;
++                columnDefinition.SeparatorDashCount = dashCount;
+             }
+         }
+         else
+@@ -634,14 +790,15 @@ private static bool TryParseHeaderColumn(Inline? inline, out TableColumnAlign? a
+         align = null;
+         delimiterCount = 0;
+ 
++        // Empty cells are allowed; FindHeaderRow requires at least one dash across the row.
+         if (inline is null || inline is PipeTableDelimiterInline)
+         {
+-            return false;
++            return true;
+         }
+ 
+         if (inline is LiteralInline literal && literal.Content.IsEmptyOrWhitespace())
+         {
+-            return false;
++            return true;
+         }
+ 
+         return ParseHeaderString(inline, out align, out delimiterCount);
+@@ -657,6 +814,77 @@ private static bool TryParseHeaderColumn(Inline? inline, out TableColumnAlign? a
+         return inline;
+     }
+ 
++    private static Inline? SkipPreviousEmptyInlines(Inline? inline)
++    {
++        // Promotion can split an unresolved delimiter container into an empty plain ContainerInline followed
++        // by the promoted pipe. Such containers are structural leftovers, not table content.
++        while (inline is not null && IsEmptyOrWhitespaceInline(inline))
++        {
++            inline = inline.PreviousSibling;
++        }
++
++        return inline;
++    }
++
++    private static bool IsEmptyInlineRange(Inline begin, Inline end)
++    {
++        var inline = begin;
++        while (inline is not null)
++        {
++            if (!IsEmptyOrWhitespaceInline(inline))
++            {
++                return false;
++            }
++
++            if (inline == end)
++            {
++                return true;
++            }
++
++            inline = inline.NextSibling;
++        }
++
++        return true;
++    }
++
++    private static bool IsEmptyInline(Inline inline)
++    {
++        return IsEmptyInline(inline, whitespaceIsEmpty: false);
++    }
++
++    private static bool IsEmptyOrWhitespaceInline(Inline inline)
++    {
++        return IsEmptyInline(inline, whitespaceIsEmpty: true);
++    }
++
++    private static bool IsEmptyInline(Inline inline, bool whitespaceIsEmpty)
++    {
++        if (inline is LiteralInline literal)
++        {
++            return whitespaceIsEmpty ? literal.Content.IsEmptyOrWhitespace() : literal.Content.IsEmpty;
++        }
++
++        // Only a plain ContainerInline is considered synthetic/transparent here. Derived containers such as
++        // EmphasisInline or PipeTableDelimiterInline carry markdown semantics and must remain visible.
++        if (inline.GetType() == typeof(ContainerInline))
++        {
++            var child = ((ContainerInline)inline).FirstChild;
++            while (child is not null)
++            {
++                if (!IsEmptyInline(child, whitespaceIsEmpty))
++                {
++                    return false;
++                }
++
++                child = child.NextSibling;
++            }
++
++            return true;
++        }
++
++        return false;
++    }
++
+     private static bool IsLine(Inline inline)
+     {
+         return inline is LineBreakInline;
+@@ -728,12 +956,130 @@ private static bool IsNullOrSpace(Inline? inline)
+         return false;
+     }
+ 
++    private static void AppendCellInline(ContainerInline cellContainer, Inline inline)
++    {
++        // SplitContainerAtDelimiter introduces plain wrappers for content that used to live after a promoted
++        // boundary inside an unresolved delimiter. Flatten those wrappers while moving content into the cell;
++        // keeping them would make trimming/emptiness checks see artificial cell content. Semantic containers
++        // are preserved because the type check below only matches exactly ContainerInline.
++        if (inline.GetType() == typeof(ContainerInline))
++        {
++            var container = (ContainerInline)inline;
++            var child = container.FirstChild;
++            while (child is not null)
++            {
++                var next = child.NextSibling;
++                child.Remove();
++                AppendCellInline(cellContainer, child);
++                child = next;
++            }
++
++            return;
++        }
++
++        if (IsEmptyInline(inline))
++        {
++            return;
++        }
++
++        if (cellContainer.Span.IsEmpty)
++        {
++            cellContainer.Line = inline.Line;
++            cellContainer.Column = inline.Column;
++            cellContainer.Span = inline.Span;
++        }
++
++        cellContainer.AppendChild(inline);
++        cellContainer.Span.End = inline.Span.End;
++    }
++
++    private static void RemoveEmptyBoundaryInlines(ContainerInline container)
++    {
++        // After flattening, trimming can expose empty synthetic wrappers at the cell boundaries. Drop them so
++        // the cell span and later inline post-processing are based on real cell content.
++        while (container.FirstChild is not null && IsEmptyOrWhitespaceInline(container.FirstChild))
++        {
++            container.FirstChild.Remove();
++        }
++
++        while (container.LastChild is not null && IsEmptyOrWhitespaceInline(container.LastChild))
++        {
++            container.LastChild.Remove();
++        }
++
++        container.UpdateSpanFromChildren(preserveSelfSpan: false);
++    }
++
++    private static bool HasNestedDelimiters(List<Inline> delimiters, ContainerInline root)
++    {
++        for (int i = 0; i < delimiters.Count; i++)
++        {
++            if (delimiters[i].Parent != root)
++            {
++                return true;
++            }
++        }
++
++        return false;
++    }
++
++    /// <summary>
++    /// Promotes nested line breaks to root level.
++    /// </summary>
++    /// <remarks>
++    /// Once any tracked table delimiter is nested, row boundaries may be nested in the same unresolved inline
++    /// container. Promoting pipes without promoting those line breaks would let cell extraction walk across
++    /// physical rows and produce incorrect cells.
++    /// </remarks>
++    private static void PromoteNestedLineBreaksToRootLevel(ContainerInline root)
++    {
++        List<Inline>? nestedLineBreaks = null;
++        var stack = new Stack<Inline>();
++        var child = root.LastChild;
++        while (child is not null)
++        {
++            stack.Push(child);
++            child = child.PreviousSibling;
++        }
++
++        while (stack.Count > 0)
++        {
++            var inline = stack.Pop();
++            if (inline is LineBreakInline && inline.Parent != root)
++            {
++                nestedLineBreaks ??= [];
++                nestedLineBreaks.Add(inline);
++            }
++
++            if (inline is ContainerInline container)
++            {
++                child = container.LastChild;
++                while (child is not null)
++                {
++                    stack.Push(child);
++                    child = child.PreviousSibling;
++                }
++            }
++        }
++
++        if (nestedLineBreaks is null)
++        {
++            return;
++        }
++
++        foreach (var lineBreak in nestedLineBreaks)
++        {
++            PromoteNestedDelimiterToRootLevel(lineBreak, root);
++        }
++    }
++
+     /// <summary>
+-    /// Promotes nested pipe delimiters and line breaks to root level.
++    /// Promotes nested pipe delimiters and tracked line breaks to root level.
+     /// </summary>
+     /// <remarks>
+-    /// Handles cases like `*a | b*|` where the pipe ends up inside an unmatched emphasis container.
+-    /// After promotion, all delimiters become siblings at root level for consistent cell boundary detection.
++    /// Handles cases like `*a | b*|` and `**~$0.01** |` where a table boundary was emitted while an emphasis
++    /// delimiter container was still open. After promotion, all tracked table delimiters become root-level
++    /// siblings, so the table parser can count columns without depending on unresolved inline structure.
+     /// </remarks>
+     private static void PromoteNestedPipesToRootLevel(List<Inline> delimiters, ContainerInline root)
+     {
+@@ -747,23 +1093,29 @@ private static void PromoteNestedPipesToRootLevel(List<Inline> delimiters, Conta
+             if (!isPipe && !isLineBreak)
+                 continue;
+ 
+-            // Skip if already at root level
+-            if (delimiter.Parent == root)
+-                continue;
++            PromoteNestedDelimiterToRootLevel(delimiter, root);
++        }
++    }
+ 
+-            // Find the top-level ancestor (direct child of root)
+-            var ancestor = delimiter.Parent;
+-            while (ancestor?.Parent != null && ancestor.Parent != root)
+-            {
+-                ancestor = ancestor.Parent;
+-            }
++    private static void PromoteNestedDelimiterToRootLevel(Inline delimiter, ContainerInline root)
++    {
++        // Skip if already at root level
++        if (delimiter.Parent == root)
++            return;
++
++        // Find the top-level ancestor (direct child of root). The delimiter will be inserted after this
++        // ancestor, splitting the open inline container at the exact table boundary.
++        var ancestor = delimiter.Parent;
++        while (ancestor?.Parent != null && ancestor.Parent != root)
++        {
++            ancestor = ancestor.Parent;
++        }
+ 
+-            if (ancestor is null || ancestor.Parent != root)
+-                continue;
++        if (ancestor is null || ancestor.Parent != root)
++            return;
+ 
+-            // Split: promote delimiter to be sibling of ancestor
+-            SplitContainerAtDelimiter(delimiter, ancestor);
+-        }
++        // Split: promote delimiter to be sibling of ancestor
++        SplitContainerAtDelimiter(delimiter, ancestor);
+     }
+ 
+     /// <summary>
+@@ -774,6 +1126,8 @@ private static void PromoteNestedPipesToRootLevel(List<Inline> delimiters, Conta
+     ///     EmphasisDelimiter { "a", Pipe, "b" }
+     /// After splitting:
+     ///     EmphasisDelimiter { "a" }, Pipe, Container { "b" }
++    /// The tail container is intentionally plain. It keeps post-pipe content attached to the root until cell
++    /// extraction moves it into a TableCell, without preserving an unresolved delimiter span across the pipe.
+     /// </remarks>
+     private static void SplitContainerAtDelimiter(Inline delimiter, Inline ancestor)
+     {
+@@ -803,8 +1157,7 @@ private static void SplitContainerAtDelimiter(Inline delimiter, Inline ancestor)
+         // If there's content after, wrap in new container and insert after delimiter
+         if (contentAfter.Count > 0)
+         {
+-            // Create new container matching the original parent type
+-            var newContainer = CreateMatchingContainer(parent);
++            var newContainer = CreateSplitContainer(parent);
+             foreach (var inline in contentAfter)
+             {
+                 newContainer.AppendChild(inline);
+@@ -814,12 +1167,12 @@ private static void SplitContainerAtDelimiter(Inline delimiter, Inline ancestor)
+     }
+ 
+     /// <summary>
+-    /// Creates a container to wrap content split from the source container.
++    /// Creates a plain container to wrap content split from the source container.
+     /// </summary>
+-    private static ContainerInline CreateMatchingContainer(ContainerInline source)
++    private static ContainerInline CreateSplitContainer(ContainerInline source)
+     {
+-        // Emphasis processing runs before pipe table processing, so emphasis delimiters
+-        // are already resolved. A plain ContainerInline suffices.
++        // The split tail is post-processed after the table cells are isolated.
++        // Use a plain container so unresolved delimiters cannot keep spanning cell boundaries.
+         return new ContainerInline
+         {
+             Span = source.Span,
+diff --git a/src/Markdig/Extensions/Tables/TableColumnDefinition.cs b/src/Markdig/Extensions/Tables/TableColumnDefinition.cs
+index 85a54d4..eaebf14 100644
+--- a/src/Markdig/Extensions/Tables/TableColumnDefinition.cs
++++ b/src/Markdig/Extensions/Tables/TableColumnDefinition.cs
+@@ -9,13 +9,30 @@ namespace Markdig.Extensions.Tables;
+ /// </summary>
+ public class TableColumnDefinition
+ {
++    private float _width;
++
++    // Preserve exact source proportions when normalizing inferred pipe-table widths.
++    // Null means unavailable; zero represents a parsed empty separator cell.
++    internal int? SeparatorDashCount { get; set; }
++
+     /// <summary>
+     /// Gets or sets the width (in percentage) of this column. A value of 0 is unspecified.
+     /// </summary>
+-    public float Width { get; set; }
++    public float Width
++    {
++        get => _width;
++        set
++        {
++            if (_width != value)
++            {
++                SeparatorDashCount = null;
++            }
++            _width = value;
++        }
++    }
+ 
+     /// <summary>
+     /// Gets or sets the column alignment.
+     /// </summary>
+     public TableColumnAlign? Alignment { get; set; }
+-}
+\ No newline at end of file
++}
+diff --git a/src/Markdig/Helpers/CharHelper.cs b/src/Markdig/Helpers/CharHelper.cs
+index 2827b86..f4f6b2c 100644
+--- a/src/Markdig/Helpers/CharHelper.cs
++++ b/src/Markdig/Helpers/CharHelper.cs
+@@ -80,7 +80,7 @@ public static class CharHelper
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static bool IsPunctuationException(char c) =>
+-        c is '−' or '-' or '†' or '‡';
++        c is '−' or '-' or '+' or '†' or '‡';
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static bool IsPunctuationException(Rune c) =>
+diff --git a/src/Markdig/Helpers/HtmlHelper.cs b/src/Markdig/Helpers/HtmlHelper.cs
+index 782aece..02d2cbd 100644
+--- a/src/Markdig/Helpers/HtmlHelper.cs
++++ b/src/Markdig/Helpers/HtmlHelper.cs
+@@ -290,20 +290,12 @@ static bool IsCharToAppend(char c)
+     private static bool TryParseHtmlTagDeclaration(ref StringSlice text, ref ValueStringBuilder builder)
+     {
+         var c = text.CurrentChar;
+-        bool hasAlpha = false;
+-        while (c.IsAlphaUpper())
+-        {
+-            builder.Append(c);
+-            c = text.NextChar();
+-            hasAlpha = true;
+-        }
+-
+-        if (!hasAlpha || !c.IsWhitespace())
++        if (!c.IsAlpha())
+         {
+             return false;
+         }
+ 
+-        // Regexp: "\\![A-Z]+\\s+[^>\\x00]*>"
++        // Regexp: "\\![A-Za-z][^>\\x00]*>"
+         while (true)
+         {
+             builder.Append(c);
+@@ -355,7 +347,7 @@ private static bool TryParseHtmlTagCData(ref StringSlice text, ref ValueStringBu
+ 
+     internal static bool TryParseHtmlCloseTag(ref StringSlice text, ref ValueStringBuilder builder)
+     {
+-        // </[A-Za-z][A-Za-z0-9]+\s*>
++        // A closing tag allows spaces, tabs, and up to one line ending after its name.
+         builder.Append('/');
+ 
+         var c = text.NextChar();
+@@ -366,6 +358,7 @@ internal static bool TryParseHtmlCloseTag(ref StringSlice text, ref ValueStringB
+         builder.Append(c);
+ 
+         bool skipSpaces = false;
++        bool hasLineEnding = false;
+         while (true)
+         {
+             c = text.NextChar();
+@@ -376,14 +369,28 @@ internal static bool TryParseHtmlCloseTag(ref StringSlice text, ref ValueStringB
+                 return true;
+             }
+ 
+-            if (skipSpaces)
++            if (c.IsNewLineOrLineFeed())
++            {
++                if (hasLineEnding)
++                {
++                    break;
++                }
++                hasLineEnding = true;
++                skipSpaces = true;
++                if (c == '\r' && text.PeekChar() == '\n')
++                {
++                    builder.Append(c);
++                    c = text.NextChar();
++                }
++            }
++            else if (skipSpaces)
+             {
+-                if (c != ' ')
++                if (!c.IsSpaceOrTab())
+                 {
+                     break;
+                 }
+             }
+-            else if (c == ' ')
++            else if (c.IsSpaceOrTab())
+             {
+                 skipSpaces = true;
+             }
+diff --git a/src/Markdig/Helpers/LinkHelper.cs b/src/Markdig/Helpers/LinkHelper.cs
+index ffa2e7e..b744bed 100644
+--- a/src/Markdig/Helpers/LinkHelper.cs
++++ b/src/Markdig/Helpers/LinkHelper.cs
+@@ -61,9 +61,9 @@ public static string Urilize(ReadOnlySpan<char> headingText, bool allowOnlyAscii
+                 continue;
+             }
+ 
+-            // Handle German umlauts and Norwegian/Danish characters explicitly (they don't decompose properly)
++            // Handle German and Scandinavian characters explicitly when ASCII-only output is requested.
+             ReadOnlySpan<char> normalized;
+-            if (IsSpecialScandinavianOrGermanChar(c))
++            if (allowOnlyAscii && IsSpecialScandinavianOrGermanChar(c))
+             {
+                 normalized = NormalizeScandinavianOrGermanChar(c);
+             }
+diff --git a/src/Markdig/Helpers/ThrowHelper.cs b/src/Markdig/Helpers/ThrowHelper.cs
+index 1e72736..955cf87 100644
+--- a/src/Markdig/Helpers/ThrowHelper.cs
++++ b/src/Markdig/Helpers/ThrowHelper.cs
+@@ -14,6 +14,16 @@ namespace Markdig.Helpers;
+ [ExcludeFromCodeCoverage]
+ internal static class ThrowHelper
+ {
++    // Very conservative limit used to limit nesting in the final AST.
++    // Used to avoid a StackOverflow in the recursive rendering process.
++    internal const int DefaultDepthLimit = 128;
++
++    // Limit used for reducing the maximum execution time for pathological-case inputs.
++    // Applies to:
++    // a) inputs that would fail depth checks in the future (for example "[[[[[..." or ">>>>>>...")
++    // b) very large pipe tables.
++    internal const int LargeDepthLimit = 10 * 1024;
++
+     [DoesNotReturn]
+     public static void ArgumentNullException(string paramName) => throw new ArgumentNullException(paramName);
+ 
+@@ -65,18 +75,14 @@ internal static class ThrowHelper
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     public static void CheckDepthLimit(int depth, bool useLargeLimit = false)
+     {
+-        // Very conservative limit used to limit nesting in the final AST
+-        // Used to avoid a StackOverflow in the recursive rendering process
+-        const int DepthLimit = 128;
+-
+-        // Limit used for reducing the maximum execution time for pathological-case inputs
+-        // Applies to:
+-        // a) inputs that would fail depth checks in the future (for example "[[[[[..." or ">>>>>>...")
+-        // b) very large pipe tables
+-        const int LargeDepthLimit = 10 * 1024;
++        int limit = useLargeLimit ? LargeDepthLimit : DefaultDepthLimit;
+ 
+-        int limit = useLargeLimit ? LargeDepthLimit : DepthLimit;
++        CheckDepthLimit(depth, limit);
++    }
+ 
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    public static void CheckDepthLimit(int depth, int limit)
++    {
+         if (depth > limit)
+             DepthLimitExceeded();
+ 
+diff --git a/src/Markdig/Markdig.targets b/src/Markdig/Markdig.targets
+index bc0264d..a6b01e4 100644
+--- a/src/Markdig/Markdig.targets
++++ b/src/Markdig/Markdig.targets
+@@ -16,6 +16,7 @@
+     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+     <LangVersion>preview</LangVersion>
+     <Nullable>enable</Nullable>
++    <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>
+     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+     <!--Add support for sourcelink-->
+     <PublishRepositoryUrl>true</PublishRepositoryUrl>
+diff --git a/src/Markdig/MarkdownExtensions.cs b/src/Markdig/MarkdownExtensions.cs
+index 2aec055..268ea10 100644
+--- a/src/Markdig/MarkdownExtensions.cs
++++ b/src/Markdig/MarkdownExtensions.cs
+@@ -580,7 +580,7 @@ public static MarkdownPipelineBuilder Configure(this MarkdownPipelineBuilder pip
+                     pipeline.UsePipeTables();
+                     break;
+                 case "gfm-pipetables":
+-                    pipeline.UsePipeTables(new PipeTableOptions { UseHeaderForColumnCount = true });
++                    pipeline.UsePipeTables(new PipeTableOptions { UseGfmRules = true });
+                     break;
+                 case "emphasisextras":
+                     pipeline.UseEmphasisExtras();
+diff --git a/src/Markdig/MarkdownPipeline.cs b/src/Markdig/MarkdownPipeline.cs
+index 94c75dd..87ea718 100644
+--- a/src/Markdig/MarkdownPipeline.cs
++++ b/src/Markdig/MarkdownPipeline.cs
+@@ -63,6 +63,12 @@ internal MarkdownPipeline(
+     /// </summary>
+     public bool TrackTrivia { get; internal set; }
+ 
++    /// <summary>
++    /// Gets the maximum nesting depth allowed for the Markdown syntax tree during parsing and rendering.
++    /// </summary>
++    /// <remarks>The default value is 128. Raising this value allows deeper documents but can increase parsing cost and rendering stack usage.</remarks>
++    public int MaximumNestingDepth { get; internal set; } = ThrowHelper.DefaultDepthLimit;
++
+     /// <summary>
+     /// Allows to setup a <see cref="IMarkdownRenderer"/>.
+     /// </summary>
+@@ -70,6 +76,11 @@ internal MarkdownPipeline(
+     public void Setup(IMarkdownRenderer renderer)
+     {
+         if (renderer is null) ThrowHelper.ArgumentNullException(nameof(renderer));
++        if (renderer is RendererBase rendererBase)
++        {
++            rendererBase.MaximumNestingDepth = MaximumNestingDepth;
++        }
++
+         foreach (var extension in Extensions)
+         {
+             extension.Setup(this, renderer);
+@@ -140,4 +151,4 @@ internal RentedHtmlRenderer(HtmlRendererCache cache, HtmlRenderer renderer)
+ 
+         public void Dispose() => _cache.Release(Instance);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/Markdig/MarkdownPipelineBuilder.cs b/src/Markdig/MarkdownPipelineBuilder.cs
+index 56db4bb..25a5b36 100644
+--- a/src/Markdig/MarkdownPipelineBuilder.cs
++++ b/src/Markdig/MarkdownPipelineBuilder.cs
+@@ -17,6 +17,7 @@ namespace Markdig;
+ public class MarkdownPipelineBuilder
+ {
+     private MarkdownPipeline? _pipeline;
++    private int _maximumNestingDepth = ThrowHelper.DefaultDepthLimit;
+ 
+     /// <summary>
+     /// Initializes a new instance of the <see cref="MarkdownPipeline" /> class.
+@@ -82,6 +83,22 @@ public MarkdownPipelineBuilder()
+     /// </summary>
+     public bool TrackTrivia { get; set; }
+ 
++    /// <summary>
++    /// Gets or sets the maximum nesting depth allowed for the Markdown syntax tree during parsing and rendering.
++    /// </summary>
++    /// <remarks>The default value is 128. Raising this value allows deeper documents but can increase parsing cost and rendering stack usage.</remarks>
++    /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is less than or equal to zero.</exception>
++    public int MaximumNestingDepth
++    {
++        get => _maximumNestingDepth;
++        set
++        {
++            if (value <= 0) ThrowHelper.ArgumentOutOfRangeException("The maximum nesting depth must be greater than zero.", nameof(value));
++
++            _maximumNestingDepth = value;
++        }
++    }
++
+     /// <summary>
+     /// Occurs when a document has been processed after the <see cref="MarkdownParser.Parse"/> method.
+     /// </summary>
+@@ -124,6 +141,7 @@ public MarkdownPipeline Build()
+         {
+             PreciseSourceLocation = PreciseSourceLocation,
+             TrackTrivia = TrackTrivia,
++            MaximumNestingDepth = MaximumNestingDepth,
+         };
+         return _pipeline;
+     }
+diff --git a/src/Markdig/Parsers/BlockProcessor.cs b/src/Markdig/Parsers/BlockProcessor.cs
+index bb8ff25..c2b96ac 100644
+--- a/src/Markdig/Parsers/BlockProcessor.cs
++++ b/src/Markdig/Parsers/BlockProcessor.cs
+@@ -152,6 +152,11 @@ public Block? NextContinue
+     /// </summary>
+     public bool IsLazy { get; private set; }
+ 
++    /// <summary>
++    /// Gets a value indicating whether the current line failed to continue one of the open containers.
++    /// </summary>
++    internal bool HasUnmatchedBlocks { get; private set; }
++
+     /// <summary>
+     /// Gets the current stack of <see cref="Block"/> being processed.
+     /// </summary>
+@@ -689,6 +694,7 @@ private void UpdateLastBlockAndContainer(int stackIndex = -1)
+     private void TryContinueBlocks()
+     {
+         IsLazy = false;
++        HasUnmatchedBlocks = false;
+ 
+         // Set all blocks non opened.
+         // They will be marked as open in the following loop
+@@ -723,6 +729,7 @@ private void TryContinueBlocks()
+ 
+             if (result == BlockState.None)
+             {
++                HasUnmatchedBlocks = true;
+                 break;
+             }
+ 
+@@ -1049,6 +1056,7 @@ private void Reset()
+         SkipFirstUnwindSpace = false;
+         ContinueProcessingLine = false;
+         IsLazy = false;
++        HasUnmatchedBlocks = false;
+ 
+         currentStackIndex = 0;
+         originalLineStart = 0;
+diff --git a/src/Markdig/Parsers/HtmlBlockParser.cs b/src/Markdig/Parsers/HtmlBlockParser.cs
+index c21e597..4f927e2 100644
+--- a/src/Markdig/Parsers/HtmlBlockParser.cs
++++ b/src/Markdig/Parsers/HtmlBlockParser.cs
+@@ -72,7 +72,7 @@ private BlockState TryParseTagType7(BlockProcessor state, StringSlice line, int
+         var result = BlockState.None;
+         if ((c == '/' && HtmlHelper.TryParseHtmlCloseTag(ref line, ref builder)) || HtmlHelper.TryParseHtmlTagOpenTag(ref line, ref builder))
+         {
+-            // Must be followed by whitespace only
++            // Must be followed by spaces or tabs only
+             bool hasOnlySpaces = true;
+             c = line.CurrentChar;
+             while (true)
+@@ -81,7 +81,7 @@ private BlockState TryParseTagType7(BlockProcessor state, StringSlice line, int
+                 {
+                     break;
+                 }
+-                if (!c.IsWhitespace())
++                if (!c.IsSpaceOrTab())
+                 {
+                     hasOnlySpaces = false;
+                     break;
+@@ -110,7 +110,7 @@ private BlockState TryParseTagType16(BlockProcessor state, StringSlice line, int
+             {
+                 return CreateHtmlBlock(state, HtmlBlockType.Comment, startColumn, startPosition); // group 2
+             }
+-            if (c.IsAlphaUpper())
++            if (c.IsAlpha())
+             {
+                 return CreateHtmlBlock(state, HtmlBlockType.DocumentType, startColumn, startPosition); // group 4
+             }
+@@ -145,7 +145,7 @@ private BlockState TryParseTagType16(BlockProcessor state, StringSlice line, int
+             c = line.NextChar();
+         }
+ 
+-        if (!(c == '>' || (!hasLeadingClose && c == '/' && line.PeekChar() == '>') || c.IsWhiteSpaceOrZero()))
++        if (!(c == '>' || (c == '/' && line.PeekChar() == '>') || c.IsSpaceOrTab() || c == '\0'))
+         {
+             return BlockState.None;
+         }
+@@ -181,6 +181,12 @@ private BlockState TryParseTagType16(BlockProcessor state, StringSlice line, int
+ 
+     private BlockState MatchEnd(BlockProcessor state, HtmlBlock htmlBlock)
+     {
++        // Keep blank-line indentation consumed so BlockProcessor can preserve it as trivia.
++        if (state.IsBlankLine && (htmlBlock.Type is HtmlBlockType.InterruptingBlock or HtmlBlockType.NonInterruptingBlock))
++        {
++            return BlockState.BreakDiscard;
++        }
++
+         state.GoToColumn(state.ColumnBeforeIndent);
+ 
+         // Early exit if it is not starting by an HTML tag
+@@ -256,18 +262,6 @@ private BlockState MatchEnd(BlockProcessor state, HtmlBlock htmlBlock)
+                     }
+                 }
+                 break;
+-            case HtmlBlockType.InterruptingBlock:
+-                if (state.IsBlankLine)
+-                {
+-                    result = BlockState.BreakDiscard;
+-                }
+-                break;
+-            case HtmlBlockType.NonInterruptingBlock:
+-                if (state.IsBlankLine)
+-                {
+-                    result = BlockState.BreakDiscard;
+-                }
+-                break;
+         }
+ 
+         // Update only if we don't have a break discard
+diff --git a/src/Markdig/Parsers/InlineProcessor.cs b/src/Markdig/Parsers/InlineProcessor.cs
+index 1591b29..9e2b340 100644
+--- a/src/Markdig/Parsers/InlineProcessor.cs
++++ b/src/Markdig/Parsers/InlineProcessor.cs
+@@ -7,6 +7,7 @@
+ using System.Runtime.CompilerServices;
+ using System.Runtime.InteropServices;
+ 
++using Markdig.Extensions.Tables;
+ using Markdig.Helpers;
+ using Markdig.Parsers.Inlines;
+ using Markdig.Syntax;
+@@ -29,6 +30,8 @@ public class InlineProcessor
+     private readonly List<StringLineGroup.LineOffset> lineOffsets = [];
+     private int previousSliceOffset;
+     private int previousLineIndexForSliceOffset;
++    private int[]? _unescapedSourceOffsets;
++    private int _unescapedSourceStart;
+     internal ContainerBlock? PreviousContainerToReplace;
+     internal ContainerBlock? NewContainerToReplace;
+ 
+@@ -125,7 +128,7 @@ public SourceSpan GetSourcePositionFromLocalSpan(SourceSpan span)
+             return SourceSpan.Empty;
+         }
+ 
+-        return new SourceSpan(GetSourcePosition(span.Start), GetSourcePosition(span.End));
++        return new SourceSpan(GetSourcePosition(span.Start, out _, out _), GetSourcePosition(span.End));
+     }
+ 
+     /// <summary>
+@@ -137,6 +140,12 @@ public SourceSpan GetSourcePositionFromLocalSpan(SourceSpan span)
+     /// <returns>The source position</returns>
+     public int GetSourcePosition(int sliceOffset, out int lineIndex, out int column)
+     {
++        if (_unescapedSourceOffsets is { } offsetsMap && (uint)sliceOffset < (uint)offsetsMap.Length)
++        {
++            // This overload locates the start of an inline: include a removed
++            // pipe escape. The position-only overload locates its original end.
++            sliceOffset = sliceOffset == 0 ? _unescapedSourceStart : offsetsMap[sliceOffset - 1] + 1;
++        }
+         column = 0;
+         lineIndex = sliceOffset >= previousSliceOffset ? previousLineIndexForSliceOffset : 0;
+         int position = 0;
+@@ -180,6 +189,8 @@ public int GetSourcePosition(int sliceOffset, out int lineIndex, out int column)
+     /// <returns>The source position</returns>
+     public int GetSourcePosition(int sliceOffset)
+     {
++        if (_unescapedSourceOffsets is { } offsetsMap && (uint)sliceOffset < (uint)offsetsMap.Length)
++            sliceOffset = offsetsMap[sliceOffset];
+         if (PreciseSourceLocation)
+         {
+             int lineIndex = sliceOffset >= previousSliceOffset ? previousLineIndexForSliceOffset : 0;
+@@ -260,6 +271,9 @@ public void ProcessInlineLeaf(LeafBlock leafBlock)
+         previousLineIndexForSliceOffset = 0;
+         lineOffsets.Clear();
+         var text = leafBlock.Lines.ToSlice(lineOffsets);
++        _unescapedSourceStart = text.Start;
++        _unescapedSourceOffsets = leafBlock.Parser is GfmPipeTableParser
++            ? GfmPipeTableParser.UnescapePipes(ref text) : null;
+         var textEnd = text.End;
+         leafBlock.Lines.Release();
+         int previousStart = -1;
+@@ -527,6 +541,7 @@ private void Setup(MarkdownDocument document, InlineParserList parsers, bool pre
+ 
+     private void Reset()
+     {
++        _unescapedSourceOffsets = null;
+         Block = null;
+         BlockNew = null;
+         Inline = null;
+diff --git a/src/Markdig/Parsers/Inlines/EmphasisInlineParser.cs b/src/Markdig/Parsers/Inlines/EmphasisInlineParser.cs
+index 92ae6d3..bc0b08e 100644
+--- a/src/Markdig/Parsers/Inlines/EmphasisInlineParser.cs
++++ b/src/Markdig/Parsers/Inlines/EmphasisInlineParser.cs
+@@ -173,11 +173,12 @@ public override bool Match(InlineProcessor processor, ref StringSlice slice)
+         {
+             if (htmlEntityInline.Transcoded.Length > 0)
+             {
+-                pc = htmlEntityInline.Transcoded.RuneAt(htmlEntityInline.Transcoded.End);
++                var transcoded = htmlEntityInline.Transcoded.Text.AsSpan(htmlEntityInline.Transcoded.Start, htmlEntityInline.Transcoded.Length);
++                Rune.DecodeLastFromUtf16(transcoded, out pc, out int charsConsumed);
+ 
+-                if (CjkFriendlyEmphasis)
++                if (CjkFriendlyEmphasis && charsConsumed < transcoded.Length)
+                 {
+-                    twoPreviousChar = htmlEntityInline.Transcoded.RuneAt(htmlEntityInline.Transcoded.End - pc.Utf16SequenceLength);
++                    Rune.DecodeLastFromUtf16(transcoded.Slice(0, transcoded.Length - charsConsumed), out twoPreviousChar, out _);
+                 }
+             }
+         }
+@@ -406,17 +407,32 @@ private void ProcessEmphasis(InlineProcessor processor, List<EmphasisDelimiterIn
+                             i--;
+                         }
+                     }
+-                    else if ((closeDelimiter.Type & DelimiterType.Open) == 0)
++                    else
+                     {
+-                        closeDelimiter.ReplaceBy(closeDelimiter.AsLiteralInline());
+-                        delimiters.RemoveAt(i);
+-                        i--;
++                        // Keep unmatched closers attached until their trailing content
++                        // has been moved out below.
+                         break;
+                     }
+-                    else
++                }
++
++                // Leftover delimiter characters keep the following inlines nested inside
++                // the emphasis; move them out so they keep their original position.
++                if (closeDelimiter.DelimiterCount > 0 && closeDelimiter.Parent is EmphasisInline closerParentEmphasis)
++                {
++                    var outermostEmphasis = closerParentEmphasis;
++                    while (outermostEmphasis.Parent is EmphasisInline ancestorEmphasis)
+                     {
+-                        break;
++                        outermostEmphasis = ancestorEmphasis;
+                     }
++
++                    closeDelimiter.MoveChildrenAfter(outermostEmphasis);
++                }
++
++                if (closeDelimiter.DelimiterCount > 0 && (closeDelimiter.Type & DelimiterType.Open) == 0)
++                {
++                    closeDelimiter.ReplaceBy(closeDelimiter.AsLiteralInline());
++                    delimiters.RemoveAt(i);
++                    i--;
+                 }
+             }
+         }
+diff --git a/src/Markdig/Parsers/Inlines/LineBreakInlineParser.cs b/src/Markdig/Parsers/Inlines/LineBreakInlineParser.cs
+index 1a1268a..905d01b 100644
+--- a/src/Markdig/Parsers/Inlines/LineBreakInlineParser.cs
++++ b/src/Markdig/Parsers/Inlines/LineBreakInlineParser.cs
+@@ -3,6 +3,7 @@
+ // See the license.txt file in the project root for more information.
+ 
+ using Markdig.Helpers;
++using Markdig.Syntax;
+ using Markdig.Syntax.Inlines;
+ 
+ namespace Markdig.Parsers.Inlines;
+@@ -32,7 +33,8 @@ public LineBreakInlineParser()
+     public override bool Match(InlineProcessor processor, ref StringSlice slice)
+     {
+         // Hard line breaks are for separating inline content within a block. Neither syntax for hard line breaks works at the end of a paragraph or other block element:
+-        if (!processor.Block!.IsParagraphBlock)
++        // The lines of a setext heading are separated the same way as the lines of a paragraph
++        if (!processor.Block!.IsParagraphBlock && processor.Block is not HeadingBlock { IsSetext: true })
+         {
+             return false;
+         }
+diff --git a/src/Markdig/Parsers/Inlines/LinkInlineParser.cs b/src/Markdig/Parsers/Inlines/LinkInlineParser.cs
+index 83ac5db..0701ae4 100644
+--- a/src/Markdig/Parsers/Inlines/LinkInlineParser.cs
++++ b/src/Markdig/Parsers/Inlines/LinkInlineParser.cs
+@@ -150,6 +150,13 @@ private bool ProcessLinkReference(
+             return false;
+         }
+ 
++        // An implicit definition must not hijack a bracket nested inside a
++        // still-open link, which would break the outer one.
++        if (!linkRef.AllowResolutionInsideOpenLink && HasActiveAncestorLink(parent))
++        {
++            return false;
++        }
++
+         Inline? link = null;
+         // Try to use a callback directly defined on the LinkReferenceDefinition
+         if (linkRef.CreateLinkInline != null)
+@@ -430,6 +437,24 @@ private bool TryProcessLinkOrImage(InlineProcessor inlineState, ref StringSlice
+         }
+     }
+ 
++    /// <summary>
++    /// Determines whether the delimiter is nested inside another link/image
++    /// delimiter that may still resolve.
++    /// </summary>
++    private static bool HasActiveAncestorLink(LinkDelimiterInline delimiter)
++    {
++        var inline = delimiter.Parent;
++        while (inline != null)
++        {
++            if (inline is LinkDelimiterInline { IsActive: true })
++            {
++                return true;
++            }
++            inline = inline.Parent;
++        }
++        return false;
++    }
++
+     private static void MarkParentAsInactive(Inline? inline)
+     {
+         while (inline != null)
+diff --git a/src/Markdig/Parsers/ListBlockParser.cs b/src/Markdig/Parsers/ListBlockParser.cs
+index 23a5b05..008a135 100644
+--- a/src/Markdig/Parsers/ListBlockParser.cs
++++ b/src/Markdig/Parsers/ListBlockParser.cs
+@@ -256,27 +256,35 @@ private BlockState TryParseListItem(BlockProcessor state, Block? block)
+             var columnBeforeIndent = state.Column;
+             state.ParseIndent();
+ 
+-            // We expect at most 4 columns after
+-            // If we have more, we reset the position
+-            if (state.Indent > 4)
++            if (state.IsBlankLine)
+             {
+-                state.GoToColumn(columnBeforeIndent + 1);
++                // If the list item starts with a blank line, the number of spaces
++                // following the list marker doesn't change the required indentation,
++                // and the item is handled exactly like a marker followed by the end of the line
++                columnWidth = -(columnBeforeIndent - initColumnBeforeIndent + 1);
+             }
++            else
++            {
++                // We expect at most 4 columns after
++                // If we have more, we reset the position
++                if (state.Indent > 4)
++                {
++                    state.GoToColumn(columnBeforeIndent + 1);
++                }
+ 
+-            // Number of spaces required for the following content to be part of this list item
+-            // If the list item starts with a blank line, the number of spaces
+-            // following the list marker doesn't change the required indentation
+-            columnWidth = (state.IsBlankLine ? columnBeforeIndent : state.Column) - initColumnBeforeIndent;
++                // Number of spaces required for the following content to be part of this list item
++                columnWidth = state.Column - initColumnBeforeIndent;
++            }
+         }
+ 
+-        // Starts/continue the list unless:
+-        // - an empty list item follows a paragraph
+-        // - an ordered list is not starting by '1'
++        // Starts/continue the list unless it interrupts a paragraph with:
++        // - an empty list item
++        // - an ordered list not starting by '1'
+         block ??= state.LastBlock;
+-        if (block is not null && block.IsParagraphBlock)
++        if (block is not null && block.IsParagraphBlock && !state.HasUnmatchedBlocks && state.IsOpen(block))
+         {
+             if (state.IsBlankLine ||
+-                state.IsOpen(block) && listInfo.BulletType == '1' && listInfo.OrderedStart is not "1")
++                listInfo.BulletType == '1' && listInfo.OrderedStart is not "1")
+             {
+                 state.GoToColumn(initColumn);
+                 state.TriviaStart = savedTriviaStart; // restore changed TriviaStart state
+diff --git a/src/Markdig/Parsers/MarkdownParser.cs b/src/Markdig/Parsers/MarkdownParser.cs
+index 082242f..76d3bdf 100644
+--- a/src/Markdig/Parsers/MarkdownParser.cs
++++ b/src/Markdig/Parsers/MarkdownParser.cs
+@@ -73,7 +73,7 @@ public static MarkdownDocument Parse([StringSyntax("Markdown")] string text, Mar
+         inlineProcessor.DebugLog = pipeline.DebugLog;
+         try
+         {
+-            ProcessInlines(inlineProcessor, document);
++            ProcessInlines(inlineProcessor, document, pipeline.MaximumNestingDepth);
+         }
+         finally
+         {
+@@ -149,7 +149,7 @@ private static void ProcessBlocksTrivia(BlockProcessor blockProcessor, MarkdownD
+     }
+ 
+     [MethodImpl(MethodImplOptions.NoInlining)]
+-    private static void ProcessInlines(InlineProcessor inlineProcessor, MarkdownDocument document)
++    private static void ProcessInlines(InlineProcessor inlineProcessor, MarkdownDocument document, int maximumNestingDepth)
+     {
+         // "stackless" processor
+         int blockCount = 1;
+@@ -235,8 +235,8 @@ private static void ProcessInlines(InlineProcessor inlineProcessor, MarkdownDocu
+ 
+                     if (blockCount == blocks.Length)
+                     {
++                        ThrowHelper.CheckDepthLimit(blockCount + 1, maximumNestingDepth);
+                         Array.Resize(ref blocks, blockCount * 2);
+-                        ThrowHelper.CheckDepthLimit(blocks.Length);
+                     }
+                     blocks[blockCount++] = new ContainerItem(Unsafe.As<ContainerBlock>(block));
+                     block.OnProcessInlinesBegin(inlineProcessor);
+diff --git a/src/Markdig/Parsers/ParagraphBlockParser.cs b/src/Markdig/Parsers/ParagraphBlockParser.cs
+index 71412ee..1c79f90 100644
+--- a/src/Markdig/Parsers/ParagraphBlockParser.cs
++++ b/src/Markdig/Parsers/ParagraphBlockParser.cs
+@@ -127,7 +127,9 @@ private BlockState TryParseSetexHeading(BlockProcessor state, Block block)
+             // If we matched a LinkReferenceDefinition before matching the heading, and the remaining
+             // lines are empty, we can early exit and remove the paragraph
+             var parent = block.Parent;
+-            bool isSetTextHeading = !state.IsLazy || paragraph.Column == state.Column || !(parent is QuoteBlock || parent is ListItemBlock);
++            // A setext underline cannot be a lazy continuation line, so every container
++            // around the paragraph must continue on this line
++            bool isSetTextHeading = !state.IsLazy || !state.HasUnmatchedBlocks || !(parent is QuoteBlock || parent is ListItemBlock);
+             if (!(foundLrd && paragraph.Lines.Count == 0) && isSetTextHeading)
+             {
+                 // We discard the paragraph that will be transformed to a heading
+@@ -160,7 +162,14 @@ private BlockState TryParseSetexHeading(BlockProcessor state, Block block)
+                 }
+                 else
+                 {
+-                    heading.Lines.Trim();
++                    // Trim like a paragraph: the trailing spaces of a line before the last one
++                    // can make a hard line break
++                    var lines = heading.Lines.Lines;
++                    for (int i = 0; i < heading.Lines.Count; i++)
++                    {
++                        lines[i].Slice.TrimStart();
++                    }
++                    lines[heading.Lines.Count - 1].Slice.TrimEnd();
+                 }
+ 
+                 // Remove the paragraph as a pending block
+diff --git a/src/Markdig/Parsers/QuoteBlockParser.cs b/src/Markdig/Parsers/QuoteBlockParser.cs
+index b9de3e9..08fbb90 100644
+--- a/src/Markdig/Parsers/QuoteBlockParser.cs
++++ b/src/Markdig/Parsers/QuoteBlockParser.cs
+@@ -99,12 +99,22 @@ public override BlockState TryOpen(BlockProcessor processor)
+     /// </summary>
+     public override BlockState TryContinue(BlockProcessor processor, Block block)
+     {
++        var quote = (QuoteBlock) block;
+         if (processor.IsCodeIndent)
+         {
++            // An indented line can still be a lazy continuation line, so record it like
++            // the other lines without a quote marker below
++            if (processor.TrackTrivia && !processor.IsBlankLine)
++            {
++                quote.QuoteLines.Add(new QuoteBlockLine
++                {
++                    QuoteChar = false,
++                    NewLine = processor.Line.NewLine,
++                });
++            }
+             return BlockState.None;
+         }
+ 
+-        var quote = (QuoteBlock) block;
+         var sourcePosition = processor.Start;
+ 
+         // 5.1 Block quotes 
+diff --git a/src/Markdig/Parsers/ThematicBreakParser.cs b/src/Markdig/Parsers/ThematicBreakParser.cs
+index 569a1a5..25acc91 100644
+--- a/src/Markdig/Parsers/ThematicBreakParser.cs
++++ b/src/Markdig/Parsers/ThematicBreakParser.cs
+@@ -76,7 +76,8 @@ public override BlockState TryOpen(BlockProcessor processor)
+         if (isSetexHeading)
+         {
+             var parent = previousParagraph!.Parent!;
+-            if (previousParagraph.Column != processor.Column && (parent is QuoteBlock or ListItemBlock))
++            // A lazy continuation line cannot be a setext underline, so it is a thematic break
++            if (processor.HasUnmatchedBlocks && (parent is QuoteBlock or ListItemBlock))
+             {
+                 isSetexHeading = false;
+             }
+diff --git a/src/Markdig/Polyfills/IsExternalInit.cs b/src/Markdig/Polyfills/IsExternalInit.cs
+new file mode 100644
+index 0000000..ac7213e
+--- /dev/null
++++ b/src/Markdig/Polyfills/IsExternalInit.cs
+@@ -0,0 +1,12 @@
++// Copyright (c) Alexandre Mutel. All rights reserved.
++// This file is licensed under the BSD-Clause 2 license.
++// See the license.txt file in the project root for more information.
++
++#if !NET5_0_OR_GREATER
++namespace System.Runtime.CompilerServices;
++
++// Required by the compiler for init-only properties on older target frameworks.
++internal static class IsExternalInit
++{
++}
++#endif
+diff --git a/src/Markdig/Renderers/Normalize/Inlines/AutolinkInlineRenderer.cs b/src/Markdig/Renderers/Normalize/Inlines/AutolinkInlineRenderer.cs
+index 47725f8..3fba438 100644
+--- a/src/Markdig/Renderers/Normalize/Inlines/AutolinkInlineRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/Inlines/AutolinkInlineRenderer.cs
+@@ -17,6 +17,6 @@ public class AutolinkInlineRenderer : NormalizeObjectRenderer<AutolinkInline>
+     /// </summary>
+     protected override void Write(NormalizeRenderer renderer, AutolinkInline obj)
+     {
+-        renderer.Write('<').Write(obj.Url).Write('>');
++        renderer.Write('<').Write(renderer.EscapeTablePipes ? obj.Url.Replace("|", "\\|") : obj.Url).Write('>');
+     }
+ }
+diff --git a/src/Markdig/Renderers/Normalize/Inlines/CodeInlineRenderer.cs b/src/Markdig/Renderers/Normalize/Inlines/CodeInlineRenderer.cs
+index 7640e37..3eeacd9 100644
+--- a/src/Markdig/Renderers/Normalize/Inlines/CodeInlineRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/Inlines/CodeInlineRenderer.cs
+@@ -18,7 +18,7 @@ public class CodeInlineRenderer : NormalizeObjectRenderer<CodeInline>
+     protected override void Write(NormalizeRenderer renderer, CodeInline obj)
+     {
+         var delimiterCount = 0;
+-        string content = obj.Content;
++        string content = renderer.EscapeTablePipes ? obj.Content.Replace("|", "\\|") : obj.Content;
+         for (var i = 0; i < content.Length; i++)
+         {
+             var index = content.IndexOf(obj.Delimiter, i);
+diff --git a/src/Markdig/Renderers/Normalize/Inlines/LinkInlineRenderer.cs b/src/Markdig/Renderers/Normalize/Inlines/LinkInlineRenderer.cs
+index 34f67d5..6f07029 100644
+--- a/src/Markdig/Renderers/Normalize/Inlines/LinkInlineRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/Inlines/LinkInlineRenderer.cs
+@@ -44,19 +44,22 @@ protected override void Write(NormalizeRenderer renderer, LinkInline link)
+             else
+             {
+                 // full link
+-                renderer.Write('[').Write(link.Label).Write(']');
++                renderer.Write('[').Write(renderer.EscapeTablePipes ? link.Label.Replace("|", "\\|") : link.Label).Write(']');
+             }
+         }
+         else
+         {
+-            if (!string.IsNullOrEmpty(link.Url))
++            if (link.Url is { Length: > 0 } url)
+             {
+-                renderer.Write('(').Write(link.Url);
++                renderer.Write('(').Write(renderer.EscapeTablePipes
++                    ? url.Replace("\\", "\\\\").Replace("|", "\\|") : url);
+ 
+                 if (link.Title is { Length: > 0 })
+                 {
+                     renderer.Write(" \"");
+-                    renderer.Write(link.Title.Replace(@"""", @"\"""));
++                    var title = renderer.EscapeTablePipes
++                        ? link.Title.Replace("\\", "\\\\").Replace("|", "\\|") : link.Title;
++                    renderer.Write(title.Replace(@"""", @"\"""));
+                     renderer.Write('"');
+                 }
+ 
+diff --git a/src/Markdig/Renderers/Normalize/Inlines/LiteralInlineRenderer.cs b/src/Markdig/Renderers/Normalize/Inlines/LiteralInlineRenderer.cs
+index 07ef953..4e9ad9b 100644
+--- a/src/Markdig/Renderers/Normalize/Inlines/LiteralInlineRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/Inlines/LiteralInlineRenderer.cs
+@@ -18,10 +18,18 @@ public class LiteralInlineRenderer : NormalizeObjectRenderer<LiteralInline>
+     /// </summary>
+     protected override void Write(NormalizeRenderer renderer, LiteralInline obj)
+     {
+-        if (obj.IsFirstCharacterEscaped && obj.Content.Length > 0 && obj.Content[obj.Content.Start].IsAsciiPunctuation())
++        if (obj.IsFirstCharacterEscaped && obj.Content.Length > 0 && obj.Content[obj.Content.Start].IsAsciiPunctuation()
++            && !(renderer.EscapeTablePipes && obj.Content.CurrentChar is '|' or '\\'))
+         {
+             renderer.Write('\\');
+         }
+-        renderer.Write(ref obj.Content);
++        if (renderer.EscapeTablePipes && obj.Content.AsSpan().IndexOfAny('\\', '|') >= 0)
++        {
++            renderer.Write(obj.Content.ToString().Replace("\\", "\\\\").Replace("|", "\\|"));
++        }
++        else
++        {
++            renderer.Write(ref obj.Content);
++        }
+     }
+ }
+diff --git a/src/Markdig/Renderers/Normalize/Inlines/NormalizeHtmlInlineRenderer.cs b/src/Markdig/Renderers/Normalize/Inlines/NormalizeHtmlInlineRenderer.cs
+index 122c082..23fe308 100644
+--- a/src/Markdig/Renderers/Normalize/Inlines/NormalizeHtmlInlineRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/Inlines/NormalizeHtmlInlineRenderer.cs
+@@ -16,6 +16,6 @@ public class NormalizeHtmlInlineRenderer : NormalizeObjectRenderer<HtmlInline>
+     /// </summary>
+     protected override void Write(NormalizeRenderer renderer, HtmlInline obj)
+     {
+-        renderer.Write(obj.Tag);
++        renderer.Write(renderer.EscapeTablePipes ? obj.Tag.Replace("|", "\\|") : obj.Tag);
+     }
+ }
+diff --git a/src/Markdig/Renderers/Normalize/ListRenderer.cs b/src/Markdig/Renderers/Normalize/ListRenderer.cs
+index ea8c436..2567ddb 100644
+--- a/src/Markdig/Renderers/Normalize/ListRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/ListRenderer.cs
+@@ -38,12 +38,15 @@ protected override void Write(NormalizeRenderer renderer, ListBlock listBlock)
+                 var item = listBlock[i];
+                 var listItem = (ListItemBlock) item;
+                 renderer.EnsureLine();
+-
+-                renderer.Write(index.ToString(CultureInfo.InvariantCulture));
+-                renderer.Write(listBlock.OrderedDelimiter);
+-                renderer.Write(' ');
+-                renderer.PushIndent(new string(' ', IntLog10Fast(index) + 3));
+-                renderer.WriteChildren(listItem);
++                renderer.PushHangingIndent($"{index.ToString(CultureInfo.InvariantCulture)}{listBlock.OrderedDelimiter} ");
++                if (listItem.Count == 0)
++                {
++                    renderer.Write(""); // trigger writing of indent
++                }
++                else
++                {
++                    renderer.WriteChildren(listItem);
++                }
+                 renderer.PopIndent();
+                 switch (listBlock.BulletType)
+                 {
+@@ -65,10 +68,15 @@ protected override void Write(NormalizeRenderer renderer, ListBlock listBlock)
+                 var item = listBlock[i];
+                 var listItem = (ListItemBlock) item;
+                 renderer.EnsureLine();
+-                renderer.Write(renderer.Options.ListItemCharacter ?? listBlock.BulletType);
+-                renderer.Write(' ');
+-                renderer.PushIndent("  ");
+-                renderer.WriteChildren(listItem);
++                renderer.PushHangingIndent($"{renderer.Options.ListItemCharacter ?? listBlock.BulletType} ");
++                if (listItem.Count == 0)
++                {
++                    renderer.Write(""); // trigger writing of indent
++                }
++                else
++                {
++                    renderer.WriteChildren(listItem);
++                }
+                 renderer.PopIndent();
+                 if (i + 1 < listBlock.Count && listBlock.IsLoose)
+                 {
+@@ -81,16 +89,4 @@ protected override void Write(NormalizeRenderer renderer, ListBlock listBlock)
+ 
+         renderer.FinishBlock(true);
+     }
+-
+-
+-    private static int IntLog10Fast(int input) =>
+-        (input < 10) ? 0 :
+-        (input < 100) ? 1 :
+-        (input < 1000) ? 2 :
+-        (input < 10000) ? 3 :
+-        (input < 100000) ? 4 :
+-        (input < 1000000) ? 5 :
+-        (input < 10000000) ? 6 :
+-        (input < 100000000) ? 7 :
+-        (input < 1000000000) ? 8 : 9;
+ }
+diff --git a/src/Markdig/Renderers/Normalize/NormalizeRenderer.cs b/src/Markdig/Renderers/Normalize/NormalizeRenderer.cs
+index 538618b..740b61f 100644
+--- a/src/Markdig/Renderers/Normalize/NormalizeRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/NormalizeRenderer.cs
+@@ -56,6 +56,9 @@ public NormalizeRenderer(TextWriter writer, NormalizeOptions? options = null) :
+     /// </summary>
+     public bool CompactParagraph { get; set; }
+ 
++    // Raw inline content must escape pipes when emitted inside a GFM table.
++    internal bool EscapeTablePipes { get; set; }
++
+     /// <summary>
+     /// Performs the finish block operation.
+     /// </summary>
+diff --git a/src/Markdig/Renderers/Normalize/QuoteBlockRenderer.cs b/src/Markdig/Renderers/Normalize/QuoteBlockRenderer.cs
+index 9f7272f..7c9f875 100644
+--- a/src/Markdig/Renderers/Normalize/QuoteBlockRenderer.cs
++++ b/src/Markdig/Renderers/Normalize/QuoteBlockRenderer.cs
+@@ -19,7 +19,15 @@ protected override void Write(NormalizeRenderer renderer, QuoteBlock obj)
+     {
+         var quoteIndent = renderer.Options.SpaceAfterQuoteBlock ? obj.QuoteChar + " " : obj.QuoteChar.ToString();
+         renderer.PushIndent(quoteIndent);
+-        renderer.WriteChildren(obj);
++        if (obj.Count == 0)
++        {
++            // Emit the quote prefix and any pending list marker even without children.
++            renderer.Write("");
++        }
++        else
++        {
++            renderer.WriteChildren(obj);
++        }
+         renderer.PopIndent();
+ 
+         renderer.FinishBlock(true);
+diff --git a/src/Markdig/Renderers/RendererBase.cs b/src/Markdig/Renderers/RendererBase.cs
+index fef33c4..86e8f46 100644
+--- a/src/Markdig/Renderers/RendererBase.cs
++++ b/src/Markdig/Renderers/RendererBase.cs
+@@ -33,6 +33,7 @@ public RendererEntry(IntPtr key, IMarkdownObjectRenderer? renderer)
+     private readonly RendererEntry[][] _renderersPerType;
+ 
+     internal int _childrenDepth = 0;
++    private int _maximumNestingDepth = ThrowHelper.DefaultDepthLimit;
+ 
+     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+     private static IntPtr GetKeyForType(MarkdownObject obj) => Type.GetTypeHandle(obj).Value;
+@@ -96,6 +97,22 @@ protected RendererBase()
+     /// </summary>
+     public bool IsLastInContainer { get; private set; }
+ 
++    /// <summary>
++    /// Gets or sets the maximum nesting depth allowed while rendering Markdown objects.
++    /// </summary>
++    /// <remarks>The default value is 128. Raising this value allows deeper documents but can increase rendering stack usage.</remarks>
++    /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is less than or equal to zero.</exception>
++    public int MaximumNestingDepth
++    {
++        get => _maximumNestingDepth;
++        set
++        {
++            if (value <= 0) ThrowHelper.ArgumentOutOfRangeException("The maximum nesting depth must be greater than zero.", nameof(value));
++
++            _maximumNestingDepth = value;
++        }
++    }
++
+     /// <summary>
+     /// Occurs before writing an object.
+     /// </summary>
+@@ -117,7 +134,7 @@ public void WriteChildren(ContainerBlock containerBlock)
+             return;
+         }
+ 
+-        ThrowHelper.CheckDepthLimit(_childrenDepth++);
++        ThrowHelper.CheckDepthLimit(_childrenDepth++, MaximumNestingDepth);
+ 
+         bool saveIsFirstInContainer = IsFirstInContainer;
+         bool saveIsLastInContainer = IsLastInContainer;
+@@ -146,7 +163,7 @@ public void WriteChildren(ContainerInline containerInline)
+             return;
+         }
+ 
+-        ThrowHelper.CheckDepthLimit(_childrenDepth++);
++        ThrowHelper.CheckDepthLimit(_childrenDepth++, MaximumNestingDepth);
+ 
+         bool saveIsFirstInContainer = IsFirstInContainer;
+         bool saveIsLastInContainer = IsLastInContainer;
+diff --git a/src/Markdig/Renderers/Roundtrip/Inlines/LinkInlineRenderer.cs b/src/Markdig/Renderers/Roundtrip/Inlines/LinkInlineRenderer.cs
+index 227fa70..a3efe3d 100644
+--- a/src/Markdig/Renderers/Roundtrip/Inlines/LinkInlineRenderer.cs
++++ b/src/Markdig/Renderers/Roundtrip/Inlines/LinkInlineRenderer.cs
+@@ -48,7 +48,14 @@ protected override void Write(RoundtripRenderer renderer, LinkInline link)
+                 {
+                     renderer.Write('<');
+                 }
+-                renderer.Write(link.UnescapedUrl);
++                if (link.UnescapedUrl.IsEmpty)
++                {
++                    renderer.Write(link.Url);
++                }
++                else
++                {
++                    renderer.Write(link.UnescapedUrl);
++                }
+                 if (link.UrlHasPointyBrackets)
+                 {
+                     renderer.Write('>');
+diff --git a/src/Markdig/Renderers/TextRendererBase.cs b/src/Markdig/Renderers/TextRendererBase.cs
+index 983f9c9..3137bb8 100644
+--- a/src/Markdig/Renderers/TextRendererBase.cs
++++ b/src/Markdig/Renderers/TextRendererBase.cs
+@@ -74,6 +74,7 @@ private sealed class Indent
+     {
+         private readonly string? _constant;
+         private readonly string[]? _lineSpecific;
++        private readonly string? _marker;
+         private int position;
+ 
+         internal Indent(string constant)
+@@ -86,8 +87,20 @@ internal Indent(string[] lineSpecific)
+             _lineSpecific = lineSpecific;
+         }
+ 
++        internal Indent(string marker, string rest)
++        {
++            _marker = marker;
++            _constant = rest;
++        }
++
+         internal string Next()
+         {
++            if (_marker != null && position == 0)
++            {
++                position++;
++                return _marker;
++            }
++
+             if (_constant != null)
+             {
+                 return _constant;
+@@ -174,9 +187,11 @@ public void PushIndent(string indent)
+     /// <summary>
+     /// Performs the push indent operation.
+     /// </summary>
++    /// <param name="lineSpecific">The indent to use for each successive line.</param>
++    /// <exception cref="ArgumentNullException"><paramref name="lineSpecific"/> is null.</exception>
+     public void PushIndent(string[] lineSpecific)
+     {
+-        if (indents is null) ThrowHelper.ArgumentNullException(nameof(indents));
++        if (lineSpecific is null) ThrowHelper.ArgumentNullException(nameof(lineSpecific));
+         indents.Add(new Indent(lineSpecific));
+ 
+         // ensure that indents are written to the output stream
+@@ -184,6 +199,28 @@ public void PushIndent(string[] lineSpecific)
+         previousWasLine = true;
+     }
+ 
++    /// <summary>
++    /// Pushes an indent that uses the specified marker on its first line and
++    /// the same number of spaces on subsequent lines.
++    /// </summary>
++    /// <param name="marker">The first line of the hanging indent.</param>
++    /// <remarks>
++    /// Call at the beginning of a line, before writing child content. This method
++    /// marks indents as pending but does not insert a newline; use <see cref="EnsureLine"/>
++    /// first if necessary. The next write emits all active indents, including this marker.
++    /// Call <see cref="PopIndent"/> after writing the indented content.
++    /// </remarks>
++    /// <exception cref="ArgumentNullException"><paramref name="marker"/> is null.</exception>
++    public void PushHangingIndent(string marker)
++    {
++        if (marker is null) ThrowHelper.ArgumentNullException(nameof(marker));
++        indents.Add(new Indent(marker, new string(' ', marker.Length)));
++
++        // ensure that indents are written to the output stream
++        // this assumes that calls after PushHangingIndent will write children content
++        previousWasLine = true;
++    }
++
+     /// <summary>
+     /// Performs the pop indent operation.
+     /// </summary>
+diff --git a/src/Markdig/Syntax/BlockExtensions.cs b/src/Markdig/Syntax/BlockExtensions.cs
+index 0bc1265..4505b25 100644
+--- a/src/Markdig/Syntax/BlockExtensions.cs
++++ b/src/Markdig/Syntax/BlockExtensions.cs
+@@ -2,6 +2,10 @@
+ // This file is licensed under the BSD-Clause 2 license. 
+ // See the license.txt file in the project root for more information.
+ 
++using System.Runtime.CompilerServices;
++
++using Markdig.Extensions.Footnotes;
++
+ namespace Markdig.Syntax;
+ 
+ /// <summary>
+@@ -22,6 +26,7 @@ public static class BlockExtensions
+             return contains ? rootBlock : null;
+         }
+ 
++        var skipGroups = blocks is MarkdownDocument;
+         var lowerIndex = 0;
+         var upperIndex = blocks.Count - 1;
+ 
+@@ -31,6 +36,17 @@ public static class BlockExtensions
+         {
+             int midIndex = (upperIndex - lowerIndex) / 2 + lowerIndex;
+             block = blocks[midIndex];
++            if (skipGroups && IsDefinitionGroup(block))
++            {
++                midIndex = SkipDefinitionGroups(blocks, midIndex, lowerIndex, upperIndex);
++                if (midIndex < 0)
++                {
++                    block = null;
++                    break;
++                }
++                block = blocks[midIndex];
++            }
++
+             int comparison = block.CompareToPosition(position);
+             if (comparison == 0)
+             {
+@@ -46,7 +62,12 @@ public static class BlockExtensions
+ 
+         if (block is null)
+         {
+-            return rootBlock;
++            // The position might be within a definition collected by a group (e.g. a link reference definition or a footnote)
++            block = skipGroups ? FindDefinitionAtPosition((MarkdownDocument)blocks, position) : null;
++            if (block is null)
++            {
++                return rootBlock;
++            }
+         }
+ 
+         // Recursively go deep into the block
+@@ -72,6 +93,24 @@ public static int FindClosestLine(this MarkdownDocument root, int line)
+             return rootBlock.Line == line ? rootBlock : null;
+         }
+ 
++        if (blocks is not MarkdownDocument document)
++        {
++            return FindClosestChild(blocks, line, skipGroups: false);
++        }
++
++        var closestBlock = FindClosestChild(document, line, skipGroups: true);
++        if (closestBlock?.Line != line)
++        {
++            // A definition collected by a group (e.g. a link reference definition or a footnote) is only selected on an exact line match.
++            // If the document contains only groups, search them as regular children.
++            closestBlock = FindDefinitionAtLine(document, line) ?? closestBlock ?? FindClosestChild(document, line, skipGroups: false);
++        }
++
++        return closestBlock;
++    }
++
++    private static Block? FindClosestChild(ContainerBlock blocks, int line, bool skipGroups)
++    {
+         var lowerIndex = 0;
+         var upperIndex = blocks.Count - 1;
+ 
+@@ -80,6 +119,16 @@ public static int FindClosestLine(this MarkdownDocument root, int line)
+         {
+             int midIndex = (upperIndex - lowerIndex) / 2 + lowerIndex;
+             var block = blocks[midIndex];
++            if (skipGroups && IsDefinitionGroup(block))
++            {
++                midIndex = SkipDefinitionGroups(blocks, midIndex, lowerIndex, upperIndex);
++                if (midIndex < 0)
++                {
++                    break;
++                }
++                block = blocks[midIndex];
++            }
++
+             int comparison = block.Line.CompareTo(line);
+             if (comparison == 0)
+             {
+@@ -91,11 +140,15 @@ public static int FindClosestLine(this MarkdownDocument root, int line)
+                 upperIndex = midIndex - 1;
+         }
+ 
++        // The blocks before and after the line (when skipping groups, they are never groups as they have been compared)
++        var prevIndex = lowerIndex - 1;
++        var nextIndex = upperIndex + 1;
++
+         // If we are between two lines, try to find the best spot
+-        if (lowerIndex > 0 && lowerIndex < blocks.Count)
++        if (prevIndex >= 0 && nextIndex < blocks.Count)
+         {
+-            var prevBlock = blocks[lowerIndex - 1].FindClosestBlock(line) ?? blocks[lowerIndex - 1];
+-            var nextBlock = blocks[lowerIndex].FindClosestBlock(line) ?? blocks[lowerIndex];
++            var prevBlock = blocks[prevIndex].FindClosestBlock(line) ?? blocks[prevIndex];
++            var nextBlock = blocks[nextIndex].FindClosestBlock(line) ?? blocks[nextIndex];
+ 
+             if (prevBlock.Line == line)
+             {
+@@ -116,21 +169,103 @@ public static int FindClosestLine(this MarkdownDocument root, int line)
+             return middle < 0.5 ? prevBlock : nextBlock;
+         }
+ 
+-        if (lowerIndex == 0)
++        if (nextIndex < blocks.Count)
+         {
+-            var prevBlock = blocks[lowerIndex].FindClosestBlock(line) ?? blocks[lowerIndex];
++            var prevBlock = blocks[nextIndex].FindClosestBlock(line) ?? blocks[nextIndex];
+             return prevBlock;
+         }
+ 
+-        if (lowerIndex == blocks.Count)
++        if (prevIndex >= 0)
+         {
+-            var prevBlock = blocks[lowerIndex - 1].FindClosestBlock(line) ?? blocks[lowerIndex - 1];
++            var prevBlock = blocks[prevIndex].FindClosestBlock(line) ?? blocks[prevIndex];
+             return prevBlock;
+         }
+ 
+         return null;
+     }
+ 
++    [MethodImpl(MethodImplOptions.AggressiveInlining)]
++    private static bool IsDefinitionGroup(Block block) => block.IsContainerBlock && (block is LinkReferenceDefinitionGroup or FootnoteGroup);
++
++    /// <summary>
++    /// Returns the index of the block nearest to the group at <paramref name="midIndex"/> within [<paramref name="lowerIndex"/>, <paramref name="upperIndex"/>]
++    /// that is not a <see cref="LinkReferenceDefinitionGroup"/> or a <see cref="FootnoteGroup"/>, or -1 if there are only groups in this range.
++    /// </summary>
++    /// <remarks>
++    /// These groups are created by the parsers to collect definitions and are only added to the document.
++    /// They are not located in the source (their line is 0 and their span starts at 0) and they can be anywhere
++    /// among the children of the document (e.g. a footnote group is moved to the end of the document),
++    /// so they must not be compared during a binary search. A document has at most one group of each kind.
++    /// </remarks>
++    private static int SkipDefinitionGroups(ContainerBlock blocks, int midIndex, int lowerIndex, int upperIndex)
++    {
++        for (int i = midIndex + 1; i <= upperIndex; i++)
++        {
++            if (!IsDefinitionGroup(blocks[i]))
++            {
++                return i;
++            }
++        }
++
++        for (int i = midIndex - 1; i >= lowerIndex; i--)
++        {
++            if (!IsDefinitionGroup(blocks[i]))
++            {
++                return i;
++            }
++        }
++
++        return -1;
++    }
++
++    private static Block? FindDefinitionAtLine(MarkdownDocument document, int line)
++    {
++        return FindGroupChildAtLine(document, document.GetLinkReferenceDefinitionGroupOrNull(), line)
++            ?? FindGroupChildAtLine(document, GetFootnoteGroup(document), line);
++    }
++
++    private static Block? FindDefinitionAtPosition(MarkdownDocument document, int position)
++    {
++        return FindGroupChildAtPosition(document, document.GetLinkReferenceDefinitionGroupOrNull(), position)
++            ?? FindGroupChildAtPosition(document, GetFootnoteGroup(document), position);
++    }
++
++    // The footnote group is moved to the end of the document once the inlines have been processed
++    private static FootnoteGroup? GetFootnoteGroup(MarkdownDocument document) => document.LastChild as FootnoteGroup;
++
++    private static Block? FindGroupChildAtLine(MarkdownDocument document, ContainerBlock? group, int line)
++    {
++        // The group might not be attached to the document (e.g. link reference definitions when tracking trivia)
++        if (group?.Parent == document)
++        {
++            foreach (var child in group)
++            {
++                var block = child.FindClosestBlock(line) ?? child;
++                if (block.Line == line)
++                {
++                    return block;
++                }
++            }
++        }
++
++        return null;
++    }
++
++    private static Block? FindGroupChildAtPosition(MarkdownDocument document, ContainerBlock? group, int position)
++    {
++        if (group?.Parent == document)
++        {
++            foreach (var child in group)
++            {
++                if (child.CompareToPosition(position) == 0)
++                {
++                    return child;
++                }
++            }
++        }
++
++        return null;
++    }
+ 
+     /// <summary>
+     /// Performs the contains position operation.
+diff --git a/src/Markdig/Syntax/LinkReferenceDefinition.cs b/src/Markdig/Syntax/LinkReferenceDefinition.cs
+index 056d91d..64c84d9 100644
+--- a/src/Markdig/Syntax/LinkReferenceDefinition.cs
++++ b/src/Markdig/Syntax/LinkReferenceDefinition.cs
+@@ -34,6 +34,7 @@ public class LinkReferenceDefinition : LeafBlock
+     public LinkReferenceDefinition() : base(null)
+     {
+         IsOpen = false;
++        AllowResolutionInsideOpenLink = true;
+     }
+ 
+     /// <summary>
+@@ -136,6 +137,16 @@ public LinkReferenceDefinition(string? label, string? url, string? title) : this
+     /// </remarks>
+     public CreateLinkInlineDelegate? CreateLinkInline { get; set; }
+ 
++    /// <summary>
++    /// Gets whether this definition may resolve into a link while its label is
++    /// nested inside another still-open link or image bracket.
++    /// </summary>
++    /// <remarks>
++    /// <c>true</c> for user-authored definitions, preserving CommonMark's "links
++    /// cannot contain links". Implicitly generated ones can initialize it to <c>false</c>.
++    /// </remarks>
++    internal bool AllowResolutionInsideOpenLink { get; private protected init; }
++
+     /// <summary>
+     /// Tries to the parse the specified text into a definition.
+     /// </summary>
+@@ -241,4 +252,4 @@ private sealed class TriviaProperties
+         public StringSlice UnescapedTitle;
+         public char TitleEnclosingCharacter;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/Markdig/Syntax/LinkReferenceDefinitionExtensions.cs b/src/Markdig/Syntax/LinkReferenceDefinitionExtensions.cs
+index 72404a4..8b8340e 100644
+--- a/src/Markdig/Syntax/LinkReferenceDefinitionExtensions.cs
++++ b/src/Markdig/Syntax/LinkReferenceDefinitionExtensions.cs
+@@ -72,4 +72,12 @@ public static LinkReferenceDefinitionGroup GetLinkReferenceDefinitions(this Mark
+         }
+         return references;
+     }
++
++    /// <summary>
++    /// Gets the link reference definitions of the document if any, without creating them.
++    /// </summary>
++    internal static LinkReferenceDefinitionGroup? GetLinkReferenceDefinitionGroupOrNull(this MarkdownDocument document)
++    {
++        return document.GetData(DocumentKey) as LinkReferenceDefinitionGroup;
++    }
+ }

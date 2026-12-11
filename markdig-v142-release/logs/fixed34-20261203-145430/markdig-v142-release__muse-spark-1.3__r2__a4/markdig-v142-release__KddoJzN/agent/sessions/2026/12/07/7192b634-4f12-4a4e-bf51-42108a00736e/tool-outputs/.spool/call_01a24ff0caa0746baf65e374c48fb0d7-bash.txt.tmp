@@ -1,0 +1,61 @@
+14:[DebuggerDisplay("{Original} -> {Transcoded}")]
+25:    public StringSlice Transcoded { get; set; }
+===
+Markdig/Helpers/StringSlice.cs:192:    readonly Rune RuneAt(int index)
+Markdig/Helpers/StringSlice.cs-193-    {
+Markdig/Helpers/StringSlice.cs-194-        string text = Text;
+Markdig/Helpers/StringSlice.cs-195-        char first = text[index];
+Markdig/Helpers/StringSlice.cs-196-
+Markdig/Helpers/StringSlice.cs-197-        if (!Rune.TryCreate(first, out Rune rune) && (uint)(index + 1) < (uint)text.Length)
+Markdig/Helpers/StringSlice.cs-198-        {
+Markdig/Helpers/StringSlice.cs-199-            // The first character is a surrogate, check if we have a valid pair
+Markdig/Helpers/StringSlice.cs-200-            Rune.TryCreate(first, text[index + 1], out rune);
+Markdig/Helpers/StringSlice.cs-201-        }
+Markdig/Helpers/StringSlice.cs-202-
+Markdig/Helpers/StringSlice.cs-203-        return rune;
+Markdig/Helpers/StringSlice.cs-204-    }
+Markdig/Helpers/StringSlice.cs-205-
+Markdig/Helpers/StringSlice.cs-206-
+Markdig/Helpers/StringSlice.cs-207-    /// <summary>
+===
+169:    internal static void CheckOpenCloseDelimiterCjkFriendly(Rune pc, Rune c, Rune twoPreviousRune, bool enableWithinWord, out bool canOpen, out bool canClose)
+170-    {
+171-        pc.CheckUnicodeCategory(out bool prevIsWhiteSpace, out bool prevIsPunctuation);
+172-        c.CheckUnicodeCategory(out bool nextIsWhiteSpace, out bool nextIsPunctuation);
+173-
+174-        // https://github.com/tats-u/markdown-cjk-friendly/commit/3c4217bea8248e9abc8be4e7c68748a88557662d
+175-        // The above flankingness check can be simplified under the following conditions:
+176-        // - If the delimiter run is adjacent to a whitespace character, the flankingness does not depend on the existence of a punctuation character (and (in CJK-friendly emphasis) a CJK character).
+177-        // - If the delimiter run is `_`, some rules can be simplified. Additionally, in CJK-friendly emphasis, the flankingness does not depend on whether the delimiter run is adjacent to a CJK character.
+178-        if (prevIsWhiteSpace || nextIsWhiteSpace)
+179-        {
+180-            // Fastest path
+181-            canOpen = !nextIsWhiteSpace;
+182-            canClose = !prevIsWhiteSpace;
+183-            return;
+184-        }
+185-
+186-        bool isMainTwoPrevious = false;
+187-        Rune mainPreviousRune = pc;
+188-        if (IsNonEmojiGeneralUseVariantSelector(pc))
+189-        {
+190-            isMainTwoPrevious = true;
+191-            mainPreviousRune = twoPreviousRune;
+192-            mainPreviousRune.CheckUnicodeCategory(out var _, out prevIsPunctuation);
+193-        }
+194-        canOpen = prevIsPunctuation;
+195-        canClose = nextIsPunctuation;
+196-        if (!enableWithinWord)
+197-        {
+198-            // Fast path for `_` (does not depend on the existence of a CJK character)
+199-            return;
+200-        }
+201-        bool prevIsCjk = IsCjk(mainPreviousRune) || (isMainTwoPrevious ? IsCjkAmbiousPunctuation(mainPreviousRune, pc) : IsIdeographicVariationSelector(mainPreviousRune));
+202-        bool nextIsCjk = IsCjk(c);
+203-        bool eitherIsCjk = prevIsCjk || nextIsCjk;
+204-
+205-        canOpen |= eitherIsCjk || !nextIsPunctuation;
+206-        canClose |= eitherIsCjk || !prevIsPunctuation;
+207-
+208-        // https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md
+209-        // https://github.com/tats-u/markdown-cjk-friendly/blob/main/ranges.md

@@ -1,0 +1,123 @@
+        result = BlockState.None;
+        if (block is ListItemBlock listItem)
+        {
+            result = TryContinueListItem(processor, listItem);
+        }
+
+        if (result == BlockState.None)
+        {
+            result = TryParseListItem(processor, block);
+        }
+
+        return result;
+    }
+
+    private BlockState TryContinueListItem(BlockProcessor state, ListItemBlock listItem)
+    {
+        var list = (ListBlock)listItem.Parent!;
+
+        // Allow all blanks lines if the last block is a fenced code block
+        // Allow 1 blank line inside a list
+        // If > 1 blank line, terminate this list
+        if (state.IsBlankLine)
+        {
+            if (state.CurrentBlock != null && state.CurrentBlock.IsBreakable)
+            {
+                if (!(state.NextContinue is ListBlock))
+                {
+                    list.CountAllBlankLines++;
+                    if (!state.TrackTrivia)
+                    {
+                        listItem.Add(new BlankLineBlock());
+                    }
+                }
+                list.CountBlankLinesReset++;
+            }
+
+            if (list.CountBlankLinesReset == 1 && listItem.ColumnWidth < 0)
+            {
+                state.Close(listItem);
+                list.CountBlankLinesReset = 0;
+
+                // Leave the list open
+                list.IsOpen = true;
+                return BlockState.Continue;
+            }
+
+            // Update list-item source end position
+            listItem.UpdateSpanEnd(state.Line.End);
+
+            return BlockState.Continue;
+        }
+
+        list.CountBlankLinesReset = 0;
+
+        int columnWidth = listItem.ColumnWidth;
+        if (columnWidth < 0)
+        {
+            columnWidth = -columnWidth;
+        }
+
+        if (state.Indent >= columnWidth)
+        {
+            if (state.Indent > columnWidth && state.IsCodeIndent)
+            {
+                state.GoToColumn(state.ColumnBeforeIndent + columnWidth);
+            }
+
+            // Update list-item source end position
+            listItem.UpdateSpanEnd(state.Line.End);
+            listItem.NewLine = state.Line.NewLine;
+
+            return BlockState.Continue;
+        }
+
+        return BlockState.None;
+    }
+
+    private BlockState TryParseListItem(BlockProcessor state, Block? block)
+    {
+        var currentListItem = block as ListItemBlock;
+        var currentParent = block as ListBlock ?? (ListBlock)currentListItem?.Parent!;
+
+        // We can early exit if we have a code indent and we are either (1) not in a ListItem, (2) preceded by a blank line, (3) in an unordered list
+        if (state.IsCodeIndent && (currentListItem is null || currentListItem.LastChild is BlankLineBlock || !currentParent.IsOrdered))
+        {
+            return BlockState.None;
+        }
+
+        var initColumnBeforeIndent = state.ColumnBeforeIndent;
+        var initColumn = state.Column;
+        var sourcePosition = state.Start;
+        var sourceEndPosition = state.Line.End;
+
+        var c = state.CurrentChar;
+        var itemParser = mapItemParsers![c];
+        if (itemParser is null)
+        {
+            return BlockState.None;
+        }
+
+        // Try to parse the list item
+        if (!itemParser.TryParse(state, currentParent?.BulletType ?? '\0', out ListInfo listInfo))
+        {
+            // Reset to an a start position
+            state.GoToColumn(initColumn);
+            return BlockState.None;
+        }
+        var savedTriviaStart = state.TriviaStart;
+        var triviaBefore = state.UseTrivia(sourcePosition - 1);
+
+        // set trivia to the mandatory whitespace after the bullet
+        state.TriviaStart = state.Start;
+
+        bool isOrdered = itemParser is OrderedListItemParser;
+
+        // Gets the current character after a successful parsing of the list information
+        c = state.CurrentChar;
+
+        // Item starting with a blank line
+        int columnWidth;
+
+        // Do we have a blank line right after the bullet?
+        if (c == '\0')

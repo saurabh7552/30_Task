@@ -1,0 +1,69 @@
+            nextIsWhiteSpace,
+            nextIsPunctuation,
+            nextIsPunctuation && IsPunctuationException(c),
+            enableWithinWord,
+            out canOpen,
+            out canClose);
+    }
+
+    /// <summary>
+    /// Performs the check open close delimiter operation.
+    /// </summary>
+#if NET
+    public
+#else
+    internal
+#endif
+    static void CheckOpenCloseDelimiter(Rune pc, Rune c, bool enableWithinWord, out bool canOpen, out bool canClose)
+    {
+        pc.CheckUnicodeCategory(out bool prevIsWhiteSpace, out bool prevIsPunctuation);
+        c.CheckUnicodeCategory(out bool nextIsWhiteSpace, out bool nextIsPunctuation);
+
+        CheckOpenCloseDelimiter(
+            prevIsWhiteSpace,
+            prevIsPunctuation,
+            prevIsPunctuation && IsPunctuationException(pc),
+            nextIsWhiteSpace,
+            nextIsPunctuation,
+            nextIsPunctuation && IsPunctuationException(c),
+            enableWithinWord,
+            out canOpen,
+            out canClose);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CheckOpenCloseDelimiter(bool prevIsWhiteSpace, bool prevIsPunctuation, bool prevIsExcepted, bool nextIsWhiteSpace, bool nextIsPunctuation, bool nextIsExcepted, bool enableWithinWord, out bool canOpen, out bool canClose)
+    {
+        // A left-flanking delimiter run is a delimiter run that is
+        // (1) not followed by Unicode whitespace, and either
+        // (2a) not followed by a punctuation character or
+        // (2b) followed by a punctuation character and preceded by Unicode whitespace or a punctuation character.
+        // For purposes of this definition, the beginning and the end of the line count as Unicode whitespace.
+        canOpen = !nextIsWhiteSpace &&
+                       ((!nextIsPunctuation || nextIsExcepted) || prevIsWhiteSpace || prevIsPunctuation);
+
+
+        // A right-flanking delimiter run is a delimiter run that is
+        // (1) not preceded by Unicode whitespace, and either
+        // (2a) not preceded by a punctuation character, or
+        // (2b) preceded by a punctuation character and followed by Unicode whitespace or a punctuation character.
+        // For purposes of this definition, the beginning and the end of the line count as Unicode whitespace.
+        canClose = !prevIsWhiteSpace &&
+                        ((!prevIsPunctuation || prevIsExcepted) || nextIsWhiteSpace || nextIsPunctuation);
+
+        if (!enableWithinWord)
+        {
+            var temp = canOpen;
+            // A single _ character can open emphasis iff it is part of a left-flanking delimiter run and either
+            // (a) not part of a right-flanking delimiter run or
+            // (b) part of a right-flanking delimiter run preceded by punctuation.
+            canOpen = canOpen && (!canClose || prevIsPunctuation);
+
+            // A single _ character can close emphasis iff it is part of a right-flanking delimiter run and either
+            // (a) not part of a left-flanking delimiter run or
+            // (b) part of a left-flanking delimiter run followed by punctuation.
+            canClose = canClose && (!temp || nextIsPunctuation);
+        }
+    }
+
+    // The signature of this method is still unstable and can be changed in the future. `internal`-only as for now.

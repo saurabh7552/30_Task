@@ -1,0 +1,42 @@
+diff --git a/src/Markdig/Parsers/ListBlockParser.cs b/src/Markdig/Parsers/ListBlockParser.cs
+index 23a5b05..65dbdbf 100755
+--- a/src/Markdig/Parsers/ListBlockParser.cs
++++ b/src/Markdig/Parsers/ListBlockParser.cs
+@@ -263,20 +263,27 @@ private BlockState TryParseListItem(BlockProcessor state, Block? block)
+                 state.GoToColumn(columnBeforeIndent + 1);
+             }
+ 
+-            // Number of spaces required for the following content to be part of this list item
+-            // If the list item starts with a blank line, the number of spaces
+-            // following the list marker doesn't change the required indentation
+-            columnWidth = (state.IsBlankLine ? columnBeforeIndent : state.Column) - initColumnBeforeIndent;
++            // Number of spaces required for the following content to be part of this list item.
++            // Spaces or tabs after the marker do not change the required indentation when the item
++            // starts with a blank line, and that item ends at the next blank line (CommonMark example 280).
++            if (state.IsBlankLine)
++            {
++                columnWidth = -(columnBeforeIndent - initColumnBeforeIndent + 1);
++            }
++            else
++            {
++                columnWidth = state.Column - initColumnBeforeIndent;
++            }
+         }
+ 
+-        // Starts/continue the list unless:
+-        // - an empty list item follows a paragraph
+-        // - an ordered list is not starting by '1'
++        // Starts/continue the list unless the item would interrupt an open paragraph:
++        // - an empty list item
++        // - an ordered list that does not start at 1
++        // A paragraph that has already been closed (a blank line before the marker) can be followed by an empty item.
+         block ??= state.LastBlock;
+-        if (block is not null && block.IsParagraphBlock)
++        if (block is not null && block.IsParagraphBlock && state.IsOpen(block))
+         {
+-            if (state.IsBlankLine ||
+-                state.IsOpen(block) && listInfo.BulletType == '1' && listInfo.OrderedStart is not "1")
++            if (state.IsBlankLine || (listInfo.BulletType == '1' && listInfo.OrderedStart is not "1"))
+             {
+                 state.GoToColumn(initColumn);
+                 state.TriviaStart = savedTriviaStart; // restore changed TriviaStart state

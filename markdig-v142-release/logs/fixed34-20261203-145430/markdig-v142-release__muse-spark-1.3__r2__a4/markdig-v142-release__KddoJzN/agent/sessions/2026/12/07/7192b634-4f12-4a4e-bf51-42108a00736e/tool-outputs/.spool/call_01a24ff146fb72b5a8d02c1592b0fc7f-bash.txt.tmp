@@ -1,0 +1,42 @@
+342:    public readonly char PeekCharExtra(int offset)
+343-    {
+344-        var index = Start + offset;
+345-        var text = Text;
+346-        return (uint)index < (uint)text.Length ? text[index] : '\0';
+347-    }
+348-
+349-    /// <summary>
+350-    /// Peeks a <see cref="Rune"/> at the specified offset from the current beginning of the slice
+351-    /// without using the range <see cref="Start"/> or <see cref="End"/>, returns <see langword="default"/> if outside the <see cref="Text"/>.
+352-    /// Recognizes supplementary code points that cannot be covered by a single <see cref="char"/>.
+353-    /// A positive <paramref name="offset"/> value expects the <em>high</em> surrogate and a negative <paramref name="offset"/> expects the <em>low</em> surrogate of the surrogate pair of a supplementary character at that position.
+354-    /// </summary>
+355-    /// <param name="offset">The offset.</param>
+356-    /// <returns>The rune at the specified offset, returns default if none.</returns>
+357-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+358-#if NET
+359-    public
+360-#else
+361-    internal
+362-#endif
+363:    readonly Rune PeekRuneExtra(int offset)
+364-    {
+365-        int index = Start + offset;
+366-        string text = Text;
+367-        if ((uint)index >= (uint)text.Length)
+368-        {
+369-            return default;
+370-        }
+371-
+372-        var bmpOrNearerSurrogate = text[index];
+373-        if (Rune.TryCreate(bmpOrNearerSurrogate, out var rune))
+374-        {
+375-            // BMP
+376-            return rune;
+377-        }
+378-
+379-        // Check if we have a valid surrogate pair
+380-        if (offset < 0)
+381-        {
+382-            // The code unit at `index` should be a low surrogate
+383-            // The scalar value (rune) of a supplementary character should start at `index - 1`, which should be a high surrogate

@@ -1,0 +1,28 @@
+            {
+                continue;
+            }
+            if (!_emojiMapping.PrefixTree.TryMatchLongest(text.AsSpan(p), out var match))
+            {
+                continue;
+            }
+            // Only deferred matches are resolved here: they contain an emphasis
+            // delimiter character but do not consist solely of delimiter characters.
+            if (!ContainsEmphasisDelimiter(match.Key, emphasisParser) ||
+                IsOnlyEmphasisDelimiters(match.Key, emphasisParser))
+            {
+                continue;
+            }
+            // Escaped delimiters are never part of an emoji
+            if (HasEscapedDelimiter(nodes, offsets, p, match.Key, emphasisParser))
+===
+714-    /// <param name="match">The found prefix and the corresponding value</param>
+715-    /// <returns>True if a match was found, false otherwise</returns>
+716:    public bool TryMatchLongest(ReadOnlySpan<char> text, out KeyValuePair<string, TValue> match)
+717-    {
+718-        match = default;
+719-        if (text.Length == 0 || !TryGetRoot(text[0], out int nodeIndex))
+720-            return false;
+721-
+722-        int matchIndex = -1;
+723-        int depth = 1;
+724-

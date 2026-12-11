@@ -1,0 +1,146 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// This file is licensed under the BSD-Clause 2 license. 
+// See the license.txt file in the project root for more information.
+
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
+
+namespace Markdig.Renderers.Roundtrip;
+
+/// <summary>
+/// A Roundtrip renderer for a <see cref="QuoteBlock"/>.
+/// </summary>
+public class QuoteBlockRenderer : RoundtripObjectRenderer<QuoteBlock>
+{
+    /// <summary>
+    /// Writes the object to the specified renderer.
+    /// </summary>
+    protected override void Write(RoundtripRenderer renderer, QuoteBlock quoteBlock)
+    {
+        renderer.RenderLinesBefore(quoteBlock);
+        renderer.Write(quoteBlock.TriviaBefore);
+
+        var indents = new string[quoteBlock.QuoteLines.Count];
+        for (int i = 0; i < quoteBlock.QuoteLines.Count; i++)
+        {
+            var quoteLine = quoteBlock.QuoteLines[i];
+            var wsb = quoteLine.TriviaBefore.ToString();
+            var quoteChar = quoteLine.QuoteChar ? ">" : "";
+            var spaceAfterQuoteChar = quoteLine.HasSpaceAfterQuoteChar ? " " : "";
+            var wsa = quoteLine.TriviaAfter.ToString();
+            indents[i] = (wsb + quoteChar + spaceAfterQuoteChar + wsa);
+        }
+        bool noChildren = false;
+        if (quoteBlock.Count == 0)
+        {
+            noChildren = true;
+            // since this QuoteBlock instance has no children, indents will not be rendered. We
+            // work around this by adding empty LineBreakInlines to a ParagraphBlock.
+            // Wanted: a more elegant/better solution (although this is not *that* bad).
+            foreach (var quoteLine in quoteBlock.QuoteLines)
+            {
+                var emptyLeafBlock = new ParagraphBlock
+                {
+                    NewLine = quoteLine.NewLine
+                };
+                var newLine = new LineBreakInline
+                {
+                    NewLine = quoteLine.NewLine
+                };
+                var container = new ContainerInline();
+                container.AppendChild(newLine);
+                emptyLeafBlock.Inline = container;
+                quoteBlock.Add(emptyLeafBlock);
+            }
+        }
+
+        renderer.PushIndent(indents);
+        renderer.WriteChildren(quoteBlock);
+        renderer.PopIndent();
+
+        if (!noChildren)
+        {
+            renderer.RenderLinesAfter(quoteBlock);
+        }
+    }
+}
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// This file is licensed under the BSD-Clause 2 license. 
+// See the license.txt file in the project root for more information.
+
+using Markdig.Syntax;
+
+namespace Markdig.Renderers.Roundtrip;
+
+/// <summary>
+/// An Roundtrip renderer for a <see cref="HeadingBlock"/>.
+/// </summary>
+/// <seealso cref="RoundtripObjectRenderer{HeadingBlock}" />
+public class HeadingRenderer : RoundtripObjectRenderer<HeadingBlock>
+{
+    private static readonly string[] HeadingTexts = [
+        "#",
+        "##",
+        "###",
+        "####",
+        "#####",
+        "######",
+    ];
+
+    /// <summary>
+    /// Writes the object to the specified renderer.
+    /// </summary>
+    protected override void Write(RoundtripRenderer renderer, HeadingBlock obj)
+    {
+        if (obj.IsSetext)
+        {
+            renderer.RenderLinesBefore(obj);
+
+            var headingChar = obj.Level == 1 ? '=' : '-';
+
+            renderer.WriteLeafInline(obj);
+            renderer.WriteLine(obj.SetextNewline);
+            renderer.Write(obj.TriviaBefore);
+            renderer.Write(headingChar, obj.HeaderCharCount);
+            renderer.WriteLine(obj.NewLine);
+            renderer.Write(obj.TriviaAfter);
+
+            renderer.RenderLinesAfter(obj);
+        }
+        else
+        {
+            renderer.RenderLinesBefore(obj);
+
+            renderer.Write(obj.TriviaBefore);
+
+            if (obj.Level is > 0 and <= 6)
+            {
+                renderer.Write(HeadingTexts[obj.Level - 1]);
+            }
+            else
+            {
+                renderer.Write('#', obj.Level);
+            }
+
+            renderer.Write(obj.TriviaAfterAtxHeaderChar);
+            renderer.WriteLeafInline(obj);
+            renderer.Write(obj.TriviaAfter);
+            renderer.WriteLine(obj.NewLine);
+
+            renderer.RenderLinesAfter(obj);
+        }
+    }
+}
+CodeBlockRenderer.cs
+EmptyBlockRenderer.cs
+HeadingRenderer.cs
+HtmlBlockRenderer.cs
+Inlines
+LinkReferenceDefinitionGroupRenderer.cs
+LinkReferenceDefinitionRenderer.cs
+ListRenderer.cs
+ParagraphRenderer.cs
+QuoteBlockRenderer.cs
+RoundtripObjectRenderer.cs
+RoundtripRenderer.cs
+ThematicBreakRenderer.cs

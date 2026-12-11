@@ -1,0 +1,50 @@
+21:        OpeningCharacters = ['\n', '\r'];
+122:        return ToSlice().ToString();
+123-    }
+124-
+125-    /// <summary>
+126-    /// Converts the lines to a single <see cref="StringSlice"/> by concatenating the lines.
+127-    /// </summary>
+128-    /// <param name="lineOffsets">The position of the `\n` line offsets from the beginning of the returned slice.</param>
+129-    /// <returns>A single slice concatenating the lines of this instance</returns>
+130:    public readonly StringSlice ToSlice(List<LineOffset>? lineOffsets = null)
+131-    {
+132-        // Optimization case for a single line.
+133-        if (Count == 1)
+134-        {
+135-            ref StringLine line = ref Lines[0];
+136-            lineOffsets?.Add(new LineOffset(line.Position, line.Column, line.Slice.Start - line.Position, line.Slice.Start, line.Slice.End + 1));
+137-            return Lines[0];
+138-        }
+139-
+140-        // Optimization case when no lines
+141-        if (Count == 0)
+142-        {
+143-            return StringSlice.Empty;
+144-        }
+145-
+146-        if (lineOffsets != null && lineOffsets.Capacity < lineOffsets.Count + Count)
+147-        {
+148-            lineOffsets.Capacity = Math.Max(lineOffsets.Count + Count, lineOffsets.Capacity * 2);
+149-        }
+150-
+151-        // Else use a builder
+152-        var builder = new ValueStringBuilder(stackalloc char[ValueStringBuilder.StackallocThreshold]);
+153-        int previousStartOfLine = 0;
+154-        var newLine = NewLine.None;
+155-        for (int i = 0; i < Count; i++)
+156-        {
+157-            if (i > 0)
+158-            {
+159-                builder.Append(newLine.AsString());
+160-                previousStartOfLine = builder.Length;
+161-            }
+162-            ref StringLine line = ref Lines[i];
+163-            if (!line.Slice.IsEmpty)
+164-            {
+165-                builder.Append(line.Slice.AsSpan());
+166-            }
+167-            newLine = line.NewLine;
+168-
+169-            lineOffsets?.Add(new LineOffset(line.Position, line.Column, line.Slice.Start - line.Position, previousStartOfLine, builder.Length));
+170-        }
