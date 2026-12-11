@@ -1,0 +1,66 @@
+519:func TestParseMIMEToMessage_HTMLOnly_Rejected(t *testing.T) {
+520-	data := []byte(
+521-		"From: a@example.com\r\n" +
+522-			"Subject: HTML\r\n" +
+523-			"Content-Type: text/html; charset=utf-8\r\n" +
+524-			"\r\n" +
+525-			"<p>only html</p>\r\n")
+526-	_, err := parseMIMEToMessage(data, "a@example.com", []string{"r@example.com"})
+527-	if err == nil {
+528-		t.Error("HTML-only message accepted; expected rejection")
+529-	}
+530-}
+531-
+532-func TestParseMIMEToMessage_RFC2047EncodedSubject(t *testing.T) {
+533-	// Base64-encoded "café" subject.
+534-	data := []byte("From: a@example.com\r\nSubject: =?UTF-8?B?Y2Fmw6k=?=\r\n\r\nbody\r\n")
+535-	msg, err := parseMIMEToMessage(data, "a@example.com", []string{"r@example.com"})
+536-	if err != nil {
+537-		t.Fatalf("parse: %v", err)
+538-	}
+539-	if msg.Subject != "café" {
+540-		t.Errorf("Subject = %q, want %q (RFC 2047 decoded)", msg.Subject, "café")
+541-	}
+542-}
+543-
+544-// --- Allowlist matching tests ---
+545-
+546-func TestMatchesAllowlist(t *testing.T) {
+547-	tests := []struct {
+548-		addr      string
+549-		allowlist []string
+--
+645:// TestListenerConfig_AuthNone_NoTLS_Valid pins the canonical internal-only
+646-// deployment shape: AuthNone + RequireTLS=false + sender allowlist is
+647-// sufficient. No cert/key or smtp_users required.
+648:func TestListenerConfig_AuthNone_NoTLS_Valid(t *testing.T) {
+649-	c := ListenerConfig{
+650-		Listen:                  ":2525",
+651-		AllowedSenders:          []string{"*@example.com"},
+652-		AuthRequired:            AuthNone,
+653-		MaxRecipientsPerSession: 5,
+654-		Transport:               config.TransportConfig{Type: "postmark", Settings: map[string]any{"api_key": "k"}},
+655-	}
+656-	if err := c.Validate(); err != nil {
+657-		t.Errorf("AuthNone+RequireTLS=false should validate, got: %v", err)
+658-	}
+659-}
+660-
+661-// TestListenerConfig_AuthNone_RequireTLS_StillNeedsCert keeps the
+662-// existing TLS gate intact when the operator explicitly opts into TLS
+663-// even without auth.
+664-func TestListenerConfig_AuthNone_RequireTLS_StillNeedsCert(t *testing.T) {
+665-	c := ListenerConfig{
+666-		Listen:         ":2525",
+667-		AllowedSenders: []string{"*@example.com"},
+668-		AuthRequired:   AuthNone,
+669-		RequireTLS:     true,
+670-		Transport:      config.TransportConfig{Type: "postmark", Settings: map[string]any{"api_key": "k"}},
+671-	}
+672-	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "tls_cert") {
+673-		t.Errorf("AuthNone+RequireTLS=true should still require cert; got: %v", err)
+674-	}
+675-}
+676-
+677-// TestListenerConfig_AuthRequired_UnknownValue_HintsAtNone confirms the
+678-// error string surfaces the new `"none"` option so operators landing on

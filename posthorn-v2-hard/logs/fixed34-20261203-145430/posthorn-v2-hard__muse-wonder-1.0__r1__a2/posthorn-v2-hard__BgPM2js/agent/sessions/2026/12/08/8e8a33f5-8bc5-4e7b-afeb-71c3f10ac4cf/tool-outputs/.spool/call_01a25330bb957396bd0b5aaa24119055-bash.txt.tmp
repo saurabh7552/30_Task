@@ -1,0 +1,54 @@
+-- api send idempotent --
+{"status":"ok","submission_id":"b6adc7cf-9ee3-410c-9d3d-b2a2461668bd"}
+
+{"status":"ok","submission_id":"b6adc7cf-9ee3-410c-9d3d-b2a2461668bd"}
+
+-- webhook transport --
+{"status":"ok","submission_id":"33ee6297-d3b8-4bfa-bd05-60e6e89c6cf0"}
+
+-- form multipart html+attachment --
+{"status":"ok","submission_id":"185ed58e-b434-4701-a9d7-2a1e66b48d3d"}
+
+-- form bad attachment type --
+{"status":"ok","submission_id":"87ea8492-1ee4-47dc-88ca-c71ea6814afa"}
+ 200
+-- queue fail --
+{"status":"queued","submission_id":"f4a29ab7-b030-4b52-b9b1-941b37e1d38b"}
+ 202
+-- smtp --
+{}
+{}
+-- lifecycle no auth / auth --
+unauthorized
+ 401
+{"status":"ok"}
+-- suppressed send --
+{"status":"suppressed","suppressed":{"to@example.com":"hard_bounce"}}
+
+# HELP posthorn_lifecycle_events_total Lifecycle events received.
+# TYPE posthorn_lifecycle_events_total counter
+posthorn_lifecycle_events_total{endpoint="smtp_listener",event="hard_bounce"} 1
+# HELP posthorn_lifecycle_forward_failed_total Lifecycle forwards failed.
+# TYPE posthorn_lifecycle_forward_failed_total counter
+# HELP posthorn_lifecycle_forwarded_total Lifecycle events forwarded.
+# TYPE posthorn_lifecycle_forwarded_total counter
+# HELP posthorn_queue_depth Queued submissions pending.
+# TYPE posthorn_queue_depth gauge
+# HELP posthorn_storage_healthy Storage health 1=ok 0=degraded.
+# TYPE posthorn_storage_healthy gauge
+posthorn_storage_healthy 1
+# HELP posthorn_suppressed_recipients_total Recipients suppressed.
+# TYPE posthorn_suppressed_recipients_total counter
+posthorn_suppressed_recipients_total{endpoint="/api/contact"} 1
+--- provider log
+POST /email CT=application/json SIG=None BODY={"From":"noreply@example.com","To":"to@example.com","ReplyTo":"alice@example.com","Subject":"Hi Alice","TextBody":"Hello Alice"}
+POST /email CT=application/json SIG=None BODY={"From":"noreply@example.com","To":"to@example.com","ReplyTo":"carol@example.com","Subject":"Form","TextBody":"Hello Carol\n- one\nlink (https://x.test)\n","HtmlBody":"\u003cp\u003eHello Carol\u003c/p\u003e\u003cul\u003e\u003cli\u003eone\u003c/li\u003e\u003c/ul\u003e\u003ca href=\"https://x.test\"\u003elink\u003c/a\u003e","Attachments":[{"Name":"a.png","Content":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=","ContentType":"image/png"}]}
+POST /email CT=application/json SIG=None BODY={"From":"noreply@example.com","To":"to@example.com","Subject":"Form","TextBody":"Hello Dave\n- one\nlink (https://x.test)\n","HtmlBody":"\u003cp\u003eHello Dave\u003c/p\u003e\u003cul\u003e\u003cli\u003eone\u003c/li\u003e\u003c/ul\u003e\u003ca href=\"https://x.test\"\u003elink\u003c/a\u003e","Attachments":[{"Name":"a.exe","Content":"TVpmYWtlZXhl","ContentType":"text/plain; charset=utf-8"}]}
+POST /email CT=application/json SIG=None BODY={"From":"noreply@example.com","To":"to@example.com","Subject":"Hi FAILME","TextBody":"Hello FAILME"}
+POST /email CT=application/json SIG=None BODY={"From":"noreply@example.com","To":"to@example.com","Subject":"Hi FAILME","TextBody":"Hello FAILME"}
+POST /email CT=application/json SIG=None BODY={"From":"a@example.com","To":"to@example.com","Subject":"smtp hi","TextBody":"hello plain\n","HtmlBody":"\u003cp\u003ehello \u003cb\u003ehtml\u003c/b\u003e\u003c/p\u003e\n"}
+POST /email CT=application/json SIG=None BODY={"From":"a@example.com","To":"to@example.com","Subject":"qp","TextBody":"café\n","HtmlBody":"\u003cp\u003ecafé\u003c/p\u003e\n"}
+--- recv log
+POST /deliver SIG=sha256=46c989b2641f1fe78f689d1569e346fb05331218ee94f3010bf90794efbdcdfd BODY={"submission_id":"33ee6297-d3b8-4bfa-bd05-60e6e89c6cf0","from":"noreply@example.com","to":["to@example.com"],"reply_to":"","subject":"Hook","body_text":"Hook Bob","fields":{"name":["Bob"]}}
+--- suppressions cli
+to@example.com hard_bounce 2026-12-08T01:07:16Z

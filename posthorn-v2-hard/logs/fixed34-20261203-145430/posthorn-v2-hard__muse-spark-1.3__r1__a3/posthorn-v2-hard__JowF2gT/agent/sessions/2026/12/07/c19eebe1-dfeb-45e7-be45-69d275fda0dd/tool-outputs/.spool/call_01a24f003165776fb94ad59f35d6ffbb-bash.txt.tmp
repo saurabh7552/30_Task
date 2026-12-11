@@ -1,0 +1,26 @@
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["status"] != "queued" || body["submission_id"] == "" {
+		t.Errorf("202 body = %v, want queued + submission_id", body)
+	}
+}
+
+func TestQueue_FormKeeps200OnFailure(t *testing.T) {
+	st := openStore(t)
+	h2, err := gateway.New(config.EndpointConfig{
+		Path: "/test", To: []string{"to@example.com"}, From: "from@example.com",
+		Subject: "S", Body: "B",
+	}, terminalTransport(), gateway.WithStore(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h
+	rec := httptest.NewRecorder()
+	h2.ServeHTTP(rec, urlencodedRequest("x=1"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"status":"ok"`) {
+		t.Errorf("form queued body should be the normal ok shape: %s", rec.Body.String())

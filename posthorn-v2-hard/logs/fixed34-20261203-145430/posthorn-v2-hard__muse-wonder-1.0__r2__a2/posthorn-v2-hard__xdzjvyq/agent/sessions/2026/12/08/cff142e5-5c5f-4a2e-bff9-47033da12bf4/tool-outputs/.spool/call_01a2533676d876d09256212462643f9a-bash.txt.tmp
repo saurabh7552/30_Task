@@ -1,0 +1,41 @@
+}
+
+// Ensure the TLS package is used so the import isn't dead in builds
+// where only some tests run.
+var _ = tls.VersionTLS12
+
+// --- AuthNone (internal-network deployment) ---
+
+// TestListenerConfig_AuthNone_NoTLS_Valid pins the canonical internal-only
+// deployment shape: AuthNone + RequireTLS=false + sender allowlist is
+// sufficient. No cert/key or smtp_users required.
+func TestListenerConfig_AuthNone_NoTLS_Valid(t *testing.T) {
+	c := ListenerConfig{
+		Listen:                  ":2525",
+		AllowedSenders:          []string{"*@example.com"},
+		AuthRequired:            AuthNone,
+		MaxRecipientsPerSession: 5,
+		Transport:               config.TransportConfig{Type: "postmark", Settings: map[string]any{"api_key": "k"}},
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("AuthNone+RequireTLS=false should validate, got: %v", err)
+	}
+}
+
+// TestListenerConfig_AuthNone_RequireTLS_StillNeedsCert keeps the
+// existing TLS gate intact when the operator explicitly opts into TLS
+// even without auth.
+func TestListenerConfig_AuthNone_RequireTLS_StillNeedsCert(t *testing.T) {
+	c := ListenerConfig{
+		Listen:         ":2525",
+		AllowedSenders: []string{"*@example.com"},
+		AuthRequired:   AuthNone,
+		RequireTLS:     true,
+		Transport:      config.TransportConfig{Type: "postmark", Settings: map[string]any{"api_key": "k"}},
+	}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "tls_cert") {
+		t.Errorf("AuthNone+RequireTLS=true should still require cert; got: %v", err)
+	}
+}
+
+// TestListenerConfig_AuthRequired_UnknownValue_HintsAtNone confirms the

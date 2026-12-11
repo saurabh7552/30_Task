@@ -1,0 +1,1436 @@
+// Package gateway holds the HTTP form-ingress handler for Posthorn.
+//
+// One Handler instance is constructed per configured endpoint. Multiple
+// endpoints get multiple Handlers, each independent (FR2). The Handler
+// implements [net/http.Handler] and is path-unaware: it assumes the caller
+// has already routed the request to the right endpoint. The cmd/posthorn
+// binary uses [net/http.ServeMux] for routing.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/craigmccaskill/posthorn/config"
+	"github.com/craigmccaskill/posthorn/csrf"
+	"github.com/craigmccaskill/posthorn/idempotency"
+	"github.com/craigmccaskill/posthorn/log"
+	"github.com/craigmccaskill/posthorn/metrics"
+	"github.com/craigmccaskill/posthorn/ratelimit"
+	"github.com/craigmccaskill/posthorn/response"
+	"github.com/craigmccaskill/posthorn/spam"
+	"github.com/craigmccaskill/posthorn/template"
+	"github.com/craigmccaskill/posthorn/transport"
+	"github.com/craigmccaskill/posthorn/validate"
+)
+
+// defaultEmailField is the form field name searched for the submitter's
+// email when EndpointConfig.EmailField is unset.
+const defaultEmailField = "email"
+
+// toOverrideField is the api-mode JSON body field whose value (a string or
+// array of strings) replaces the endpoint's configured recipients for the
+// request (FR46, ADR-11). Sender identity (from) is intentionally not
+// overridable — see ADR-11 for the safety reasoning.
+const toOverrideField = "to_override"
+
+// Retry timing — declared as vars so tests can override without
+// waiting full real-time delays. Production never mutates these.
+var (
+	// requestTimeout is the hard upper bound on a single submission's
+	// processing time, including any retries (FR22).
+	requestTimeout = 10 * time.Second
+
+	// transientRetryDelay is how long the handler waits before retrying
+	// a transient transport failure (FR19).
+	transientRetryDelay = 1 * time.Second
+
+	// rateLimitedRetryDelay is how long the handler waits before retrying
+	// a 429 from the upstream provider (FR20). Longer than transient
+	// because the upstream is asking us to slow down.
+	rateLimitedRetryDelay = 5 * time.Second
+)
+
+// Handler accepts form submissions and forwards them via a Transport.
+//
+// Construct via [New]. The struct's fields are unexported because
+// post-construction mutation is not supported; tests use the constructor
+// and the Option pattern.
+type Handler struct {
+	cfg                  config.EndpointConfig
+	transport            transport.Transport
+	renderer             *template.Renderer
+	limiter              *ratelimit.Limiter // nil if rate_limit not configured
+	authFailLimiter      *ratelimit.Limiter // nil on form-mode endpoints; per-IP brute-force defense for api-mode 401s
+	idemCache            *idempotency.Cache // nil on form-mode endpoints
+	trustedProxies       []netip.Prefix
+	emailField           string // resolved at construction (cfg.EmailField or default)
+	maxBodySize          int64  // 0 = no cap
+	logFailedSubmissions bool   // resolved at construction (default true)
+	csrfTokenTTL         time.Duration // resolved at construction (cfg.CSRFTokenTTL or default)
+	logger               *slog.Logger
+	recorder             *metrics.Recorder // nil = no-op (default)
+}
+
+// defaultAuthFailureBudget caps brute-force attempts against api-mode
+// endpoints. Token bucket per client IP: defaultAuthFailureBudget tokens
+// total, refilling over defaultAuthFailureInterval. Each failed auth
+// consumes one token; successful auth consumes none. When the bucket is
+// empty, subsequent failed-auth attempts return 429 instead of 401.
+const (
+	defaultAuthFailureBudget   = 10
+	defaultAuthFailureInterval = time.Minute
+)
+
+// defaultCSRFTokenTTL is the resolved value when cfg.CSRFTokenTTL is
+// zero (operator didn't set it). One hour matches FR57's stated default.
+const defaultCSRFTokenTTL = time.Hour
+
+// Option configures a Handler at construction time.
+type Option func(*Handler)
+
+// WithLogger overrides the default (discard) logger. The cmd/posthorn
+// binary passes the logger built from the [logging] config block.
+func WithLogger(l *slog.Logger) Option {
+	return func(h *Handler) {
+		if l != nil {
+			h.logger = l
+		}
+	}
+}
+
+// WithRecorder configures a metrics.Recorder for observability. Default
+// is nil, in which case all Recorder method calls are no-ops (the
+// methods are nil-safe). The cmd/posthorn binary constructs the
+// Recorder once and shares it across all handlers.
+func WithRecorder(r *metrics.Recorder) Option {
+	return func(h *Handler) {
+		h.recorder = r
+	}
+}
+
+// New constructs a Handler from a parsed endpoint config and a transport.
+//
+// Returns an error if the transport is nil, if the template parser fails,
+// if the body template references a missing file, or if rate-limit /
+// trusted-proxies / max-body-size config values are malformed.
+func New(cfg config.EndpointConfig, t transport.Transport, opts ...Option) (*Handler, error) {
+	if t == nil {
+		return nil, errors.New("gateway: transport is nil")
+	}
+	emailField := cfg.EmailField
+	if emailField == "" {
+		emailField = defaultEmailField
+	}
+
+	// Build the reserved-names set for the template renderer. These fields
+	// are intentionally excluded from the custom-fields passthrough block
+	// in the rendered body — operators have already accounted for them in
+	// their config (FR13).
+	reserved := make([]string, 0, len(cfg.Required)+3)
+	reserved = append(reserved, cfg.Required...)
+	reserved = append(reserved, emailField)
+	if cfg.Honeypot != "" {
+		reserved = append(reserved, cfg.Honeypot)
+	}
+	if cfg.Auth == config.AuthAPIKey {
+		// FR46: to_override is a structural api-mode field, not template
+		// content. Keep it out of the custom-fields passthrough block.
+		reserved = append(reserved, toOverrideField)
+	}
+	if cfg.CSRFSecret != "" {
+		// FR57: the CSRF token field is structural, not template content.
+		reserved = append(reserved, csrf.TokenField)
+	}
+
+	renderer, err := template.NewRenderer(cfg.Subject, cfg.Body, reserved)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: %w", err)
+	}
+
+	// max_body_size defaults to 1 MB when unset — safe-by-default so a
+	// stray unconfigured endpoint can't be DoS'd by streaming an unbounded
+	// body. Operators bump it up for large form uploads.
+	rawMaxBodySize := cfg.MaxBodySize
+	if rawMaxBodySize == "" {
+		rawMaxBodySize = "1MB"
+	}
+	maxBody, err := spam.ParseSize(rawMaxBodySize)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: max_body_size: %w", err)
+	}
+
+	prefixes, err := ratelimit.ParsePrefixes(cfg.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: trusted_proxies: %w", err)
+	}
+
+	var limiter *ratelimit.Limiter
+	if cfg.RateLimit != nil {
+		limiter, err = ratelimit.New(cfg.RateLimit.Count, cfg.RateLimit.Interval.Std(), 0)
+		if err != nil {
+			return nil, fmt.Errorf("gateway: rate_limit: %w", err)
+		}
+	}
+
+	// Idempotency cache: one per api-mode endpoint (FR41, ADR-8). Capacity
+	// defaults to DefaultCapacity when the operator hasn't set
+	// idempotency_cache_size (FR42).
+	var idemCache *idempotency.Cache
+	var authFailLimiter *ratelimit.Limiter
+	if cfg.Auth == config.AuthAPIKey {
+		capacity := cfg.IdempotencyCacheSize
+		if capacity <= 0 {
+			capacity = idempotency.DefaultCapacity
+		}
+		idemCache, err = idempotency.New(capacity, idempotency.DefaultTTL)
+		if err != nil {
+			return nil, fmt.Errorf("gateway: idempotency: %w", err)
+		}
+		// Per-IP brute-force defense: limits how many 401s a single
+		// client IP can rack up before getting 429'd. Successful auth
+		// never consumes from this budget, so legitimate callers are
+		// unaffected; brute-force scanners hit it almost immediately.
+		authFailLimiter, err = ratelimit.New(defaultAuthFailureBudget, defaultAuthFailureInterval, 0)
+		if err != nil {
+			return nil, fmt.Errorf("gateway: auth-failure limiter: %w", err)
+		}
+	}
+
+	// log_failed_submissions defaults to true per FR16 (operator can recover
+	// the data from logs on terminal failure). *bool distinguishes "operator
+	// omitted" from "operator explicitly set false" (ADR-4).
+	logFailed := true
+	if cfg.LogFailedSubmissions != nil {
+		logFailed = *cfg.LogFailedSubmissions
+	}
+
+	csrfTTL := cfg.CSRFTokenTTL.Std()
+	if csrfTTL == 0 {
+		csrfTTL = defaultCSRFTokenTTL
+	}
+
+	h := &Handler{
+		cfg:                  cfg,
+		transport:            t,
+		renderer:             renderer,
+		limiter:              limiter,
+		authFailLimiter:      authFailLimiter,
+		idemCache:            idemCache,
+		trustedProxies:       prefixes,
+		emailField:           emailField,
+		maxBodySize:          maxBody,
+		logFailedSubmissions: logFailed,
+		csrfTokenTTL:         csrfTTL,
+		logger:               log.Discard(), // overridable via WithLogger
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h, nil
+}
+
+// ServeHTTP implements [net/http.Handler].
+//
+// Pipeline order (per architecture doc §"Request flow"):
+//
+//  1. Body size cap    → http.MaxBytesReader (if configured)
+//  2. Method check     → POST only          → 405
+//  3. Content-type     → form-encoded only  → 400
+//  4. Origin check     → fail-closed if allowed_origins set → 403
+//  5. Rate limit       → token bucket per IP → 429
+//  6. Parse form       → r.ParseForm        → 413/400
+//  7. Honeypot check   → silent 200 if filled → 200 (silent)
+//  8. Required fields  → all required present and non-empty → 422
+//  9. Email format     → submitter email well-formed → 422
+// 10. Render subject/body, transport.Send (with retries) → 200 or 502
+//
+// Submission lifecycle is logged at every decision point with a
+// per-request UUID submission_id (NFR8) and the endpoint path (FR15).
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	submissionID := log.SubmissionID()
+	logger := h.logger.With(
+		slog.String("submission_id", submissionID),
+		slog.String("endpoint", h.cfg.Path),
+		slog.String("transport", h.cfg.Transport.Type),
+	)
+
+	// Body size cap (FR7) — wrapped before any read so even malicious
+	// chunked-encoding senders can't exceed the cap. The actual rejection
+	// fires when ParseForm tries to read past the limit.
+	if h.maxBodySize > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, h.maxBodySize)
+	}
+
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	apiMode := h.cfg.Auth == config.AuthAPIKey
+
+	// Determine the rate-limit bucket key. Form mode uses client IP (FR9).
+	// API mode uses the matched API key (FR35), which requires the auth
+	// check to run before the rate-limit gate.
+	var rateLimitKey string
+	if apiMode {
+		// FR34: parse Authorization: Bearer <key>; constant-time match
+		// against api_keys list (NFR19). Failed auth: 401 with no key
+		// material in logs (NFR21).
+		matched, ok := h.authenticateAPIRequest(r)
+		if !ok {
+			// Auth-failure brute-force defense: a per-IP token bucket
+			// consumes one token on each failed auth. Once the budget
+			// is exhausted, subsequent failures from that IP return
+			// 429 instead of 401. Successful auth never consumes from
+			// this budget, so legitimate callers are unaffected.
+			clientIP := ratelimit.ClientIP(r, h.trustedProxies)
+			if h.authFailLimiter != nil && !h.authFailLimiter.Allow(clientIP) {
+				attrs := []any{slog.Int64("latency_ms", time.Since(start).Milliseconds())}
+				if !h.cfg.StripClientIP {
+					attrs = append(attrs, slog.String("client_ip", clientIP))
+				}
+				logger.Info("auth_rate_limited", attrs...)
+				h.recorder.RateLimited(h.cfg.Path)
+				http.Error(w, "too many failed authentication attempts", http.StatusTooManyRequests)
+				return
+			}
+			logger.Info("auth_failed",
+				slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+			)
+			h.recorder.AuthFailed(h.cfg.Path)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		rateLimitKey = matched
+
+		// Idempotency check (FR40–FR44). The lookup runs before rate
+		// limit so a replay doesn't consume a token from the operator's
+		// rate-limit budget — the work is already done.
+		if idemKey := r.Header.Get("Idempotency-Key"); idemKey != "" {
+			if err := idempotency.ValidateKey(idemKey); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			cached, inFlight := h.idemCache.Lookup(idemKey)
+			if cached != nil {
+				logger.Info("idempotent_replay",
+					slog.String("idempotency_key", idemKey),
+					slog.Int("replayed_status", cached.Status),
+					slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+				)
+				h.recorder.IdempotentReplay(h.cfg.Path)
+				replayCachedResponse(w, cached)
+				return
+			}
+			if inFlight {
+				logger.Info("idempotent_conflict",
+					slog.String("idempotency_key", idemKey),
+					slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+				)
+				http.Error(w, "duplicate request in flight for this Idempotency-Key", http.StatusConflict)
+				return
+			}
+			if !h.idemCache.ClaimInFlight(idemKey) {
+				// Race lost between Lookup and ClaimInFlight — another
+				// goroutine claimed in between. Treat as in-flight (FR44).
+				logger.Info("idempotent_conflict",
+					slog.String("idempotency_key", idemKey),
+					slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+				)
+				http.Error(w, "duplicate request in flight for this Idempotency-Key", http.StatusConflict)
+				return
+			}
+			// Install a recording wrapper so the deferred Store can replay
+			// what we wrote. NFR20: cache the complete original response.
+			rw := &recordingResponseWriter{ResponseWriter: w}
+			w = rw
+			defer h.finalizeIdempotent(idemKey, rw)
+		}
+	} else {
+		// FR1: form-mode endpoints accept form-encoded bodies only.
+		if !isFormContentType(r.Header.Get("Content-Type")) {
+			http.Error(w, "form-encoded body required (application/x-www-form-urlencoded or multipart/form-data)", http.StatusBadRequest)
+			return
+		}
+
+		// Origin/Referer check (FR6, NFR4). Form-mode only; API mode is
+		// authenticated so browser CORS defenses do not apply.
+		if len(h.cfg.AllowedOrigins) > 0 {
+			origin, referer := spam.ExtractOriginAndReferer(r)
+			if result, reason := spam.CheckOrigin(origin, referer, h.cfg.AllowedOrigins); result == spam.HardReject {
+				logger.Info("spam_blocked",
+					slog.String("kind", "origin"),
+					slog.String("reason", reason),
+					slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+				)
+				h.recorder.SpamBlocked(h.cfg.Path, "origin")
+				h.writeErrorResponse(w, r, http.StatusForbidden, "forbidden")
+				return
+			}
+		}
+
+		rateLimitKey = ratelimit.ClientIP(r, h.trustedProxies)
+	}
+
+	// Rate limit check (FR8). Bucket key differs by mode (set above).
+	if h.limiter != nil {
+		if !h.limiter.Allow(rateLimitKey) {
+			attrs := []any{slog.Int64("latency_ms", time.Since(start).Milliseconds())}
+			if !apiMode && !h.cfg.StripClientIP {
+				// NFR21: never log api-key values, even derived/truncated.
+				// Form mode logs client_ip for operator forensics — unless
+				// strip_client_ip is set (FR59 GDPR option).
+				attrs = append(attrs, slog.String("client_ip", rateLimitKey))
+			}
+			logger.Info("rate_limited", attrs...)
+			h.recorder.RateLimited(h.cfg.Path)
+			h.writeErrorResponse(w, r, http.StatusTooManyRequests, "rate limit exceeded")
+			return
+		}
+	}
+
+	// Body parse: form-mode reads form-encoded; api-mode reads JSON.
+	if apiMode {
+		// FR37: api-mode requires application/json. Form-encoded bodies
+		// (or anything else) get 415, not silently accepted.
+		if !isJSONContentType(r.Header.Get("Content-Type")) {
+			http.Error(w, "JSON body required (application/json)", http.StatusUnsupportedMediaType)
+			return
+		}
+		values, err := parseJSONBody(r.Body)
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				logger.Info("body_too_large",
+					slog.Int64("limit_bytes", h.maxBodySize),
+					slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+				)
+				h.writeErrorResponse(w, r, http.StatusRequestEntityTooLarge,
+					fmt.Sprintf("request body too large (limit: %d bytes)", h.maxBodySize))
+				return
+			}
+			http.Error(w, fmt.Sprintf("parse JSON: %v", err), http.StatusBadRequest)
+			return
+		}
+		r.Form = values
+	} else {
+		if err := r.ParseForm(); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				logger.Info("body_too_large",
+					slog.Int64("limit_bytes", h.maxBodySize),
+					slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+				)
+				h.writeErrorResponse(w, r, http.StatusRequestEntityTooLarge,
+					fmt.Sprintf("request body too large (limit: %d bytes)", h.maxBodySize))
+				return
+			}
+			http.Error(w, fmt.Sprintf("parse form: %v", err), http.StatusBadRequest)
+			return
+		}
+	}
+
+	// Honeypot check (FR5) — silent 200 if triggered so bots can't
+	// distinguish honeypot rejection from success. The response body
+	// mirrors the real success path's shape (status + submission_id)
+	// for the same reason: an observant bot inspecting the body must
+	// not be able to tell the two paths apart. Form mode only — API
+	// mode is authenticated and has no browser bots.
+	if !apiMode && spam.CheckHoneypot(r.Form, h.cfg.Honeypot) == spam.SilentReject {
+		logger.Info("spam_blocked",
+			slog.String("kind", "honeypot"),
+			slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+		)
+		h.recorder.SpamBlocked(h.cfg.Path, "honeypot")
+		h.writeSuccessResponse(w, r, response.Success{
+			Status:       "ok",
+			SubmissionID: submissionID,
+		})
+		return
+	}
+
+	// FR57: CSRF check (form-mode only). When csrf_secret is configured,
+	// every submission must carry a verifiable _csrf_token form field.
+	// Failures return 403 with no detail — the structured log line has
+	// the operator-facing reason.
+	if !apiMode && h.cfg.CSRFSecret != "" {
+		token := r.Form.Get(csrf.TokenField)
+		if err := csrf.Verify(token, []byte(h.cfg.CSRFSecret), h.csrfTokenTTL, time.Now()); err != nil {
+			logger.Info("csrf_rejected",
+				slog.String("reason", err.Error()),
+				slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+			)
+			h.writeErrorResponse(w, r, http.StatusForbidden, "forbidden")
+			return
+		}
+	}
+
+	// Validation: required fields + email format (FR8, FR9).
+	missing := validate.RequiredFields(r.Form, h.cfg.Required)
+	fieldErrors := map[string]string{}
+	if v := strings.TrimSpace(r.Form.Get(h.emailField)); v != "" && !validate.Email(v) {
+		fieldErrors[h.emailField] = "invalid email format"
+	}
+	if len(missing) > 0 || len(fieldErrors) > 0 {
+		failedFields := append([]string{}, missing...)
+		for f := range fieldErrors {
+			failedFields = append(failedFields, f)
+		}
+		logger.Info("validation_failed",
+			slog.Any("fields", failedFields),
+			slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+		)
+		h.recorder.ValidationFailed(h.cfg.Path)
+		h.writeValidationErrorResponse(w, r, response.Validation(missing, fieldErrors))
+		return
+	}
+
+	logger.Info("submission_received")
+	h.recorder.Submitted(h.cfg.Path)
+
+	// Render subject and body templates against form fields (FR12, FR13).
+	subject, err := h.renderer.RenderSubject(r.Form)
+	if err != nil {
+		logger.Error("template_render_failed", slog.String("error", err.Error()))
+		http.Error(w, "submission could not be processed", http.StatusInternalServerError)
+		return
+	}
+	body, err := h.renderer.RenderBody(r.Form)
+	if err != nil {
+		logger.Error("template_render_failed", slog.String("error", err.Error()))
+		http.Error(w, "submission could not be processed", http.StatusInternalServerError)
+		return
+	}
+
+	// FR46: per-request to_override (api-mode only). Absent → use cfg.To;
+	// present but invalid → 422. Each entry passes the same email-syntax
+	// check as form-mode submissions (FR11 reuse). Form mode ignores any
+	// "to_override" form field — recipients are operator-controlled there
+	// by design (ADR-11).
+	toAddresses := h.cfg.To
+	if apiMode {
+		if override, present := r.Form[toOverrideField]; present {
+			if len(override) == 0 {
+				response.WriteJSON(w, http.StatusUnprocessableEntity,
+					response.Validation(nil, map[string]string{
+						toOverrideField: "must contain at least one address",
+					}))
+				return
+			}
+			validated := make([]string, 0, len(override))
+			invalid := []string{}
+			for _, addr := range override {
+				trimmed := strings.TrimSpace(addr)
+				if !validate.Email(trimmed) {
+					invalid = append(invalid, addr)
+					continue
+				}
+				validated = append(validated, trimmed)
+			}
+			if len(invalid) > 0 {
+				response.WriteJSON(w, http.StatusUnprocessableEntity,
+					response.Validation(nil, map[string]string{
+						toOverrideField: fmt.Sprintf("invalid email address(es): %v", invalid),
+					}))
+				return
+			}
+			toAddresses = validated
+		}
+	}
+
+	msg := transport.Message{
+		From:     h.cfg.From,
+		To:       toAddresses,
+		Subject:  subject,
+		BodyText: body,
+	}
+
+	// Reply-To header (PRD Open Question 4): when the operator names a
+	// form field via reply_to_email_field, or leaves it unset (defaulting
+	// to h.emailField), and the submission provides a value that passes
+	// the email syntax check, set Reply-To. Otherwise leave it empty so
+	// the receiver replies to the `from` address — the safe default.
+	replyToField := h.cfg.ReplyToEmailField
+	if replyToField == "" {
+		replyToField = h.emailField
+	}
+	if v := strings.TrimSpace(r.Form.Get(replyToField)); v != "" && validate.Email(v) {
+		msg.ReplyTo = v
+	}
+
+	// FR56: dry-run mode. Short-circuit before transport.Send and return
+	// the prepared Message so operators can debug template rendering and
+	// recipient resolution without sending mail. The idempotency cache
+	// treats this as a normal 200 (cacheable per the deferred Store).
+	if h.cfg.DryRun {
+		logger.Info("submission_dry_run",
+			slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+		)
+		response.WriteJSON(w, http.StatusOK, response.DryRun{
+			Status:       "dry_run",
+			SubmissionID: submissionID,
+			PreparedMessage: response.PreparedMessage{
+				From:     msg.From,
+				To:       msg.To,
+				ReplyTo:  msg.ReplyTo,
+				Subject:  msg.Subject,
+				BodyText: msg.BodyText,
+			},
+		})
+		return
+	}
+
+	// Send with retry policy (FR19-22) under the request hard timeout.
+	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+	defer cancel()
+
+	result, err := sendWithRetry(ctx, h.transport, msg, logger)
+	if err != nil {
+		// Terminal failure — log payload (or just metadata if operator
+		// disabled it) so operators can recover from logs (FR16).
+		if h.logFailedSubmissions {
+			logger.Error("submission_failed",
+				slog.String("error", err.Error()),
+				slog.Any("form", redactedForm(r.Form, h.cfg.Honeypot)),
+				slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+			)
+		} else {
+			logger.Error("submission_failed",
+				slog.String("error", err.Error()),
+				slog.Any("form_fields", formFieldNames(r.Form)),
+				slog.Int64("latency_ms", time.Since(start).Milliseconds()),
+			)
+		}
+		h.recorder.Failed(h.cfg.Path, h.cfg.Transport.Type, errorClassName(err))
+		http.Error(w, "submission could not be delivered", http.StatusBadGateway)
+		return
+	}
+
+	latency := time.Since(start)
+	sentAttrs := []any{
+		slog.Int64("latency_ms", latency.Milliseconds()),
+	}
+	if result.MessageID != "" {
+		sentAttrs = append(sentAttrs, slog.String("transport_message_id", result.MessageID))
+	}
+	logger.Info("submission_sent", sentAttrs...)
+	h.recorder.Sent(h.cfg.Path, h.cfg.Transport.Type, latency)
+	h.writeSuccessResponse(w, r, response.Success{
+		Status:       "ok",
+		SubmissionID: submissionID,
+	})
+}
+
+// writeSuccessResponse emits a 200 response. When `redirect_success` is
+// configured on the endpoint AND the request's Accept header prefers HTML
+// (browser form submit), Posthorn returns a 303 See Other to that URL
+// instead of the JSON body. JSON is the fallback. Form-mode only — api-mode
+// endpoints reject `redirect_success` at config-parse time.
+func (h *Handler) writeSuccessResponse(w http.ResponseWriter, r *http.Request, body response.Success) {
+	if h.cfg.RedirectSuccess != "" && response.Negotiate(r.Header.Get("Accept"), true) == response.ModeRedirect {
+		http.Redirect(w, r, h.cfg.RedirectSuccess, http.StatusSeeOther)
+		return
+	}
+	response.WriteJSON(w, http.StatusOK, body)
+}
+
+// writeErrorResponse emits a plaintext error response, optionally
+// redirecting to `redirect_error` when the request prefers HTML. Used for
+// the user-facing 4xx paths (403, 413, 429) where a browser form submit
+// benefits from landing on an error page rather than seeing raw plaintext.
+func (h *Handler) writeErrorResponse(w http.ResponseWriter, r *http.Request, status int, message string) {
+	if h.cfg.RedirectError != "" && response.Negotiate(r.Header.Get("Accept"), true) == response.ModeRedirect {
+		http.Redirect(w, r, h.cfg.RedirectError, http.StatusSeeOther)
+		return
+	}
+	http.Error(w, message, status)
+}
+
+// writeValidationErrorResponse emits a 422 validation response with the
+// field-error JSON body, or redirects to `redirect_error` when the request
+// prefers HTML and a redirect URL is configured.
+func (h *Handler) writeValidationErrorResponse(w http.ResponseWriter, r *http.Request, body response.Error) {
+	if h.cfg.RedirectError != "" && response.Negotiate(r.Header.Get("Accept"), true) == response.ModeRedirect {
+		http.Redirect(w, r, h.cfg.RedirectError, http.StatusSeeOther)
+		return
+	}
+	response.WriteJSON(w, http.StatusUnprocessableEntity, body)
+}
+
+// recordingResponseWriter wraps an http.ResponseWriter to capture the
+// status code, body bytes, and Content-Type header so an idempotent
+// request's response can be stored verbatim for replay (NFR20). All
+// methods pass through to the underlying writer.
+type recordingResponseWriter struct {
+	http.ResponseWriter
+	status        int
+	contentType   string
+	body          bytes.Buffer
+	headerWritten bool
+}
+
+func (r *recordingResponseWriter) WriteHeader(code int) {
+	if r.headerWritten {
+		return
+	}
+	r.headerWritten = true
+	r.status = code
+	r.contentType = r.ResponseWriter.Header().Get("Content-Type")
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *recordingResponseWriter) Write(b []byte) (int, error) {
+	if !r.headerWritten {
+		// Match net/http's implicit 200 behavior — Write without a
+		// preceding WriteHeader is a 200.
+		r.WriteHeader(http.StatusOK)
+	}
+	r.body.Write(b)
+	return r.ResponseWriter.Write(b)
+}
+
+// finalizeIdempotent runs in the request-handling defer to either Store
+// the captured response under idemKey or Abandon the in-flight claim.
+//
+// Cache policy: 2xx and 422 (deterministic validation failures) get
+// stored. Everything else (4xx-non-422, 429, 5xx, no-status-written)
+// abandons so the next caller retries fresh. 429 rate-limit and 5xx
+// transport-failure responses are transient by nature; caching them
+// would freeze a stale answer for 24h.
+func (h *Handler) finalizeIdempotent(idemKey string, rw *recordingResponseWriter) {
+	cacheable := rw.status == http.StatusOK || rw.status == http.StatusUnprocessableEntity
+	if !cacheable {
+		h.idemCache.Abandon(idemKey)
+		return
+	}
+	h.idemCache.Store(idemKey, idempotency.Response{
+		Status:      rw.status,
+		Body:        rw.body.Bytes(),
+		ContentType: rw.contentType,
+	})
+}
+
+// errorClassName extracts the ErrorClass.String() value from a transport
+// error so it can be used as a metric label. Returns "unknown" when the
+// error isn't a *transport.TransportError (which would be a contract bug
+// from a transport implementation).
+func errorClassName(err error) string {
+	var te *transport.TransportError
+	if errors.As(err, &te) {
+		return te.Class.String()
+	}
+	return "unknown"
+}
+
+// replayCachedResponse writes a previously-stored idempotent response
+// back to the caller byte-for-byte (NFR20).
+func replayCachedResponse(w http.ResponseWriter, r *idempotency.Response) {
+	if r.ContentType != "" {
+		w.Header().Set("Content-Type", r.ContentType)
+	}
+	w.WriteHeader(r.Status)
+	_, _ = w.Write(r.Body)
+}
+
+// authenticateAPIRequest extracts the Bearer token from r's Authorization
+// header and matches it against the endpoint's configured api_keys using
+// constant-time comparison (NFR19). Returns the matched key on success
+// (callers use it as the rate-limit bucket key per FR35) and a boolean
+// indicating whether any key matched.
+//
+// The matched key MUST NOT be returned in HTTP responses, written to logs,
+// or exposed in error messages (NFR21). The caller's responsibility is to
+// use the returned key only as opaque bucket identity.
+func (h *Handler) authenticateAPIRequest(r *http.Request) (string, bool) {
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" {
+		return "", false
+	}
+	// RFC 6750 §2.1: scheme name is case-insensitive ("Bearer" / "bearer"
+	// / "BEARER" all valid). Token portion is opaque, no whitespace
+	// tolerance beyond the single separator space.
+	const prefix = "Bearer "
+	if len(authHeader) <= len(prefix) || !strings.EqualFold(authHeader[:len(prefix)], prefix) {
+		return "", false
+	}
+	token := authHeader[len(prefix):]
+	if token == "" {
+		return "", false
+	}
+
+	tokenBytes := []byte(token)
+	var matched string
+	// Iterate every configured key regardless of early match. Returning
+	// on the first match would reveal via timing which position in the
+	// api_keys list matched. ConstantTimeCompare itself is constant-time
+	// for equal-length inputs (and returns 0 quickly for length mismatch,
+	// which leaks key length only — acceptable since operators choose
+	// their key shapes).
+	for _, k := range h.cfg.APIKeys {
+		if subtle.ConstantTimeCompare(tokenBytes, []byte(k)) == 1 {
+			matched = k
+		}
+	}
+	return matched, matched != ""
+}
+
+// sendWithRetry implements the FR19-22 retry policy:
+//
+//   - On *transport.TransportError with class ErrTransient: wait 1s, retry once.
+//   - On *transport.TransportError with class ErrRateLimited: wait 5s, retry once.
+//   - On any class ErrTerminal (or non-TransportError): no retry.
+//   - The provided ctx carries the 10s request hard timeout (FR22);
+//     if it expires during the backoff, the second attempt is skipped.
+//
+// Returns the transport result and nil on success, or a zero result and the
+// most recent TransportError on failure.
+func sendWithRetry(ctx context.Context, t transport.Transport, msg transport.Message, logger *slog.Logger) (transport.SendResult, error) {
+	result, err := t.Send(ctx, msg)
+	if err == nil {
+		return result, nil
+	}
+
+	var te *transport.TransportError
+	if !errors.As(err, &te) {
+		// Non-TransportError — caller contract violation; treat as terminal.
+		return transport.SendResult{}, err
+	}
+
+	var delay time.Duration
+	switch te.Class {
+	case transport.ErrTransient:
+		delay = transientRetryDelay
+	case transport.ErrRateLimited:
+		delay = rateLimitedRetryDelay
+	default:
+		// ErrTerminal, ErrUnknown — no retry.
+		return transport.SendResult{}, err
+	}
+
+	logger.Info("send_retry_scheduled",
+		slog.String("class", te.Class.String()),
+		slog.Int("status", te.Status),
+		slog.Duration("delay", delay),
+	)
+
+	select {
+	case <-ctx.Done():
+		// Hit the 10s hard timeout before we could retry. Surface the
+		// original error.
+		return transport.SendResult{}, err
+	case <-time.After(delay):
+	}
+
+	retryResult, retryErr := t.Send(ctx, msg)
+	if retryErr == nil {
+		logger.Info("send_retry_succeeded")
+		return retryResult, nil
+	}
+	logger.Info("send_retry_failed",
+		slog.String("error", retryErr.Error()),
+	)
+	return transport.SendResult{}, retryErr
+}
+
+// redactedForm returns a copy of the form with the honeypot field
+// redacted so terminal-failure logs don't immortalize spam payloads
+// in operator logs. Non-honeypot fields pass through verbatim — the
+// whole point of FR16 is letting the operator recover the submission
+// from logs.
+func redactedForm(form map[string][]string, honeypot string) map[string][]string {
+	if len(form) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(form))
+	for k, v := range form {
+		if k == honeypot && honeypot != "" {
+			out[k] = []string{"<redacted>"}
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// formFieldNames returns just the keys of a form. Used when
+// log_failed_submissions=false — operator wants to know SOMETHING
+// happened but not retain submitter content.
+func formFieldNames(form map[string][]string) []string {
+	if len(form) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(form))
+	for k := range form {
+		names = append(names, k)
+	}
+	return names
+}
+
+// isFormContentType returns true if the Content-Type header indicates a
+// form-encoded body. Both application/x-www-form-urlencoded and
+// multipart/form-data are accepted (FR1).
+func isFormContentType(ct string) bool {
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	ct = strings.TrimSpace(strings.ToLower(ct))
+	return ct == "application/x-www-form-urlencoded" || ct == "multipart/form-data"
+}
+
+// isJSONContentType returns true if the Content-Type header indicates a
+// JSON body. Used on api-mode endpoints (FR37). Parameters after `;` (e.g.
+// `; charset=utf-8`) are tolerated.
+func isJSONContentType(ct string) bool {
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	ct = strings.TrimSpace(strings.ToLower(ct))
+	return ct == "application/json"
+}
+
+// parseJSONBody decodes a JSON object request body into a url.Values map,
+// matching the shape produced by r.ParseForm so the downstream validation,
+// templating, and transport pipeline can be ingress-agnostic (FR36, FR38,
+// FR39).
+//
+// Coercion rules (architecture doc Open Q5):
+//   - String values pass through as single-element slices.
+//   - Booleans and numbers coerce to their string representation via
+//     strconv. JSON numbers decode as float64; integers in the safe range
+//     format without a decimal point.
+//   - null values are omitted (treated as absent — matches form-mode where
+//     an unset field never appears in r.Form).
+//   - Arrays of primitives become multi-element slices (parallel to
+//     form-mode multi-value fields like `name=a&name=b`).
+//   - Nested objects, top-level non-object bodies, and arrays containing
+//     non-primitives are rejected with a clear error (HTTP 400 via caller).
+func parseJSONBody(body io.Reader) (url.Values, error) {
+	raw := make(map[string]any)
+	dec := json.NewDecoder(body)
+	if err := dec.Decode(&raw); err != nil {
+		return nil, err
+	}
+	// Reject trailing content after the top-level object — e.g. `{"a":1}{"b":2}`
+	// or `{}garbage`. dec.More() reports whether the decoder has more JSON
+	// values to consume from the stream.
+	if dec.More() {
+		return nil, errors.New("unexpected trailing content after top-level JSON object")
+	}
+
+	out := make(url.Values, len(raw))
+	for k, v := range raw {
+		switch val := v.(type) {
+		case nil:
+			// Omit: matches "form field never submitted" semantics.
+		case string:
+			out[k] = []string{val}
+		case bool:
+			out[k] = []string{strconv.FormatBool(val)}
+		case float64:
+			out[k] = []string{formatJSONNumber(val)}
+		case []any:
+			strs, err := coerceJSONArray(k, val)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = strs
+		case map[string]any:
+			return nil, fmt.Errorf("nested objects are not supported in v1.1 (field %q is an object)", k)
+		default:
+			return nil, fmt.Errorf("unsupported JSON type for field %q: %T", k, v)
+		}
+	}
+	return out, nil
+}
+
+// coerceJSONArray handles []any values from json.Unmarshal — converts
+// every element to a string. Nested arrays and objects are rejected
+// (consistent with the top-level "no nested objects" rule).
+func coerceJSONArray(field string, arr []any) ([]string, error) {
+	out := make([]string, 0, len(arr))
+	for i, v := range arr {
+		switch val := v.(type) {
+		case nil:
+			out = append(out, "")
+		case string:
+			out = append(out, val)
+		case bool:
+			out = append(out, strconv.FormatBool(val))
+		case float64:
+			out = append(out, formatJSONNumber(val))
+		default:
+			return nil, fmt.Errorf("field %q[%d]: nested arrays and objects are not supported in v1.1", field, i)
+		}
+	}
+	return out, nil
+}
+
+// formatJSONNumber renders a JSON number (always float64 from
+// json.Unmarshal) as a compact string. Integer-valued floats render
+// without a trailing ".0".
+func formatJSONNumber(f float64) string {
+	// FormatFloat with -1 precision uses the shortest representation that
+	// round-trips. Integer values come out without a decimal point.
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+// Package config defines the Posthorn configuration schema and TOML loader.
+//
+// Configuration flows: TOML file → resolveEnvVars → toml.Unmarshal → Validate.
+// The Config struct is the single source of truth for runtime behavior.
+// Validation runs at load time (FR24) so operators get fast feedback
+// rather than runtime surprises.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/mail"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+	"github.com/craigmccaskill/posthorn/csrf"
+	"github.com/craigmccaskill/posthorn/transport"
+)
+
+// Config is the top-level configuration object.
+type Config struct {
+	Endpoints    []EndpointConfig    `toml:"endpoints"`
+	Logging      LoggingConfig       `toml:"logging"`
+	SMTPListener *SMTPListenerConfig `toml:"smtp_listener"`
+}
+
+// SMTPListenerConfig is the top-level [smtp_listener] block (FR62).
+// When non-nil after parse, cmd/posthorn starts an SMTP ingress
+// alongside the HTTP one. Lives in this package to avoid a config →
+// smtp circular dependency; the smtp package converts it to its
+// internal ListenerConfig shape.
+type SMTPListenerConfig struct {
+	Listen string `toml:"listen"`
+
+	// RequireTLS forces STARTTLS upgrade before AUTH / MAIL / RCPT.
+	// A *bool (per ADR-4 precedent) so we can distinguish unset (default
+	// true — TLS-required is the safe production posture documented in
+	// marketing) from explicit `require_tls = false` (operator opted into
+	// plaintext, only sensible for local development).
+	RequireTLS *bool `toml:"require_tls"`
+
+	TLSCert                 string              `toml:"tls_cert"`
+	TLSKey                  string              `toml:"tls_key"`
+	ClientCertCA            string              `toml:"client_cert_ca"`
+	AuthRequired            string              `toml:"auth_required"`
+	SMTPUsers               []SMTPUser          `toml:"smtp_users"`
+	AllowedSenders          []string            `toml:"allowed_senders"`
+	AllowedRecipients       []string            `toml:"allowed_recipients"`
+	MaxRecipientsPerSession int                 `toml:"max_recipients_per_session"`
+	MaxMessageSize          string              `toml:"max_message_size"`
+	IdleTimeout             Duration            `toml:"idle_timeout"`
+	Transport               TransportConfig     `toml:"transport"`
+}
+
+// SMTPUser is a single AUTH PLAIN credential pair.
+type SMTPUser struct {
+	Username string `toml:"username"`
+	Password string `toml:"password"`
+}
+
+// Auth mode values for EndpointConfig.Auth. Empty / unset is equivalent to
+// AuthForm (FR45 — v1.0 configs unchanged).
+const (
+	AuthForm   = "form"
+	AuthAPIKey = "api-key"
+)
+
+// EndpointConfig configures one ingress endpoint. Multiple endpoints in one
+// Config are independent — no shared rate-limit budget, no cross-endpoint
+// state (FR2).
+//
+// Two modes:
+//   - Form mode (default; v1.0 behavior): browser POSTs form-encoded bodies,
+//     defended by honeypot / Origin / rate limit / max-body-size.
+//   - API-key mode (v1.1): server-to-server callers POST JSON bodies with
+//     Authorization: Bearer <key>; browser defenses do not apply (FR31, FR32).
+type EndpointConfig struct {
+	Path                 string           `toml:"path"`
+	To                   []string         `toml:"to"`
+	From                 string           `toml:"from"`
+	Transport            TransportConfig  `toml:"transport"`
+	RateLimit            *RateLimitConfig `toml:"rate_limit"`
+	TrustedProxies       []string         `toml:"trusted_proxies"`
+	Honeypot             string           `toml:"honeypot"`
+	AllowedOrigins       []string         `toml:"allowed_origins"`
+	MaxBodySize          string           `toml:"max_body_size"` // e.g. "32KB"; parsed at handler-construction time
+	Required             []string         `toml:"required"`
+	EmailField           string           `toml:"email_field"`
+	ReplyToEmailField    string           `toml:"reply_to_email_field"`
+	Subject              string           `toml:"subject"`
+	Body                 string           `toml:"body"`
+	LogFailedSubmissions *bool            `toml:"log_failed_submissions"`
+	RedirectSuccess      string           `toml:"redirect_success"`
+	RedirectError        string           `toml:"redirect_error"`
+
+	// v1.1: API mode. Auth selects the endpoint shape; empty defaults to
+	// AuthForm preserving v1.0 behavior (FR31, FR45). APIKeys is the list
+	// of valid Bearer tokens when Auth is AuthAPIKey (FR33). Multiple keys
+	// support rotation. IdempotencyCacheSize sets the per-endpoint cache
+	// capacity (FR42); zero or unset means use the package default.
+	Auth                 string   `toml:"auth"`
+	APIKeys              []string `toml:"api_keys"`
+	IdempotencyCacheSize int      `toml:"idempotency_cache_size"`
+
+	// v1.0 block C: dry-run mode (FR56). When true, the handler runs the
+	// full pipeline up to but not including transport.Send and returns
+	// 200 with a JSON body containing the prepared transport.Message.
+	// Operators use this to debug template rendering and recipient
+	// resolution without sending mail.
+	DryRun bool `toml:"dry_run"`
+
+	// v1.0 block C: GDPR-shaped IP-stripping option (FR59). When true,
+	// the resolved client IP is omitted from all log lines for this
+	// endpoint. Rate-limit keying is unaffected — IP is still computed
+	// internally; it just doesn't reach the log surface.
+	StripClientIP bool `toml:"strip_client_ip"`
+
+	// v1.0 block C: CSRF (FR57, ADR-16). When CSRFSecret is non-empty,
+	// the handler requires a `_csrf_token` form field on every form-mode
+	// submission and verifies its HMAC-SHA256 signature against
+	// CSRFSecret. Tokens older than CSRFTokenTTL (default 1h) are
+	// rejected with 403. Form-mode only — api-mode endpoints reject
+	// csrf_secret at parse time.
+	CSRFSecret   string   `toml:"csrf_secret"`
+	CSRFTokenTTL Duration `toml:"csrf_token_ttl"`
+}
+
+// TransportConfig is the polymorphic transport block. Type names a concrete
+// transport; Settings is transport-specific. v1.0 supports only "postmark".
+// New transports in v1.1+ (resend, mailgun, ses, smtp) extend the Type
+// switch in Validate without breaking config compatibility.
+type TransportConfig struct {
+	Type     string         `toml:"type"`
+	Settings map[string]any `toml:"settings"`
+}
+
+// RateLimitConfig is the per-endpoint token-bucket configuration.
+type RateLimitConfig struct {
+	Count    int      `toml:"count"`
+	Interval Duration `toml:"interval"`
+}
+
+// LoggingConfig is the global logging configuration.
+type LoggingConfig struct {
+	Level  string `toml:"level"`  // debug | info | warn | error (default info)
+	Format string `toml:"format"` // json (only json supported in v1.0)
+}
+
+// Duration wraps time.Duration with TOML support. BurntSushi/toml does not
+// natively unmarshal time.Duration, so we provide a TextUnmarshaler.
+type Duration time.Duration
+
+// UnmarshalText parses a duration string like "1m", "30s", "1h30m".
+func (d *Duration) UnmarshalText(text []byte) error {
+	parsed, err := time.ParseDuration(string(text))
+	if err != nil {
+		return err
+	}
+	*d = Duration(parsed)
+	return nil
+}
+
+// Std returns the underlying time.Duration.
+func (d Duration) Std() time.Duration { return time.Duration(d) }
+
+// Load reads a TOML config file from path, resolves ${env.VAR} placeholders,
+// parses the TOML, and runs validation. Returns the validated Config or an
+// error describing the first problem encountered.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+
+	resolved, err := resolveEnvVars(raw)
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+
+	var cfg Config
+	md, err := toml.Decode(string(resolved), &cfg)
+	if err != nil {
+		return nil, fmt.Errorf("config: parse TOML: %w", err)
+	}
+
+	// Reject unknown top-level keys and unknown struct fields. Silent
+	// acceptance of typos (e.g., writing `starttls = true` when the
+	// real field is `require_tls`) is a high-cost foot-gun: the parse
+	// succeeds, the runtime behavior doesn't match the intent, and the
+	// operator only finds out when something downstream fails to work.
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, 0, len(undecoded))
+		for _, k := range undecoded {
+			keys = append(keys, k.String())
+		}
+		return nil, fmt.Errorf("config: unknown field(s) — likely a typo or stale config: %s", strings.Join(keys, ", "))
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+
+	return &cfg, nil
+}
+
+// envVarPattern matches ${env.VARNAME} placeholders. Variable names must
+// be UPPER_SNAKE_CASE per POSIX env-var conventions; this also reduces
+// false matches in body templates and other user-controlled strings.
+var envVarPattern = regexp.MustCompile(`\$\{env\.([A-Z_][A-Z0-9_]*)\}`)
+
+// resolveEnvVars replaces ${env.VAR} placeholders with os.Getenv values.
+// Reports all missing variables in a single error so operators don't play
+// whack-a-mole on first run.
+func resolveEnvVars(raw []byte) ([]byte, error) {
+	var missing []string
+	seen := map[string]bool{}
+	out := envVarPattern.ReplaceAllFunc(raw, func(match []byte) []byte {
+		sub := envVarPattern.FindSubmatch(match)
+		name := string(sub[1])
+		val, ok := os.LookupEnv(name)
+		if !ok {
+			if !seen[name] {
+				missing = append(missing, name)
+				seen[name] = true
+			}
+			return match // leave as-is; caller will surface the error
+		}
+		return []byte(val)
+	})
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("env var(s) not set: %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+// Validate checks structural and semantic constraints on a parsed Config.
+// Returns the first error; runs cheap checks before expensive ones.
+func (c *Config) Validate() error {
+	if len(c.Endpoints) == 0 {
+		return errors.New("at least one endpoint required")
+	}
+
+	seenPaths := map[string]bool{}
+	for i, ep := range c.Endpoints {
+		if err := ep.Validate(); err != nil {
+			return fmt.Errorf("endpoints[%d] (%s): %w", i, ep.Path, err)
+		}
+		if seenPaths[ep.Path] {
+			return fmt.Errorf("duplicate endpoint path: %s", ep.Path)
+		}
+		seenPaths[ep.Path] = true
+	}
+
+	if c.Logging.Format != "" && c.Logging.Format != "json" {
+		return fmt.Errorf("logging.format: only \"json\" supported in v1.0, got %q", c.Logging.Format)
+	}
+	switch c.Logging.Level {
+	case "", "debug", "info", "warn", "error":
+		// ok
+	default:
+		return fmt.Errorf("logging.level: must be one of debug|info|warn|error, got %q", c.Logging.Level)
+	}
+
+	if c.SMTPListener != nil {
+		if err := c.SMTPListener.Validate(); err != nil {
+			return fmt.Errorf("smtp_listener: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// Validate runs structural checks on the SMTP listener block. The
+// detailed semantic checks (auth/cert combinations) live in the smtp
+// package's own Validate; here we just confirm required fields are
+// present and the transport block is well-formed.
+func (s *SMTPListenerConfig) Validate() error {
+	if s.Listen == "" {
+		return errors.New("listen is required (e.g., \":2525\")")
+	}
+	if len(s.AllowedSenders) == 0 {
+		return errors.New("allowed_senders: at least one entry required")
+	}
+	if err := s.Transport.Validate(); err != nil {
+		return fmt.Errorf("transport: %w", err)
+	}
+	if s.MaxRecipientsPerSession < 0 {
+		return fmt.Errorf("max_recipients_per_session: must be non-negative, got %d", s.MaxRecipientsPerSession)
+	}
+	if s.IdleTimeout.Std() < 0 {
+		return fmt.Errorf("idle_timeout: must be non-negative, got %v", s.IdleTimeout.Std())
+	}
+	return nil
+}
+
+// EffectiveRequireTLS resolves the *bool RequireTLS to a concrete value.
+// Unset (nil) defaults to true — STARTTLS-required is the documented
+// production default; operators opt out by explicitly setting
+// `require_tls = false` for local development.
+func (s *SMTPListenerConfig) EffectiveRequireTLS() bool {
+	if s.RequireTLS == nil {
+		return true
+	}
+	return *s.RequireTLS
+}
+
+// Validate checks one endpoint's configuration.
+func (e *EndpointConfig) Validate() error {
+	if e.Path == "" {
+		return errors.New("path is required")
+	}
+	if !strings.HasPrefix(e.Path, "/") {
+		return fmt.Errorf("path must start with /: %q", e.Path)
+	}
+
+	if len(e.To) == 0 {
+		return errors.New("to is required (one or more recipient addresses)")
+	}
+	for _, addr := range e.To {
+		if _, err := mail.ParseAddress(addr); err != nil {
+			return fmt.Errorf("to: invalid email %q: %w", addr, err)
+		}
+	}
+
+	if e.From == "" {
+		return errors.New("from is required")
+	}
+	if _, err := mail.ParseAddress(e.From); err != nil {
+		return fmt.Errorf("from: invalid email %q: %w", e.From, err)
+	}
+
+	if e.Subject == "" {
+		return errors.New("subject is required")
+	}
+	if e.Body == "" {
+		return errors.New("body is required")
+	}
+
+	if err := e.Transport.Validate(); err != nil {
+		return fmt.Errorf("transport: %w", err)
+	}
+
+	// FR31: resolve effective auth mode. Empty / unset defaults to form.
+	auth := e.Auth
+	if auth == "" {
+		auth = AuthForm
+	}
+	switch auth {
+	case AuthForm, AuthAPIKey:
+		// valid
+	default:
+		return fmt.Errorf("auth: must be %q or %q, got %q", AuthForm, AuthAPIKey, e.Auth)
+	}
+
+	if auth == AuthAPIKey {
+		// FR33: api-mode requires non-empty api_keys.
+		if len(e.APIKeys) == 0 {
+			return errors.New("api_keys: at least one key required when auth = \"api-key\"")
+		}
+		for i, k := range e.APIKeys {
+			if strings.TrimSpace(k) == "" {
+				return fmt.Errorf("api_keys[%d]: empty key", i)
+			}
+		}
+		// FR32: api-mode rejects form-mode browser defenses at parse time
+		// (ADR-10). Silent ignore would let an operator think they were
+		// protected when they weren't.
+		if e.Honeypot != "" {
+			return errors.New("honeypot: not valid on auth=\"api-key\" endpoints (api-mode is authenticated; browser bot defenses do not apply)")
+		}
+		if e.AllowedOrigins != nil {
+			return errors.New("allowed_origins: not valid on auth=\"api-key\" endpoints (api-mode is authenticated; browser CORS defenses do not apply)")
+		}
+		if e.RedirectSuccess != "" {
+			return errors.New("redirect_success: not valid on auth=\"api-key\" endpoints (servers do not follow redirects in this flow)")
+		}
+		if e.RedirectError != "" {
+			return errors.New("redirect_error: not valid on auth=\"api-key\" endpoints (servers do not follow redirects in this flow)")
+		}
+		if e.CSRFSecret != "" {
+			return errors.New("csrf_secret: not valid on auth=\"api-key\" endpoints (api-mode callers are server-to-server; CSRF defense is form-mode only)")
+		}
+		// FR42: idempotency_cache_size must be positive when set; zero
+		// means "use the default" (handler-side resolution).
+		if e.IdempotencyCacheSize < 0 {
+			return fmt.Errorf("idempotency_cache_size: must be non-negative, got %d", e.IdempotencyCacheSize)
+		}
+	} else {
+		// Form mode: api-mode-only fields must be unset. Catches the
+		// "operator forgot to set auth = api-key" misconfiguration.
+		if e.IdempotencyCacheSize != 0 {
+			return errors.New("idempotency_cache_size: only valid on auth=\"api-key\" endpoints")
+		}
+		if len(e.APIKeys) > 0 {
+			return errors.New("api_keys: must be unset unless auth = \"api-key\"")
+		}
+		// FR57: form-mode CSRF. When csrf_secret is set, validate it
+		// passes the minimum-length check. csrf_token_ttl must be
+		// positive when set; zero means "use the default" at handler-
+		// construction time.
+		if e.CSRFSecret != "" {
+			if err := csrf.ValidateSecret([]byte(e.CSRFSecret)); err != nil {
+				return err
+			}
+		}
+		if e.CSRFTokenTTL.Std() < 0 {
+			return fmt.Errorf("csrf_token_ttl: must be non-negative, got %v", e.CSRFTokenTTL.Std())
+		}
+	}
+
+	// NFR4: explicitly-empty allowed_origins is a misconfiguration.
+	// BurntSushi/toml leaves the slice nil when the key is absent and
+	// returns a non-nil empty slice when the operator wrote `allowed_origins = []`.
+	// (Already rejected above for api-mode; this catches form-mode.)
+	if e.AllowedOrigins != nil && len(e.AllowedOrigins) == 0 {
+		return errors.New("allowed_origins is explicitly empty; either remove the key (to allow all origins) or list at least one origin")
+	}
+
+	if e.RateLimit != nil {
+		if e.RateLimit.Count <= 0 {
+			return fmt.Errorf("rate_limit.count must be positive, got %d", e.RateLimit.Count)
+		}
+		if e.RateLimit.Interval.Std() <= 0 {
+			return fmt.Errorf("rate_limit.interval must be positive, got %v", e.RateLimit.Interval.Std())
+		}
+	}
+
+	return nil
+}
+
+// Validate checks transport configuration for the declared type. Dispatch
+// is via the transport package's registry — each transport (postmark,
+// resend, mailgun, ses, smtp-out) registers its validator at init.
+// Adding a new transport requires no edits here.
+func (t *TransportConfig) Validate() error {
+	if t.Type == "" {
+		return errors.New("type is required (e.g., \"postmark\")")
+	}
+	reg, ok := transport.Lookup(t.Type)
+	if !ok {
+		return transport.UnknownTypeError(t.Type)
+	}
+	return reg.Validate(t.Settings)
+}

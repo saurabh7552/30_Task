@@ -1,0 +1,1391 @@
+// Command posthorn is the standalone Posthorn email-gateway binary.
+//
+// Usage:
+//
+//	posthorn serve --config /path/to/config.toml [--listen :8080]
+//	posthorn validate --config /path/to/config.toml
+//	posthorn version
+//	posthorn help
+//
+// Loads a TOML config (with ${env.VAR} placeholder resolution), constructs
+// one gateway.Handler per configured endpoint, mounts them on an
+// http.ServeMux, and serves until SIGTERM/SIGINT.
+//
+// The validate subcommand parses + validates the config without starting
+// the listener, useful for CI and pre-deploy checks.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/craigmccaskill/posthorn/config"
+	"github.com/craigmccaskill/posthorn/gateway"
+	"github.com/craigmccaskill/posthorn/ingress"
+	"github.com/craigmccaskill/posthorn/metrics"
+	"github.com/craigmccaskill/posthorn/smtp"
+	"github.com/craigmccaskill/posthorn/spam"
+	"github.com/craigmccaskill/posthorn/transport"
+)
+
+// version is the release version. Replaced at build time with -ldflags
+// "-X main.version=v1.0.0" in the release workflow (Story 5.3).
+var version = "v0.0.1-dev"
+
+const usage = `posthorn — the unified outbound mail layer for self-hosted projects.
+
+Usage:
+  posthorn serve     [--config <path>] [--listen <addr>]
+  posthorn validate  [--config <path>]
+  posthorn version
+  posthorn help
+
+Default config path:  /etc/posthorn/config.toml
+Default listen addr:  :8080
+
+Examples:
+  posthorn serve --config ./posthorn.toml --listen :8080
+  posthorn validate --config ./posthorn.toml
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+
+	cmd := os.Args[1]
+	args := os.Args[2:]
+
+	switch cmd {
+	case "serve":
+		if err := runServe(args); err != nil {
+			fmt.Fprintln(os.Stderr, "posthorn:", err)
+			os.Exit(1)
+		}
+	case "validate":
+		if err := runValidate(args); err != nil {
+			fmt.Fprintln(os.Stderr, "posthorn:", err)
+			os.Exit(1)
+		}
+	case "version", "-v", "--version":
+		fmt.Println("posthorn", version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprintf(os.Stderr, "posthorn: unknown command %q\n\n%s", cmd, usage)
+		os.Exit(2)
+	}
+}
+
+// --- serve ---
+
+func runServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	configPath := fs.String("config", "/etc/posthorn/config.toml", "path to TOML config file")
+	listen := fs.String("listen", ":8080", "TCP listen address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+
+	logger := buildLogger(cfg.Logging)
+	logger.Info("posthorn starting",
+		slog.String("version", version),
+		slog.String("listen", *listen),
+		slog.String("config", *configPath),
+		slog.Int("endpoints", len(cfg.Endpoints)),
+	)
+
+	mux, err := buildMux(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("build router: %w", err)
+	}
+
+	server := &http.Server{
+		Addr:              *listen,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	// HTTP ingress is the v1.0 form/api-mode listener. v1.0 block D
+	// (SMTP ingress) appends a second ingress to this slice when the
+	// operator configures [smtp_listener].
+	ingresses := []ingress.Ingress{
+		ingress.NewHTTPIngress(server, logger),
+	}
+
+	// v1.0 block D: optional SMTP listener (FR62). Built only when the
+	// operator's TOML includes [smtp_listener].
+	if cfg.SMTPListener != nil {
+		smtpIng, err := buildSMTPIngress(cfg.SMTPListener, logger)
+		if err != nil {
+			return fmt.Errorf("build smtp_listener: %w", err)
+		}
+		ingresses = append(ingresses, smtpIng)
+		logger.Info("smtp_listener registered",
+			slog.String("listen", cfg.SMTPListener.Listen),
+			slog.String("transport", cfg.SMTPListener.Transport.Type),
+			slog.Int("smtp_users", len(cfg.SMTPListener.SMTPUsers)),
+		)
+	}
+
+	return runIngressesUntilSignal(ingresses, logger)
+}
+
+// buildSMTPIngress converts the config-package SMTPListenerConfig into
+// the smtp-package ListenerConfig, constructs the outbound transport
+// via the same registry the HTTP endpoints use, and returns the
+// resulting smtp.Listener (which satisfies ingress.Ingress).
+func buildSMTPIngress(c *config.SMTPListenerConfig, logger *slog.Logger) (ingress.Ingress, error) {
+	tp, err := buildTransport(c.Transport)
+	if err != nil {
+		return nil, fmt.Errorf("transport: %w", err)
+	}
+	// Parse max_message_size (default 1MB if unset).
+	rawSize := c.MaxMessageSize
+	if rawSize == "" {
+		rawSize = "1MB"
+	}
+	maxBody, err := spam.ParseSize(rawSize)
+	if err != nil {
+		return nil, fmt.Errorf("max_message_size: %w", err)
+	}
+	listenerCfg := smtp.ListenerConfig{
+		Listen:                  c.Listen,
+		RequireTLS:              c.EffectiveRequireTLS(),
+		TLSCert:                 c.TLSCert,
+		TLSKey:                  c.TLSKey,
+		ClientCertCA:            c.ClientCertCA,
+		AuthRequired:            smtp.AuthMode(c.AuthRequired),
+		AllowedSenders:          c.AllowedSenders,
+		AllowedRecipients:       c.AllowedRecipients,
+		MaxRecipientsPerSession: c.MaxRecipientsPerSession,
+		MaxMessageSize:          rawSize,
+		IdleTimeout:             c.IdleTimeout,
+		Transport:               c.Transport,
+	}
+	listenerCfg.SMTPUsers = make([]smtp.User, len(c.SMTPUsers))
+	for i, u := range c.SMTPUsers {
+		listenerCfg.SMTPUsers[i] = smtp.User{Username: u.Username, Password: u.Password}
+	}
+	if err := listenerCfg.Validate(); err != nil {
+		return nil, err
+	}
+	return smtp.New(listenerCfg, tp, maxBody, logger, nil /* recorder wired by buildMux for HTTP only in v1.0 */)
+}
+
+// runIngressesUntilSignal starts each ingress in its own goroutine,
+// waits for SIGTERM/SIGINT, then drains in-flight work via Stop on
+// each ingress with a 15s deadline (longer than the per-request 10s
+// hard timeout from FR22 so in-flight retries can complete
+// gracefully). A second signal forces immediate exit.
+func runIngressesUntilSignal(ingresses []ingress.Ingress, logger *slog.Logger) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, len(ingresses))
+	for _, ing := range ingresses {
+		ing := ing
+		go func() {
+			err := ing.Start(ctx)
+			if err != nil {
+				errCh <- fmt.Errorf("%s ingress: %w", ing.Name(), err)
+				return
+			}
+			errCh <- nil
+		}()
+	}
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return err
+		}
+		// First ingress returned without error — unusual, but treat
+		// as graceful end (other ingresses will follow).
+	case sig := <-sigCh:
+		logger.Info("shutdown signal received", slog.String("signal", sig.String()))
+	}
+
+	// Forced-exit watcher.
+	go func() {
+		sig := <-sigCh
+		logger.Warn("second signal received, forcing exit", slog.String("signal", sig.String()))
+		os.Exit(1)
+	}()
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer shutdownCancel()
+	var firstErr error
+	for _, ing := range ingresses {
+		if err := ing.Stop(shutdownCtx); err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("%s ingress graceful shutdown: %w", ing.Name(), err)
+		}
+	}
+	logger.Info("posthorn stopped")
+	return firstErr
+}
+
+// --- validate ---
+
+func runValidate(args []string) error {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	configPath := fs.String("config", "/etc/posthorn/config.toml", "path to TOML config file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+
+	// Load only validates structurally; we also try to construct a
+	// transport and a gateway.Handler for each endpoint so template parse
+	// errors and transport-key issues surface here too.
+	for i, ep := range cfg.Endpoints {
+		t, err := buildTransport(ep.Transport)
+		if err != nil {
+			return fmt.Errorf("endpoints[%d] (%s): transport: %w", i, ep.Path, err)
+		}
+		if _, err := gateway.New(ep, t); err != nil {
+			return fmt.Errorf("endpoints[%d] (%s): %w", i, ep.Path, err)
+		}
+	}
+
+	fmt.Printf("config OK: %d endpoint(s)\n", len(cfg.Endpoints))
+	return nil
+}
+
+// --- shared plumbing ---
+
+// buildMux constructs an http.ServeMux mapping each configured endpoint
+// path to its gateway.Handler. Endpoints share no state. Each handler
+// gets the logger and the shared metrics Recorder so per-request
+// submission_id propagation and operator observability work.
+//
+// The mux additionally registers `/healthz` (FR54) and `/metrics`
+// (FR55) at fixed paths. Operators can firewall those paths at the
+// reverse proxy if internal-only access is desired.
+func buildMux(cfg *config.Config, logger *slog.Logger) (*http.ServeMux, error) {
+	mux := http.NewServeMux()
+
+	metricsReg := metrics.New()
+	recorder := metrics.NewRecorder(metricsReg)
+
+	for i, ep := range cfg.Endpoints {
+		t, err := buildTransport(ep.Transport)
+		if err != nil {
+			return nil, fmt.Errorf("endpoints[%d] (%s): transport: %w", i, ep.Path, err)
+		}
+		h, err := gateway.New(ep, t,
+			gateway.WithLogger(logger),
+			gateway.WithRecorder(recorder),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("endpoints[%d] (%s): %w", i, ep.Path, err)
+		}
+		mux.Handle(ep.Path, h)
+		logger.Info("endpoint registered",
+			slog.String("path", ep.Path),
+			slog.String("transport", ep.Transport.Type),
+			slog.Int("recipients", len(ep.To)),
+		)
+	}
+
+	// FR54: /healthz — always-on liveness probe.
+	mux.Handle("/healthz", metrics.HealthzHandler())
+	// FR55: /metrics — Prometheus exposition. Same registry as the
+	// Recorder above so all observations land in the scrape.
+	mux.Handle("/metrics", metricsReg.Handler())
+
+	return mux, nil
+}
+
+// buildTransport constructs a transport from its config block. Dispatch
+// is via the transport package's registry — each transport (postmark,
+// resend, mailgun, ses, smtp-out) registers its builder at init.
+// Adding a new transport requires no edits here.
+func buildTransport(cfg config.TransportConfig) (transport.Transport, error) {
+	reg, ok := transport.Lookup(cfg.Type)
+	if !ok {
+		return nil, transport.UnknownTypeError(cfg.Type)
+	}
+	return reg.Build(cfg.Settings)
+}
+
+// buildLogger returns a slog.Logger configured per the config's Logging
+// section. v1.0 supports JSON format only (NFR7); level defaults to info.
+func buildLogger(cfg config.LoggingConfig) *slog.Logger {
+	level := slog.LevelInfo
+	switch cfg.Level {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	}
+	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})
+	return slog.New(handler)
+}
+// Package metrics implements the hand-rolled Prometheus text exposition
+// for Posthorn's /metrics endpoint (FR55, ADR-15).
+//
+// We don't use prometheus/client_golang — its transitive dep tree is
+// disproportionate to our needs (counters and histograms with fixed
+// buckets and operator-controlled labels). The text exposition format is
+// stable and well-documented; emitting it ourselves is ~200 LOC.
+//
+// NFR24 enforcement: label values come from operator-controlled config
+// (endpoint paths, transport types) or our own enum-shaped values (error
+// classes from ErrorClass.String(), status codes from HTTP). Submitter
+// content (recipients, subjects, body fragments) never enters the label
+// space — cardinality-explosion attacks against the scraper are
+// structurally prevented because there's no code path that would inject
+// a request-side value as a label.
+package metrics
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Registry holds the collection of metrics emitted on /metrics. One
+// Registry per Posthorn process. Goroutine-safe.
+type Registry struct {
+	mu      sync.RWMutex
+	metrics []collector
+}
+
+// collector is the minimal interface for things that emit Prometheus
+// exposition lines. Counter and Histogram both satisfy it.
+type collector interface {
+	// Name returns the metric's family name (used for sort stability).
+	Name() string
+	// Emit emits the metric's lines (HELP, TYPE, samples) to w.
+	Emit(w io.Writer) error
+}
+
+// New constructs an empty Registry.
+func New() *Registry {
+	return &Registry{}
+}
+
+// Register adds a metric to the registry. The metric will be emitted on
+// the next /metrics scrape. Registering the same metric twice is a
+// programmer error (panic).
+func (r *Registry) Register(c collector) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, existing := range r.metrics {
+		if existing.Name() == c.Name() {
+			panic("metrics.Register: duplicate metric name " + c.Name())
+		}
+	}
+	r.metrics = append(r.metrics, c)
+}
+
+// Emit emits all registered metrics in name-sorted order. Returns the
+// first error encountered; the writer position is undefined on error.
+func (r *Registry) Emit(w io.Writer) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	// Snapshot + sort for deterministic output.
+	snapshot := make([]collector, len(r.metrics))
+	copy(snapshot, r.metrics)
+	sort.SliceStable(snapshot, func(i, j int) bool {
+		return snapshot[i].Name() < snapshot[j].Name()
+	})
+	for _, m := range snapshot {
+		if err := m.Emit(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- Counter -----------------------------------------------------------
+
+// Counter is a monotonically-increasing metric with operator-controlled
+// label keys. Each unique combination of label values has its own
+// counter (a "label series"). Resetting is intentionally not supported —
+// Prometheus counters represent cumulative totals.
+type Counter struct {
+	name       string
+	help       string
+	labelNames []string
+
+	mu     sync.Mutex
+	values map[string]int64 // key = encoded label values
+}
+
+// NewCounter constructs a counter. labelNames are the keys that
+// observers will provide values for (in the same order). help is the
+// operator-facing description shown in /metrics output.
+func NewCounter(name, help string, labelNames []string) *Counter {
+	return &Counter{
+		name:       name,
+		help:       help,
+		labelNames: append([]string(nil), labelNames...),
+		values:     make(map[string]int64),
+	}
+}
+
+// Name returns the counter's name (collector contract).
+func (c *Counter) Name() string { return c.name }
+
+// Inc increments the counter for the given label values. The number of
+// values must match labelNames; mismatches panic (programmer error).
+func (c *Counter) Inc(labelValues ...string) {
+	c.Add(1, labelValues...)
+}
+
+// Add adds delta to the counter for the given label values. delta must
+// be non-negative (Prometheus counter contract); negative deltas panic.
+func (c *Counter) Add(delta int64, labelValues ...string) {
+	if delta < 0 {
+		panic("metrics.Counter: negative delta")
+	}
+	if len(labelValues) != len(c.labelNames) {
+		panic(fmt.Sprintf("metrics.Counter %s: got %d label values, want %d", c.name, len(labelValues), len(c.labelNames)))
+	}
+	key := encodeLabelValues(labelValues)
+	c.mu.Lock()
+	c.values[key] += delta
+	c.mu.Unlock()
+}
+
+// Emit emits the counter's exposition lines (collector contract).
+func (c *Counter) Emit(w io.Writer) error {
+	c.mu.Lock()
+	keys := make([]string, 0, len(c.values))
+	for k := range c.values {
+		keys = append(keys, k)
+	}
+	snapshot := make(map[string]int64, len(c.values))
+	for _, k := range keys {
+		snapshot[k] = c.values[k]
+	}
+	c.mu.Unlock()
+
+	sort.Strings(keys)
+	if _, err := fmt.Fprintf(w, "# HELP %s %s\n", c.name, escapeHelp(c.help)); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "# TYPE %s counter\n", c.name); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		labelStr := renderLabels(c.labelNames, k)
+		if _, err := fmt.Fprintf(w, "%s%s %d\n", c.name, labelStr, snapshot[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- Histogram ---------------------------------------------------------
+
+// Histogram observes numeric values into a fixed set of buckets. Each
+// label series tracks the per-bucket counts, the sum of observations,
+// and the total observation count.
+type Histogram struct {
+	name       string
+	help       string
+	labelNames []string
+	buckets    []float64 // sorted ascending; +Inf is implicit
+
+	mu     sync.Mutex
+	series map[string]*histogramSeries
+}
+
+type histogramSeries struct {
+	bucketCounts []int64 // one per bucket; cumulative
+	sum          float64
+	count        int64
+}
+
+// NewHistogram constructs a histogram with the given upper-bound buckets.
+// Buckets must be sorted ascending; the implicit +Inf bucket is added
+// automatically. labelNames are the per-observation label keys.
+func NewHistogram(name, help string, buckets []float64, labelNames []string) *Histogram {
+	// Validate buckets are sorted ascending; panic on programmer error.
+	for i := 1; i < len(buckets); i++ {
+		if buckets[i] <= buckets[i-1] {
+			panic(fmt.Sprintf("metrics.NewHistogram %s: buckets must be sorted ascending", name))
+		}
+	}
+	return &Histogram{
+		name:       name,
+		help:       help,
+		labelNames: append([]string(nil), labelNames...),
+		buckets:    append([]float64(nil), buckets...),
+		series:     make(map[string]*histogramSeries),
+	}
+}
+
+// Name returns the histogram's name (collector contract).
+func (h *Histogram) Name() string { return h.name }
+
+// Observe records value with the given label values. Negative values
+// are valid; histograms don't require monotonicity.
+func (h *Histogram) Observe(value float64, labelValues ...string) {
+	if len(labelValues) != len(h.labelNames) {
+		panic(fmt.Sprintf("metrics.Histogram %s: got %d label values, want %d", h.name, len(labelValues), len(h.labelNames)))
+	}
+	key := encodeLabelValues(labelValues)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.series[key]
+	if !ok {
+		s = &histogramSeries{bucketCounts: make([]int64, len(h.buckets))}
+		h.series[key] = s
+	}
+	s.count++
+	s.sum += value
+	for i, ub := range h.buckets {
+		if value <= ub {
+			s.bucketCounts[i]++
+		}
+	}
+}
+
+// Emit emits the histogram's exposition lines (collector contract).
+func (h *Histogram) Emit(w io.Writer) error {
+	h.mu.Lock()
+	keys := make([]string, 0, len(h.series))
+	for k := range h.series {
+		keys = append(keys, k)
+	}
+	snapshot := make(map[string]histogramSeries, len(h.series))
+	for _, k := range keys {
+		s := h.series[k]
+		snapshot[k] = histogramSeries{
+			bucketCounts: append([]int64(nil), s.bucketCounts...),
+			sum:          s.sum,
+			count:        s.count,
+		}
+	}
+	h.mu.Unlock()
+
+	sort.Strings(keys)
+	if _, err := fmt.Fprintf(w, "# HELP %s %s\n", h.name, escapeHelp(h.help)); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "# TYPE %s histogram\n", h.name); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		s := snapshot[k]
+		labelValues := decodeLabelValues(k)
+		// Emit each bucket as <name>_bucket{<labels>,le="<bound>"} <count>.
+		for i, ub := range h.buckets {
+			labelStr := renderLabelsWithExtra(h.labelNames, labelValues, "le", strconv.FormatFloat(ub, 'g', -1, 64))
+			if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n", h.name, labelStr, s.bucketCounts[i]); err != nil {
+				return err
+			}
+		}
+		// +Inf bucket — equals total count by definition.
+		labelStr := renderLabelsWithExtra(h.labelNames, labelValues, "le", "+Inf")
+		if _, err := fmt.Fprintf(w, "%s_bucket%s %d\n", h.name, labelStr, s.count); err != nil {
+			return err
+		}
+		// _sum and _count summaries.
+		baseLabel := renderLabels(h.labelNames, k)
+		if _, err := fmt.Fprintf(w, "%s_sum%s %g\n", h.name, baseLabel, s.sum); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "%s_count%s %d\n", h.name, baseLabel, s.count); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- Label encoding ----------------------------------------------------
+
+// encodeLabelValues serializes label values into a single string suitable
+// for use as a map key. Separator (\x00) is illegal in any operator-
+// supplied label value (paths start with "/", transport types are
+// lowercase ASCII identifiers, error classes are stable strings).
+const labelSeparator = "\x00"
+
+func encodeLabelValues(values []string) string {
+	return strings.Join(values, labelSeparator)
+}
+
+func decodeLabelValues(key string) []string {
+	if key == "" {
+		return nil
+	}
+	return strings.Split(key, labelSeparator)
+}
+
+// renderLabels formats the {<name>="<value>",...} exposition fragment.
+// Returns "" if there are no labels.
+func renderLabels(names []string, encodedValues string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	values := decodeLabelValues(encodedValues)
+	return renderLabelsWithValues(names, values)
+}
+
+// renderLabelsWithValues is the same as renderLabels but takes already-
+// decoded values.
+func renderLabelsWithValues(names, values []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, name := range names {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(name)
+		b.WriteString(`="`)
+		b.WriteString(escapeLabelValue(values[i]))
+		b.WriteByte('"')
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// renderLabelsWithExtra renders labels with one additional key=value pair
+// appended (used for histogram bucket `le` labels).
+func renderLabelsWithExtra(names, values []string, extraKey, extraValue string) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, name := range names {
+		b.WriteString(name)
+		b.WriteString(`="`)
+		b.WriteString(escapeLabelValue(values[i]))
+		b.WriteString(`",`)
+	}
+	b.WriteString(extraKey)
+	b.WriteString(`="`)
+	b.WriteString(escapeLabelValue(extraValue))
+	b.WriteString(`"}`)
+	return b.String()
+}
+
+// escapeLabelValue applies Prometheus exposition escaping rules to a
+// label value: " → \", \ → \\, newline → \n.
+func escapeLabelValue(v string) string {
+	if !strings.ContainsAny(v, `"\`+"\n") {
+		return v
+	}
+	var b strings.Builder
+	b.Grow(len(v))
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch c {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// escapeHelp escapes HELP text per the same rules (without quotes around
+// the value).
+func escapeHelp(v string) string {
+	if !strings.ContainsAny(v, `\`+"\n") {
+		return v
+	}
+	var b strings.Builder
+	b.Grow(len(v))
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch c {
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+package metrics
+
+import "time"
+
+// LatencyBuckets is the histogram bucket set Posthorn uses for send
+// latency. Covers sub-millisecond to 10s in a power-of-roughly-5 spacing
+// that maps cleanly to the operator-meaningful regions (idempotent
+// replay → ~ms; happy-path Postmark → ~300ms; retry → ~1s; near-timeout
+// → ~5s; hard-timeout boundary → 10s).
+var LatencyBuckets = []float64{0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10}
+
+// Recorder is the typed entry point Posthorn's gateway and cmd/posthorn
+// call to record metrics. Each method names the event semantically; the
+// concrete metric storage (counters/histograms) is hidden so future
+// metrics additions don't require gateway-side code changes.
+//
+// A nil *Recorder is a no-op — gateway code can call Recorder methods
+// without an enabling-condition check; tests that don't care about
+// metrics pass nil.
+type Recorder struct {
+	submitted      *Counter
+	sent           *Counter
+	failed         *Counter
+	rateLimited    *Counter
+	authFailed     *Counter
+	spamBlocked    *Counter
+	validationFailed *Counter
+	idempotentReplay *Counter
+	sendLatency    *Histogram
+}
+
+// NewRecorder constructs a Recorder backed by counters and histograms
+// registered with reg. Call once per Posthorn process.
+func NewRecorder(reg *Registry) *Recorder {
+	r := &Recorder{
+		submitted: NewCounter(
+			"posthorn_submissions_received_total",
+			"Submissions accepted past the body-parse stage, before transport.Send.",
+			[]string{"endpoint"},
+		),
+		sent: NewCounter(
+			"posthorn_submissions_sent_total",
+			"Submissions successfully delivered to the upstream transport.",
+			[]string{"endpoint", "transport"},
+		),
+		failed: NewCounter(
+			"posthorn_submissions_failed_total",
+			"Submissions that reached transport.Send but failed terminally (no retry, 502 to client).",
+			[]string{"endpoint", "transport", "error_class"},
+		),
+		rateLimited: NewCounter(
+			"posthorn_rate_limited_total",
+			"Submissions rejected at the rate-limit gate (HTTP 429).",
+			[]string{"endpoint"},
+		),
+		authFailed: NewCounter(
+			"posthorn_auth_failed_total",
+			"API-mode submissions rejected with HTTP 401 (missing or invalid Bearer token).",
+			[]string{"endpoint"},
+		),
+		spamBlocked: NewCounter(
+			"posthorn_spam_blocked_total",
+			"Form-mode submissions silent-rejected by spam defenses (honeypot, origin).",
+			[]string{"endpoint", "kind"},
+		),
+		validationFailed: NewCounter(
+			"posthorn_validation_failed_total",
+			"Submissions rejected with HTTP 422 for missing required fields or malformed email.",
+			[]string{"endpoint"},
+		),
+		idempotentReplay: NewCounter(
+			"posthorn_idempotent_replay_total",
+			"API-mode requests served from the idempotency cache without re-sending.",
+			[]string{"endpoint"},
+		),
+		sendLatency: NewHistogram(
+			"posthorn_send_latency_seconds",
+			"Wall-clock latency of transport.Send, including any retries.",
+			LatencyBuckets,
+			[]string{"endpoint", "transport"},
+		),
+	}
+	reg.Register(r.submitted)
+	reg.Register(r.sent)
+	reg.Register(r.failed)
+	reg.Register(r.rateLimited)
+	reg.Register(r.authFailed)
+	reg.Register(r.spamBlocked)
+	reg.Register(r.validationFailed)
+	reg.Register(r.idempotentReplay)
+	reg.Register(r.sendLatency)
+	return r
+}
+
+// Submitted records a submission that passed body parse + validation
+// and is about to enter the transport. Called once per request before
+// transport.Send.
+func (r *Recorder) Submitted(endpoint string) {
+	if r == nil {
+		return
+	}
+	r.submitted.Inc(endpoint)
+}
+
+// Sent records a successful upstream delivery and observes the latency.
+func (r *Recorder) Sent(endpoint, transport string, latency time.Duration) {
+	if r == nil {
+		return
+	}
+	r.sent.Inc(endpoint, transport)
+	r.sendLatency.Observe(latency.Seconds(), endpoint, transport)
+}
+
+// Failed records a terminal transport failure (no retry, 502 to client).
+// errorClass is the ErrorClass.String() value ("transient" / "rate_limited"
+// / "terminal" / "unknown").
+func (r *Recorder) Failed(endpoint, transport, errorClass string) {
+	if r == nil {
+		return
+	}
+	r.failed.Inc(endpoint, transport, errorClass)
+}
+
+// RateLimited records a 429 response at the rate-limit gate.
+func (r *Recorder) RateLimited(endpoint string) {
+	if r == nil {
+		return
+	}
+	r.rateLimited.Inc(endpoint)
+}
+
+// AuthFailed records a 401 response from the API-mode auth check.
+func (r *Recorder) AuthFailed(endpoint string) {
+	if r == nil {
+		return
+	}
+	r.authFailed.Inc(endpoint)
+}
+
+// SpamBlocked records a silent-200 spam rejection (honeypot or origin
+// check). kind is "honeypot" or "origin".
+func (r *Recorder) SpamBlocked(endpoint, kind string) {
+	if r == nil {
+		return
+	}
+	r.spamBlocked.Inc(endpoint, kind)
+}
+
+// ValidationFailed records a 422 response for required-fields or
+// email-format failure.
+func (r *Recorder) ValidationFailed(endpoint string) {
+	if r == nil {
+		return
+	}
+	r.validationFailed.Inc(endpoint)
+}
+
+// IdempotentReplay records a cache-hit replay (no transport send).
+func (r *Recorder) IdempotentReplay(endpoint string) {
+	if r == nil {
+		return
+	}
+	r.idempotentReplay.Inc(endpoint)
+}
+package metrics
+
+import (
+	"net/http"
+)
+
+// HealthzHandler returns an HTTP handler that responds with `200 OK` and
+// body `ok` for any GET request. The endpoint is auth-free and
+// rate-limit-free; operators concerned about exposure firewall the path
+// at the reverse proxy (FR54).
+func HealthzHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+}
+
+// Handler returns an HTTP handler that serves the registry's metrics in
+// Prometheus text exposition format (FR55). Like /healthz, auth-free
+// and rate-limit-free; firewall at the reverse proxy if needed.
+//
+// The Content-Type is the Prometheus exposition 0.0.4 format, recognized
+// by Prometheus servers and promtool.
+func (r *Registry) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_ = r.Emit(w)
+	})
+}
+// Package response builds the JSON response bodies and content-negotiated
+// outputs the gateway returns to clients.
+//
+// v1.0 surface is small: a JSON error envelope, a JSON success envelope,
+// and a content-negotiation helper that picks JSON or 303-redirect based
+// on the request's Accept header (FR12, FR13, FR14, FR15, FR16). The
+// architectural goal is that every error path ends up here, so any future
+// schema change is a single-file edit.
+package response
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// MIME constants used for content-type checks and writes.
+const (
+	mimeJSON = "application/json; charset=utf-8"
+)
+
+// Error is the JSON envelope returned for non-2xx responses. Fields:
+//
+//   - Error: short human-readable summary, safe to log
+//   - Code: machine-readable identifier (validation_failed, rate_limited, etc.)
+//   - Fields: per-field details for 422 responses; omitted otherwise
+type Error struct {
+	Error  string            `json:"error"`
+	Code   string            `json:"code"`
+	Fields map[string]string `json:"fields,omitempty"`
+}
+
+// Success is the JSON envelope returned on 200. The same shape is written
+// on both real success and silent-honeypot rejection (NFR5) — a bot that
+// looks at the body should not be able to tell which path it took.
+type Success struct {
+	Status       string `json:"status"`
+	SubmissionID string `json:"submission_id"`
+}
+
+// DryRun is the JSON envelope returned on 200 when the endpoint has
+// dry_run = true (FR56). The PreparedMessage shows what would have been
+// passed to transport.Send so operators can debug template rendering
+// and recipient resolution without sending mail.
+type DryRun struct {
+	Status          string         `json:"status"`
+	SubmissionID    string         `json:"submission_id"`
+	PreparedMessage PreparedMessage `json:"prepared_message"`
+}
+
+// PreparedMessage mirrors transport.Message but lives in this package
+// to avoid a circular import (transport doesn't depend on response).
+// Fields match transport.Message byte-for-byte.
+type PreparedMessage struct {
+	From     string   `json:"from"`
+	To       []string `json:"to"`
+	ReplyTo  string   `json:"reply_to,omitempty"`
+	Subject  string   `json:"subject"`
+	BodyText string   `json:"body_text"`
+}
+
+// WriteJSON writes body as JSON with the given status code.
+//
+// Errors from json.Encode are logged-and-ignored intentionally: at this
+// point in the response cycle the headers and status are already on the
+// wire, so there's no recovery path. A future structured-logging hook
+// (Story 4.2) can capture the encode error.
+func WriteJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", mimeJSON)
+	w.WriteHeader(status)
+	if body != nil {
+		_ = json.NewEncoder(w).Encode(body)
+	}
+}
+
+// Validation builds a 422 Error for failed field validation. Pass the
+// list of missing-required field names and a map of additional per-field
+// error messages (e.g., {"email": "invalid format"}). Both inputs may
+// be empty; the result still has a non-nil Fields map so JSON marshaling
+// is consistent.
+func Validation(missingRequired []string, fieldErrors map[string]string) Error {
+	fields := make(map[string]string, len(missingRequired)+len(fieldErrors))
+	for _, name := range missingRequired {
+		fields[name] = "required"
+	}
+	for name, msg := range fieldErrors {
+		// Don't overwrite a "required" entry with a format error — the
+		// missing-ness is the more fundamental problem; report it first.
+		if _, present := fields[name]; !present {
+			fields[name] = msg
+		}
+	}
+	return Error{
+		Error:  "validation failed",
+		Code:   "validation_failed",
+		Fields: fields,
+	}
+}
+
+// Mode is the content-negotiation result.
+type Mode int
+
+const (
+	// ModeJSON: respond with a JSON body.
+	ModeJSON Mode = iota
+	// ModeRedirect: respond with 303 See Other to the configured URL.
+	ModeRedirect
+)
+
+// Negotiate decides between JSON and redirect responses for a request.
+//
+// Rules (in priority order):
+//
+//  1. If neither redirect URL is configured → JSON (no other choice).
+//  2. If the Accept header explicitly prefers JSON over HTML → JSON.
+//  3. Otherwise → Redirect.
+//
+// "Explicitly prefers JSON" means application/json appears in Accept and
+// either text/html does not, or application/json has higher q-value. The
+// implementation is deliberately simple: a substring check biased toward
+// JSON when both are present at equal quality. Browsers default to */* or
+// text/html-first, so they get redirects; fetch() defaults are
+// application/json-first, so they get JSON.
+func Negotiate(acceptHeader string, hasRedirects bool) Mode {
+	if !hasRedirects {
+		return ModeJSON
+	}
+	accept := strings.ToLower(acceptHeader)
+	if accept == "" {
+		// No Accept header → assume browser form submit → redirect.
+		return ModeRedirect
+	}
+	wantsJSON := strings.Contains(accept, "application/json")
+	wantsHTML := strings.Contains(accept, "text/html")
+	if wantsJSON && !wantsHTML {
+		return ModeJSON
+	}
+	return ModeRedirect
+}
+// Package idempotency implements the per-endpoint Idempotency-Key cache
+// for api-mode endpoints (FR40–FR44, NFR20, ADR-8).
+//
+// Each api-mode endpoint owns one Cache instance. The cache is in-memory,
+// LRU-bounded, TTL-evicted, and tracks in-flight requests so concurrent
+// retries with the same key resolve to a 409 rather than a duplicate
+// transport call.
+//
+// v2 will swap the storage backing for SQLite without changing this
+// package's interface (ADR-8). Callers should treat the package as a
+// black-box "remember this response under this key" primitive.
+package idempotency
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	lru "github.com/hashicorp/golang-lru/v2"
+)
+
+// FR43 key shape constraints.
+const (
+	MinKeyLength = 1
+	MaxKeyLength = 255
+)
+
+// DefaultCapacity is the default per-endpoint cache size when the operator
+// hasn't configured idempotency_cache_size (FR42).
+const DefaultCapacity = 10_000
+
+// DefaultTTL is the cached-entry lifetime (FR40). v2 may persist beyond
+// this; v1.1 is in-memory only so entries also vanish on process restart.
+const DefaultTTL = 24 * time.Hour
+
+// Response is the snapshot stored under an idempotency key. Stored fields
+// are sufficient to write a byte-identical replay back to the caller
+// (NFR20). Submission IDs and transport message IDs travel inside Body
+// (which is already serialized JSON) — no separate field needed.
+type Response struct {
+	Status      int
+	Body        []byte
+	ContentType string
+}
+
+// Cache is the per-endpoint idempotency state. Safe for concurrent use.
+type Cache struct {
+	mu       sync.Mutex
+	lru      *lru.Cache[string, entry]
+	inflight map[string]struct{}
+	ttl      time.Duration
+
+	// now is injectable so TTL-eviction tests can drive time forward
+	// without sleeping. Production: time.Now.
+	now func() time.Time
+}
+
+type entry struct {
+	response Response
+	expires  time.Time
+}
+
+// New constructs a Cache with the given capacity and TTL. Both must be
+// positive; a zero or negative capacity / TTL is a configuration error.
+func New(capacity int, ttl time.Duration) (*Cache, error) {
+	if capacity <= 0 {
+		return nil, fmt.Errorf("idempotency: capacity must be positive, got %d", capacity)
+	}
+	if ttl <= 0 {
+		return nil, fmt.Errorf("idempotency: ttl must be positive, got %v", ttl)
+	}
+	l, err := lru.New[string, entry](capacity)
+	if err != nil {
+		return nil, fmt.Errorf("idempotency: lru: %w", err)
+	}
+	return &Cache{
+		lru:      l,
+		inflight: make(map[string]struct{}),
+		ttl:      ttl,
+		now:      time.Now,
+	}, nil
+}
+
+// Lookup checks the cache for a complete entry under key. The result has
+// exactly one of three shapes:
+//
+//   - (resp != nil, false): cached response exists and is TTL-valid; the
+//     caller should replay resp byte-for-byte to the client.
+//   - (nil, true): another request with this key is currently in flight;
+//     the caller should return HTTP 409 (FR44).
+//   - (nil, false): no entry; the caller should ClaimInFlight then
+//     proceed to handle the request normally.
+//
+// A returned *Response is a copy; mutating it has no effect on the cache.
+func (c *Cache) Lookup(key string) (resp *Response, inFlight bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if _, ok := c.inflight[key]; ok {
+		return nil, true
+	}
+	if e, ok := c.lru.Get(key); ok {
+		if c.now().Before(e.expires) {
+			// Defensive copy of Body — the cache owns its bytes and the
+			// caller must not be able to mutate them.
+			bodyCopy := make([]byte, len(e.response.Body))
+			copy(bodyCopy, e.response.Body)
+			return &Response{
+				Status:      e.response.Status,
+				Body:        bodyCopy,
+				ContentType: e.response.ContentType,
+			}, false
+		}
+		// Expired — evict so the next caller can claim in-flight.
+		c.lru.Remove(key)
+	}
+	return nil, false
+}
+
+// ClaimInFlight reserves the key as currently being processed. Returns
+// true on a successful claim; false if the key is already in flight or
+// already cached (caller should re-Lookup to resolve).
+//
+// The caller MUST call exactly one of Store or Abandon to release the
+// claim — typically via defer in the request handler.
+func (c *Cache) ClaimInFlight(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.inflight[key]; ok {
+		return false
+	}
+	if e, ok := c.lru.Get(key); ok && c.now().Before(e.expires) {
+		return false
+	}
+	c.inflight[key] = struct{}{}
+	return true
+}
+
+// Store records the final response under key and releases the in-flight
+// claim. The cached entry expires after the configured TTL.
+//
+// Calling Store without a prior ClaimInFlight is permitted (the caller
+// already serialized access by some other means); the in-flight delete
+// is a no-op in that case.
+func (c *Cache) Store(key string, resp Response) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	bodyCopy := make([]byte, len(resp.Body))
+	copy(bodyCopy, resp.Body)
+	c.lru.Add(key, entry{
+		response: Response{
+			Status:      resp.Status,
+			Body:        bodyCopy,
+			ContentType: resp.ContentType,
+		},
+		expires: c.now().Add(c.ttl),
+	})
+	delete(c.inflight, key)
+}
+
+// Abandon releases the in-flight claim without caching a response. Use
+// when a request errors out before producing a final response, or when
+// the caller decides the response should not be cached (e.g. 5xx, which
+// the operator may want to retry).
+func (c *Cache) Abandon(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.inflight, key)
+}
+
+// ValidateKey checks that key conforms to FR43 — 1-255 characters of
+// printable ASCII (0x20-0x7E). Returns nil for valid keys, a descriptive
+// error otherwise; the caller maps non-nil errors to HTTP 400.
+func ValidateKey(key string) error {
+	if len(key) < MinKeyLength {
+		return errors.New("Idempotency-Key must not be empty")
+	}
+	if len(key) > MaxKeyLength {
+		return fmt.Errorf("Idempotency-Key length %d exceeds maximum %d", len(key), MaxKeyLength)
+	}
+	for i := 0; i < len(key); i++ {
+		b := key[i]
+		if b < 0x20 || b > 0x7E {
+			return fmt.Errorf("Idempotency-Key contains non-printable byte 0x%02X at position %d", b, i)
+		}
+	}
+	return nil
+}
+// Package csrf implements the HMAC-signed timestamp tokens used for
+// form-mode CSRF protection (FR57, ADR-16).
+//
+// Token format: `<unix-seconds>.<hex-encoded HMAC-SHA256>`
+//
+//	hmac = HMAC-SHA256(csrf_secret, unix-seconds-as-bytes)
+//
+// The operator issues tokens server-side at form-render time using
+// Issue. Posthorn verifies tokens on submit using Verify. The secret
+// never crosses to the client; only the timestamp + hmac do.
+//
+// NFR3 enforcement: secrets reach this package via Issue/Verify
+// parameters, never via package-level state. The Verify return value
+// is a structured error type that callers can map to HTTP 403; the
+// error string does not contain secret material.
+package csrf
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Sentinel errors returned by Verify. All map to HTTP 403 at the
+// handler level; the difference is operator log shape, not response
+// detail (we never tell the client which way the token was bad).
+var (
+	// ErrMissingToken means the request didn't include a token at all.
+	ErrMissingToken = errors.New("csrf: token missing")
+	// ErrMalformedToken means the token didn't have the right shape
+	// (wrong number of dots, non-numeric timestamp, etc.).
+	ErrMalformedToken = errors.New("csrf: token malformed")
+	// ErrInvalidSignature means the HMAC didn't verify. Either the
+	// token was forged, the secret was rotated, or the token was
+	// issued for a different endpoint/secret.
+	ErrInvalidSignature = errors.New("csrf: signature invalid")
+	// ErrExpired means the token's timestamp is older than the
+	// configured TTL.
+	ErrExpired = errors.New("csrf: token expired")
+)
+
+// Issue computes a token for the given moment using secret. Operators
+// call this at form-render time and embed the result as a hidden
+// `_csrf_token` form field. The token is opaque to the client.
+//
+// secret may be any byte sequence; longer secrets give better security
+// margin. The recommended shape is a random 32-byte key loaded from
+// ${env.CSRF_SECRET}.
+func Issue(secret []byte, issuedAt time.Time) string {
+	ts := strconv.FormatInt(issuedAt.Unix(), 10)
+	return ts + "." + hex.EncodeToString(sign([]byte(ts), secret))
+}
+
+// Verify checks that token is a valid HMAC-signed timestamp within ttl
+// of now. Returns one of the sentinel errors above on failure; nil on
+// success.
+//
+// The HMAC comparison uses subtle.ConstantTimeCompare-equivalent
+// behavior via hmac.Equal so timing attacks can't probe the secret.
+func Verify(token string, secret []byte, ttl time.Duration, now time.Time) error {
+	if token == "" {
+		return ErrMissingToken
+	}
+	parts := strings.SplitN(token, ".", 2)
+	if len(parts) != 2 {
+		return ErrMalformedToken
+	}
+	tsStr, sigHex := parts[0], parts[1]
+
+	tsUnix, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil {
+		return ErrMalformedToken
+	}
+
+	gotSig, err := hex.DecodeString(sigHex)
+	if err != nil {
+		return ErrMalformedToken
+	}
+	wantSig := sign([]byte(tsStr), secret)
+	if !hmac.Equal(gotSig, wantSig) {
+		return ErrInvalidSignature
+	}
+
+	// Reject tokens older than ttl. We don't reject "future" tokens
+	// (timestamps > now); HMAC verification already guarantees the
+	// timestamp wasn't forged without the secret. Modest clock skew
+	// from the operator's form-render host is tolerated.
+	issuedAt := time.Unix(tsUnix, 0)
+	if now.Sub(issuedAt) > ttl {
+		return ErrExpired
+	}
+
+	return nil
+}
+
+// sign returns HMAC-SHA256(secret, message) as raw bytes.
+func sign(message, secret []byte) []byte {
+	h := hmac.New(sha256.New, secret)
+	h.Write(message)
+	return h.Sum(nil)
+}
+
+// IssueNow is a convenience wrapper for Issue(secret, time.Now()). Used
+// by examples and operator-side token rendering code that doesn't need
+// time injection for testing.
+func IssueNow(secret []byte) string {
+	return Issue(secret, time.Now())
+}
+
+// TokenField is the canonical form-field name where Posthorn looks for
+// the CSRF token. Operators embed the token under this exact name.
+const TokenField = "_csrf_token"
+
+// ValidateSecret enforces the minimum operator-facing secret hygiene at
+// config-parse time: secrets must be at least 16 bytes (otherwise a
+// brute-force pre-image attack against HMAC-SHA256 becomes feasible).
+// Returns nil on success or a clear error suitable for parse-time
+// rejection.
+func ValidateSecret(secret []byte) error {
+	const minBytes = 16
+	if len(secret) < minBytes {
+		return fmt.Errorf("csrf_secret must be at least %d bytes; got %d", minBytes, len(secret))
+	}
+	return nil
+}

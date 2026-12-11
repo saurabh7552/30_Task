@@ -1,0 +1,60 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/craigmccaskill/posthorn/config"
+)
+
+// minimalTOML is the smallest valid config used as a baseline across many
+// tests. Tests that need to break a specific field rebuild the string
+// rather than mutating shared state, so each test stays independent.
+const minimalTOML = `
+[[endpoints]]
+path = "/api/contact"
+to = ["craig@example.com"]
+from = "noreply@example.com"
+subject = "Contact"
+body = "Body"
+
+[endpoints.transport]
+type = "postmark"
+
+[endpoints.transport.settings]
+api_key = "test-key"
+`
+
+// writeConfig writes content to a temp file and returns the path.
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	return path
+}
+
+// loadString is a helper for tests that want to pass TOML inline rather
+// than thread a temp-file path through every assertion.
+func loadString(t *testing.T, content string) (*config.Config, error) {
+	t.Helper()
+	return config.Load(writeConfig(t, content))
+}
+
+func TestLoad_Success_MinimalConfig(t *testing.T) {
+	cfg, err := loadString(t, minimalTOML)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := len(cfg.Endpoints); got != 1 {
+		t.Fatalf("Endpoints length = %d, want 1", got)
+	}
+	ep := cfg.Endpoints[0]
+	if ep.Path != "/api/contact" {
+		t.Errorf("Path = %q, want %q", ep.Path, "/api/contact")
+	}

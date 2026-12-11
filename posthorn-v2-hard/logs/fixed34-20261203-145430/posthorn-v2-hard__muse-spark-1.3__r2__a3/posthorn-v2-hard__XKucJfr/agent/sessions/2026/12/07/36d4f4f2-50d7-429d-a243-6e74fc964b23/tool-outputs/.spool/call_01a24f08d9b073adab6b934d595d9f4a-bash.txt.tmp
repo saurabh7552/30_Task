@@ -1,0 +1,40 @@
+package config_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/craigmccaskill/posthorn/config"
+)
+
+// --- Storage / lifecycle ---
+
+func TestStorageBlock_Valid(t *testing.T) {
+	cfg := minimalTOML + `
+[storage]
+path = "/tmp/x.db"
+retention = "720h"
+max_size = "1GB"
+`
+	if cfg.Storage == nil {
+		t.Fatal("storage block not parsed")
+	}
+	if got := cfg.Storage.EffectiveRetention().Hours(); got != 720 {
+		t.Errorf("retention = %v hours, want 720", got)
+	}
+	size, err := cfg.Storage.EffectiveMaxSize()
+	if err != nil {
+		t.Fatalf("max_size: %v", err)
+	}
+	if size != 1<<30 {
+		t.Errorf("max_size = %d, want 1GB", size)
+	}
+}
+
+func TestStorageBlock_PathRequired(t *testing.T) {
+	bad := minimalTOML + `
+[storage]
+retention = "720h"
+`
+	if _, err := loadString(t, bad); err == nil || !strings.Contains(err.Error(), "path is required") {
+		t.Errorf("expected path-required error, got: %v", err)

@@ -1,0 +1,36 @@
+ M core/cmd/posthorn/main.go
+ M core/config/config.go
+ M core/gateway/export_test.go
+ M core/gateway/handler.go
+ M core/gateway/handler_test.go
+1008K	core/
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+_Nothing yet — next entry will become v1.0.1 or v1.1.0._
+
+## [1.0.0] — 2026-05-26
+
+Initial public release. The v1.0 spec is in [`spec/`](./spec/). Four feature blocks ship in a single release: form-mode HTTP ingress, API-mode HTTP ingress, multi-transport + operational maturity, and an SMTP listener. Originally sequenced as v1.0 → v1.1 → v1.2 → v1.3 themed releases; consolidated into v1.0 before tag.
+
+### Block A — HTTP form ingress
+
+- HTTP form ingress with multiple independent endpoints per config (FR1, FR2)
+- Postmark HTTP API transport with bespoke ~80-line client (FR3, FR4, ADR-1)
+- Honeypot field, Origin/Referer fail-closed check, max body size (1 MB safe default; configurable), token-bucket rate limit with LRU eviction at 10K IPs (FR5–FR9, NFR4, NFR6)
+- Required-field and email-format validation returning structured 422 (FR10, FR11)
+- Go `text/template` rendering for subject and body with custom-fields passthrough block (FR12, FR13)
+- JSON responses, content negotiation, `redirect_success` / `redirect_error` (FR14–FR16)
+- Per-request UUIDv4 `submission_id` in the 200 JSON body on both real-success and silent-honeypot paths — byte-identical body shape so a bot inspecting the response cannot distinguish honeypot rejection from success (FR5, NFR5)
+- Retry policy: one retry on transient/5xx (1s), one retry on 429 (5s), no retry on 4xx config errors, 10s hard request timeout (FR19–FR22)
+- Structured JSON logging with UUIDv4 submission IDs propagated through every log line; `submission_sent` carries `transport_message_id` so operators jump straight from Posthorn logs to the provider's UI (FR17, FR18, NFR7, NFR8)
+- Standalone binary `cmd/posthorn` with `serve` and `validate` subcommands, SIGTERM/SIGINT graceful shutdown (FR24–FR26)
+- Multi-stage Dockerfile producing a distroless static image for `linux/amd64` and `linux/arm64`, published to `ghcr.io/craigmccaskill/posthorn` on tag push (NFR12, NFR13)
+- GitHub Actions CI: `go vet` and `go test -race -count=1`
+- Public documentation site at [posthorn.dev](https://posthorn.dev) (Astro + Starlight)

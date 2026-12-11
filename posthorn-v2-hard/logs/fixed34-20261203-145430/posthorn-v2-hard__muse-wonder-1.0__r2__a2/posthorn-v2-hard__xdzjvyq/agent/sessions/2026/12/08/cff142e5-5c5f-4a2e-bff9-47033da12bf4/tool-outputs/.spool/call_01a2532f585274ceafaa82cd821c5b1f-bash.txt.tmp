@@ -1,0 +1,44 @@
+71:type Handler struct {
+74:	renderer             *template.Renderer
+77:	idemCache            *idempotency.Cache // nil on form-mode endpoints
+82:	csrfTokenTTL         time.Duration // resolved at construction (cfg.CSRFTokenTTL or default)
+114:// WithRecorder configures a metrics.Recorder for observability. Default
+118:func WithRecorder(r *metrics.Recorder) Option {
+129:func New(cfg config.EndpointConfig, t transport.Transport, opts ...Option) (*Handler, error) {
+138:	// Build the reserved-names set for the template renderer. These fields
+153:	if cfg.CSRFSecret != "" {
+158:	renderer, err := template.NewRenderer(cfg.Subject, cfg.Body, reserved)
+191:	var idemCache *idempotency.Cache
+198:		idemCache, err = idempotency.New(capacity, idempotency.DefaultTTL)
+228:		renderer:             renderer,
+231:		idemCache:            idemCache,
+236:		csrfTokenTTL:         csrfTTL,
+254://  6. Parse form       → r.ParseForm        → 413/400
+273:	// fires when ParseForm tries to read past the limit.
+328:			cached, inFlight := h.idemCache.Lookup(idemKey)
+347:			if !h.idemCache.ClaimInFlight(idemKey) {
+361:			defer h.finalizeIdempotent(idemKey, rw)
+375:				logger.Info("spam_blocked",
+414:		values, err := parseJSONBody(r.Body)
+431:		if err := r.ParseForm(); err != nil {
+453:	if !apiMode && spam.CheckHoneypot(r.Form, h.cfg.Honeypot) == spam.SilentReject {
+454:		logger.Info("spam_blocked",
+470:	if !apiMode && h.cfg.CSRFSecret != "" {
+472:		if err := csrf.Verify(token, []byte(h.cfg.CSRFSecret), h.csrfTokenTTL, time.Now()); err != nil {
+473:			logger.Info("csrf_rejected",
+506:	subject, err := h.renderer.RenderSubject(r.Form)
+512:	body, err := h.renderer.RenderBody(r.Form)
+579:	if h.cfg.DryRun {
+583:		response.WriteJSON(w, http.StatusOK, response.DryRun{
+601:	result, err := sendWithRetry(ctx, h.transport, msg, logger)
+606:			logger.Error("submission_failed",
+612:			logger.Error("submission_failed",
+706:// finalizeIdempotent runs in the request-handling defer to either Store
+714:func (h *Handler) finalizeIdempotent(idemKey string, rw *recordingResponseWriter) {
+717:		h.idemCache.Abandon(idemKey)
+720:	h.idemCache.Store(idemKey, idempotency.Response{
+791:// sendWithRetry implements the FR19-22 retry policy:
+801:func sendWithRetry(ctx context.Context, t transport.Transport, msg transport.Message, logger *slog.Logger) (transport.SendResult, error) {
+905:// parseJSONBody decodes a JSON object request body into a url.Values map,
+906:// matching the shape produced by r.ParseForm so the downstream validation,
+921:func parseJSONBody(body io.Reader) (url.Values, error) {

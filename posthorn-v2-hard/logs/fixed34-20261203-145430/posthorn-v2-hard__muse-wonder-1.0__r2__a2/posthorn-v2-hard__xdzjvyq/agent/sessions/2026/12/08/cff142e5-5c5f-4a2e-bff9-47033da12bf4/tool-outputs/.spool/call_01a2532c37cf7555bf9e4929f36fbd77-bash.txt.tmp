@@ -1,0 +1,257 @@
+core/metrics/metrics_test.go:206:	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+core/metrics/handlers.go:20:// Prometheus text exposition format (FR55). Like /healthz, auth-free
+core/cmd/posthorn/main.go:283:// The mux additionally registers `/healthz` (FR54) and `/metrics`
+core/cmd/posthorn/main.go:312:	// FR54: /healthz — always-on liveness probe.
+core/cmd/posthorn/main.go:313:	mux.Handle("/healthz", metrics.HealthzHandler())
+core/cmd/posthorn/main_test.go:219:// TestBuildMux_HealthzRegistered pins FR54: /healthz returns 200 OK with
+core/cmd/posthorn/main_test.go:241:	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+core/cmd/posthorn/main_test.go:243:		t.Errorf("/healthz status = %d, want 200", rec.Code)
+core/cmd/posthorn/main_test.go:246:		t.Errorf("/healthz body = %q, want %q", rec.Body.String(), "ok")
+site/src/content/docs/reference/cli.mdx:109:- **Health check substitute.** In platforms without a `/healthz` endpoint, run `validate` as a startup probe to fail fast on config issues.
+site/src/content/docs/reference/http-api.mdx:15:- `GET /healthz` — 200 OK / body `ok`
+===
+package ingress
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// HTTPIngress wraps an http.Server lifecycle to satisfy the Ingress
+// interface. Used by cmd/posthorn for the HTTP form / api-mode listener;
+// owns the ServeMux that routes each endpoint to its gateway.Handler.
+type HTTPIngress struct {
+	server *http.Server
+	logger *slog.Logger
+
+	mu        sync.Mutex
+	started   bool
+	stopCalls int
+}
+
+// NewHTTPIngress wraps a fully-configured *http.Server in the Ingress
+// lifecycle. cmd/posthorn constructs the server with its own preferred
+// timeouts (ReadHeaderTimeout, IdleTimeout) and passes it here. The
+// logger is for ingress-lifecycle events; the wrapped handler owns its
+// own logging.
+func NewHTTPIngress(server *http.Server, logger *slog.Logger) *HTTPIngress {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(noopWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
+	}
+	return &HTTPIngress{
+		server: server,
+		logger: logger,
+	}
+}
+
+// Name returns "http" (Ingress interface).
+func (h *HTTPIngress) Name() string { return "http" }
+
+// Start runs http.Server.ListenAndServe. Returns nil when Stop is
+// invoked; non-nil on any other error (e.g., bind failure).
+func (h *HTTPIngress) Start(_ context.Context) error {
+	h.mu.Lock()
+	h.started = true
+	h.mu.Unlock()
+
+	h.logger.Info("http ingress listening", slog.String("addr", h.server.Addr))
+	err := h.server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Stop signals the HTTP server to drain in-flight requests and shut
+// down. The context bounds the drain time; once it expires, in-flight
+// connections are forcibly closed.
+func (h *HTTPIngress) Stop(ctx context.Context) error {
+	h.mu.Lock()
+	h.stopCalls++
+	first := h.stopCalls == 1
+	h.mu.Unlock()
+	if !first {
+		// Idempotent: subsequent Stop calls are no-ops.
+		return nil
+	}
+	h.logger.Info("http ingress stopping")
+	return h.server.Shutdown(ctx)
+}
+
+// noopWriter is an io.Writer that discards output. Used by NewHTTPIngress
+// when the caller passes nil for logger (rare; only in tests that don't
+// care about ingress-lifecycle log lines).
+type noopWriter struct{}
+
+func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// Compile-time check: HTTPIngress satisfies Ingress.
+var _ Ingress = (*HTTPIngress)(nil)
+
+// drainTimeout is the default deadline NewHTTPIngress uses if Stop is
+// called with a context that has no deadline. Public so cmd/posthorn
+// can override during testing.
+var DrainTimeout = 10 * time.Second
+// Package ingress defines the lifecycle interface for things that
+// accept inbound traffic and convert it to transport.Message values
+// for the egress pipeline (FR60, FR68, ADR-12).
+//
+// v1.0 has two implementations:
+//
+//   - gateway.Handler — HTTP form / api-mode submissions, wrapped in
+//     an HTTPIngress (in cmd/posthorn) that owns the http.Server
+//     lifecycle.
+//   - smtp.Listener — TCP listener accepting SMTP from internal apps,
+//     parsing MIME into transport.Message.
+//
+// The interface itself is intentionally minimal: Start launches the
+// listener loop and runs until Stop returns or the context cancels.
+// All ingress-specific concepts (templates, content negotiation,
+// idempotency keys, CSRF, SMTP AUTH, MIME parsing) live inside the
+// implementation and never cross the interface boundary. Egress
+// (transport.Send) is ingress-agnostic per ADR-12.
+package ingress
+
+import "context"
+
+// Ingress is "thing that accepts inbound traffic and produces
+// transport.Message values dispatched through a Transport." The
+// cmd/posthorn binary holds a slice of Ingress values, calls Start
+// on each in its own goroutine, and calls Stop on each on SIGTERM.
+type Ingress interface {
+	// Name returns a stable identifier for logging and metrics labels
+	// (e.g., "http", "smtp"). Two Ingress instances of the same type
+	// may share a Name — operators rarely care to disambiguate "the
+	// HTTP ingress on :8080" from "the HTTP ingress on :8081" in a
+	// single Posthorn process.
+	Name() string
+
+	// Start runs the ingress's accept loop. Blocks until Stop is
+	// called or an unrecoverable error occurs. Returns nil on a
+	// graceful Stop; non-nil only on errors that should crash the
+	// process (e.g., bind failed).
+	//
+	// The provided context is informational — Stop is the canonical
+	// shutdown trigger. Implementations may use ctx.Done() to abort
+	// long-running operations when the parent context cancels.
+	Start(ctx context.Context) error
+
+	// Stop signals the ingress to drain in-flight work and return.
+	// Implementations should be idempotent (multiple Stop calls are
+	// safe). The provided context bounds the drain time; Stop
+	// returns when drain completes or the context's deadline fires.
+	Stop(ctx context.Context) error
+}
+===
+// Package validate provides field-level validation primitives for form
+// submissions. Functions here are pure: no logging, no response writing,
+// no side effects. The handler combines their returns into HTTP 422
+// responses (FR8, FR9).
+//
+// Two responsibilities in v1.0:
+//
+//   - RequiredFields reports which configured-required fields are missing
+//     or empty in a submission.
+//   - Email reports whether a string is a syntactically valid email.
+//
+// More validators (length caps, regex match, etc.) join in v1.1+ behind
+// the same "pure function returning structured result" contract so the
+// handler's translation to JSON 422 stays uniform.
+package validate
+
+import (
+	"net/mail"
+	"strings"
+)
+
+// RequiredFields returns the names of fields in `required` that are absent
+// from `form` or present-but-empty (whitespace-only counts as empty).
+// The returned list preserves the order of `required` so the caller's 422
+// response matches the operator's configuration order — useful for users
+// who eyeball error responses.
+//
+// A field counts as "present and non-empty" if at least one of its values
+// (form keys can have multiple values) is non-empty after trimming
+// whitespace. Empty strings, "   ", and missing keys all fail.
+func RequiredFields(form map[string][]string, required []string) []string {
+	if len(required) == 0 {
+		return nil
+	}
+	missing := make([]string, 0, len(required))
+	for _, name := range required {
+		values, ok := form[name]
+		if !ok {
+			missing = append(missing, name)
+			continue
+		}
+		if !anyNonEmpty(values) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return missing
+}
+
+// anyNonEmpty returns true if any value in vs is non-empty after
+// trimming whitespace.
+func anyNonEmpty(vs []string) bool {
+	for _, v := range vs {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Email reports whether s is a syntactically valid email address.
+//
+// Uses [net/mail.ParseAddress] under the hood, which accepts RFC 5322
+// addresses including display names ("Craig <craig@example.com>"). For
+// submitter-email-field validation that should be a bare address, callers
+// should additionally check that the parsed address has no Name field
+// (use [BareEmail] for that).
+//
+// A non-existent or syntactically broken address returns false. This is
+// not a deliverability check: foo@nonexistent.example is "valid" by
+// syntax even though the domain doesn't resolve. v1.0 deliberately keeps
+// validation cheap; deliverability is the transport's problem.
+func Email(s string) bool {
+	if s == "" {
+		return false
+	}
+	_, err := mail.ParseAddress(s)
+	return err == nil
+}
+
+// BareEmail reports whether s is a valid email AND has no display name
+// component. Use this for form submitters' email fields where you want
+// "craig@example.com" but not "Evil <craig@example.com>" (the latter
+// could be a header-injection attempt against a less careful pipeline).
+//
+// Posthorn's transport layer is structured-data-only (NFR1), so the
+// display name itself isn't a header-injection risk in our outbound
+// path. But operators may still want the simpler "bare address only"
+// rule for their submitter form field.
+func BareEmail(s string) bool {
+	if s == "" {
+		return false
+	}
+	addr, err := mail.ParseAddress(s)
+	if err != nil {
+		return false
+	}
+	return addr.Name == "" && addr.Address == s
+}
+===
+libc@v1.75.7
+mathutil@v1.7.1
+memory@v1.12.1
+sqlite@v1.59.0
+/go/pkg/mod
+off

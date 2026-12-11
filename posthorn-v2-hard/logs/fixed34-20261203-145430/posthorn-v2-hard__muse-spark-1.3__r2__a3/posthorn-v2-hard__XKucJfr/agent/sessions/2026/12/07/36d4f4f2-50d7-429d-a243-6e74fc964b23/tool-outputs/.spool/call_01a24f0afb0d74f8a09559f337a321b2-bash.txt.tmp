@@ -1,0 +1,32 @@
+60:func apiRequest(body string, headers map[string]string) *http.Request {
+	}))
+}
+
+// --- Durable idempotency ---
+
+func TestIdempotency_SurvivesHandlerRecycle(t *testing.T) {
+	st := testStore(t)
+	mk := func() *gateway.Handler { return apiHandler(t, st, nil) }
+	h1 := mk()
+	rec1 := httptest.NewRecorder()
+	h1.ServeHTTP(rec1, apiRequest(`{"a":"1"}`, map[string]string{"Idempotency-Key": "K9"}))
+	h2 := mk() // new handler, same store (process restart analogue)
+	rec2 := httptest.NewRecorder()
+	h2.ServeHTTP(rec2, apiRequest(`{"a":"1"}`, map[string]string{"Idempotency-Key": "K9"}))
+	if rec1.Body.String() != rec2.Body.String() {
+		t.Errorf("replay differs:\n%s\n%s", rec1.Body.String(), rec2.Body.String())
+	}
+	if depths, _ := st.Depth(); depths["/api"] != 1 {
+		t.Errorf("replay enqueued again: %v", depths)
+	}
+}
+
+// --- Malformed bodies ---
+
+func TestAPI_MalformedJSON_Generic400(t *testing.T) {
+	h := apiHandler(t, nil, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, apiRequest(`{"broken":`, nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", rec.Code)
+	}

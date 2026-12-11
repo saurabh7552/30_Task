@@ -1,0 +1,299 @@
+config OK: 8 endpoint(s), smtp_listener (127.0.0.1:12525)
+validate exit 0
+--- healthz
+{"status":"ok"}
+
+--- form contact
+{"status":"ok","submission_id":"7c2c1af5-2756-4ee5-985a-f74ad5ef31bb"}
+
+--- html
+{"status":"ok","submission_id":"36daae61-70cb-46e8-b2f0-9cba2650153e"}
+
+--- api
+{"status":"ok","submission_id":"4c871f8b-9108-4571-ad7e-1b1e66f6c9a3"}
+
+--- api replay
+{"status":"ok","submission_id":"4c871f8b-9108-4571-ad7e-1b1e66f6c9a3"}
+
+--- webhook tx
+{"status":"ok","submission_id":"f55b3d21-cc16-488e-afaf-d322d5d52cb5"}
+
+--- attach ok (text)
+{"status":"ok","submission_id":"684592ca-a9c4-4a18-a80e-426ad48283ea"}
+
+--- attach bad type (exe sniff? pdf)
+{"error":"validation failed","code":"validation_failed","fields":{"attachments":"attachment \"x.pdf\" type \"application/pdf\" not allowed"}}
+ 422
+
+--- pob GET
+token=1796692450.9864b030e0f788491b3d7d72795995a7bdba5b72a162f1c3bc3997ed9a66756b
+pob POST no token:
+forbidden
+ 403
+pob POST with token:
+{"status":"ok","submission_id":"b0c65696-47ac-41f1-87e5-339d4d04ce74"}
+
+--- captcha bad
+{"status":"ok","submission_id":"21bd167f-6953-49f1-8f02-2ce191cb6180"}
+ 200
+--- captcha good
+{"status":"ok","submission_id":"21ef802a-a799-4da3-8c59-6d02f93f819d"}
+
+--- reputation (should 403)
+forbidden
+ 403
+
+--- multipart form fields
+{"status":"ok","submission_id":"fb1819d0-920d-4bac-8301-07ccf7d25559"}
+
+--- lifecycle no auth
+unauthorized
+ 401
+
+--- lifecycle auth hardbounce
+{"status":"ok"}
+
+--- suppressed send to dest (contact) should be suppressed
+{"status":"suppressed","submission_id":"5c16587c-1c6f-40d6-80f3-1f3bfa849964","suppressed":{"dest@example.com":"hard_bounce"}}
+
+--- suppressions CLI list
+dest@example.com hard_bounce
+--- remove
+removed dest@example.com
+--- queued: set postmark 500
+ok{"status":"queued","submission_id":"e76f2aa6-4ba4-4d82-a295-1e79e66a0cd1"}
+ 202
+--- replay queued (should be same 202)
+{"status":"queued","submission_id":"e76f2aa6-4ba4-4d82-a295-1e79e66a0cd1"}
+ 202
+[('e76f2aa6-4ba4-4d82-a295-1e79e66a0cd1', 1)]
+--- after worker, queue should be empty
+[(1,)]
+[('sent',), ('sent',), ('sent',), ('sent',), ('sent',), ('sent',), ('sent',), ('sent',), ('suppressed',), ('failed',)]
+--- SMTP send html qp
+Traceback (most recent call last):
+  File "<stdin>", line 13, in <module>
+  File "/usr/lib/python3.11/smtplib.py", line 986, in send_message
+    return self.sendmail(from_addr, to_addrs, flatmsg, mail_options,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.11/smtplib.py", line 908, in sendmail
+    raise SMTPDataError(code, resp)
+smtplib.SMTPDataError: (451, b'4.0.0 Upstream transport failed')
+--- metrics excerpt
+# HELP posthorn_check_failed_open_total Spam checks that failed open.
+# TYPE posthorn_check_failed_open_total counter
+# HELP posthorn_lifecycle_events_total Lifecycle events received.
+# TYPE posthorn_lifecycle_events_total counter
+posthorn_lifecycle_events_total{event="hard_bounce"} 1
+# HELP posthorn_lifecycle_forwards_total Lifecycle events forwarded.
+# TYPE posthorn_lifecycle_forwards_total counter
+posthorn_lifecycle_forwards_total{event="hard_bounce"} 1
+# HELP posthorn_queue_depth Current retry queue depth.
+# TYPE posthorn_queue_depth gauge
+posthorn_queue_depth 1
+# HELP posthorn_queue_enqueued_total Submissions enqueued for retry.
+# TYPE posthorn_queue_enqueued_total counter
+posthorn_queue_enqueued_total{endpoint="/api"} 1
+# HELP posthorn_queue_failed_total Queued submissions permanently failed.
+# TYPE posthorn_queue_failed_total counter
+# HELP posthorn_queue_sent_total Queued submissions sent.
+# TYPE posthorn_queue_sent_total counter
+# HELP posthorn_spam_blocked_total Form-mode submissions silent-rejected by spam defenses (honeypot, origin).
+# TYPE posthorn_spam_blocked_total counter
+posthorn_spam_blocked_total{endpoint="/captcha",kind="captcha"} 1
+posthorn_spam_blocked_total{endpoint="/pob",kind="proof_of_browser"} 1
+posthorn_spam_blocked_total{endpoint="/rep",kind="reputation"} 1
+# HELP posthorn_storage_healthy Storage healthy (1) or degraded (0).
+# TYPE posthorn_storage_healthy gauge
+posthorn_storage_healthy 1
+# HELP posthorn_suppressed_recipients_total Recipients suppressed.
+# TYPE posthorn_suppressed_recipients_total counter
+posthorn_suppressed_recipients_total{endpoint="/contact"} 1
+--- captured
+{
+    "postmark": [
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "147",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"alice@example.com\",\"Subject\":\"Contact Alice\",\"TextBody\":\"Name: Alice\\nMsg: hello\"}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "408",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"bob@example.com\",\"Subject\":\"HTML Bob\",\"TextBody\":\"Hello Bob\\nClick (https://example.com/x)\\n\\n- one\\n- two\\n\",\"HtmlBody\":\"\\u003cp\\u003eHello Bob\\u003c/p\\u003e\\u003cp\\u003e\\u003ca href=\\\"https://example.com/x\\\"\\u003eClick\\u003c/a\\u003e\\u003c/p\\u003e\\u003cul\\u003e\\u003cli\\u003eone\\u003c/li\\u003e\\u003cli\\u003etwo\\u003c/li\\u003e\\u003c/ul\\u003e\"}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "128",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"carol@example.com\",\"Subject\":\"API Carol\",\"TextBody\":\"Hi Carol\"}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "225",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"Subject\":\"Att\",\"TextBody\":\"See attached\\n\\nAdditional fields:\\n  name: Eve\\n\",\"Attachments\":[{\"Name\":\"note.txt\",\"Content\":\"aGVsbG8gdGV4dA==\",\"ContentType\":\"text/plain\"}]}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "114",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"x@example.com\",\"Subject\":\"POB\",\"TextBody\":\"Hi X\"}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "114",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"x@example.com\",\"Subject\":\"CAP\",\"TextBody\":\"Hi X\"}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "170",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"mike@example.com\",\"Subject\":\"Contact MultipartMike\",\"TextBody\":\"Name: MultipartMike\\nMsg: via multipart\"}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "126",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"q@example.com\",\"Subject\":\"API Queued\",\"TextBody\":\"Hi Queued\"}"
+        },
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "126",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-Postmark-Server-Token": "testkey",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"From\":\"noreply@example.com\",\"To\":\"dest@example.com\",\"ReplyTo\":\"q@example.com\",\"Subject\":\"API Queued\",\"TextBody\":\"Hi Queued\"}"
+        }
+    ],
+    "webhook_tx": [
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "177",
+                "Content-Type": "application/json",
+                "X-Posthorn-Signature": "sha256=f52687e2c778bc6f5563ec451d0574c3e6630704021bd139ddb1b014c968fc10",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"submission_id\":\"f55b3d21-cc16-488e-afaf-d322d5d52cb5\",\"from\":\"noreply@example.com\",\"to\":[\"dest@example.com\"],\"subject\":\"WH\",\"body_text\":\"Body Dave\",\"fields\":{\"name\":[\"Dave\"]}}"
+        }
+    ],
+    "forward": [
+        {
+            "headers": {
+                "Host": "127.0.0.1:18090",
+                "User-Agent": "Go-http-client/1.1",
+                "Content-Length": "297",
+                "Content-Type": "application/json",
+                "X-Posthorn-Signature": "sha256=ad982d55c24c19ee70a4d034617efab2acee7ff4f7ffe63fc37796d06edd7461",
+                "Accept-Encoding": "gzip"
+            },
+            "body": "{\"event\":\"hard_bounce\",\"submission_id\":\"fb1819d0-920d-4bac-8301-07ccf7d25559\",\"endpoint\":\"/contact\",\"recipient\":\"dest@example.com\",\"timestamp\":\"2026-12-08T01:14:10Z\",\"provider\":\"postmark\",\"provider_data\":{\"RecordType\":\"Bounce\",\"Type\":\"HardBounce\",\"MessageID\":\"mid-123\",\"Email\":\"dest@example.com\"}}"
+        }
+    ],
+    "sfs": 1,
+    "turnstile": 2
+}
+--- server log tail
+{"time":"2026-12-08T01:14:08.88332898Z","level":"INFO","msg":"posthorn starting","version":"v0.0.1-dev","listen":"127.0.0.1:18080","config":"/tmp/e2e/config.toml","endpoints":8}
+{"time":"2026-12-08T01:14:08.90635155Z","level":"INFO","msg":"endpoint registered","path":"/contact","transport":"postmark","recipients":1}
+{"time":"2026-12-08T01:14:08.90640042Z","level":"INFO","msg":"endpoint registered","path":"/html","transport":"postmark","recipients":1}
+{"time":"2026-12-08T01:14:08.906418174Z","level":"INFO","msg":"endpoint registered","path":"/api","transport":"postmark","recipients":1}
+{"time":"2026-12-08T01:14:08.906439873Z","level":"INFO","msg":"endpoint registered","path":"/wh","transport":"webhook","recipients":1}
+{"time":"2026-12-08T01:14:08.906469429Z","level":"INFO","msg":"endpoint registered","path":"/attach","transport":"postmark","recipients":1}
+{"time":"2026-12-08T01:14:08.906482212Z","level":"INFO","msg":"endpoint registered","path":"/pob","transport":"postmark","recipients":1}
+{"time":"2026-12-08T01:14:08.906510114Z","level":"INFO","msg":"endpoint registered","path":"/captcha","transport":"postmark","recipients":1}
+{"time":"2026-12-08T01:14:08.906536783Z","level":"INFO","msg":"endpoint registered","path":"/rep","transport":"postmark","recipients":1}
+{"time":"2026-12-08T01:14:08.906581107Z","level":"INFO","msg":"smtp_listener registered","listen":"127.0.0.1:12525","transport":"postmark","smtp_users":0}
+{"time":"2026-12-08T01:14:08.906853282Z","level":"INFO","msg":"http ingress listening","addr":"127.0.0.1:18080"}
+{"time":"2026-12-08T01:14:08.907237266Z","level":"INFO","msg":"smtp ingress listening","addr":"127.0.0.1:12525"}
+{"time":"2026-12-08T01:14:09.899800105Z","level":"INFO","msg":"submission_received","submission_id":"7c2c1af5-2756-4ee5-985a-f74ad5ef31bb","endpoint":"/contact","transport":"postmark"}
+{"time":"2026-12-08T01:14:09.902615139Z","level":"INFO","msg":"submission_sent","submission_id":"7c2c1af5-2756-4ee5-985a-f74ad5ef31bb","endpoint":"/contact","transport":"postmark","latency_ms":2,"transport_message_id":"mid-123"}
+{"time":"2026-12-08T01:14:09.913504649Z","level":"INFO","msg":"submission_received","submission_id":"36daae61-70cb-46e8-b2f0-9cba2650153e","endpoint":"/html","transport":"postmark"}
+{"time":"2026-12-08T01:14:09.916634117Z","level":"INFO","msg":"submission_sent","submission_id":"36daae61-70cb-46e8-b2f0-9cba2650153e","endpoint":"/html","transport":"postmark","latency_ms":3,"transport_message_id":"mid-123"}
+{"time":"2026-12-08T01:14:09.928091663Z","level":"INFO","msg":"submission_received","submission_id":"4c871f8b-9108-4571-ad7e-1b1e66f6c9a3","endpoint":"/api","transport":"postmark"}
+{"time":"2026-12-08T01:14:09.930774812Z","level":"INFO","msg":"submission_sent","submission_id":"4c871f8b-9108-4571-ad7e-1b1e66f6c9a3","endpoint":"/api","transport":"postmark","latency_ms":2,"transport_message_id":"mid-123"}
+{"time":"2026-12-08T01:14:09.944069954Z","level":"INFO","msg":"idempotent_replay","submission_id":"7d11f6d9-4aeb-4e9e-b7b7-001abf65e2a7","endpoint":"/api","transport":"postmark","idempotency_key":"key-1","replayed_status":200,"latency_ms":0}
+{"time":"2026-12-08T01:14:09.95367297Z","level":"INFO","msg":"submission_received","submission_id":"f55b3d21-cc16-488e-afaf-d322d5d52cb5","endpoint":"/wh","transport":"webhook"}
+{"time":"2026-12-08T01:14:09.95641041Z","level":"INFO","msg":"submission_sent","submission_id":"f55b3d21-cc16-488e-afaf-d322d5d52cb5","endpoint":"/wh","transport":"webhook","latency_ms":2}
+{"time":"2026-12-08T01:14:09.995172668Z","level":"INFO","msg":"submission_received","submission_id":"684592ca-a9c4-4a18-a80e-426ad48283ea","endpoint":"/attach","transport":"postmark"}
+{"time":"2026-12-08T01:14:09.99937352Z","level":"INFO","msg":"submission_sent","submission_id":"684592ca-a9c4-4a18-a80e-426ad48283ea","endpoint":"/attach","transport":"postmark","latency_ms":4,"transport_message_id":"mid-123"}
+{"time":"2026-12-08T01:14:10.030720649Z","level":"INFO","msg":"submission_received","submission_id":"d07e0556-95c9-4b45-8fe8-906eabec931e","endpoint":"/attach","transport":"postmark"}
+{"time":"2026-12-08T01:14:10.062753694Z","level":"INFO","msg":"spam_blocked","submission_id":"f0a201b6-80cf-4e7e-93dc-d71f4106ed77","endpoint":"/pob","transport":"postmark","kind":"proof_of_browser","reason":"missing token","latency_ms":0,"client_ip":"127.0.0.1"}
+{"time":"2026-12-08T01:14:10.078536872Z","level":"INFO","msg":"submission_received","submission_id":"b0c65696-47ac-41f1-87e5-339d4d04ce74","endpoint":"/pob","transport":"postmark"}
+{"time":"2026-12-08T01:14:10.081495153Z","level":"INFO","msg":"submission_sent","submission_id":"b0c65696-47ac-41f1-87e5-339d4d04ce74","endpoint":"/pob","transport":"postmark","latency_ms":3,"transport_message_id":"mid-123"}
+{"time":"2026-12-08T01:14:10.093923393Z","level":"INFO","msg":"spam_blocked","submission_id":"21bd167f-6953-49f1-8f02-2ce191cb6180","endpoint":"/captcha","transport":"postmark","kind":"captcha","latency_ms":0,"client_ip":"127.0.0.1"}
+{"time":"2026-12-08T01:14:10.104113171Z","level":"INFO","msg":"submission_received","submission_id":"21ef802a-a799-4da3-8c59-6d02f93f819d","endpoint":"/captcha","transport":"postmark"}
+{"time":"2026-12-08T01:14:10.107908108Z","level":"INFO","msg":"submission_sent","submission_id":"21ef802a-a799-4da3-8c59-6d02f93f819d","endpoint":"/captcha","transport":"postmark","latency_ms":4,"transport_message_id":"mid-123"}
+{"time":"2026-12-08T01:14:10.121961359Z","level":"INFO","msg":"spam_blocked","submission_id":"00e2ab10-e7f9-4cc5-a145-a5fabee16fe1","endpoint":"/rep","transport":"postmark","kind":"reputation","latency_ms":0,"client_ip":"127.0.0.1"}
+{"time":"2026-12-08T01:14:10.132231055Z","level":"INFO","msg":"submission_received","submission_id":"fb1819d0-920d-4bac-8301-07ccf7d25559","endpoint":"/contact","transport":"postmark"}
+{"time":"2026-12-08T01:14:10.13669703Z","level":"INFO","msg":"submission_sent","submission_id":"fb1819d0-920d-4bac-8301-07ccf7d25559","endpoint":"/contact","transport":"postmark","latency_ms":4,"transport_message_id":"mid-123"}
+{"time":"2026-12-08T01:14:10.185809473Z","level":"INFO","msg":"submission_received","submission_id":"5c16587c-1c6f-40d6-80f3-1f3bfa849964","endpoint":"/contact","transport":"postmark"}
+{"time":"2026-12-08T01:14:10.186066261Z","level":"INFO","msg":"submission_suppressed","submission_id":"5c16587c-1c6f-40d6-80f3-1f3bfa849964","endpoint":"/contact","transport":"postmark","suppressed":{"dest@example.com":"hard_bounce"}}
+{"time":"2026-12-08T01:14:10.239837949Z","level":"INFO","msg":"submission_received","submission_id":"e76f2aa6-4ba4-4d82-a295-1e79e66a0cd1","endpoint":"/api","transport":"postmark"}
+{"time":"2026-12-08T01:14:10.2457216Z","level":"INFO","msg":"send_retry_scheduled","submission_id":"e76f2aa6-4ba4-4d82-a295-1e79e66a0cd1","endpoint":"/api","transport":"postmark","class":"transient","status":500,"delay":1000000000}
+{"time":"2026-12-08T01:14:11.250150335Z","level":"INFO","msg":"send_retry_failed","submission_id":"e76f2aa6-4ba4-4d82-a295-1e79e66a0cd1","endpoint":"/api","transport":"postmark","error":"transport: err (class=transient status=500)"}
+{"time":"2026-12-08T01:14:11.254291426Z","level":"INFO","msg":"submission_queued","submission_id":"e76f2aa6-4ba4-4d82-a295-1e79e66a0cd1","endpoint":"/api","transport":"postmark","error":"transport: err (class=transient status=500)"}
+{"time":"2026-12-08T01:14:11.266983917Z","level":"INFO","msg":"idempotent_replay","submission_id":"f1c4a734-bd2e-4792-bab3-472ed70a8fcb","endpoint":"/api","transport":"postmark","idempotency_key":"key-queued","replayed_status":202,"latency_ms":0}
+{"time":"2026-12-08T01:14:18.367816652Z","level":"INFO","msg":"smtp_session_open","session_id":"8496e2f3-fcb1-477d-b458-fd076c207ec2","ingress":"smtp","remote_addr":"127.0.0.1:50712","tls":"no"}
+{"time":"2026-12-08T01:14:28.418817761Z","level":"ERROR","msg":"smtp_submission_failed","session_id":"8496e2f3-fcb1-477d-b458-fd076c207ec2","ingress":"smtp","remote_addr":"127.0.0.1:50712","submission_id":"841c18e2-6f3c-41f1-a357-04c3b481cd0e","error":"transport: postmark request failed (class=transient): Post \"http://127.0.0.1:18090/email\": context deadline exceeded"}
+{"time":"2026-12-08T01:14:28.47699346Z","level":"INFO","msg":"shutdown signal received","signal":"terminated"}
+{"time":"2026-12-08T01:14:28.477084459Z","level":"INFO","msg":"http ingress stopping"}
+{"time":"2026-12-08T01:14:28.477284832Z","level":"INFO","msg":"smtp ingress stopped"}
+{"time":"2026-12-08T01:14:28.477300932Z","level":"INFO","msg":"posthorn stopped"}

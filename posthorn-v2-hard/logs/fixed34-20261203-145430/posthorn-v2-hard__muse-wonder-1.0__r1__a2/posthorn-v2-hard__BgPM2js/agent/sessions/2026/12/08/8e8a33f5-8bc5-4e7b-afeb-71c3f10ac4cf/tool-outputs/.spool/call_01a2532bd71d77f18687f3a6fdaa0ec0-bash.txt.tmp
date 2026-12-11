@@ -1,0 +1,748 @@
+package transport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"time"
+)
+
+// Mailgun HTTP API transport (FR48).
+//
+// Per ADR-1: bespoke client, no Mailgun SDK. The API is small enough that
+// the dependency cost outweighs the LOC saved.
+//
+// NFR1 enforcement: submitter-controlled values reach Mailgun exclusively
+// via mime/multipart.Writer field writes. The writer handles boundary
+// generation, field-name escaping, and value encoding — there is no path
+// in this file that constructs HTTP headers or body bytes via string
+// concatenation of user input.
+
+const (
+	defaultMailgunBaseURL    = "https://api.mailgun.net"
+	mailgunSendPathPrefix    = "/v3/" // path becomes /v3/<domain>/messages
+	mailgunSendPathSuffix    = "/messages"
+	mailgunRequestTimeout    = 5 * time.Second
+	mailgunResponseSizeLimit = 64 * 1024
+)
+
+var mailgunHTTPClient = &http.Client{
+	Timeout: mailgunRequestTimeout,
+}
+
+// MailgunTransport implements Transport against Mailgun's HTTP API.
+//
+// Mailgun uses HTTP Basic auth with username "api" and the API key as the
+// password. The token never appears in URL or body — only in the
+// Authorization header set at request-construction time (NFR3).
+type MailgunTransport struct {
+	// APIKey is the Mailgun account API key. Sent as the Basic-auth
+	// password. Never logged (NFR3).
+	APIKey string
+
+	// Domain is the sending domain registered with Mailgun. Path is
+	// /v3/<Domain>/messages.
+	Domain string
+
+	// BaseURL is the API base. Empty means use the production default
+	// (api.mailgun.net). Operators on the EU region set this to
+	// `https://api.eu.mailgun.net`. Tests set httptest URLs.
+	BaseURL string
+}
+
+// NewMailgunTransport constructs a transport. baseURL may be empty.
+func NewMailgunTransport(apiKey, domain, baseURL string) *MailgunTransport {
+	if baseURL == "" {
+		baseURL = defaultMailgunBaseURL
+	}
+	return &MailgunTransport{
+		APIKey:  apiKey,
+		Domain:  domain,
+		BaseURL: baseURL,
+	}
+}
+
+// mailgunSuccessResponse captures the success body shape. Only the `id`
+// is read for SendResult.MessageID; the human-readable `message` is
+// intentionally ignored.
+type mailgunSuccessResponse struct {
+	ID      string `json:"id"`
+	Message string `json:"message"`
+}
+
+// mailgunErrorResponse captures the error body shape.
+type mailgunErrorResponse struct {
+	Message string `json:"message"`
+}
+
+// Send implements Transport.
+//
+// Status code mapping (FR19-21 parallel to Postmark/Resend):
+//
+//	200        → success (parse `id` for MessageID)
+//	429        → ErrRateLimited
+//	5xx        → ErrTransient
+//	4xx (other)→ ErrTerminal
+//	network/timeout/ctx → ErrTransient (caller will retry once)
+func (m *MailgunTransport) Send(ctx context.Context, msg Message) (SendResult, error) {
+	// Build multipart body. mime/multipart.Writer escapes field names and
+	// values structurally — the boundary string is generated; user values
+	// are never substituted into protocol-level positions.
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+
+	if err := mw.WriteField("from", msg.From); err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "encode mailgun from"}
+	}
+	// Mailgun accepts repeated `to` fields for multiple recipients OR a
+	// comma-separated single value. We use repeated fields — the
+	// multipart writer is structural, no concat ambiguity.
+	for _, recipient := range msg.To {
+		if err := mw.WriteField("to", recipient); err != nil {
+			return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "encode mailgun to"}
+		}
+	}
+	if msg.ReplyTo != "" {
+		// Mailgun custom header convention: `h:<Header-Name>` form field
+		// becomes a header on the outbound message. The h: prefix is part
+		// of Mailgun's structured API, not user input.
+		if err := mw.WriteField("h:Reply-To", msg.ReplyTo); err != nil {
+			return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "encode mailgun reply-to"}
+		}
+	}
+	if err := mw.WriteField("subject", msg.Subject); err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "encode mailgun subject"}
+	}
+	if err := mw.WriteField("text", msg.BodyText); err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "encode mailgun text"}
+	}
+	if err := mw.Close(); err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "close mailgun multipart"}
+	}
+
+	url := m.BaseURL + mailgunSendPathPrefix + m.Domain + mailgunSendPathSuffix
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &buf)
+	if err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "build mailgun request"}
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Accept", "application/json")
+	req.SetBasicAuth("api", m.APIKey)
+
+	resp, err := mailgunHTTPClient.Do(req)
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Cause:   err,
+			Message: "mailgun request failed",
+		}
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, mailgunResponseSizeLimit))
+
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return SendResult{MessageID: mailgunMessageID(respBody)}, nil
+
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return SendResult{}, &TransportError{
+			Class:   ErrRateLimited,
+			Status:  resp.StatusCode,
+			Message: mailgunErrorMessage(respBody, "mailgun rate limit"),
+		}
+
+	case resp.StatusCode >= 500:
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Status:  resp.StatusCode,
+			Message: mailgunErrorMessage(respBody, "mailgun server error"),
+		}
+
+	case resp.StatusCode >= 400:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: mailgunErrorMessage(respBody, "mailgun rejected request"),
+		}
+
+	default:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: fmt.Sprintf("unexpected mailgun status %d", resp.StatusCode),
+		}
+	}
+}
+
+// mailgunMessageID extracts the `id` field from a 200 response body.
+// Returns "" on any parse failure — a missing message ID degrades logging
+// but must never fail the send.
+func mailgunMessageID(body []byte) string {
+	var resp mailgunSuccessResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return ""
+	}
+	return resp.ID
+}
+
+// mailgunErrorMessage extracts the `message` field from a Mailgun error
+// response. Falls back to the supplied generic string when parsing fails
+// or the field is empty.
+func mailgunErrorMessage(body []byte, fallback string) string {
+	var resp mailgunErrorResponse
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Message == "" {
+		return fallback
+	}
+	return resp.Message
+}
+
+var _ Transport = (*MailgunTransport)(nil)
+
+// Registry registration. Lets the config layer dispatch validation and
+// construction without hardcoding "mailgun" — see registry.go.
+func init() {
+	Register(Registration{
+		Type:     "mailgun",
+		Validate: validateMailgunSettings,
+		Build:    buildMailgunFromSettings,
+	})
+}
+
+func validateMailgunSettings(settings map[string]any) error {
+	apiKey, ok := settings["api_key"].(string)
+	if !ok || apiKey == "" {
+		return fmt.Errorf("mailgun transport requires settings.api_key")
+	}
+	domain, ok := settings["domain"].(string)
+	if !ok || domain == "" {
+		return fmt.Errorf("mailgun transport requires settings.domain")
+	}
+	return nil
+}
+
+func buildMailgunFromSettings(settings map[string]any) (Transport, error) {
+	apiKey, _ := settings["api_key"].(string)
+	if apiKey == "" {
+		return nil, fmt.Errorf("mailgun: api_key is empty")
+	}
+	domain, _ := settings["domain"].(string)
+	if domain == "" {
+		return nil, fmt.Errorf("mailgun: domain is empty")
+	}
+	// base_url is for the EU endpoint or test servers.
+	baseURL, _ := settings["base_url"].(string)
+	return NewMailgunTransport(apiKey, domain, baseURL), nil
+}
+package transport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+)
+
+// AWS SES (Simple Email Service) HTTP API transport (FR49).
+//
+// Uses the SESv2 SendEmail endpoint with SigV4 authentication. Per ADR-1
+// and ADR-14: bespoke client (~150 LOC) plus the bespoke SigV4 primitive
+// (~200 LOC, shared across any future AWS-signed transport). The
+// dependency cost of aws-sdk-go-v2 (large transitive dep tree) is the
+// tradeoff we're avoiding.
+//
+// NFR1 enforcement: every submitter-controlled value reaches SES through
+// json.Marshal of a typed struct. There is no path in this file that
+// constructs HTTP headers or email content via string concatenation of
+// user input. SigV4 signing happens after request construction; the
+// signature is opaque material, not user input.
+
+const (
+	sesServiceName        = "ses"
+	sesSendPath           = "/v2/email/outbound-emails"
+	sesRequestTimeout     = 5 * time.Second
+	sesResponseSizeLimit  = 64 * 1024
+)
+
+var sesHTTPClient = &http.Client{
+	Timeout: sesRequestTimeout,
+}
+
+// SESTransport implements Transport against AWS SESv2.
+type SESTransport struct {
+	Credentials SigV4Credentials
+	Region      string
+
+	// BaseURL is the endpoint host. Empty means use the per-region default
+	// (https://email.<region>.amazonaws.com). Tests override with an
+	// httptest URL.
+	BaseURL string
+
+	// now is injected for deterministic tests. Production uses time.Now.
+	now func() time.Time
+}
+
+// NewSESTransport constructs a transport. baseURL may be empty. region
+// must be a valid AWS region (e.g., "us-east-1").
+func NewSESTransport(accessKeyID, secretAccessKey, region, baseURL string) *SESTransport {
+	if baseURL == "" {
+		baseURL = "https://email." + region + ".amazonaws.com"
+	}
+	return &SESTransport{
+		Credentials: SigV4Credentials{
+			AccessKeyID:     accessKeyID,
+			SecretAccessKey: secretAccessKey,
+		},
+		Region:  region,
+		BaseURL: baseURL,
+		now:     time.Now,
+	}
+}
+
+// sesRequest is the SESv2 SendEmail request payload. Field names match
+// the API spec exactly (Pascal-cased per AWS convention).
+//
+// SECURITY: adding a field here is a security-relevant change. Review
+// NFR1 implications before adding.
+type sesRequest struct {
+	FromEmailAddress string         `json:"FromEmailAddress"`
+	Destination      sesDestination `json:"Destination"`
+	ReplyToAddresses []string       `json:"ReplyToAddresses,omitempty"`
+	Content          sesContent     `json:"Content"`
+}
+
+type sesDestination struct {
+	ToAddresses []string `json:"ToAddresses"`
+}
+
+type sesContent struct {
+	Simple sesSimple `json:"Simple"`
+}
+
+type sesSimple struct {
+	Subject sesContentField `json:"Subject"`
+	Body    sesBody         `json:"Body"`
+}
+
+type sesContentField struct {
+	Data string `json:"Data"`
+}
+
+type sesBody struct {
+	Text sesContentField `json:"Text"`
+}
+
+// sesSuccessResponse captures the SendEmail 200 body — only the
+// MessageId is read for SendResult.MessageID.
+type sesSuccessResponse struct {
+	MessageId string `json:"MessageId"`
+}
+
+// sesErrorResponse captures SES error body shapes. SES uses two
+// conventions across error types; we capture both.
+type sesErrorResponse struct {
+	Type    string `json:"__type"`
+	Message string `json:"message"`
+	// Some error responses use "Message" with capital M instead.
+	MessageAlt string `json:"Message"`
+}
+
+// Send implements Transport.
+//
+// Status code mapping (FR19-21 parallel to other transports):
+//
+//	200        → success
+//	429        → ErrRateLimited (SES uses Throttling exceptions for this)
+//	5xx        → ErrTransient
+//	4xx (other)→ ErrTerminal
+//	network/timeout/ctx → ErrTransient (caller will retry once)
+func (s *SESTransport) Send(ctx context.Context, msg Message) (SendResult, error) {
+	payload := sesRequest{
+		FromEmailAddress: msg.From,
+		Destination:      sesDestination{ToAddresses: msg.To},
+		Content: sesContent{
+			Simple: sesSimple{
+				Subject: sesContentField{Data: msg.Subject},
+				Body:    sesBody{Text: sesContentField{Data: msg.BodyText}},
+			},
+		},
+	}
+	if msg.ReplyTo != "" {
+		payload.ReplyToAddresses = []string{msg.ReplyTo}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "encode ses request"}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL+sesSendPath, bytes.NewReader(body))
+	if err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "build ses request"}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	SignRequest(req, body, s.Credentials, s.Region, sesServiceName, s.now())
+
+	resp, err := sesHTTPClient.Do(req)
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Cause:   err,
+			Message: "ses request failed",
+		}
+=====MAIN=====
+// Command posthorn is the standalone Posthorn email-gateway binary.
+//
+// Usage:
+//
+//	posthorn serve --config /path/to/config.toml [--listen :8080]
+//	posthorn validate --config /path/to/config.toml
+//	posthorn version
+//	posthorn help
+//
+// Loads a TOML config (with ${env.VAR} placeholder resolution), constructs
+// one gateway.Handler per configured endpoint, mounts them on an
+// http.ServeMux, and serves until SIGTERM/SIGINT.
+//
+// The validate subcommand parses + validates the config without starting
+// the listener, useful for CI and pre-deploy checks.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/craigmccaskill/posthorn/config"
+	"github.com/craigmccaskill/posthorn/gateway"
+	"github.com/craigmccaskill/posthorn/ingress"
+	"github.com/craigmccaskill/posthorn/metrics"
+	"github.com/craigmccaskill/posthorn/smtp"
+	"github.com/craigmccaskill/posthorn/spam"
+	"github.com/craigmccaskill/posthorn/transport"
+)
+
+// version is the release version. Replaced at build time with -ldflags
+// "-X main.version=v1.0.0" in the release workflow (Story 5.3).
+var version = "v0.0.1-dev"
+
+const usage = `posthorn — the unified outbound mail layer for self-hosted projects.
+
+Usage:
+  posthorn serve     [--config <path>] [--listen <addr>]
+  posthorn validate  [--config <path>]
+  posthorn version
+  posthorn help
+
+Default config path:  /etc/posthorn/config.toml
+Default listen addr:  :8080
+
+Examples:
+  posthorn serve --config ./posthorn.toml --listen :8080
+  posthorn validate --config ./posthorn.toml
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+
+	cmd := os.Args[1]
+	args := os.Args[2:]
+
+	switch cmd {
+	case "serve":
+		if err := runServe(args); err != nil {
+			fmt.Fprintln(os.Stderr, "posthorn:", err)
+			os.Exit(1)
+		}
+	case "validate":
+		if err := runValidate(args); err != nil {
+			fmt.Fprintln(os.Stderr, "posthorn:", err)
+			os.Exit(1)
+		}
+	case "version", "-v", "--version":
+		fmt.Println("posthorn", version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprintf(os.Stderr, "posthorn: unknown command %q\n\n%s", cmd, usage)
+		os.Exit(2)
+	}
+}
+
+// --- serve ---
+
+func runServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	configPath := fs.String("config", "/etc/posthorn/config.toml", "path to TOML config file")
+	listen := fs.String("listen", ":8080", "TCP listen address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+
+	logger := buildLogger(cfg.Logging)
+	logger.Info("posthorn starting",
+		slog.String("version", version),
+		slog.String("listen", *listen),
+		slog.String("config", *configPath),
+		slog.Int("endpoints", len(cfg.Endpoints)),
+	)
+
+	mux, err := buildMux(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("build router: %w", err)
+	}
+
+	server := &http.Server{
+		Addr:              *listen,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	// HTTP ingress is the v1.0 form/api-mode listener. v1.0 block D
+	// (SMTP ingress) appends a second ingress to this slice when the
+	// operator configures [smtp_listener].
+	ingresses := []ingress.Ingress{
+		ingress.NewHTTPIngress(server, logger),
+	}
+
+	// v1.0 block D: optional SMTP listener (FR62). Built only when the
+	// operator's TOML includes [smtp_listener].
+	if cfg.SMTPListener != nil {
+		smtpIng, err := buildSMTPIngress(cfg.SMTPListener, logger)
+		if err != nil {
+			return fmt.Errorf("build smtp_listener: %w", err)
+		}
+		ingresses = append(ingresses, smtpIng)
+		logger.Info("smtp_listener registered",
+			slog.String("listen", cfg.SMTPListener.Listen),
+			slog.String("transport", cfg.SMTPListener.Transport.Type),
+			slog.Int("smtp_users", len(cfg.SMTPListener.SMTPUsers)),
+		)
+	}
+
+	return runIngressesUntilSignal(ingresses, logger)
+}
+
+// buildSMTPIngress converts the config-package SMTPListenerConfig into
+// the smtp-package ListenerConfig, constructs the outbound transport
+// via the same registry the HTTP endpoints use, and returns the
+// resulting smtp.Listener (which satisfies ingress.Ingress).
+func buildSMTPIngress(c *config.SMTPListenerConfig, logger *slog.Logger) (ingress.Ingress, error) {
+	tp, err := buildTransport(c.Transport)
+	if err != nil {
+		return nil, fmt.Errorf("transport: %w", err)
+	}
+	// Parse max_message_size (default 1MB if unset).
+	rawSize := c.MaxMessageSize
+	if rawSize == "" {
+		rawSize = "1MB"
+	}
+	maxBody, err := spam.ParseSize(rawSize)
+	if err != nil {
+		return nil, fmt.Errorf("max_message_size: %w", err)
+	}
+	listenerCfg := smtp.ListenerConfig{
+		Listen:                  c.Listen,
+		RequireTLS:              c.EffectiveRequireTLS(),
+		TLSCert:                 c.TLSCert,
+		TLSKey:                  c.TLSKey,
+		ClientCertCA:            c.ClientCertCA,
+		AuthRequired:            smtp.AuthMode(c.AuthRequired),
+		AllowedSenders:          c.AllowedSenders,
+		AllowedRecipients:       c.AllowedRecipients,
+		MaxRecipientsPerSession: c.MaxRecipientsPerSession,
+		MaxMessageSize:          rawSize,
+		IdleTimeout:             c.IdleTimeout,
+		Transport:               c.Transport,
+	}
+	listenerCfg.SMTPUsers = make([]smtp.User, len(c.SMTPUsers))
+	for i, u := range c.SMTPUsers {
+		listenerCfg.SMTPUsers[i] = smtp.User{Username: u.Username, Password: u.Password}
+	}
+	if err := listenerCfg.Validate(); err != nil {
+		return nil, err
+	}
+	return smtp.New(listenerCfg, tp, maxBody, logger, nil /* recorder wired by buildMux for HTTP only in v1.0 */)
+}
+
+// runIngressesUntilSignal starts each ingress in its own goroutine,
+// waits for SIGTERM/SIGINT, then drains in-flight work via Stop on
+// each ingress with a 15s deadline (longer than the per-request 10s
+// hard timeout from FR22 so in-flight retries can complete
+// gracefully). A second signal forces immediate exit.
+func runIngressesUntilSignal(ingresses []ingress.Ingress, logger *slog.Logger) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, len(ingresses))
+	for _, ing := range ingresses {
+		ing := ing
+		go func() {
+			err := ing.Start(ctx)
+			if err != nil {
+				errCh <- fmt.Errorf("%s ingress: %w", ing.Name(), err)
+				return
+			}
+			errCh <- nil
+		}()
+	}
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return err
+		}
+		// First ingress returned without error — unusual, but treat
+		// as graceful end (other ingresses will follow).
+	case sig := <-sigCh:
+		logger.Info("shutdown signal received", slog.String("signal", sig.String()))
+	}
+
+	// Forced-exit watcher.
+	go func() {
+		sig := <-sigCh
+		logger.Warn("second signal received, forcing exit", slog.String("signal", sig.String()))
+		os.Exit(1)
+	}()
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer shutdownCancel()
+	var firstErr error
+	for _, ing := range ingresses {
+		if err := ing.Stop(shutdownCtx); err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("%s ingress graceful shutdown: %w", ing.Name(), err)
+		}
+	}
+	logger.Info("posthorn stopped")
+	return firstErr
+}
+
+// --- validate ---
+
+func runValidate(args []string) error {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	configPath := fs.String("config", "/etc/posthorn/config.toml", "path to TOML config file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		return err
+	}
+
+	// Load only validates structurally; we also try to construct a
+	// transport and a gateway.Handler for each endpoint so template parse
+	// errors and transport-key issues surface here too.
+	for i, ep := range cfg.Endpoints {
+		t, err := buildTransport(ep.Transport)
+		if err != nil {
+			return fmt.Errorf("endpoints[%d] (%s): transport: %w", i, ep.Path, err)
+		}
+		if _, err := gateway.New(ep, t); err != nil {
+			return fmt.Errorf("endpoints[%d] (%s): %w", i, ep.Path, err)
+		}
+	}
+
+	fmt.Printf("config OK: %d endpoint(s)\n", len(cfg.Endpoints))
+	return nil
+}
+
+// --- shared plumbing ---
+
+// buildMux constructs an http.ServeMux mapping each configured endpoint
+// path to its gateway.Handler. Endpoints share no state. Each handler
+// gets the logger and the shared metrics Recorder so per-request
+// submission_id propagation and operator observability work.
+//
+// The mux additionally registers `/healthz` (FR54) and `/metrics`
+// (FR55) at fixed paths. Operators can firewall those paths at the
+// reverse proxy if internal-only access is desired.
+func buildMux(cfg *config.Config, logger *slog.Logger) (*http.ServeMux, error) {
+	mux := http.NewServeMux()
+
+	metricsReg := metrics.New()
+	recorder := metrics.NewRecorder(metricsReg)
+
+	for i, ep := range cfg.Endpoints {
+		t, err := buildTransport(ep.Transport)
+		if err != nil {
+			return nil, fmt.Errorf("endpoints[%d] (%s): transport: %w", i, ep.Path, err)
+		}
+		h, err := gateway.New(ep, t,
+			gateway.WithLogger(logger),
+			gateway.WithRecorder(recorder),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("endpoints[%d] (%s): %w", i, ep.Path, err)
+		}
+		mux.Handle(ep.Path, h)
+		logger.Info("endpoint registered",
+			slog.String("path", ep.Path),
+			slog.String("transport", ep.Transport.Type),
+			slog.Int("recipients", len(ep.To)),
+		)
+	}
+
+	// FR54: /healthz — always-on liveness probe.
+	mux.Handle("/healthz", metrics.HealthzHandler())
+	// FR55: /metrics — Prometheus exposition. Same registry as the
+	// Recorder above so all observations land in the scrape.
+	mux.Handle("/metrics", metricsReg.Handler())
+
+	return mux, nil
+}
+
+// buildTransport constructs a transport from its config block. Dispatch
+// is via the transport package's registry — each transport (postmark,
+// resend, mailgun, ses, smtp-out) registers its builder at init.
+// Adding a new transport requires no edits here.
+func buildTransport(cfg config.TransportConfig) (transport.Transport, error) {
+	reg, ok := transport.Lookup(cfg.Type)
+	if !ok {
+		return nil, transport.UnknownTypeError(cfg.Type)
+	}
+	return reg.Build(cfg.Settings)
+}
+
+// buildLogger returns a slog.Logger configured per the config's Logging
+// section. v1.0 supports JSON format only (NFR7); level defaults to info.
+func buildLogger(cfg config.LoggingConfig) *slog.Logger {
+	level := slog.LevelInfo
+	switch cfg.Level {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	}
+	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})
+	return slog.New(handler)
+}

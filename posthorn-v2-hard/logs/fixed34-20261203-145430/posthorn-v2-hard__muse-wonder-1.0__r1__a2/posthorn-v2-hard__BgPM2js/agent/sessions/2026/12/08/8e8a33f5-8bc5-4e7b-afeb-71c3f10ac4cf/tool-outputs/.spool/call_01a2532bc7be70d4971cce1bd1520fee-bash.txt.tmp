@@ -1,0 +1,881 @@
+package transport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const (
+	// defaultPostmarkBaseURL is the production endpoint. Tests override
+	// PostmarkTransport.BaseURL with an httptest.NewServer URL.
+	defaultPostmarkBaseURL = "https://api.postmarkapp.com"
+
+	// postmarkSendPath is the single endpoint used in v1.0 (single-recipient
+	// send). Batch send is deferred.
+	postmarkSendPath = "/email"
+
+	// postmarkRequestTimeout is the per-request hard cap on the HTTP client.
+	// The caller's context handles the overall deadline; this is a defensive
+	// upper bound so a hung TCP connection cannot block Send forever.
+	postmarkRequestTimeout = 5 * time.Second
+
+	// postmarkResponseSizeLimit caps the response body we read into memory
+	// even on error paths. Postmark errors are tiny JSON; this prevents a
+	// hostile or misbehaving upstream from forcing us to allocate.
+	postmarkResponseSizeLimit = 64 * 1024
+)
+
+// postmarkHTTPClient is the package-level HTTP client used by every
+// PostmarkTransport. Sharing one client lets the connection pool amortize
+// across config reloads and across multiple endpoints in a single
+// Posthorn deployment.
+var postmarkHTTPClient = &http.Client{
+	Timeout: postmarkRequestTimeout,
+}
+
+// PostmarkTransport implements Transport against Postmark's JSON HTTP API.
+//
+// Per ADR-1: bespoke client, no third-party Postmark SDK. The surface is
+// small enough that the dependency cost (version pinning, security tracking,
+// API drift) outweighs the LOC saved.
+//
+// NFR1 enforcement: every submitter-controlled value reaches Postmark
+// exclusively through json.Marshal of a struct with named fields. There is
+// no path in this file that constructs HTTP headers or email headers via
+// string concatenation of user input.
+type PostmarkTransport struct {
+	// APIKey is the Postmark Server Token. Sent via the
+	// X-Postmark-Server-Token header. Never logged (NFR3).
+	APIKey string
+
+	// BaseURL is the API base. Empty means use the production default.
+	// Tests set this to an httptest.NewServer URL; production never sets it.
+	BaseURL string
+}
+
+// NewPostmarkTransport constructs a transport. baseURL may be empty.
+func NewPostmarkTransport(apiKey, baseURL string) *PostmarkTransport {
+	if baseURL == "" {
+		baseURL = defaultPostmarkBaseURL
+	}
+	return &PostmarkTransport{
+		APIKey:  apiKey,
+		BaseURL: baseURL,
+	}
+}
+
+// postmarkRequest is the JSON payload sent to /email. Field names match
+// Postmark's spec exactly. Every field is forwarded as opaque data; Postmark
+// handles header construction on their end.
+//
+// SECURITY: adding a field here is a security-relevant change. The set of
+// fields defines what submitter-controlled data crosses to Postmark. Review
+// NFR1 implications before adding (especially anything that might let
+// callers smuggle structural data, e.g., a Headers []map field).
+type postmarkRequest struct {
+	From     string `json:"From"`
+	To       string `json:"To"`
+	ReplyTo  string `json:"ReplyTo,omitempty"`
+	Subject  string `json:"Subject"`
+	TextBody string `json:"TextBody"`
+}
+
+// postmarkResponse captures the fields we read from Postmark's JSON reply.
+// MessageID is present on 200 success bodies; ErrorCode and Message are
+// present on error bodies. SubmittedAt is intentionally ignored.
+type postmarkResponse struct {
+	MessageID string `json:"MessageID"`
+	ErrorCode int    `json:"ErrorCode"`
+	Message   string `json:"Message"`
+}
+
+// Send implements Transport.
+//
+// Status code mapping (FR18-20):
+//
+//	200, 202   → success
+//	429        → ErrRateLimited
+//	5xx        → ErrTransient
+//	4xx (other)→ ErrTerminal
+//	network/timeout/ctx → ErrTransient (caller will retry once)
+func (p *PostmarkTransport) Send(ctx context.Context, msg Message) (SendResult, error) {
+	body := postmarkRequest{
+		From:     msg.From,
+		To:       strings.Join(msg.To, ", "),
+		ReplyTo:  msg.ReplyTo,
+		Subject:  msg.Subject,
+		TextBody: msg.BodyText,
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		// json.Marshal of a struct with only string/[]string fields cannot
+		// fail in practice; if it ever does, treat as terminal.
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "encode postmark request",
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+postmarkSendPath, bytes.NewReader(buf))
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "build postmark request",
+		}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Postmark-Server-Token", p.APIKey)
+
+	resp, err := postmarkHTTPClient.Do(req)
+	if err != nil {
+		// DNS failure, connection refused, context cancel/deadline,
+		// or client timeout. All map to transient.
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Cause:   err,
+			Message: "postmark request failed",
+		}
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, postmarkResponseSizeLimit))
+
+	switch {
+	case resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted:
+		return SendResult{MessageID: postmarkMessageID(respBody)}, nil
+
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return SendResult{}, &TransportError{
+			Class:   ErrRateLimited,
+			Status:  resp.StatusCode,
+			Message: postmarkErrorMessage(respBody, "postmark rate limit"),
+		}
+
+	case resp.StatusCode >= 500:
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Status:  resp.StatusCode,
+			Message: postmarkErrorMessage(respBody, "postmark server error"),
+		}
+
+	case resp.StatusCode >= 400:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: postmarkErrorMessage(respBody, "postmark rejected request"),
+		}
+
+	default:
+		// 1xx, 3xx, anything else unexpected.
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: fmt.Sprintf("unexpected postmark status %d", resp.StatusCode),
+		}
+	}
+}
+
+// postmarkMessageID extracts MessageID from a 200/202 response body. Returns
+// "" on any parse failure — a missing message ID degrades logging but must
+// never fail the send (Postmark already accepted the message).
+func postmarkMessageID(body []byte) string {
+	var resp postmarkResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return ""
+	}
+	return resp.MessageID
+}
+
+// postmarkErrorMessage extracts the Message field from a Postmark error
+// response if it parses as JSON. Falls back to a generic operator-facing
+// string. The result is logged and may appear in 502 response bodies (only
+// the generic phrasing is exposed to clients per architectural open Q5);
+// it MUST NOT include the API key. Since this function only ever reads the
+// upstream response body, never the request, that holds by construction.
+func postmarkErrorMessage(body []byte, fallback string) string {
+	var resp postmarkResponse
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Message == "" {
+		return fallback
+	}
+	return resp.Message
+}
+
+var _ Transport = (*PostmarkTransport)(nil)
+
+// Registry registration. Lets the config layer dispatch validation and
+// construction without hardcoding "postmark" — see registry.go.
+func init() {
+	Register(Registration{
+		Type:     "postmark",
+		Validate: validatePostmarkSettings,
+		Build:    buildPostmarkFromSettings,
+	})
+}
+
+func validatePostmarkSettings(settings map[string]any) error {
+	apiKey, ok := settings["api_key"].(string)
+	if !ok || apiKey == "" {
+		return fmt.Errorf("postmark transport requires settings.api_key")
+	}
+	return nil
+}
+
+func buildPostmarkFromSettings(settings map[string]any) (Transport, error) {
+	apiKey, _ := settings["api_key"].(string)
+	if apiKey == "" {
+		return nil, fmt.Errorf("postmark: api_key is empty")
+	}
+	// base_url is a test-only escape hatch — production never sets it.
+	baseURL, _ := settings["base_url"].(string)
+	return NewPostmarkTransport(apiKey, baseURL), nil
+}
+package transport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+)
+
+// Resend HTTP API transport (FR47).
+//
+// Per ADR-1: bespoke client, no third-party Resend SDK. The surface is
+// small enough that the dependency cost outweighs the LOC saved.
+//
+// NFR1 enforcement: every submitter-controlled value reaches Resend
+// exclusively through json.Marshal of a struct with named fields. There is
+// no path in this file that constructs HTTP headers or email headers via
+// string concatenation of user input.
+
+const (
+	defaultResendBaseURL = "https://api.resend.com"
+	resendSendPath       = "/emails"
+	resendRequestTimeout = 5 * time.Second
+	// resendResponseSizeLimit caps the response body we read into memory.
+	// Resend's success bodies are tiny JSON; this prevents a hostile or
+	// misbehaving upstream from forcing us to allocate.
+	resendResponseSizeLimit = 64 * 1024
+)
+
+// resendHTTPClient is the package-level HTTP client shared across all
+// ResendTransport instances. Sharing one client lets the connection pool
+// amortize across config reloads and multiple endpoints.
+var resendHTTPClient = &http.Client{
+	Timeout: resendRequestTimeout,
+}
+
+// ResendTransport implements Transport against Resend's JSON HTTP API.
+type ResendTransport struct {
+	// APIKey is the Resend API key. Sent via the Authorization: Bearer
+	// header. Never logged (NFR3).
+	APIKey string
+
+	// BaseURL is the API base. Empty means use the production default.
+	// Tests set this to an httptest.NewServer URL; production never sets it.
+	BaseURL string
+}
+
+// NewResendTransport constructs a transport. baseURL may be empty.
+func NewResendTransport(apiKey, baseURL string) *ResendTransport {
+	if baseURL == "" {
+		baseURL = defaultResendBaseURL
+	}
+	return &ResendTransport{
+		APIKey:  apiKey,
+		BaseURL: baseURL,
+	}
+}
+
+// resendRequest is the JSON payload sent to /emails. Field names follow
+// Resend's spec exactly (lowercase with underscores).
+//
+// SECURITY: adding a field here is a security-relevant change. The set of
+// fields defines what submitter-controlled data crosses to Resend. Review
+// NFR1 implications before adding.
+type resendRequest struct {
+	From    string   `json:"from"`
+	To      []string `json:"to"`
+	ReplyTo string   `json:"reply_to,omitempty"`
+	Subject string   `json:"subject"`
+	Text    string   `json:"text"`
+}
+
+// resendSuccessResponse is the 200 OK body shape. Only the message ID
+// is captured for SendResult.MessageID; other fields are ignored.
+type resendSuccessResponse struct {
+	ID string `json:"id"`
+}
+
+// resendErrorResponse is the 4xx/5xx body shape Resend returns. Only the
+// message is captured for the operator-facing TransportError.Message.
+type resendErrorResponse struct {
+	StatusCode int    `json:"statusCode"`
+	Message    string `json:"message"`
+	Name       string `json:"name"`
+}
+
+// Send implements Transport.
+//
+// Status code mapping (FR19-21 parallel to Postmark):
+//
+//	200        → success (parse `id` for MessageID)
+//	429        → ErrRateLimited
+//	5xx        → ErrTransient
+//	4xx (other)→ ErrTerminal
+//	network/timeout/ctx → ErrTransient (caller will retry once)
+func (r *ResendTransport) Send(ctx context.Context, msg Message) (SendResult, error) {
+	body := resendRequest{
+		From:    msg.From,
+		To:      msg.To,
+		ReplyTo: msg.ReplyTo,
+		Subject: msg.Subject,
+		Text:    msg.BodyText,
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "encode resend request",
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.BaseURL+resendSendPath, bytes.NewReader(buf))
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "build resend request",
+		}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+r.APIKey)
+
+	resp, err := resendHTTPClient.Do(req)
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Cause:   err,
+			Message: "resend request failed",
+		}
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, resendResponseSizeLimit))
+
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return SendResult{MessageID: resendMessageID(respBody)}, nil
+
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return SendResult{}, &TransportError{
+			Class:   ErrRateLimited,
+			Status:  resp.StatusCode,
+			Message: resendErrorMessage(respBody, "resend rate limit"),
+		}
+
+	case resp.StatusCode >= 500:
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Status:  resp.StatusCode,
+			Message: resendErrorMessage(respBody, "resend server error"),
+		}
+
+	case resp.StatusCode >= 400:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: resendErrorMessage(respBody, "resend rejected request"),
+		}
+
+	default:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: fmt.Sprintf("unexpected resend status %d", resp.StatusCode),
+		}
+	}
+}
+
+// resendMessageID extracts the `id` field from a 200 response body. Returns
+// "" on any parse failure — a missing message ID degrades logging but
+// must never fail the send (Resend already accepted the message).
+func resendMessageID(body []byte) string {
+	var resp resendSuccessResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return ""
+	}
+	return resp.ID
+}
+
+// resendErrorMessage extracts a human-readable Message from a Resend
+// error response. Falls back to the supplied generic string when parsing
+// fails or the field is empty. Result is logged and may appear in 502
+// response bodies; it MUST NOT include the API key. Since this function
+// only reads the upstream response body, never the request, that holds
+// by construction.
+func resendErrorMessage(body []byte, fallback string) string {
+	var resp resendErrorResponse
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Message == "" {
+		return fallback
+	}
+	return resp.Message
+}
+
+var _ Transport = (*ResendTransport)(nil)
+
+// Registry registration. Lets the config layer dispatch validation and
+// construction without hardcoding "resend" — see registry.go.
+func init() {
+	Register(Registration{
+		Type:     "resend",
+		Validate: validateResendSettings,
+		Build:    buildResendFromSettings,
+	})
+}
+
+func validateResendSettings(settings map[string]any) error {
+	apiKey, ok := settings["api_key"].(string)
+	if !ok || apiKey == "" {
+		return fmt.Errorf("resend transport requires settings.api_key")
+	}
+	return nil
+}
+
+func buildResendFromSettings(settings map[string]any) (Transport, error) {
+	apiKey, _ := settings["api_key"].(string)
+	if apiKey == "" {
+		return nil, fmt.Errorf("resend: api_key is empty")
+	}
+	// base_url is a test-only escape hatch — production never sets it.
+	baseURL, _ := settings["base_url"].(string)
+	return NewResendTransport(apiKey, baseURL), nil
+}
+package transport
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"mime"
+	"net"
+	"net/mail"
+	"net/smtp"
+	"net/textproto"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Outbound SMTP transport (FR50, ADR-17).
+//
+// Implements the Transport interface against an upstream SMTP relay
+// (Mailgun's SMTP gateway, a self-hosted Postfix relay, Mailtrap, etc.)
+// using stdlib `net/smtp` primitives — no third-party SMTP library
+// dependency. STARTTLS-enabled by default; SMTP AUTH PLAIN.
+//
+// Each Send opens a fresh TCP+TLS connection, runs the full SMTP
+// transaction (EHLO → STARTTLS → AUTH → MAIL → RCPT → DATA → QUIT),
+// then closes. Connection reuse is a v2 optimization once we have
+// async sending and persistent state.
+//
+// NFR1 enforcement: SMTP transport hand-writes the RFC 5322 message
+// envelope (From, To, Subject, Reply-To headers) into the DATA section
+// because there's no JSON struct to lean on. The structural defense is
+// (a) pre-write validation that submitter-controlled header values
+// contain no CR/LF (rejects header-injection attempts at Send time with
+// ErrTerminal), (b) stdlib net/smtp's own validateLine check on MAIL FROM
+// and RCPT TO (CRLF rejected at the protocol level), and (c) net/textproto
+// dot-stuffing inside Data() which translates `\n` → `\r\n` and escapes
+// lone `.` lines to `..` so body content can't smuggle headers via the
+// data-end terminator.
+
+const (
+	// smtpRequestTimeout is the per-Send hard cap on the SMTP transaction.
+	// Longer than HTTP transports because SMTP often has slower greeting
+	// and DATA-acceptance round trips.
+	smtpRequestTimeout = 30 * time.Second
+)
+
+// SMTPOutTransport implements Transport against an upstream SMTP relay.
+type SMTPOutTransport struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+
+	// RequireTLS gates whether STARTTLS is mandatory. Default true. When
+	// true and the server doesn't advertise STARTTLS, Send fails with
+	// ErrTerminal — a misconfiguration the operator must fix.
+	RequireTLS bool
+
+	// TLSInsecureSkipVerify disables certificate validation on STARTTLS.
+	// Test-only escape hatch for self-signed certs in local development;
+	// production operators must leave this false and use a real cert.
+	TLSInsecureSkipVerify bool
+
+	// dial is the connection factory. Production: default uses
+	// net.Dialer.DialContext + smtp.NewClient. Tests inject a function
+	// that returns a client connected to a fake SMTP server.
+	dial func(ctx context.Context, addr string) (*smtp.Client, error)
+
+	// now is injectable for deterministic Date headers in tests.
+	now func() time.Time
+}
+
+// NewSMTPOutTransport constructs an outbound SMTP transport. host and port
+// identify the upstream relay; username/password are the SMTP AUTH PLAIN
+// credentials; requireTLS controls STARTTLS enforcement.
+func NewSMTPOutTransport(host string, port int, username, password string, requireTLS bool) *SMTPOutTransport {
+	return &SMTPOutTransport{
+		Host:       host,
+		Port:       port,
+		Username:   username,
+		Password:   password,
+		RequireTLS: requireTLS,
+		dial:       defaultSMTPDial,
+		now:        time.Now,
+	}
+}
+
+// defaultSMTPDial is the production dial: open TCP, wrap in smtp.Client.
+func defaultSMTPDial(ctx context.Context, addr string) (*smtp.Client, error) {
+	d := net.Dialer{}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// Send implements Transport.
+//
+// Error class mapping:
+//
+//	connect/network/timeout         → ErrTransient
+//	STARTTLS missing when required  → ErrTerminal (config bug, not transient)
+//	AUTH rejected                   → ErrTerminal (bad creds)
+//	MAIL/RCPT/DATA 4xx              → ErrTransient (greylisting, temporary)
+//	MAIL/RCPT/DATA 5xx              → ErrTerminal (relay-rejected, bad address)
+//	CRLF in header value            → ErrTerminal (NFR1 reject at our edge)
+func (s *SMTPOutTransport) Send(ctx context.Context, msg Message) (SendResult, error) {
+	// NFR1: reject CRLF in submitter-controlled header values before we
+	// hand-write them into the DATA blob. Catches header-injection
+	// payloads at our edge with a clear error.
+	if err := validateNoHeaderCRLF(msg); err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "smtp: header injection attempt rejected",
+		}
+	}
+
+	// Establish per-request deadline. The operator's per-endpoint timeout
+	// (FR22) is the outer bound; smtpRequestTimeout is the safety net for
+	// unbounded protocol stalls.
+	deadlineCtx, cancel := context.WithTimeout(ctx, smtpRequestTimeout)
+	defer cancel()
+
+	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
+	c, err := s.dial(deadlineCtx, addr)
+	if err != nil {
+		return SendResult{}, &TransportError{Class: ErrTransient, Cause: err, Message: "smtp: dial failed"}
+	}
+	defer func() { _ = c.Close() }()
+
+	// EHLO/HELO — required before any other command. The hostname we
+	// announce is informational; "localhost" is conventional for
+	// outbound-relay clients.
+	if err := c.Hello("localhost"); err != nil {
+		return SendResult{}, classifySMTPError(err, "smtp: EHLO failed")
+	}
+
+	// STARTTLS upgrade. Enforced when RequireTLS is true — if the server
+	// doesn't advertise the extension, we refuse to continue (treating
+	// plaintext as an operator-side config error, not a transient issue).
+	if s.RequireTLS {
+		ok, _ := c.Extension("STARTTLS")
+		if !ok {
+			return SendResult{}, &TransportError{
+				Class:   ErrTerminal,
+				Message: "smtp: server does not advertise STARTTLS but require_tls=true",
+			}
+		}
+		tlsConfig := &tls.Config{
+			ServerName:         s.Host,
+			InsecureSkipVerify: s.TLSInsecureSkipVerify,
+		}
+		if err := c.StartTLS(tlsConfig); err != nil {
+			return SendResult{}, classifySMTPError(err, "smtp: STARTTLS upgrade failed")
+		}
+	}
+
+	// AUTH PLAIN. stdlib's PlainAuth refuses to send credentials over an
+	// unencrypted link unless the server explicitly advertises AUTH PLAIN,
+	// and verifies the server hostname matches what we configured.
+	if s.Username != "" || s.Password != "" {
+		auth := smtp.PlainAuth("", s.Username, s.Password, s.Host)
+		if err := c.Auth(auth); err != nil {
+			// Auth errors are typically bad creds; classify as terminal.
+			return SendResult{}, classifySMTPError(err, "smtp: AUTH failed")
+		}
+	}
+
+	// Envelope: MAIL FROM uses the address-only portion (no display name).
+	envFrom, err := envelopeAddress(msg.From)
+	if err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "smtp: invalid from address"}
+	}
+	if err := c.Mail(envFrom); err != nil {
+		return SendResult{}, classifySMTPError(err, "smtp: MAIL FROM rejected")
+	}
+	for _, to := range msg.To {
+		envTo, err := envelopeAddress(to)
+		if err != nil {
+			return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "smtp: invalid to address"}
+		}
+		if err := c.Rcpt(envTo); err != nil {
+			return SendResult{}, classifySMTPError(err, "smtp: RCPT TO rejected")
+		}
+	}
+
+	// DATA: write the full RFC 5322 message (headers + body). textproto's
+	// DotWriter handles dot-stuffing and \n→\r\n translation automatically.
+	w, err := c.Data()
+	if err != nil {
+		return SendResult{}, classifySMTPError(err, "smtp: DATA command rejected")
+	}
+	payload := s.buildRFC5322(msg)
+	if _, err := w.Write(payload); err != nil {
+		return SendResult{}, &TransportError{Class: ErrTransient, Cause: err, Message: "smtp: write payload failed"}
+	}
+	if err := w.Close(); err != nil {
+		return SendResult{}, classifySMTPError(err, "smtp: DATA finalize failed")
+	}
+
+	// QUIT is best-effort. A failed QUIT after a successful DATA-close
+	// doesn't mean the message wasn't accepted — the server already
+	// returned 250 to the dot.
+	_ = c.Quit()
+
+	// MessageID: stdlib net/smtp doesn't expose the server's
+	// "queued as <id>" response, so SendResult.MessageID stays empty for
+	// SMTP — the operator must correlate via timestamp + recipient in the
+	// relay's own logs.
+	return SendResult{}, nil
+}
+
+// validateNoHeaderCRLF rejects any submitter-controlled header value that
+// contains a CR or LF — the structural defense against header injection in
+// the hand-written RFC 5322 DATA blob (NFR1).
+func validateNoHeaderCRLF(msg Message) error {
+	if strings.ContainsAny(msg.From, "\r\n") {
+		return errors.New("from contains CR or LF")
+	}
+	if strings.ContainsAny(msg.ReplyTo, "\r\n") {
+		return errors.New("reply-to contains CR or LF")
+	}
+	if strings.ContainsAny(msg.Subject, "\r\n") {
+		return errors.New("subject contains CR or LF")
+	}
+	for i, to := range msg.To {
+		if strings.ContainsAny(to, "\r\n") {
+			return fmt.Errorf("to[%d] contains CR or LF", i)
+		}
+	}
+	return nil
+}
+
+// envelopeAddress extracts the bare email portion of an RFC 5322 address
+// for use in SMTP MAIL FROM / RCPT TO. The display name is dropped — the
+// envelope address is just the addr-spec.
+//
+// Examples:
+//
+//	"craig@example.com"               → "craig@example.com"
+//	"Craig <craig@example.com>"       → "craig@example.com"
+//	"\"Craig Mc\" <craig@example.com>" → "craig@example.com"
+func envelopeAddress(addr string) (string, error) {
+	parsed, err := mail.ParseAddress(addr)
+	if err != nil {
+		return "", fmt.Errorf("parse address %q: %w", addr, err)
+	}
+	return parsed.Address, nil
+}
+
+// buildRFC5322 constructs the message body sent in DATA. Headers use
+// CRLF line endings (RFC 5322); the body's line endings are converted
+// by textproto.DotWriter inside Data().
+func (s *SMTPOutTransport) buildRFC5322(msg Message) []byte {
+	var buf bytes.Buffer
+	writeHeader(&buf, "From", msg.From)
+	writeHeader(&buf, "To", strings.Join(msg.To, ", "))
+	if msg.ReplyTo != "" {
+		writeHeader(&buf, "Reply-To", msg.ReplyTo)
+	}
+	writeHeader(&buf, "Subject", encodeMIMESubject(msg.Subject))
+	writeHeader(&buf, "Date", s.now().UTC().Format(time.RFC1123Z))
+	writeHeader(&buf, "MIME-Version", "1.0")
+	writeHeader(&buf, "Content-Type", "text/plain; charset=\"utf-8\"")
+	writeHeader(&buf, "Content-Transfer-Encoding", "8bit")
+	buf.WriteString("\r\n")
+	buf.WriteString(msg.BodyText)
+	return buf.Bytes()
+}
+
+// writeHeader writes a single `Name: Value\r\n` header line. Caller has
+// already CRLF-validated the value (validateNoHeaderCRLF).
+func writeHeader(buf *bytes.Buffer, name, value string) {
+	buf.WriteString(name)
+	buf.WriteString(": ")
+	buf.WriteString(value)
+	buf.WriteString("\r\n")
+}
+
+// encodeMIMESubject applies RFC 2047 B-encoding when the subject contains
+// non-ASCII bytes. ASCII-only subjects pass through unchanged. The
+// encoder handles word-splitting per the 76-character soft limit.
+func encodeMIMESubject(subject string) string {
+	if !needsMIMEEncoding(subject) {
+		return subject
+	}
+	return mime.BEncoding.Encode("utf-8", subject)
+}
+
+func needsMIMEEncoding(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] > 127 {
+			return true
+		}
+	}
+	return false
+}
+
+// classifySMTPError maps an error from a net/smtp.Client command to a
+// TransportError with the right ErrorClass. SMTP protocol errors come
+// back as *textproto.Error which exposes the response code directly.
+//
+// Mapping:
+//
+//	4xx codes  → ErrTransient (server-side temporary; greylisting, etc.)
+//	5xx codes  → ErrTerminal  (relay-rejected, bad address, AUTH failure)
+//	non-SMTP   → ErrTransient (network/timeout/EOF; retry once)
+func classifySMTPError(err error, contextMsg string) *TransportError {
+	if err == nil {
+		return nil
+	}
+	var tperr *textproto.Error
+	if errors.As(err, &tperr) {
+		class := ErrTransient
+		if tperr.Code >= 500 {
+			class = ErrTerminal
+		}
+		return &TransportError{
+			Class:   class,
+			Status:  tperr.Code,
+			Cause:   err,
+			Message: contextMsg,
+		}
+	}
+	// I/O error, connection drop, timeout — transient.
+	return &TransportError{
+		Class:   ErrTransient,
+		Cause:   err,
+		Message: contextMsg,
+	}
+}
+
+var _ Transport = (*SMTPOutTransport)(nil)
+
+// Registry registration.
+func init() {
+	Register(Registration{
+		Type:     "smtp",
+		Validate: validateSMTPOutSettings,
+		Build:    buildSMTPOutFromSettings,
+	})
+}
+
+func validateSMTPOutSettings(settings map[string]any) error {
+	host, ok := settings["host"].(string)
+	if !ok || host == "" {
+		return fmt.Errorf("smtp transport requires settings.host")
+	}
+	// port can be int or int64 depending on TOML's parse; accept either.
+	portRaw, ok := settings["port"]
+	if !ok {
+		return fmt.Errorf("smtp transport requires settings.port")
+	}
+	port, ok := coerceInt(portRaw)
+	if !ok || port <= 0 || port > 65535 {
+		return fmt.Errorf("smtp transport settings.port must be 1-65535, got %v", portRaw)
+	}
+	if username, ok := settings["username"].(string); !ok || username == "" {
+		return fmt.Errorf("smtp transport requires settings.username")
+	}
+	if password, ok := settings["password"].(string); !ok || password == "" {
+		return fmt.Errorf("smtp transport requires settings.password")
+	}
+	return nil
+}
+
+func buildSMTPOutFromSettings(settings map[string]any) (Transport, error) {
+	host, _ := settings["host"].(string)
+	port, _ := coerceInt(settings["port"])
+	username, _ := settings["username"].(string)
+	password, _ := settings["password"].(string)
+	requireTLS := true
+	if v, ok := settings["require_tls"].(bool); ok {
+		requireTLS = v
+	}
+	insecureSkipVerify := false
+	if v, ok := settings["tls_insecure_skip_verify"].(bool); ok {
+		insecureSkipVerify = v
+	}
+	if host == "" || port <= 0 || username == "" || password == "" {
+		return nil, fmt.Errorf("smtp: host, port, username, password all required")
+	}
+	tp := NewSMTPOutTransport(host, port, username, password, requireTLS)
+	tp.TLSInsecureSkipVerify = insecureSkipVerify
+	return tp, nil
+}
+
+// coerceInt handles the int / int64 / float64 polymorphism TOML decoders
+// can produce depending on the value's representation in the file.
+func coerceInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), true
+	}
+	return 0, false
+}

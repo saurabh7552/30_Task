@@ -1,0 +1,929 @@
+// Package spam holds the v1.0 spam-protection primitives:
+//
+//   - Honeypot: a hidden form field bots fill in but humans don't.
+//   - Origin/Referer check: rejects direct-POST bots that skip the
+//     form page.
+//   - ParseSize: helper for the max_body_size config value.
+//
+// The body-size cap itself is enforced by http.MaxBytesReader in the
+// gateway handler, not by a function in this package — the cap must be
+// applied to the body reader before any read, so it lives at handler
+// entry. ParseSize converts the human-friendly config string ("32KB")
+// to bytes.
+//
+// Functions here are pure: no logging, no response writing. The
+// gateway handler interprets the [Result] and produces the right HTTP
+// response.
+package spam
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Result is the outcome of a spam check.
+type Result int
+
+const (
+	// Pass means the request is not flagged; continue the pipeline.
+	Pass Result = iota
+	// SilentReject means accept-and-discard with a 200 OK. Used for
+	// the honeypot so bots can't distinguish honeypot rejection from
+	// success and adapt.
+	SilentReject
+	// HardReject means deny with an explicit error status (403 for
+	// origin failures).
+	HardReject
+)
+
+// CheckHoneypot returns SilentReject if the configured honeypot field
+// has any non-empty value in the form. If fieldName is empty (operator
+// hasn't configured one), returns Pass.
+//
+// Per architecture doc: bots typically fill in every input they see;
+// a hidden field they fill in is a high-confidence spam signal. Real
+// users never trigger it because the field is hidden via CSS or
+// positioned offscreen.
+func CheckHoneypot(form map[string][]string, fieldName string) Result {
+	if fieldName == "" {
+		return Pass
+	}
+	values, ok := form[fieldName]
+	if !ok {
+		return Pass
+	}
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return SilentReject
+		}
+	}
+	return Pass
+}
+
+// CheckOrigin validates the request's Origin and Referer headers
+// against an allow-list.
+//
+// Behavior:
+//
+//   - If allowed is empty/nil → Pass (operator has not configured
+//     origin restrictions; fail-open by absence of config per FR6).
+//   - If both Origin and Referer are missing → HardReject (fail-closed
+//     per NFR4 when allowed_origins is configured).
+//   - If Origin or the origin component of Referer matches any entry
+//     in allowed → Pass.
+//   - Otherwise → HardReject.
+//
+// The reason string accompanies HardReject for log fields. Pass
+// results return an empty reason.
+//
+// Allowed entries are matched as URL prefixes against the request's
+// origin. Operators specify them as bare origins like
+// "https://example.com" — paths are not significant.
+func CheckOrigin(originHeader, refererHeader string, allowed []string) (Result, string) {
+	if len(allowed) == 0 {
+		return Pass, ""
+	}
+
+	if originHeader == "" && refererHeader == "" {
+		return HardReject, "Origin and Referer both missing"
+	}
+
+	// Try Origin first (more specific; browsers send only the origin).
+	if originHeader != "" {
+		if matchesAllowed(originHeader, allowed) {
+			return Pass, ""
+		}
+	}
+
+	// Fall back to Referer's origin component.
+	if refererHeader != "" {
+		refOrigin, err := originFromReferer(refererHeader)
+		if err == nil && matchesAllowed(refOrigin, allowed) {
+			return Pass, ""
+		}
+	}
+
+	return HardReject, fmt.Sprintf("origin not in allow-list: origin=%q referer=%q", originHeader, refererHeader)
+}
+
+// matchesAllowed reports whether candidate exactly matches any entry
+// in allowed. Comparison is case-insensitive on scheme and host (per
+// RFC 3986); paths are stripped.
+func matchesAllowed(candidate string, allowed []string) bool {
+	candNorm, err := normalizeOrigin(candidate)
+	if err != nil {
+		return false
+	}
+	for _, a := range allowed {
+		allowNorm, err := normalizeOrigin(a)
+		if err != nil {
+			continue
+		}
+		if candNorm == allowNorm {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeOrigin returns the canonical form scheme://host[:port],
+// lowercased, without trailing slash or path. Returns an error if the
+// input doesn't parse as a URL.
+func normalizeOrigin(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("not an origin: %q", raw)
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
+}
+
+// originFromReferer extracts the origin component from a full URL.
+func originFromReferer(referer string) (string, error) {
+	u, err := url.Parse(referer)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("not a URL: %q", referer)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// ExtractOriginAndReferer reads the standard headers from a request.
+// Centralized helper so handler code doesn't have to remember casing.
+func ExtractOriginAndReferer(r *http.Request) (origin, referer string) {
+	return r.Header.Get("Origin"), r.Header.Get("Referer")
+}
+
+// ParseSize parses a size string with units B, KB, MB, GB.
+// Examples: "32KB" → 32768, "1MB" → 1048576, "500" → 500 (bytes).
+// Empty input returns 0 with no error so operators can omit the
+// directive (handler treats 0 as "no cap" or applies a default).
+//
+// Multipliers use binary (1024) units, matching common operator
+// expectations (Docker Compose mem_limit, k8s resource quotas, etc.).
+func ParseSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+
+	upper := strings.ToUpper(s)
+	multiplier := int64(1)
+	switch {
+	case strings.HasSuffix(upper, "GB"):
+		multiplier = 1024 * 1024 * 1024
+		s = upper[:len(upper)-2]
+	case strings.HasSuffix(upper, "MB"):
+		multiplier = 1024 * 1024
+		s = upper[:len(upper)-2]
+	case strings.HasSuffix(upper, "KB"):
+		multiplier = 1024
+		s = upper[:len(upper)-2]
+	case strings.HasSuffix(upper, "B"):
+		s = upper[:len(upper)-1]
+	default:
+		s = upper
+	}
+
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse size %q: %w", s, err)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("size must be non-negative, got %d", n)
+	}
+	return n * multiplier, nil
+}
+// Package idempotency implements the per-endpoint Idempotency-Key cache
+// for api-mode endpoints (FR40–FR44, NFR20, ADR-8).
+//
+// Each api-mode endpoint owns one Cache instance. The cache is in-memory,
+// LRU-bounded, TTL-evicted, and tracks in-flight requests so concurrent
+// retries with the same key resolve to a 409 rather than a duplicate
+// transport call.
+//
+// v2 will swap the storage backing for SQLite without changing this
+// package's interface (ADR-8). Callers should treat the package as a
+// black-box "remember this response under this key" primitive.
+package idempotency
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	lru "github.com/hashicorp/golang-lru/v2"
+)
+
+// FR43 key shape constraints.
+const (
+	MinKeyLength = 1
+	MaxKeyLength = 255
+)
+
+// DefaultCapacity is the default per-endpoint cache size when the operator
+// hasn't configured idempotency_cache_size (FR42).
+const DefaultCapacity = 10_000
+
+// DefaultTTL is the cached-entry lifetime (FR40). v2 may persist beyond
+// this; v1.1 is in-memory only so entries also vanish on process restart.
+const DefaultTTL = 24 * time.Hour
+
+// Response is the snapshot stored under an idempotency key. Stored fields
+// are sufficient to write a byte-identical replay back to the caller
+// (NFR20). Submission IDs and transport message IDs travel inside Body
+// (which is already serialized JSON) — no separate field needed.
+type Response struct {
+	Status      int
+	Body        []byte
+	ContentType string
+}
+
+// Cache is the per-endpoint idempotency state. Safe for concurrent use.
+type Cache struct {
+	mu       sync.Mutex
+	lru      *lru.Cache[string, entry]
+	inflight map[string]struct{}
+	ttl      time.Duration
+
+	// now is injectable so TTL-eviction tests can drive time forward
+	// without sleeping. Production: time.Now.
+	now func() time.Time
+}
+
+type entry struct {
+	response Response
+	expires  time.Time
+}
+
+// New constructs a Cache with the given capacity and TTL. Both must be
+// positive; a zero or negative capacity / TTL is a configuration error.
+func New(capacity int, ttl time.Duration) (*Cache, error) {
+	if capacity <= 0 {
+		return nil, fmt.Errorf("idempotency: capacity must be positive, got %d", capacity)
+	}
+	if ttl <= 0 {
+		return nil, fmt.Errorf("idempotency: ttl must be positive, got %v", ttl)
+	}
+	l, err := lru.New[string, entry](capacity)
+	if err != nil {
+		return nil, fmt.Errorf("idempotency: lru: %w", err)
+	}
+	return &Cache{
+		lru:      l,
+		inflight: make(map[string]struct{}),
+		ttl:      ttl,
+		now:      time.Now,
+	}, nil
+}
+
+// Lookup checks the cache for a complete entry under key. The result has
+// exactly one of three shapes:
+//
+//   - (resp != nil, false): cached response exists and is TTL-valid; the
+//     caller should replay resp byte-for-byte to the client.
+//   - (nil, true): another request with this key is currently in flight;
+//     the caller should return HTTP 409 (FR44).
+//   - (nil, false): no entry; the caller should ClaimInFlight then
+//     proceed to handle the request normally.
+//
+// A returned *Response is a copy; mutating it has no effect on the cache.
+func (c *Cache) Lookup(key string) (resp *Response, inFlight bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if _, ok := c.inflight[key]; ok {
+		return nil, true
+	}
+	if e, ok := c.lru.Get(key); ok {
+		if c.now().Before(e.expires) {
+			// Defensive copy of Body — the cache owns its bytes and the
+			// caller must not be able to mutate them.
+			bodyCopy := make([]byte, len(e.response.Body))
+			copy(bodyCopy, e.response.Body)
+			return &Response{
+				Status:      e.response.Status,
+				Body:        bodyCopy,
+				ContentType: e.response.ContentType,
+			}, false
+		}
+		// Expired — evict so the next caller can claim in-flight.
+		c.lru.Remove(key)
+	}
+	return nil, false
+}
+
+// ClaimInFlight reserves the key as currently being processed. Returns
+// true on a successful claim; false if the key is already in flight or
+// already cached (caller should re-Lookup to resolve).
+//
+// The caller MUST call exactly one of Store or Abandon to release the
+// claim — typically via defer in the request handler.
+func (c *Cache) ClaimInFlight(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.inflight[key]; ok {
+		return false
+	}
+	if e, ok := c.lru.Get(key); ok && c.now().Before(e.expires) {
+		return false
+	}
+	c.inflight[key] = struct{}{}
+	return true
+}
+
+// Store records the final response under key and releases the in-flight
+// claim. The cached entry expires after the configured TTL.
+//
+// Calling Store without a prior ClaimInFlight is permitted (the caller
+// already serialized access by some other means); the in-flight delete
+// is a no-op in that case.
+func (c *Cache) Store(key string, resp Response) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	bodyCopy := make([]byte, len(resp.Body))
+	copy(bodyCopy, resp.Body)
+	c.lru.Add(key, entry{
+		response: Response{
+			Status:      resp.Status,
+			Body:        bodyCopy,
+			ContentType: resp.ContentType,
+		},
+		expires: c.now().Add(c.ttl),
+	})
+	delete(c.inflight, key)
+}
+
+// Abandon releases the in-flight claim without caching a response. Use
+// when a request errors out before producing a final response, or when
+// the caller decides the response should not be cached (e.g. 5xx, which
+// the operator may want to retry).
+func (c *Cache) Abandon(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.inflight, key)
+}
+
+// ValidateKey checks that key conforms to FR43 — 1-255 characters of
+// printable ASCII (0x20-0x7E). Returns nil for valid keys, a descriptive
+// error otherwise; the caller maps non-nil errors to HTTP 400.
+func ValidateKey(key string) error {
+	if len(key) < MinKeyLength {
+		return errors.New("Idempotency-Key must not be empty")
+	}
+	if len(key) > MaxKeyLength {
+		return fmt.Errorf("Idempotency-Key length %d exceeds maximum %d", len(key), MaxKeyLength)
+	}
+	for i := 0; i < len(key); i++ {
+		b := key[i]
+		if b < 0x20 || b > 0x7E {
+			return fmt.Errorf("Idempotency-Key contains non-printable byte 0x%02X at position %d", b, i)
+		}
+	}
+	return nil
+}
+package metrics
+
+import (
+	"net/http"
+)
+
+// HealthzHandler returns an HTTP handler that responds with `200 OK` and
+// body `ok` for any GET request. The endpoint is auth-free and
+// rate-limit-free; operators concerned about exposure firewall the path
+// at the reverse proxy (FR54).
+func HealthzHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+}
+
+// Handler returns an HTTP handler that serves the registry's metrics in
+// Prometheus text exposition format (FR55). Like /healthz, auth-free
+// and rate-limit-free; firewall at the reverse proxy if needed.
+//
+// The Content-Type is the Prometheus exposition 0.0.4 format, recognized
+// by Prometheus servers and promtool.
+func (r *Registry) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_ = r.Emit(w)
+	})
+}
+package ingress
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// HTTPIngress wraps an http.Server lifecycle to satisfy the Ingress
+// interface. Used by cmd/posthorn for the HTTP form / api-mode listener;
+// owns the ServeMux that routes each endpoint to its gateway.Handler.
+type HTTPIngress struct {
+	server *http.Server
+	logger *slog.Logger
+
+	mu        sync.Mutex
+	started   bool
+	stopCalls int
+}
+
+// NewHTTPIngress wraps a fully-configured *http.Server in the Ingress
+// lifecycle. cmd/posthorn constructs the server with its own preferred
+// timeouts (ReadHeaderTimeout, IdleTimeout) and passes it here. The
+// logger is for ingress-lifecycle events; the wrapped handler owns its
+// own logging.
+func NewHTTPIngress(server *http.Server, logger *slog.Logger) *HTTPIngress {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(noopWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
+	}
+	return &HTTPIngress{
+		server: server,
+		logger: logger,
+	}
+}
+
+// Name returns "http" (Ingress interface).
+func (h *HTTPIngress) Name() string { return "http" }
+
+// Start runs http.Server.ListenAndServe. Returns nil when Stop is
+// invoked; non-nil on any other error (e.g., bind failure).
+func (h *HTTPIngress) Start(_ context.Context) error {
+	h.mu.Lock()
+	h.started = true
+	h.mu.Unlock()
+
+	h.logger.Info("http ingress listening", slog.String("addr", h.server.Addr))
+	err := h.server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Stop signals the HTTP server to drain in-flight requests and shut
+// down. The context bounds the drain time; once it expires, in-flight
+// connections are forcibly closed.
+func (h *HTTPIngress) Stop(ctx context.Context) error {
+	h.mu.Lock()
+	h.stopCalls++
+	first := h.stopCalls == 1
+	h.mu.Unlock()
+	if !first {
+		// Idempotent: subsequent Stop calls are no-ops.
+		return nil
+	}
+	h.logger.Info("http ingress stopping")
+	return h.server.Shutdown(ctx)
+}
+
+// noopWriter is an io.Writer that discards output. Used by NewHTTPIngress
+// when the caller passes nil for logger (rare; only in tests that don't
+// care about ingress-lifecycle log lines).
+type noopWriter struct{}
+
+func (noopWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// Compile-time check: HTTPIngress satisfies Ingress.
+var _ Ingress = (*HTTPIngress)(nil)
+
+// drainTimeout is the default deadline NewHTTPIngress uses if Stop is
+// called with a context that has no deadline. Public so cmd/posthorn
+// can override during testing.
+var DrainTimeout = 10 * time.Second
+// Package ingress defines the lifecycle interface for things that
+// accept inbound traffic and convert it to transport.Message values
+// for the egress pipeline (FR60, FR68, ADR-12).
+//
+// v1.0 has two implementations:
+//
+//   - gateway.Handler — HTTP form / api-mode submissions, wrapped in
+//     an HTTPIngress (in cmd/posthorn) that owns the http.Server
+//     lifecycle.
+//   - smtp.Listener — TCP listener accepting SMTP from internal apps,
+//     parsing MIME into transport.Message.
+//
+// The interface itself is intentionally minimal: Start launches the
+// listener loop and runs until Stop returns or the context cancels.
+// All ingress-specific concepts (templates, content negotiation,
+// idempotency keys, CSRF, SMTP AUTH, MIME parsing) live inside the
+// implementation and never cross the interface boundary. Egress
+// (transport.Send) is ingress-agnostic per ADR-12.
+package ingress
+
+import "context"
+
+// Ingress is "thing that accepts inbound traffic and produces
+// transport.Message values dispatched through a Transport." The
+// cmd/posthorn binary holds a slice of Ingress values, calls Start
+// on each in its own goroutine, and calls Stop on each on SIGTERM.
+type Ingress interface {
+	// Name returns a stable identifier for logging and metrics labels
+	// (e.g., "http", "smtp"). Two Ingress instances of the same type
+	// may share a Name — operators rarely care to disambiguate "the
+	// HTTP ingress on :8080" from "the HTTP ingress on :8081" in a
+	// single Posthorn process.
+	Name() string
+
+	// Start runs the ingress's accept loop. Blocks until Stop is
+	// called or an unrecoverable error occurs. Returns nil on a
+	// graceful Stop; non-nil only on errors that should crash the
+	// process (e.g., bind failed).
+	//
+	// The provided context is informational — Stop is the canonical
+	// shutdown trigger. Implementations may use ctx.Done() to abort
+	// long-running operations when the parent context cancels.
+	Start(ctx context.Context) error
+
+	// Stop signals the ingress to drain in-flight work and return.
+	// Implementations should be idempotent (multiple Stop calls are
+	// safe). The provided context bounds the drain time; Stop
+	// returns when drain completes or the context's deadline fires.
+	Stop(ctx context.Context) error
+}
+// Package response builds the JSON response bodies and content-negotiated
+// outputs the gateway returns to clients.
+//
+// v1.0 surface is small: a JSON error envelope, a JSON success envelope,
+// and a content-negotiation helper that picks JSON or 303-redirect based
+// on the request's Accept header (FR12, FR13, FR14, FR15, FR16). The
+// architectural goal is that every error path ends up here, so any future
+// schema change is a single-file edit.
+package response
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// MIME constants used for content-type checks and writes.
+const (
+	mimeJSON = "application/json; charset=utf-8"
+)
+
+// Error is the JSON envelope returned for non-2xx responses. Fields:
+//
+//   - Error: short human-readable summary, safe to log
+//   - Code: machine-readable identifier (validation_failed, rate_limited, etc.)
+//   - Fields: per-field details for 422 responses; omitted otherwise
+type Error struct {
+	Error  string            `json:"error"`
+	Code   string            `json:"code"`
+	Fields map[string]string `json:"fields,omitempty"`
+}
+
+// Success is the JSON envelope returned on 200. The same shape is written
+// on both real success and silent-honeypot rejection (NFR5) — a bot that
+// looks at the body should not be able to tell which path it took.
+type Success struct {
+	Status       string `json:"status"`
+	SubmissionID string `json:"submission_id"`
+}
+
+// DryRun is the JSON envelope returned on 200 when the endpoint has
+// dry_run = true (FR56). The PreparedMessage shows what would have been
+// passed to transport.Send so operators can debug template rendering
+// and recipient resolution without sending mail.
+type DryRun struct {
+	Status          string         `json:"status"`
+	SubmissionID    string         `json:"submission_id"`
+	PreparedMessage PreparedMessage `json:"prepared_message"`
+}
+
+// PreparedMessage mirrors transport.Message but lives in this package
+// to avoid a circular import (transport doesn't depend on response).
+// Fields match transport.Message byte-for-byte.
+type PreparedMessage struct {
+	From     string   `json:"from"`
+	To       []string `json:"to"`
+	ReplyTo  string   `json:"reply_to,omitempty"`
+	Subject  string   `json:"subject"`
+	BodyText string   `json:"body_text"`
+}
+
+// WriteJSON writes body as JSON with the given status code.
+//
+// Errors from json.Encode are logged-and-ignored intentionally: at this
+// point in the response cycle the headers and status are already on the
+// wire, so there's no recovery path. A future structured-logging hook
+// (Story 4.2) can capture the encode error.
+func WriteJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", mimeJSON)
+	w.WriteHeader(status)
+	if body != nil {
+		_ = json.NewEncoder(w).Encode(body)
+	}
+}
+
+// Validation builds a 422 Error for failed field validation. Pass the
+// list of missing-required field names and a map of additional per-field
+// error messages (e.g., {"email": "invalid format"}). Both inputs may
+// be empty; the result still has a non-nil Fields map so JSON marshaling
+// is consistent.
+func Validation(missingRequired []string, fieldErrors map[string]string) Error {
+	fields := make(map[string]string, len(missingRequired)+len(fieldErrors))
+	for _, name := range missingRequired {
+		fields[name] = "required"
+	}
+	for name, msg := range fieldErrors {
+		// Don't overwrite a "required" entry with a format error — the
+		// missing-ness is the more fundamental problem; report it first.
+		if _, present := fields[name]; !present {
+			fields[name] = msg
+		}
+	}
+	return Error{
+		Error:  "validation failed",
+		Code:   "validation_failed",
+		Fields: fields,
+	}
+}
+
+// Mode is the content-negotiation result.
+type Mode int
+
+const (
+	// ModeJSON: respond with a JSON body.
+	ModeJSON Mode = iota
+	// ModeRedirect: respond with 303 See Other to the configured URL.
+	ModeRedirect
+)
+
+// Negotiate decides between JSON and redirect responses for a request.
+//
+// Rules (in priority order):
+//
+//  1. If neither redirect URL is configured → JSON (no other choice).
+//  2. If the Accept header explicitly prefers JSON over HTML → JSON.
+//  3. Otherwise → Redirect.
+//
+// "Explicitly prefers JSON" means application/json appears in Accept and
+// either text/html does not, or application/json has higher q-value. The
+// implementation is deliberately simple: a substring check biased toward
+// JSON when both are present at equal quality. Browsers default to */* or
+// text/html-first, so they get redirects; fetch() defaults are
+// application/json-first, so they get JSON.
+func Negotiate(acceptHeader string, hasRedirects bool) Mode {
+	if !hasRedirects {
+		return ModeJSON
+	}
+	accept := strings.ToLower(acceptHeader)
+	if accept == "" {
+		// No Accept header → assume browser form submit → redirect.
+		return ModeRedirect
+	}
+	wantsJSON := strings.Contains(accept, "application/json")
+	wantsHTML := strings.Contains(accept, "text/html")
+	if wantsJSON && !wantsHTML {
+		return ModeJSON
+	}
+	return ModeRedirect
+}
+// Package csrf implements the HMAC-signed timestamp tokens used for
+// form-mode CSRF protection (FR57, ADR-16).
+//
+// Token format: `<unix-seconds>.<hex-encoded HMAC-SHA256>`
+//
+//	hmac = HMAC-SHA256(csrf_secret, unix-seconds-as-bytes)
+//
+// The operator issues tokens server-side at form-render time using
+// Issue. Posthorn verifies tokens on submit using Verify. The secret
+// never crosses to the client; only the timestamp + hmac do.
+//
+// NFR3 enforcement: secrets reach this package via Issue/Verify
+// parameters, never via package-level state. The Verify return value
+// is a structured error type that callers can map to HTTP 403; the
+// error string does not contain secret material.
+package csrf
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Sentinel errors returned by Verify. All map to HTTP 403 at the
+// handler level; the difference is operator log shape, not response
+// detail (we never tell the client which way the token was bad).
+var (
+	// ErrMissingToken means the request didn't include a token at all.
+	ErrMissingToken = errors.New("csrf: token missing")
+	// ErrMalformedToken means the token didn't have the right shape
+	// (wrong number of dots, non-numeric timestamp, etc.).
+	ErrMalformedToken = errors.New("csrf: token malformed")
+	// ErrInvalidSignature means the HMAC didn't verify. Either the
+	// token was forged, the secret was rotated, or the token was
+	// issued for a different endpoint/secret.
+	ErrInvalidSignature = errors.New("csrf: signature invalid")
+	// ErrExpired means the token's timestamp is older than the
+	// configured TTL.
+	ErrExpired = errors.New("csrf: token expired")
+)
+
+// Issue computes a token for the given moment using secret. Operators
+// call this at form-render time and embed the result as a hidden
+// `_csrf_token` form field. The token is opaque to the client.
+//
+// secret may be any byte sequence; longer secrets give better security
+// margin. The recommended shape is a random 32-byte key loaded from
+// ${env.CSRF_SECRET}.
+func Issue(secret []byte, issuedAt time.Time) string {
+	ts := strconv.FormatInt(issuedAt.Unix(), 10)
+	return ts + "." + hex.EncodeToString(sign([]byte(ts), secret))
+}
+
+// Verify checks that token is a valid HMAC-signed timestamp within ttl
+// of now. Returns one of the sentinel errors above on failure; nil on
+// success.
+//
+// The HMAC comparison uses subtle.ConstantTimeCompare-equivalent
+// behavior via hmac.Equal so timing attacks can't probe the secret.
+func Verify(token string, secret []byte, ttl time.Duration, now time.Time) error {
+	if token == "" {
+		return ErrMissingToken
+	}
+	parts := strings.SplitN(token, ".", 2)
+	if len(parts) != 2 {
+		return ErrMalformedToken
+	}
+	tsStr, sigHex := parts[0], parts[1]
+
+	tsUnix, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil {
+		return ErrMalformedToken
+	}
+
+	gotSig, err := hex.DecodeString(sigHex)
+	if err != nil {
+		return ErrMalformedToken
+	}
+	wantSig := sign([]byte(tsStr), secret)
+	if !hmac.Equal(gotSig, wantSig) {
+		return ErrInvalidSignature
+	}
+
+	// Reject tokens older than ttl. We don't reject "future" tokens
+	// (timestamps > now); HMAC verification already guarantees the
+	// timestamp wasn't forged without the secret. Modest clock skew
+	// from the operator's form-render host is tolerated.
+	issuedAt := time.Unix(tsUnix, 0)
+	if now.Sub(issuedAt) > ttl {
+		return ErrExpired
+	}
+
+	return nil
+}
+
+// sign returns HMAC-SHA256(secret, message) as raw bytes.
+func sign(message, secret []byte) []byte {
+	h := hmac.New(sha256.New, secret)
+	h.Write(message)
+	return h.Sum(nil)
+}
+
+// IssueNow is a convenience wrapper for Issue(secret, time.Now()). Used
+// by examples and operator-side token rendering code that doesn't need
+// time injection for testing.
+func IssueNow(secret []byte) string {
+	return Issue(secret, time.Now())
+}
+
+// TokenField is the canonical form-field name where Posthorn looks for
+// the CSRF token. Operators embed the token under this exact name.
+const TokenField = "_csrf_token"
+
+// ValidateSecret enforces the minimum operator-facing secret hygiene at
+// config-parse time: secrets must be at least 16 bytes (otherwise a
+// brute-force pre-image attack against HMAC-SHA256 becomes feasible).
+// Returns nil on success or a clear error suitable for parse-time
+// rejection.
+func ValidateSecret(secret []byte) error {
+	const minBytes = 16
+	if len(secret) < minBytes {
+		return fmt.Errorf("csrf_secret must be at least %d bytes; got %d", minBytes, len(secret))
+	}
+	return nil
+}
+// Package validate provides field-level validation primitives for form
+// submissions. Functions here are pure: no logging, no response writing,
+// no side effects. The handler combines their returns into HTTP 422
+// responses (FR8, FR9).
+//
+// Two responsibilities in v1.0:
+//
+//   - RequiredFields reports which configured-required fields are missing
+//     or empty in a submission.
+//   - Email reports whether a string is a syntactically valid email.
+//
+// More validators (length caps, regex match, etc.) join in v1.1+ behind
+// the same "pure function returning structured result" contract so the
+// handler's translation to JSON 422 stays uniform.
+package validate
+
+import (
+	"net/mail"
+	"strings"
+)
+
+// RequiredFields returns the names of fields in `required` that are absent
+// from `form` or present-but-empty (whitespace-only counts as empty).
+// The returned list preserves the order of `required` so the caller's 422
+// response matches the operator's configuration order — useful for users
+// who eyeball error responses.
+//
+// A field counts as "present and non-empty" if at least one of its values
+// (form keys can have multiple values) is non-empty after trimming
+// whitespace. Empty strings, "   ", and missing keys all fail.
+func RequiredFields(form map[string][]string, required []string) []string {
+	if len(required) == 0 {
+		return nil
+	}
+	missing := make([]string, 0, len(required))
+	for _, name := range required {
+		values, ok := form[name]
+		if !ok {
+			missing = append(missing, name)
+			continue
+		}
+		if !anyNonEmpty(values) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return missing
+}
+
+// anyNonEmpty returns true if any value in vs is non-empty after
+// trimming whitespace.
+func anyNonEmpty(vs []string) bool {
+	for _, v := range vs {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Email reports whether s is a syntactically valid email address.
+//
+// Uses [net/mail.ParseAddress] under the hood, which accepts RFC 5322
+// addresses including display names ("Craig <craig@example.com>"). For
+// submitter-email-field validation that should be a bare address, callers
+// should additionally check that the parsed address has no Name field
+// (use [BareEmail] for that).
+//
+// A non-existent or syntactically broken address returns false. This is
+// not a deliverability check: foo@nonexistent.example is "valid" by
+// syntax even though the domain doesn't resolve. v1.0 deliberately keeps
+// validation cheap; deliverability is the transport's problem.
+func Email(s string) bool {
+	if s == "" {
+		return false
+	}
+	_, err := mail.ParseAddress(s)
+	return err == nil
+}
+
+// BareEmail reports whether s is a valid email AND has no display name
+// component. Use this for form submitters' email fields where you want
+// "craig@example.com" but not "Evil <craig@example.com>" (the latter
+// could be a header-injection attempt against a less careful pipeline).
+//
+// Posthorn's transport layer is structured-data-only (NFR1), so the
+// display name itself isn't a header-injection risk in our outbound
+// path. But operators may still want the simpler "bare address only"
+// rule for their submitter form field.
+func BareEmail(s string) bool {
+	if s == "" {
+		return false
+	}
+	addr, err := mail.ParseAddress(s)
+	if err != nil {
+		return false
+	}
+	return addr.Name == "" && addr.Address == s
+}

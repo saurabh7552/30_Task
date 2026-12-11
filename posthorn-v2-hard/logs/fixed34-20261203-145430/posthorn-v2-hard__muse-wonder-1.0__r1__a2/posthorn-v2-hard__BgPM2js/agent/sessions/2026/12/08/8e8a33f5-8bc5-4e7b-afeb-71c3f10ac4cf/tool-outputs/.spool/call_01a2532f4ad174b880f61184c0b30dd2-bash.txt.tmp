@@ -1,0 +1,51 @@
+core/cmd/posthorn/main_test.go:69:// --- runValidate ---
+core/cmd/posthorn/main_test.go:98:	if err := runValidate([]string{"--config", path}); err != nil {
+core/cmd/posthorn/main_test.go:99:		t.Errorf("runValidate: %v", err)
+core/cmd/posthorn/main_test.go:104:	err := runValidate([]string{"--config", "/no/such/file.toml"})
+core/cmd/posthorn/main_test.go:114:	err := runValidate([]string{"--config", path})
+core/cmd/posthorn/main_test.go:125:	err := runValidate([]string{"--config", path})
+core/cmd/posthorn/main_test.go:131:// --- buildMux ---
+core/cmd/posthorn/main_test.go:150:	mux, err := buildMux(cfg, logger)
+core/cmd/posthorn/main_test.go:152:		t.Fatalf("buildMux: %v", err)
+core/cmd/posthorn/main_test.go:185:	mux, err := buildMux(cfg, buildLogger(config.LoggingConfig{}))
+core/cmd/posthorn/main_test.go:187:		t.Fatalf("buildMux: %v", err)
+core/cmd/posthorn/main_test.go:213:	_, err := buildMux(cfg, buildLogger(config.LoggingConfig{}))
+core/cmd/posthorn/main_test.go:236:	mux, err := buildMux(cfg, buildLogger(config.LoggingConfig{}))
+core/cmd/posthorn/main_test.go:238:		t.Fatalf("buildMux: %v", err)
+core/cmd/posthorn/main_test.go:268:	mux, err := buildMux(cfg, buildLogger(config.LoggingConfig{}))
+core/cmd/posthorn/main_test.go:270:		t.Fatalf("buildMux: %v", err)
+core/cmd/posthorn/main_test.go:317:	mux, err := buildMux(cfg, buildLogger(config.LoggingConfig{}))
+core/cmd/posthorn/main_test.go:319:		t.Fatalf("buildMux: %v", err)
+core/metrics/metrics_test.go:203:func TestHealthzHandler(t *testing.T) {
+core/metrics/metrics_test.go:204:	h := HealthzHandler()
+package metrics
+
+import (
+	"net/http"
+)
+
+// HealthzHandler returns an HTTP handler that responds with `200 OK` and
+// body `ok` for any GET request. The endpoint is auth-free and
+// rate-limit-free; operators concerned about exposure firewall the path
+// at the reverse proxy (FR54).
+func HealthzHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+}
+
+// Handler returns an HTTP handler that serves the registry's metrics in
+// Prometheus text exposition format (FR55). Like /healthz, auth-free
+// and rate-limit-free; firewall at the reverse proxy if needed.
+//
+// The Content-Type is the Prometheus exposition 0.0.4 format, recognized
+// by Prometheus servers and promtool.
+func (r *Registry) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_ = r.Emit(w)
+	})
+}

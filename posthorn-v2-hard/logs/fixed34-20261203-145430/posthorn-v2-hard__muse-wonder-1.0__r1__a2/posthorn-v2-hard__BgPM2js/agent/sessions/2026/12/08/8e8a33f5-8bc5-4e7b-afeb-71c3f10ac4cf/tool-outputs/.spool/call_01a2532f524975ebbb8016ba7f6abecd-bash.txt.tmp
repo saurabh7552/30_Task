@@ -1,0 +1,36 @@
+			t.Error("duplicate registration did not panic")
+		}
+	}()
+	r.Register(NewCounter("dup_total", "y", nil))
+}
+
+// --- Healthz handler ---
+
+func TestHealthzHandler(t *testing.T) {
+	h := HealthzHandler()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200", rec.Code)
+	}
+	if rec.Body.String() != "ok" {
+		t.Errorf("body = %q, want %q", rec.Body.String(), "ok")
+	}
+}
+
+// --- /metrics handler ---
+
+func TestRegistry_Handler_EmitsScrapeShape(t *testing.T) {
+	r := New()
+	c := NewCounter("posthorn_test_total", "Test", []string{"endpoint"})
+	r.Register(c)
+	c.Inc("/api/x")
+
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200", rec.Code)
+	}

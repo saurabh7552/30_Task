@@ -1,0 +1,1193 @@
+package transport
+
+import (
+	"context"
+	"fmt"
+)
+
+// Message is the canonical form of an email passed to a Transport.
+//
+// All fields are structured data. Transport implementations MUST pass these
+// fields to their underlying email API as separate, structured values — never
+// concatenate them into raw protocol headers. This is the architectural
+// enforcement of NFR1 (no header injection): if every transport handles
+// header construction through library APIs that escape headers properly,
+// submitter-controlled content cannot smuggle headers into outbound mail.
+//
+// BodyHTML is intentionally absent in v1.0; markdown/HTML body support is
+// deferred to v2.
+type Message struct {
+	From     string
+	To       []string
+	ReplyTo  string
+	Subject  string
+	BodyText string
+}
+
+// SendResult is the per-call metadata returned from a successful Send.
+//
+// MessageID is the upstream provider's identifier for the message — e.g.,
+// Postmark's response.MessageID, SES's MessageId, Mailgun's id. Posthorn
+// surfaces it in the submission_sent log so an operator triaging a missing
+// email can grep posthorn logs for the submission UUID and jump straight
+// to the provider's UI to inspect delivery state.
+//
+// Empty when the transport doesn't expose a message ID, when parsing it
+// failed (a non-fatal degradation), or on transports that haven't grown
+// the support yet.
+type SendResult struct {
+	MessageID string
+}
+
+// Transport sends a Message. v1.0 ships one implementation (Postmark);
+// the interface exists so Resend, Mailgun, SES, and outbound SMTP can
+// be added in v1.1+ without touching handler logic or config schema (FR4).
+//
+// Implementations MUST return a *TransportError on failure so the handler
+// can classify retries (FR18-20). Returning a bare error is a contract bug.
+// On success, implementations SHOULD populate SendResult.MessageID when the
+// upstream provider exposes one; an empty MessageID is acceptable.
+type Transport interface {
+	Send(ctx context.Context, msg Message) (SendResult, error)
+}
+
+// ErrorClass classifies transport errors for the retry policy.
+//
+// The handler maps each class to a retry decision:
+//
+//	ErrTransient    → retry once after 1s   (network errors, 5xx)
+//	ErrRateLimited  → retry once after 5s   (429 from upstream)
+//	ErrTerminal     → no retry, log + 502   (4xx other than 429)
+//	ErrUnknown      → treated as terminal   (defensive default)
+type ErrorClass int
+
+const (
+	// ErrUnknown is the zero value. A TransportError with this class is a
+	// contract bug — implementations should always set a specific class.
+	ErrUnknown ErrorClass = iota
+
+	// ErrTransient is for failures that may succeed on retry: network errors,
+	// connection timeouts, upstream 5xx responses.
+	ErrTransient
+
+	// ErrRateLimited is for 429 responses from the upstream provider. Retried
+	// after a longer backoff to give the provider time to recover.
+	ErrRateLimited
+
+	// ErrTerminal is for failures that won't succeed on retry: 4xx responses
+	// (other than 429), malformed config, authentication errors.
+	ErrTerminal
+)
+
+// String returns a stable label for log fields (NFR7 error_class).
+func (c ErrorClass) String() string {
+	switch c {
+	case ErrTransient:
+		return "transient"
+	case ErrRateLimited:
+		return "rate_limited"
+	case ErrTerminal:
+		return "terminal"
+	default:
+		return "unknown"
+	}
+}
+
+// TransportError is the error type all Transport implementations must return
+// on failure. Wraps an underlying cause and carries metadata the handler
+// uses for retry classification and structured logging.
+type TransportError struct {
+	// Class is the retry classification. Required.
+	Class ErrorClass
+
+	// Status is the upstream HTTP status code if applicable, 0 otherwise.
+	Status int
+
+	// Cause is the underlying error (network failure, JSON decode error, etc.).
+	// May be nil when the error originates from a status-code mapping with no
+	// underlying Go error.
+	Cause error
+
+	// Message is a short operator-facing description. Should not contain
+	// secrets (API keys, request bodies). NFR3.
+	Message string
+}
+
+// Error implements the error interface. Format is intentionally compact and
+// safe to log: "transport: <message> (class=<class> status=<status>): <cause>".
+func (e *TransportError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	base := fmt.Sprintf("transport: %s (class=%s", e.Message, e.Class)
+	if e.Status != 0 {
+		base += fmt.Sprintf(" status=%d", e.Status)
+	}
+	base += ")"
+	if e.Cause != nil {
+		base += ": " + e.Cause.Error()
+	}
+	return base
+}
+
+// Unwrap supports errors.Is / errors.As traversal to the underlying cause.
+func (e *TransportError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
+package transport
+
+import (
+	"fmt"
+	"sort"
+	"sync"
+)
+
+// Registry pattern for transport types. Each transport file (postmark.go,
+// resend.go, etc.) calls Register in an init() to advertise itself. The
+// config layer queries the registry to dispatch validation and build, so
+// adding a new transport requires no edits to config/ or cmd/posthorn/ —
+// only a new file in core/transport/.
+//
+// This is the v1.0 block C generalization of what was originally a
+// hardcoded switch on transport.Type (FR4 forward-compat commitment).
+
+// ValidateFunc reports whether settings are well-formed for a transport
+// type. Called at config-parse time before the transport is built.
+// Returns nil on success or a descriptive error.
+type ValidateFunc func(settings map[string]any) error
+
+// BuildFunc constructs a Transport from validated settings. Called at
+// gateway construction time, after Validate has passed.
+type BuildFunc func(settings map[string]any) (Transport, error)
+
+// Registration is one transport type's contribution to the registry.
+type Registration struct {
+	// Type is the TOML config value (e.g., "postmark"). Must be unique.
+	Type string
+
+	// Validate checks that settings are well-formed. Run at config parse
+	// time; receives the raw settings map from the TOML config.
+	Validate ValidateFunc
+
+	// Build constructs a Transport instance from validated settings.
+	// Called once per endpoint at handler-construction time.
+	Build BuildFunc
+}
+
+var (
+	registryMu sync.RWMutex
+	registry   = map[string]Registration{}
+)
+
+// Register adds a transport to the registry. Intended to be called from a
+// transport file's init() function. Panics if the type is already
+// registered (a programmer error — two transport files claiming the same
+// type name).
+func Register(reg Registration) {
+	if reg.Type == "" {
+		panic("transport.Register: Type must not be empty")
+	}
+	if reg.Validate == nil {
+		panic("transport.Register: Validate must not be nil (" + reg.Type + ")")
+	}
+	if reg.Build == nil {
+		panic("transport.Register: Build must not be nil (" + reg.Type + ")")
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if _, exists := registry[reg.Type]; exists {
+		panic("transport.Register: duplicate registration for " + reg.Type)
+	}
+	registry[reg.Type] = reg
+}
+
+// Lookup returns the registration for the given type, or (zero, false)
+// if no transport with that type is registered.
+func Lookup(typ string) (Registration, bool) {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	reg, ok := registry[typ]
+	return reg, ok
+}
+
+// KnownTypes returns the registered transport-type names, sorted for
+// stable error messages.
+func KnownTypes() []string {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	out := make([]string, 0, len(registry))
+	for t := range registry {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// UnknownTypeError builds a consistent error message for unknown
+// transport types, listing the registered alternatives.
+func UnknownTypeError(typ string) error {
+	known := KnownTypes()
+	if len(known) == 0 {
+		return fmt.Errorf("unknown transport type %q (no transports registered)", typ)
+	}
+	return fmt.Errorf("unknown transport type %q (known: %v)", typ, known)
+}
+package transport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const (
+	// defaultPostmarkBaseURL is the production endpoint. Tests override
+	// PostmarkTransport.BaseURL with an httptest.NewServer URL.
+	defaultPostmarkBaseURL = "https://api.postmarkapp.com"
+
+	// postmarkSendPath is the single endpoint used in v1.0 (single-recipient
+	// send). Batch send is deferred.
+	postmarkSendPath = "/email"
+
+	// postmarkRequestTimeout is the per-request hard cap on the HTTP client.
+	// The caller's context handles the overall deadline; this is a defensive
+	// upper bound so a hung TCP connection cannot block Send forever.
+	postmarkRequestTimeout = 5 * time.Second
+
+	// postmarkResponseSizeLimit caps the response body we read into memory
+	// even on error paths. Postmark errors are tiny JSON; this prevents a
+	// hostile or misbehaving upstream from forcing us to allocate.
+	postmarkResponseSizeLimit = 64 * 1024
+)
+
+// postmarkHTTPClient is the package-level HTTP client used by every
+// PostmarkTransport. Sharing one client lets the connection pool amortize
+// across config reloads and across multiple endpoints in a single
+// Posthorn deployment.
+var postmarkHTTPClient = &http.Client{
+	Timeout: postmarkRequestTimeout,
+}
+
+// PostmarkTransport implements Transport against Postmark's JSON HTTP API.
+//
+// Per ADR-1: bespoke client, no third-party Postmark SDK. The surface is
+// small enough that the dependency cost (version pinning, security tracking,
+// API drift) outweighs the LOC saved.
+//
+// NFR1 enforcement: every submitter-controlled value reaches Postmark
+// exclusively through json.Marshal of a struct with named fields. There is
+// no path in this file that constructs HTTP headers or email headers via
+// string concatenation of user input.
+type PostmarkTransport struct {
+	// APIKey is the Postmark Server Token. Sent via the
+	// X-Postmark-Server-Token header. Never logged (NFR3).
+	APIKey string
+
+	// BaseURL is the API base. Empty means use the production default.
+	// Tests set this to an httptest.NewServer URL; production never sets it.
+	BaseURL string
+}
+
+// NewPostmarkTransport constructs a transport. baseURL may be empty.
+func NewPostmarkTransport(apiKey, baseURL string) *PostmarkTransport {
+	if baseURL == "" {
+		baseURL = defaultPostmarkBaseURL
+	}
+	return &PostmarkTransport{
+		APIKey:  apiKey,
+		BaseURL: baseURL,
+	}
+}
+
+// postmarkRequest is the JSON payload sent to /email. Field names match
+// Postmark's spec exactly. Every field is forwarded as opaque data; Postmark
+// handles header construction on their end.
+//
+// SECURITY: adding a field here is a security-relevant change. The set of
+// fields defines what submitter-controlled data crosses to Postmark. Review
+// NFR1 implications before adding (especially anything that might let
+// callers smuggle structural data, e.g., a Headers []map field).
+type postmarkRequest struct {
+	From     string `json:"From"`
+	To       string `json:"To"`
+	ReplyTo  string `json:"ReplyTo,omitempty"`
+	Subject  string `json:"Subject"`
+	TextBody string `json:"TextBody"`
+}
+
+// postmarkResponse captures the fields we read from Postmark's JSON reply.
+// MessageID is present on 200 success bodies; ErrorCode and Message are
+// present on error bodies. SubmittedAt is intentionally ignored.
+type postmarkResponse struct {
+	MessageID string `json:"MessageID"`
+	ErrorCode int    `json:"ErrorCode"`
+	Message   string `json:"Message"`
+}
+
+// Send implements Transport.
+//
+// Status code mapping (FR18-20):
+//
+//	200, 202   → success
+//	429        → ErrRateLimited
+//	5xx        → ErrTransient
+//	4xx (other)→ ErrTerminal
+//	network/timeout/ctx → ErrTransient (caller will retry once)
+func (p *PostmarkTransport) Send(ctx context.Context, msg Message) (SendResult, error) {
+	body := postmarkRequest{
+		From:     msg.From,
+		To:       strings.Join(msg.To, ", "),
+		ReplyTo:  msg.ReplyTo,
+		Subject:  msg.Subject,
+		TextBody: msg.BodyText,
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		// json.Marshal of a struct with only string/[]string fields cannot
+		// fail in practice; if it ever does, treat as terminal.
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "encode postmark request",
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+postmarkSendPath, bytes.NewReader(buf))
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "build postmark request",
+		}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Postmark-Server-Token", p.APIKey)
+
+	resp, err := postmarkHTTPClient.Do(req)
+	if err != nil {
+		// DNS failure, connection refused, context cancel/deadline,
+		// or client timeout. All map to transient.
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Cause:   err,
+			Message: "postmark request failed",
+		}
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, postmarkResponseSizeLimit))
+
+	switch {
+	case resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted:
+		return SendResult{MessageID: postmarkMessageID(respBody)}, nil
+
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return SendResult{}, &TransportError{
+			Class:   ErrRateLimited,
+			Status:  resp.StatusCode,
+			Message: postmarkErrorMessage(respBody, "postmark rate limit"),
+		}
+
+	case resp.StatusCode >= 500:
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Status:  resp.StatusCode,
+			Message: postmarkErrorMessage(respBody, "postmark server error"),
+		}
+
+	case resp.StatusCode >= 400:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: postmarkErrorMessage(respBody, "postmark rejected request"),
+		}
+
+	default:
+		// 1xx, 3xx, anything else unexpected.
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: fmt.Sprintf("unexpected postmark status %d", resp.StatusCode),
+		}
+	}
+}
+
+// postmarkMessageID extracts MessageID from a 200/202 response body. Returns
+// "" on any parse failure — a missing message ID degrades logging but must
+// never fail the send (Postmark already accepted the message).
+func postmarkMessageID(body []byte) string {
+	var resp postmarkResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return ""
+	}
+	return resp.MessageID
+}
+
+// postmarkErrorMessage extracts the Message field from a Postmark error
+// response if it parses as JSON. Falls back to a generic operator-facing
+// string. The result is logged and may appear in 502 response bodies (only
+// the generic phrasing is exposed to clients per architectural open Q5);
+// it MUST NOT include the API key. Since this function only ever reads the
+// upstream response body, never the request, that holds by construction.
+func postmarkErrorMessage(body []byte, fallback string) string {
+	var resp postmarkResponse
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Message == "" {
+		return fallback
+	}
+	return resp.Message
+}
+
+var _ Transport = (*PostmarkTransport)(nil)
+
+// Registry registration. Lets the config layer dispatch validation and
+// construction without hardcoding "postmark" — see registry.go.
+func init() {
+	Register(Registration{
+		Type:     "postmark",
+		Validate: validatePostmarkSettings,
+		Build:    buildPostmarkFromSettings,
+	})
+}
+
+func validatePostmarkSettings(settings map[string]any) error {
+	apiKey, ok := settings["api_key"].(string)
+	if !ok || apiKey == "" {
+		return fmt.Errorf("postmark transport requires settings.api_key")
+	}
+	return nil
+}
+
+func buildPostmarkFromSettings(settings map[string]any) (Transport, error) {
+	apiKey, _ := settings["api_key"].(string)
+	if apiKey == "" {
+		return nil, fmt.Errorf("postmark: api_key is empty")
+	}
+	// base_url is a test-only escape hatch — production never sets it.
+	baseURL, _ := settings["base_url"].(string)
+	return NewPostmarkTransport(apiKey, baseURL), nil
+}
+package transport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+)
+
+// Resend HTTP API transport (FR47).
+//
+// Per ADR-1: bespoke client, no third-party Resend SDK. The surface is
+// small enough that the dependency cost outweighs the LOC saved.
+//
+// NFR1 enforcement: every submitter-controlled value reaches Resend
+// exclusively through json.Marshal of a struct with named fields. There is
+// no path in this file that constructs HTTP headers or email headers via
+// string concatenation of user input.
+
+const (
+	defaultResendBaseURL = "https://api.resend.com"
+	resendSendPath       = "/emails"
+	resendRequestTimeout = 5 * time.Second
+	// resendResponseSizeLimit caps the response body we read into memory.
+	// Resend's success bodies are tiny JSON; this prevents a hostile or
+	// misbehaving upstream from forcing us to allocate.
+	resendResponseSizeLimit = 64 * 1024
+)
+
+// resendHTTPClient is the package-level HTTP client shared across all
+// ResendTransport instances. Sharing one client lets the connection pool
+// amortize across config reloads and multiple endpoints.
+var resendHTTPClient = &http.Client{
+	Timeout: resendRequestTimeout,
+}
+
+// ResendTransport implements Transport against Resend's JSON HTTP API.
+type ResendTransport struct {
+	// APIKey is the Resend API key. Sent via the Authorization: Bearer
+	// header. Never logged (NFR3).
+	APIKey string
+
+	// BaseURL is the API base. Empty means use the production default.
+	// Tests set this to an httptest.NewServer URL; production never sets it.
+	BaseURL string
+}
+
+// NewResendTransport constructs a transport. baseURL may be empty.
+func NewResendTransport(apiKey, baseURL string) *ResendTransport {
+	if baseURL == "" {
+		baseURL = defaultResendBaseURL
+	}
+	return &ResendTransport{
+		APIKey:  apiKey,
+		BaseURL: baseURL,
+	}
+}
+
+// resendRequest is the JSON payload sent to /emails. Field names follow
+// Resend's spec exactly (lowercase with underscores).
+//
+// SECURITY: adding a field here is a security-relevant change. The set of
+// fields defines what submitter-controlled data crosses to Resend. Review
+// NFR1 implications before adding.
+type resendRequest struct {
+	From    string   `json:"from"`
+	To      []string `json:"to"`
+	ReplyTo string   `json:"reply_to,omitempty"`
+	Subject string   `json:"subject"`
+	Text    string   `json:"text"`
+}
+
+// resendSuccessResponse is the 200 OK body shape. Only the message ID
+// is captured for SendResult.MessageID; other fields are ignored.
+type resendSuccessResponse struct {
+	ID string `json:"id"`
+}
+
+// resendErrorResponse is the 4xx/5xx body shape Resend returns. Only the
+// message is captured for the operator-facing TransportError.Message.
+type resendErrorResponse struct {
+	StatusCode int    `json:"statusCode"`
+	Message    string `json:"message"`
+	Name       string `json:"name"`
+}
+
+// Send implements Transport.
+//
+// Status code mapping (FR19-21 parallel to Postmark):
+//
+//	200        → success (parse `id` for MessageID)
+//	429        → ErrRateLimited
+//	5xx        → ErrTransient
+//	4xx (other)→ ErrTerminal
+//	network/timeout/ctx → ErrTransient (caller will retry once)
+func (r *ResendTransport) Send(ctx context.Context, msg Message) (SendResult, error) {
+	body := resendRequest{
+		From:    msg.From,
+		To:      msg.To,
+		ReplyTo: msg.ReplyTo,
+		Subject: msg.Subject,
+		Text:    msg.BodyText,
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "encode resend request",
+		}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.BaseURL+resendSendPath, bytes.NewReader(buf))
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Cause:   err,
+			Message: "build resend request",
+		}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+r.APIKey)
+
+	resp, err := resendHTTPClient.Do(req)
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Cause:   err,
+			Message: "resend request failed",
+		}
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, resendResponseSizeLimit))
+
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return SendResult{MessageID: resendMessageID(respBody)}, nil
+
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return SendResult{}, &TransportError{
+			Class:   ErrRateLimited,
+			Status:  resp.StatusCode,
+			Message: resendErrorMessage(respBody, "resend rate limit"),
+		}
+
+	case resp.StatusCode >= 500:
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Status:  resp.StatusCode,
+			Message: resendErrorMessage(respBody, "resend server error"),
+		}
+
+	case resp.StatusCode >= 400:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: resendErrorMessage(respBody, "resend rejected request"),
+		}
+
+	default:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: fmt.Sprintf("unexpected resend status %d", resp.StatusCode),
+		}
+	}
+}
+
+// resendMessageID extracts the `id` field from a 200 response body. Returns
+// "" on any parse failure — a missing message ID degrades logging but
+// must never fail the send (Resend already accepted the message).
+func resendMessageID(body []byte) string {
+	var resp resendSuccessResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return ""
+	}
+	return resp.ID
+}
+
+// resendErrorMessage extracts a human-readable Message from a Resend
+// error response. Falls back to the supplied generic string when parsing
+// fails or the field is empty. Result is logged and may appear in 502
+// response bodies; it MUST NOT include the API key. Since this function
+// only reads the upstream response body, never the request, that holds
+// by construction.
+func resendErrorMessage(body []byte, fallback string) string {
+	var resp resendErrorResponse
+	if err := json.Unmarshal(body, &resp); err != nil || resp.Message == "" {
+		return fallback
+	}
+	return resp.Message
+}
+
+var _ Transport = (*ResendTransport)(nil)
+
+// Registry registration. Lets the config layer dispatch validation and
+// construction without hardcoding "resend" — see registry.go.
+func init() {
+	Register(Registration{
+		Type:     "resend",
+		Validate: validateResendSettings,
+		Build:    buildResendFromSettings,
+	})
+}
+
+func validateResendSettings(settings map[string]any) error {
+	apiKey, ok := settings["api_key"].(string)
+	if !ok || apiKey == "" {
+		return fmt.Errorf("resend transport requires settings.api_key")
+	}
+	return nil
+}
+
+func buildResendFromSettings(settings map[string]any) (Transport, error) {
+	apiKey, _ := settings["api_key"].(string)
+	if apiKey == "" {
+		return nil, fmt.Errorf("resend: api_key is empty")
+	}
+	// base_url is a test-only escape hatch — production never sets it.
+	baseURL, _ := settings["base_url"].(string)
+	return NewResendTransport(apiKey, baseURL), nil
+}
+// Package template renders subject and body templates for outgoing
+// messages and appends a custom-fields passthrough block listing form
+// values not already named in the templates or reserved.
+//
+// Templates are parsed at construction time; render is hot-path. Parse
+// errors surface from [NewRenderer], which the caller propagates as a
+// config-validation error rather than a runtime failure.
+//
+// "Named fields" — the set of form keys that the template author has
+// explicitly accounted for — is the union of:
+//
+//   - the reserved names supplied to NewRenderer (typically: required
+//     fields, the email field, the honeypot field name)
+//   - every field reference (e.g., `.name`) the parsed template tree
+//     actually mentions
+//
+// Form keys NOT in the named set are appended to the rendered body as a
+// sorted "Additional fields:" block (FR13). This keeps operator inboxes
+// useful even when the form gains new fields the template hasn't been
+// updated for.
+package template
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"text/template"
+	"text/template/parse"
+)
+
+// Renderer holds parsed subject and body templates and the named-fields
+// set used to compute the passthrough block.
+type Renderer struct {
+	subject     *template.Template
+	body        *template.Template
+	namedFields map[string]bool
+}
+
+// NewRenderer parses subject and body templates.
+//
+// `subject` is always treated as inline.
+//
+// `body` is either inline or a file path. If it contains the substring
+// `{{` it's treated as inline; otherwise it's a file path read at
+// construction time. (Architecture doc Open Q3 — heuristic per spec;
+// validation rejects ambiguity at this point.)
+//
+// `reservedNames` are field names that should NEVER appear in the
+// custom-fields passthrough block, regardless of whether the templates
+// reference them (typically: required fields + email_field + honeypot).
+// Empty strings in the slice are ignored.
+func NewRenderer(subject, body string, reservedNames []string) (*Renderer, error) {
+	bodySrc, err := loadBodyTemplate(body)
+	if err != nil {
+		return nil, err
+	}
+
+	// missingkey=zero renders missing map keys as the zero value (empty
+	// string for strings) instead of the noisy "<no value>" default.
+	// Operators don't want literal "<no value>" appearing in their inboxes
+	// when an optional form field is absent.
+	subjTpl, err := template.New("subject").Option("missingkey=zero").Parse(subject)
+	if err != nil {
+		return nil, fmt.Errorf("parse subject template: %w", err)
+	}
+	bodyTpl, err := template.New("body").Option("missingkey=zero").Parse(bodySrc)
+	if err != nil {
+		return nil, fmt.Errorf("parse body template: %w", err)
+	}
+
+	named := make(map[string]bool, len(reservedNames)+8)
+	for _, n := range reservedNames {
+		if n != "" {
+			named[n] = true
+		}
+	}
+	collectFieldNames(subjTpl.Root, named)
+	collectFieldNames(bodyTpl.Root, named)
+
+	return &Renderer{
+		subject:     subjTpl,
+		body:        bodyTpl,
+		namedFields: named,
+	}, nil
+}
+
+// loadBodyTemplate returns the body source. Inline-vs-file detection:
+//
+//  1. Contains `{{` → inline (clearly templated)
+//  2. Else if body resolves to an existing file → read it
+//  3. Else if body looks like a path (contains `/`) → error (typo'd path
+//     should be loud, not silently reinterpreted as inline)
+//  4. Else → inline literal (allows simple no-template bodies like "Thanks")
+//
+// Architecture doc Open Q3 / spec heuristic, with an extension for the
+// no-template-vars case so operators don't have to add a sentinel `{{}}`.
+func loadBodyTemplate(body string) (string, error) {
+	if body == "" {
+		return "", fmt.Errorf("body is empty")
+	}
+	if strings.Contains(body, "{{") {
+		return body, nil
+	}
+	if info, err := os.Stat(body); err == nil && !info.IsDir() {
+		raw, err := os.ReadFile(body)
+		if err != nil {
+			return "", fmt.Errorf("read body template file %q: %w", body, err)
+		}
+		return string(raw), nil
+	}
+	if strings.Contains(body, "/") {
+		return "", fmt.Errorf("body looks like a file path %q but no such file exists", body)
+	}
+	// Treat as inline literal (no template vars, just static text).
+	return body, nil
+}
+
+// collectFieldNames walks a parsed template tree and records every field
+// reference's first identifier (the `.name` in `.name.last` for example).
+// Used to identify fields the template "owns" so they're excluded from
+// the passthrough block.
+//
+// Each case checks for typed-nil before recursing because the standard
+// "if node == nil" check at the top of the function only catches a
+// completely nil interface — a typed nil pointer (e.g., *parse.ListNode
+// that is nil) passes that check but blows up on field access. {{if}}
+// blocks legitimately have nil ElseList; this is normal, not a bug.
+func collectFieldNames(node parse.Node, set map[string]bool) {
+	if node == nil {
+		return
+	}
+	switch n := node.(type) {
+	case *parse.ListNode:
+		if n == nil {
+			return
+		}
+		for _, c := range n.Nodes {
+			collectFieldNames(c, set)
+		}
+	case *parse.ActionNode:
+		if n == nil {
+			return
+		}
+		collectFieldNames(n.Pipe, set)
+	case *parse.PipeNode:
+		if n == nil {
+			return
+		}
+		for _, c := range n.Cmds {
+			collectFieldNames(c, set)
+		}
+	case *parse.CommandNode:
+		if n == nil {
+			return
+		}
+		for _, arg := range n.Args {
+			collectFieldNames(arg, set)
+		}
+	case *parse.FieldNode:
+		if n == nil {
+			return
+		}
+		if len(n.Ident) > 0 {
+			set[n.Ident[0]] = true
+		}
+	case *parse.ChainNode:
+		if n == nil {
+			return
+		}
+		collectFieldNames(n.Node, set)
+	case *parse.IfNode:
+		if n == nil {
+			return
+		}
+		collectFieldNames(n.Pipe, set)
+		collectFieldNames(n.List, set)
+		collectFieldNames(n.ElseList, set)
+	case *parse.RangeNode:
+		if n == nil {
+			return
+		}
+		collectFieldNames(n.Pipe, set)
+		collectFieldNames(n.List, set)
+		collectFieldNames(n.ElseList, set)
+	case *parse.WithNode:
+		if n == nil {
+			return
+		}
+		collectFieldNames(n.Pipe, set)
+		collectFieldNames(n.List, set)
+		collectFieldNames(n.ElseList, set)
+	}
+}
+
+// RenderSubject executes the subject template against form values.
+// Multi-valued fields are joined with ", " before rendering. Missing
+// fields render as empty strings (Go template default behavior;
+// architecture doc Open Q5 of the prior spec).
+func (r *Renderer) RenderSubject(form map[string][]string) (string, error) {
+	data := flattenForm(form)
+	var buf bytes.Buffer
+	if err := r.subject.Execute(&buf, data); err != nil {
+		return "", fmt.Errorf("render subject: %w", err)
+	}
+	return buf.String(), nil
+}
+
+// RenderBody executes the body template and, if any unnamed form fields
+// are present, appends a sorted "Additional fields:" block.
+//
+// Block format:
+//
+//	[rendered body]
+//
+//	Additional fields:
+//	  alpha: ...
+//	  bravo: ...
+func (r *Renderer) RenderBody(form map[string][]string) (string, error) {
+	data := flattenForm(form)
+	var buf bytes.Buffer
+	if err := r.body.Execute(&buf, data); err != nil {
+		return "", fmt.Errorf("render body: %w", err)
+	}
+
+	extras := r.extraFields(form)
+	if len(extras) == 0 {
+		return buf.String(), nil
+	}
+
+	keys := make([]string, 0, len(extras))
+	for k := range extras {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	out := buf.String()
+	// Ensure exactly one trailing newline before the block.
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	out += "\nAdditional fields:\n"
+	for _, k := range keys {
+		out += fmt.Sprintf("  %s: %s\n", k, extras[k])
+	}
+	return out, nil
+}
+
+// extraFields returns form entries whose keys are not in the named set.
+// Multi-valued fields are joined with ", " for display.
+func (r *Renderer) extraFields(form map[string][]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range form {
+		if r.namedFields[k] {
+			continue
+		}
+		if len(v) == 0 {
+			continue
+		}
+		joined := strings.Join(v, ", ")
+		if strings.TrimSpace(joined) == "" {
+			continue
+		}
+		out[k] = joined
+	}
+	return out
+}
+
+// flattenForm produces template-friendly map[string]string from
+// url.Values-shaped input. Multi-valued fields are joined with ", "
+// for natural display in subject/body text.
+func flattenForm(form map[string][]string) map[string]string {
+	out := make(map[string]string, len(form))
+	for k, v := range form {
+		if len(v) == 0 {
+			continue
+		}
+		if len(v) == 1 {
+			out[k] = v[0]
+		} else {
+			out[k] = strings.Join(v, ", ")
+		}
+	}
+	return out
+}
+// Package spam holds the v1.0 spam-protection primitives:
+//
+//   - Honeypot: a hidden form field bots fill in but humans don't.
+//   - Origin/Referer check: rejects direct-POST bots that skip the
+//     form page.
+//   - ParseSize: helper for the max_body_size config value.
+//
+// The body-size cap itself is enforced by http.MaxBytesReader in the
+// gateway handler, not by a function in this package — the cap must be
+// applied to the body reader before any read, so it lives at handler
+// entry. ParseSize converts the human-friendly config string ("32KB")
+// to bytes.
+//
+// Functions here are pure: no logging, no response writing. The
+// gateway handler interprets the [Result] and produces the right HTTP
+// response.
+package spam
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Result is the outcome of a spam check.
+type Result int
+
+const (
+	// Pass means the request is not flagged; continue the pipeline.
+	Pass Result = iota
+	// SilentReject means accept-and-discard with a 200 OK. Used for
+	// the honeypot so bots can't distinguish honeypot rejection from
+	// success and adapt.
+	SilentReject
+	// HardReject means deny with an explicit error status (403 for
+	// origin failures).
+	HardReject
+)
+
+// CheckHoneypot returns SilentReject if the configured honeypot field
+// has any non-empty value in the form. If fieldName is empty (operator
+// hasn't configured one), returns Pass.
+//
+// Per architecture doc: bots typically fill in every input they see;
+// a hidden field they fill in is a high-confidence spam signal. Real
+// users never trigger it because the field is hidden via CSS or
+// positioned offscreen.
+func CheckHoneypot(form map[string][]string, fieldName string) Result {
+	if fieldName == "" {
+		return Pass
+	}
+	values, ok := form[fieldName]
+	if !ok {
+		return Pass
+	}
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return SilentReject
+		}
+	}
+	return Pass
+}
+
+// CheckOrigin validates the request's Origin and Referer headers
+// against an allow-list.
+//
+// Behavior:
+//
+//   - If allowed is empty/nil → Pass (operator has not configured
+//     origin restrictions; fail-open by absence of config per FR6).
+//   - If both Origin and Referer are missing → HardReject (fail-closed
+//     per NFR4 when allowed_origins is configured).
+//   - If Origin or the origin component of Referer matches any entry
+//     in allowed → Pass.
+//   - Otherwise → HardReject.
+//
+// The reason string accompanies HardReject for log fields. Pass
+// results return an empty reason.
+//
+// Allowed entries are matched as URL prefixes against the request's
+// origin. Operators specify them as bare origins like
+// "https://example.com" — paths are not significant.
+func CheckOrigin(originHeader, refererHeader string, allowed []string) (Result, string) {
+	if len(allowed) == 0 {
+		return Pass, ""
+	}
+
+	if originHeader == "" && refererHeader == "" {
+		return HardReject, "Origin and Referer both missing"
+	}
+
+	// Try Origin first (more specific; browsers send only the origin).
+	if originHeader != "" {
+		if matchesAllowed(originHeader, allowed) {
+			return Pass, ""
+		}
+	}
+
+	// Fall back to Referer's origin component.
+	if refererHeader != "" {
+		refOrigin, err := originFromReferer(refererHeader)
+		if err == nil && matchesAllowed(refOrigin, allowed) {
+			return Pass, ""
+		}
+	}
+
+	return HardReject, fmt.Sprintf("origin not in allow-list: origin=%q referer=%q", originHeader, refererHeader)
+}
+
+// matchesAllowed reports whether candidate exactly matches any entry
+// in allowed. Comparison is case-insensitive on scheme and host (per
+// RFC 3986); paths are stripped.
+func matchesAllowed(candidate string, allowed []string) bool {
+	candNorm, err := normalizeOrigin(candidate)
+	if err != nil {
+		return false
+	}
+	for _, a := range allowed {
+		allowNorm, err := normalizeOrigin(a)
+		if err != nil {
+			continue
+		}
+		if candNorm == allowNorm {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeOrigin returns the canonical form scheme://host[:port],
+// lowercased, without trailing slash or path. Returns an error if the
+// input doesn't parse as a URL.
+func normalizeOrigin(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("not an origin: %q", raw)
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
+}
+
+// originFromReferer extracts the origin component from a full URL.
+func originFromReferer(referer string) (string, error) {
+	u, err := url.Parse(referer)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("not a URL: %q", referer)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// ExtractOriginAndReferer reads the standard headers from a request.
+// Centralized helper so handler code doesn't have to remember casing.
+func ExtractOriginAndReferer(r *http.Request) (origin, referer string) {
+	return r.Header.Get("Origin"), r.Header.Get("Referer")
+}
+
+// ParseSize parses a size string with units B, KB, MB, GB.
+// Examples: "32KB" → 32768, "1MB" → 1048576, "500" → 500 (bytes).
+// Empty input returns 0 with no error so operators can omit the
+// directive (handler treats 0 as "no cap" or applies a default).
+//
+// Multipliers use binary (1024) units, matching common operator
+// expectations (Docker Compose mem_limit, k8s resource quotas, etc.).
+func ParseSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+
+	upper := strings.ToUpper(s)
+	multiplier := int64(1)
+	switch {
+	case strings.HasSuffix(upper, "GB"):
+		multiplier = 1024 * 1024 * 1024
+		s = upper[:len(upper)-2]
+	case strings.HasSuffix(upper, "MB"):
+		multiplier = 1024 * 1024
+		s = upper[:len(upper)-2]
+	case strings.HasSuffix(upper, "KB"):
+		multiplier = 1024
+		s = upper[:len(upper)-2]
+	case strings.HasSuffix(upper, "B"):
+		s = upper[:len(upper)-1]
+	default:
+		s = upper
+	}
+
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse size %q: %w", s, err)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("size must be non-negative, got %d", n)
+	}
+	return n * multiplier, nil
+}

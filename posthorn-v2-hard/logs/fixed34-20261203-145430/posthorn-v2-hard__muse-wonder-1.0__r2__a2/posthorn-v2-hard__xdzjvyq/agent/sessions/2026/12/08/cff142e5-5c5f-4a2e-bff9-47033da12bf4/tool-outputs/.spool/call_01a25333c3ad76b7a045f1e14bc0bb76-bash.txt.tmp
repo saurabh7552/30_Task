@@ -1,0 +1,63 @@
+core/smtp/config.go:53:type ListenerConfig struct {
+core/smtp/config.go:64:	// AuthRequired is "client-cert" (TLS is mandatory for cert auth).
+core/smtp/config.go:70:	// AuthRequired is "client-cert" or "either".
+core/smtp/config.go:73:	// AuthRequired selects the auth mode. Default "smtp-auth".
+core/smtp/config.go:74:	AuthRequired AuthMode `toml:"auth_required"`
+core/smtp/config.go:77:	// Required when AuthRequired is "smtp-auth" or "either".
+core/smtp/config.go:112:func (c *ListenerConfig) Validate() error {
+core/smtp/config.go:119:	mode := c.AuthRequired
+core/smtp/config.go:128:			AuthSMTP, AuthClientCert, AuthEither, AuthNone, c.AuthRequired)
+core/smtp/config.go:185:// EffectiveAuthMode returns the configured AuthRequired, defaulting to
+core/smtp/config.go:187:func (c *ListenerConfig) EffectiveAuthMode() AuthMode {
+core/smtp/config.go:188:	if c.AuthRequired == "" {
+core/smtp/config.go:191:	return c.AuthRequired
+core/smtp/config.go:196:func (c *ListenerConfig) EffectiveMaxRecipients() int {
+core/smtp/config.go:209:func (c *ListenerConfig) EffectiveIdleTimeout() time.Duration {
+core/smtp/listener.go:22:type Listener struct {
+core/smtp/listener.go:28:	recorder  *metrics.Recorder
+core/smtp/listener.go:41:func New(cfg ListenerConfig, tp transport.Transport, maxBodySize int64, logger *slog.Logger, recorder *metrics.Recorder) (*Listener, error) {
+core/smtp/listener.go:55:		recorder:  recorder,
+core/smtp/listener.go:63:func buildTLSConfig(cfg ListenerConfig) (*tls.Config, error) {
+core/smtp/listener.go:96:func (l *Listener) Name() string { return "smtp" }
+core/smtp/listener.go:100:func (l *Listener) Start(ctx context.Context) error {
+core/smtp/listener.go:134:func (l *Listener) Stop(ctx context.Context) error {
+core/smtp/listener.go:160:func (l *Listener) handleConnection(conn net.Conn) {
+core/smtp/listener.go:168:func (l *Listener) idleDeadline(now time.Time) time.Time {
+core/smtp/parse.go:34:func parseMIMEToMessage(data []byte, envelopeFrom string, envelopeRcpts []string) (transport.Message, error) {
+core/smtp/parse.go:84:func extractPlainTextBody(m *mail.Message) (string, error) {
+core/smtp/parse.go:119:func readPlainTextFromMultipart(body io.Reader, boundary string) (string, error) {
+core/smtp/session.go:54:func newSession(conn net.Conn, l *Listener) *session {
+core/smtp/session.go:72:func (s *session) run() {
+core/smtp/session.go:109:			_ = s.writeReply(250, "2.0.0 OK")
+core/smtp/session.go:111:			_ = s.writeReply(250, "2.0.0 OK")
+core/smtp/session.go:122:func (s *session) writeReply(code int, msg string) error {
+core/smtp/session.go:126:func (s *session) writeMultilineReply(code int, lines []string) error {
+core/smtp/session.go:139:func (s *session) handleEHLO(_ string) {
+core/smtp/session.go:158:func (s *session) handleHELO(_ string) {
+core/smtp/session.go:159:	_ = s.writeReply(250, "posthorn")
+core/smtp/session.go:162:func (s *session) canAdvertiseAuth() bool {
+core/smtp/session.go:167:func (s *session) authRequiredAndMissing() bool {
+core/smtp/session.go:187:func (s *session) handleSTARTTLS() bool {
+core/smtp/session.go:220:func (s *session) handleAUTH(arg string) {
+core/smtp/session.go:268:func (s *session) verifyUser(user, pass string) bool {
+core/smtp/session.go:281:func (s *session) handleMAIL(arg string) {
+core/smtp/session.go:303:	_ = s.writeReply(250, "2.1.0 OK")
+core/smtp/session.go:306:func (s *session) handleRCPT(arg string) {
+core/smtp/session.go:327:	_ = s.writeReply(250, "2.1.5 OK")
+core/smtp/session.go:330:func (s *session) handleDATA() {
+core/smtp/session.go:371:	result, sendErr := s.l.transport.Send(ctx, msg)
+core/smtp/session.go:378:		s.recordSendFailed(sendErr)
+core/smtp/session.go:382:	_ = s.writeReply(250, "2.0.0 OK queued as "+submissionID)
+core/smtp/session.go:388:	s.recordSendOk()
+core/smtp/session.go:392:func (s *session) recordSendOk() {
+core/smtp/session.go:393:	if s.l.recorder == nil {
+core/smtp/session.go:398:	s.l.recorder.Sent("smtp_listener", s.l.cfg.Transport.Type, 0)
+core/smtp/session.go:401:func (s *session) recordSendFailed(err error) {
+core/smtp/session.go:402:	if s.l.recorder == nil {
+core/smtp/session.go:410:	s.l.recorder.Failed("smtp_listener", s.l.cfg.Transport.Type, cls)
+core/smtp/session.go:415:func asTransportError(err error, out **transport.TransportError) bool {
+core/smtp/session.go:425:func unwrap(err error) error {
+core/smtp/session.go:432:func (s *session) resetTransaction() {
+core/smtp/session.go:440:func splitCommand(line string) (cmd, arg string) {
+core/smtp/session.go:456:func extractEnvelopeAddress(arg, prefix string) string {
+core/smtp/session.go:474:func matchesAllowlist(addr string, allowlist []string) bool {

@@ -1,0 +1,241 @@
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL+sesSendPath, bytes.NewReader(body))
+	if err != nil {
+		return SendResult{}, &TransportError{Class: ErrTerminal, Cause: err, Message: "build ses request"}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	SignRequest(req, body, s.Credentials, s.Region, sesServiceName, s.now())
+
+	resp, err := sesHTTPClient.Do(req)
+	if err != nil {
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Cause:   err,
+			Message: "ses request failed",
+		}
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, sesResponseSizeLimit))
+
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return SendResult{MessageID: sesMessageID(respBody)}, nil
+
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return SendResult{}, &TransportError{
+			Class:   ErrRateLimited,
+			Status:  resp.StatusCode,
+			Message: sesErrorMessage(respBody, "ses rate limit"),
+		}
+
+	case resp.StatusCode >= 500:
+		return SendResult{}, &TransportError{
+			Class:   ErrTransient,
+			Status:  resp.StatusCode,
+			Message: sesErrorMessage(respBody, "ses server error"),
+		}
+
+	case resp.StatusCode >= 400:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: sesErrorMessage(respBody, "ses rejected request"),
+		}
+
+	default:
+		return SendResult{}, &TransportError{
+			Class:   ErrTerminal,
+			Status:  resp.StatusCode,
+			Message: fmt.Sprintf("unexpected ses status %d", resp.StatusCode),
+		}
+	}
+}
+
+// sesMessageID extracts MessageId from a 200 response body. Returns ""
+// on any parse failure — a missing message ID degrades logging but must
+// never fail the send.
+func sesMessageID(body []byte) string {
+	var resp sesSuccessResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return ""
+	}
+	return resp.MessageId
+}
+
+// sesErrorMessage extracts a human-readable error from a SES error
+// response. SES uses both "message" and "Message" across endpoints; we
+// check both.
+func sesErrorMessage(body []byte, fallback string) string {
+	var resp sesErrorResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return fallback
+	}
+	if resp.Message != "" {
+		return resp.Message
+	}
+	if resp.MessageAlt != "" {
+		return resp.MessageAlt
+	}
+	return fallback
+}
+
+var _ Transport = (*SESTransport)(nil)
+
+// Registry registration.
+func init() {
+	Register(Registration{
+		Type:     "ses",
+		Validate: validateSESSettings,
+		Build:    buildSESFromSettings,
+	})
+}
+
+func validateSESSettings(settings map[string]any) error {
+	akid, ok := settings["access_key_id"].(string)
+	if !ok || akid == "" {
+		return fmt.Errorf("ses transport requires settings.access_key_id")
+	}
+	sak, ok := settings["secret_access_key"].(string)
+	if !ok || sak == "" {
+		return fmt.Errorf("ses transport requires settings.secret_access_key")
+	}
+	region, ok := settings["region"].(string)
+	if !ok || region == "" {
+		return fmt.Errorf("ses transport requires settings.region")
+	}
+	return nil
+}
+
+func buildSESFromSettings(settings map[string]any) (Transport, error) {
+	akid, _ := settings["access_key_id"].(string)
+	sak, _ := settings["secret_access_key"].(string)
+	region, _ := settings["region"].(string)
+	if akid == "" || sak == "" || region == "" {
+		return nil, fmt.Errorf("ses: access_key_id, secret_access_key, and region all required")
+	}
+	baseURL, _ := settings["base_url"].(string)
+	return NewSESTransport(akid, sak, region, baseURL), nil
+}
+===
+package gateway
+
+import "time"
+
+// SetRetryDelaysForTest swaps the package-level retry/timeout variables
+// to short values for tests, returning a function that restores them.
+//
+// Compiled only with _test.go files. External (gateway_test package)
+// tests use this rather than reaching into unexported state directly.
+func SetRetryDelaysForTest(transient, rateLimited, requestTO time.Duration) func() {
+	oldT, oldR, oldTo := transientRetryDelay, rateLimitedRetryDelay, requestTimeout
+	transientRetryDelay = transient
+	rateLimitedRetryDelay = rateLimited
+	requestTimeout = requestTO
+	return func() {
+		transientRetryDelay = oldT
+		rateLimitedRetryDelay = oldR
+		requestTimeout = oldTo
+	}
+}
+// Package ratelimit implements a per-IP token-bucket rate limiter with
+// LRU eviction (FR8, NFR6) and a proxy-aware client-IP extractor that
+// honors a trusted_proxies CIDR list (FR9).
+//
+// Token bucket is the standard rate-limit primitive. Each tracked IP
+// gets a bucket of `capacity` tokens that refills at
+// `capacity / interval` tokens per second. Each request consumes one
+// token; when the bucket is empty, requests are denied until enough
+// time passes for a token to refill.
+//
+// Memory is bounded by an LRU cache (default 10K IPs per limiter
+// instance) so a high-cardinality attack rotating through fresh IPs
+// can't exhaust memory. Eviction of an IP resets its bucket on next
+// request — that's acceptable: an evicted IP that was being limited
+// just gets a fresh budget. Worst case is botnet spam, which the
+// brief explicitly defers to v3 (captcha or proof-of-work).
+//
+// Per ADR-3: rolled instead of using golang.org/x/time/rate because
+// x/time/rate doesn't bound memory.
+package ratelimit
+
+import (
+	"errors"
+	"math"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	lru "github.com/hashicorp/golang-lru/v2"
+)
+
+// DefaultMaxIPs caps the number of distinct IPs tracked per Limiter.
+// Tuned to bound memory at ~640KB per endpoint (rough — 64 bytes per
+// entry × 10K entries).
+const DefaultMaxIPs = 10_000
+
+// bucket is the per-IP token-bucket state.
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+// Limiter is a per-IP token-bucket rate limiter with LRU eviction.
+// The zero value is not usable; construct via [New].
+type Limiter struct {
+	capacity     float64
+	refillPerSec float64
+
+	mu      sync.Mutex
+	buckets *lru.Cache[string, *bucket]
+}
+
+// New constructs a Limiter that allows `count` requests per `interval`.
+// maxIPs caps the number of distinct keys tracked; zero or negative
+// uses [DefaultMaxIPs].
+//
+// Returns an error if count or interval is non-positive (operator
+// misconfiguration; Validate() in core/config catches this earlier).
+func New(count int, interval time.Duration, maxIPs int) (*Limiter, error) {
+	if count <= 0 {
+		return nil, errors.New("ratelimit: count must be positive")
+	}
+	if interval <= 0 {
+		return nil, errors.New("ratelimit: interval must be positive")
+	}
+	if maxIPs <= 0 {
+		maxIPs = DefaultMaxIPs
+	}
+	cache, err := lru.New[string, *bucket](maxIPs)
+	if err != nil {
+		return nil, err
+	}
+	return &Limiter{
+		capacity:     float64(count),
+		refillPerSec: float64(count) / interval.Seconds(),
+		buckets:      cache,
+	}, nil
+}
+
+// Allow reports whether a request from clientIP is permitted now. It
+// consumes one token on success and returns false (no token consumed)
+// when the bucket is exhausted.
+//
+// Safe for concurrent use; one mutex per Limiter, held only during
+// the per-IP bucket update.
+func (l *Limiter) Allow(clientIP string) bool {
+	return l.allowAt(clientIP, time.Now())
+}
+
+// allowAt is the testable form of Allow. Pinning the "now" timestamp
+// lets tests verify bucket math without sleeping.
+func (l *Limiter) allowAt(clientIP string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	b, ok := l.buckets.Get(clientIP)
+	if !ok {

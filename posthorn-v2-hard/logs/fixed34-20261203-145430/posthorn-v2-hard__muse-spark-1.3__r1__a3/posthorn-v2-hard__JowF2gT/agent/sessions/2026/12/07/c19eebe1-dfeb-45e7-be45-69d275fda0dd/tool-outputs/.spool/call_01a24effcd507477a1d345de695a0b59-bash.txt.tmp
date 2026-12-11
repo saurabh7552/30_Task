@@ -1,0 +1,192 @@
+// handler logic still treats them as inapplicable in api mode).
+func apiModeConfig(apiKeys ...string) config.EndpointConfig {
+	if len(apiKeys) == 0 {
+		apiKeys = []string{"valid-key"}
+	}
+	return config.EndpointConfig{
+		Path:    "/api/transactional",
+		To:      []string{"to@example.com"},
+		From:    "from@example.com",
+		Subject: "S",
+		Body:    "B",
+		Auth:    config.AuthAPIKey,
+		APIKeys: apiKeys,
+	}
+}
+
+// apiRequest builds a POST request with a JSON body and an
+// Authorization: Bearer header (api-mode shape; FR36, FR37).
+func apiRequest(jsonBody, bearerToken string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/api/transactional", strings.NewReader(jsonBody))
+	req.Header.Set("Content-Type", "application/json")
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
+	return req
+}
+
+func TestAPIAuth_ValidKey_Success(t *testing.T) {
+	rt := &recordingTransport{}
+	h, err := gateway.New(apiModeConfig("valid-key"), rt)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, apiRequest(`{"message":"hi"}`, "valid-key"))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if len(rt.sent) != 1 {
+		t.Errorf("transport.Send not called once: sent=%d", len(rt.sent))
+	}
+}
+
+func TestAPIAuth_MissingHeader_401(t *testing.T) {
+	h, err := gateway.New(apiModeConfig(), &recordingTransport{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rec := httptest.NewRecorder()
+		t.Errorf("elapsed %v; should have terminated at the timeout", elapsed)
+	}
+}
+
+// --- Structured logging (Story 4.2) ---
+
+func TestHandler_LogsSubmissionID(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	rt := &recordingTransport{}
+	cfg := config.EndpointConfig{
+		Path:    "/api/contact",
+		To:      []string{"to@example.com"},
+		From:    "from@example.com",
+		Subject: "S",
+		Body:    "B",
+	}
+	h, err := gateway.New(cfg, rt, gateway.WithLogger(logger))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	h.ServeHTTP(httptest.NewRecorder(), urlencodedRequest("x=1"))
+
+	logs := logBuf.String()
+	if !strings.Contains(logs, "submission_received") {
+		t.Errorf("missing submission_received: %s", logs)
+	}
+	if !strings.Contains(logs, "submission_sent") {
+		t.Errorf("missing submission_sent: %s", logs)
+	}
+	if !strings.Contains(logs, "submission_id") {
+		t.Errorf("missing submission_id: %s", logs)
+	}
+	if !strings.Contains(logs, "/api/contact") {
+		t.Errorf("missing endpoint path: %s", logs)
+	}
+}
+
+// TestHandler_LogsTransportMessageID asserts the submission_sent log carries
+// the upstream provider's message ID when the transport returns one. The
+// field is the bridge an operator follows from posthorn logs to the
+// provider's UI when triaging a missing email.
+func TestHandler_LogsTransportMessageID(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	rt := &recordingTransport{sendResult: transport.SendResult{MessageID: "pm-msg-abc-123"}}
+	cfg := config.EndpointConfig{
+		Path:    "/api/contact",
+		To:      []string{"to@example.com"},
+		From:    "from@example.com",
+		Subject: "S",
+		Body:    "B",
+	}
+	h, err := gateway.New(cfg, rt, gateway.WithLogger(logger))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	h.ServeHTTP(httptest.NewRecorder(), urlencodedRequest("x=1"))
+
+	// Find the submission_sent line and assert it carries transport_message_id.
+	var sent map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logBuf.String()), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		if rec["msg"] == "submission_sent" {
+			sent = rec
+			break
+		}
+	}
+	if sent == nil {
+		t.Fatalf("submission_sent line not found in logs:\n%s", logBuf.String())
+	}
+	if got := sent["transport_message_id"]; got != "pm-msg-abc-123" {
+		t.Errorf("transport_message_id = %v, want %q", got, "pm-msg-abc-123")
+	}
+}
+
+// TestHandler_OmitsEmptyTransportMessageID asserts that when the transport
+// returns no MessageID (e.g., parse failure or transport without the feature),
+// the submission_sent log omits the field rather than emitting an empty
+// string — log scrapers expect either a useful ID or nothing.
+func TestHandler_OmitsEmptyTransportMessageID(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	rt := &recordingTransport{} // sendResult zero → MessageID == ""
+	cfg := config.EndpointConfig{
+		Path:    "/api/contact",
+		To:      []string{"to@example.com"},
+		From:    "from@example.com",
+		Subject: "S",
+		Body:    "B",
+	}
+	h, err := gateway.New(cfg, rt, gateway.WithLogger(logger))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	h.ServeHTTP(httptest.NewRecorder(), urlencodedRequest("x=1"))
+
+	for _, line := range strings.Split(strings.TrimSpace(logBuf.String()), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		if rec["msg"] != "submission_sent" {
+			continue
+		}
+		if _, present := rec["transport_message_id"]; present {
+			t.Errorf("submission_sent has transport_message_id when transport returned none: %v", rec)
+		}
+	}
+}
+
+func TestHandler_LogsTerminalFailure_WithPayload(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+
+	st := &scriptedTransport{
+		results: []error{
+			&transport.TransportError{Class: transport.ErrTerminal, Status: 401, Message: "unauthorized"},
+		},
+	}
+	cfg := config.EndpointConfig{
+		To:      []string{"to@example.com"},
+		From:    "from@example.com",
+		Subject: "S",
+		Body:    "B",
+		// LogFailedSubmissions left nil → defaults to true
+	}
+	h, _ := gateway.New(cfg, st, gateway.WithLogger(logger))
+
+	h.ServeHTTP(httptest.NewRecorder(), urlencodedRequest("name=craig&message=hello"))
+
+	logs := logBuf.String()

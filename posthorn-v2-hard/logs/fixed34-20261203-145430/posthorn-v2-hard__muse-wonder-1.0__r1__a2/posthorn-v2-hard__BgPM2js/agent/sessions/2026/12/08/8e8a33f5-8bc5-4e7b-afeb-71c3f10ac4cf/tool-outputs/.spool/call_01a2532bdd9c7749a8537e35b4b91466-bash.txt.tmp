@@ -1,0 +1,1015 @@
+package smtp
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/craigmccaskill/posthorn/log"
+	"github.com/craigmccaskill/posthorn/metrics"
+	"github.com/craigmccaskill/posthorn/transport"
+)
+
+// Listener is the inbound SMTP ingress. Owns a TCP listener and a
+// goroutine per accepted connection. Implements ingress.Ingress.
+type Listener struct {
+	cfg       ListenerConfig
+	transport transport.Transport
+	maxBody   int64
+	tlsConfig *tls.Config // nil when RequireTLS is false and no client-cert
+	logger    *slog.Logger
+	recorder  *metrics.Recorder
+
+	mu       sync.Mutex
+	listener net.Listener
+	stopped  chan struct{}
+	wg       sync.WaitGroup
+}
+
+// New constructs a Listener from a validated config and a transport
+// instance. Returns an error if the TLS materials are configured but
+// can't be loaded. maxBodySize is the parsed byte count from
+// ListenerConfig.MaxMessageSize (caller parses; this package treats
+// it opaquely).
+func New(cfg ListenerConfig, tp transport.Transport, maxBodySize int64, logger *slog.Logger, recorder *metrics.Recorder) (*Listener, error) {
+	if logger == nil {
+		logger = log.Discard()
+	}
+	tlsCfg, err := buildTLSConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Listener{
+		cfg:       cfg,
+		transport: tp,
+		maxBody:   maxBodySize,
+		tlsConfig: tlsCfg,
+		logger:    logger,
+		recorder:  recorder,
+		stopped:   make(chan struct{}),
+	}, nil
+}
+
+// buildTLSConfig assembles the *tls.Config used for STARTTLS and (if
+// configured) client-cert verification. Returns nil when no TLS is
+// needed (RequireTLS false AND no client-cert auth).
+func buildTLSConfig(cfg ListenerConfig) (*tls.Config, error) {
+	mode := cfg.EffectiveAuthMode()
+	needsTLS := cfg.RequireTLS || mode == AuthClientCert || mode == AuthEither
+	if !needsTLS {
+		return nil, nil
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey)
+	if err != nil {
+		return nil, fmt.Errorf("smtp_listener: load TLS cert/key: %w", err)
+	}
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}
+	if mode == AuthClientCert || mode == AuthEither {
+		caBytes, err := os.ReadFile(cfg.ClientCertCA)
+		if err != nil {
+			return nil, fmt.Errorf("smtp_listener: read client_cert_ca: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caBytes) {
+			return nil, errors.New("smtp_listener: client_cert_ca: no certificates parsed")
+		}
+		tlsCfg.ClientCAs = pool
+		// VerifyClientCertIfGiven lets AUTH-PLAIN clients without a
+		// cert through (AuthEither path); for AuthClientCert we tighten
+		// the check at the session level after the handshake.
+		tlsCfg.ClientAuth = tls.VerifyClientCertIfGiven
+	}
+	return tlsCfg, nil
+}
+
+// Name returns "smtp" (ingress.Ingress interface).
+func (l *Listener) Name() string { return "smtp" }
+
+// Start opens the TCP listener and accepts connections until Stop is
+// called. Returns nil on graceful shutdown.
+func (l *Listener) Start(ctx context.Context) error {
+	ln, err := net.Listen("tcp", l.cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("smtp listen: %w", err)
+	}
+	l.mu.Lock()
+	l.listener = ln
+	l.mu.Unlock()
+
+	l.logger.Info("smtp ingress listening", slog.String("addr", l.cfg.Listen))
+
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			select {
+			case <-l.stopped:
+				return nil // graceful stop
+			default:
+				if errors.Is(err, net.ErrClosed) {
+					return nil
+				}
+				return fmt.Errorf("smtp accept: %w", err)
+			}
+		}
+		l.wg.Add(1)
+		go func(c net.Conn) {
+			defer l.wg.Done()
+			l.handleConnection(c)
+		}(conn)
+	}
+}
+
+// Stop signals the accept loop to return and waits for in-flight
+// sessions to complete (bounded by ctx).
+func (l *Listener) Stop(ctx context.Context) error {
+	l.mu.Lock()
+	if l.listener != nil {
+		_ = l.listener.Close()
+	}
+	close(l.stopped)
+	l.mu.Unlock()
+
+	// Wait for in-flight sessions with the context's deadline.
+	done := make(chan struct{})
+	go func() {
+		l.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		l.logger.Info("smtp ingress stopped")
+		return nil
+	case <-ctx.Done():
+		l.logger.Warn("smtp ingress shutdown deadline exceeded; in-flight sessions abandoned")
+		return ctx.Err()
+	}
+}
+
+// handleConnection sets up the session struct and runs the state
+// machine. Closes the connection on return.
+func (l *Listener) handleConnection(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	sess := newSession(conn, l)
+	sess.run()
+}
+
+// idleDeadline returns the absolute time at which an idle connection
+// should be timed out, given now and the configured idle timeout.
+func (l *Listener) idleDeadline(now time.Time) time.Time {
+	return now.Add(l.cfg.EffectiveIdleTimeout())
+}
+package smtp
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/textproto"
+	"strings"
+	"time"
+
+	uuid "github.com/google/uuid"
+
+	"github.com/craigmccaskill/posthorn/transport"
+)
+
+// session is the per-connection SMTP state machine.
+//
+// State transitions (RFC 5321-shaped, simplified to what Posthorn needs):
+//
+//	greeted    → TLS pending | AUTH | MAIL FROM ([require_tls=false] only)
+//	TLS pending → established (after STARTTLS handshake)
+//	established → AUTH | MAIL FROM ([if auth not required]) | client-cert-authed
+//	authed     → MAIL FROM
+//	in trx    → RCPT TO | DATA | RSET
+//	in data   → 250 OK (after `.`) | reset on error
+//
+// Invalid command sequences return 503 5.5.1 "Bad sequence of commands"
+// without leaving the current state.
+type session struct {
+	l       *Listener
+	conn    net.Conn
+	tp      *textproto.Conn
+	logger  *slog.Logger
+	id      string
+
+	// Negotiated state.
+	tlsActive       bool
+	authedUser      string // empty until auth completes
+	authedViaCert   bool
+
+	// Per-transaction state. Resets on RSET, MAIL FROM, or after
+	// successful DATA.
+	mailFrom    string
+	rcptTo      []string
+	transaction bool
+}
+
+func newSession(conn net.Conn, l *Listener) *session {
+	id := uuid.NewString()
+	logger := l.logger.With(
+		slog.String("session_id", id),
+		slog.String("ingress", "smtp"),
+		slog.String("remote_addr", conn.RemoteAddr().String()),
+	)
+	return &session{
+		l:      l,
+		conn:   conn,
+		tp:     textproto.NewConn(conn),
+		logger: logger,
+		id:     id,
+	}
+}
+
+// run executes the state machine until the client QUITs or the
+// connection closes / times out.
+func (s *session) run() {
+	s.logger.Info("smtp_session_open",
+		slog.String("tls", "no"),
+	)
+
+	if err := s.writeReply(220, "posthorn ready"); err != nil {
+		return
+	}
+
+	for {
+		if err := s.conn.SetReadDeadline(s.l.idleDeadline(time.Now())); err != nil {
+			return
+		}
+		line, err := s.tp.ReadLine()
+		if err != nil {
+			return
+		}
+		cmd, arg := splitCommand(line)
+		switch strings.ToUpper(cmd) {
+		case "EHLO":
+			s.handleEHLO(arg)
+		case "HELO":
+			s.handleHELO(arg)
+		case "STARTTLS":
+			if s.handleSTARTTLS() {
+				continue
+			}
+		case "AUTH":
+			s.handleAUTH(arg)
+		case "MAIL":
+			s.handleMAIL(arg)
+		case "RCPT":
+			s.handleRCPT(arg)
+		case "DATA":
+			s.handleDATA()
+		case "RSET":
+			s.resetTransaction()
+			_ = s.writeReply(250, "2.0.0 OK")
+		case "NOOP":
+			_ = s.writeReply(250, "2.0.0 OK")
+		case "QUIT":
+			_ = s.writeReply(221, "2.0.0 Bye")
+			s.logger.Info("smtp_session_close", slog.String("reason", "quit"))
+			return
+		default:
+			_ = s.writeReply(500, "5.5.1 Command unrecognized")
+		}
+	}
+}
+
+func (s *session) writeReply(code int, msg string) error {
+	return s.tp.PrintfLine("%d %s", code, msg)
+}
+
+func (s *session) writeMultilineReply(code int, lines []string) error {
+	for i, line := range lines {
+		sep := "-"
+		if i == len(lines)-1 {
+			sep = " "
+		}
+		if err := s.tp.PrintfLine("%d%s%s", code, sep, line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *session) handleEHLO(_ string) {
+	lines := []string{"posthorn"}
+	if s.l.tlsConfig != nil && !s.tlsActive {
+		lines = append(lines, "STARTTLS")
+	}
+	if !s.authRequiredAndMissing() || s.canAdvertiseAuth() {
+		// Advertise AUTH PLAIN when the operator's config has SMTP
+		// users (regardless of TLS state — stdlib PlainAuth will
+		// refuse to send creds in plaintext, which is fine).
+		if s.canAdvertiseAuth() {
+			lines = append(lines, "AUTH PLAIN")
+		}
+	}
+	if s.l.maxBody > 0 {
+		lines = append(lines, fmt.Sprintf("SIZE %d", s.l.maxBody))
+	}
+	_ = s.writeMultilineReply(250, lines)
+}
+
+func (s *session) handleHELO(_ string) {
+	_ = s.writeReply(250, "posthorn")
+}
+
+func (s *session) canAdvertiseAuth() bool {
+	mode := s.l.cfg.EffectiveAuthMode()
+	return mode == AuthSMTP || mode == AuthEither
+}
+
+func (s *session) authRequiredAndMissing() bool {
+	mode := s.l.cfg.EffectiveAuthMode()
+	switch mode {
+	case AuthNone:
+		// No auth required — the sender allowlist + recipient cap are
+		// the only gates. Only safe on private networks where network
+		// access already implies trust (Docker bridge, loopback).
+		return false
+	case AuthSMTP:
+		return s.authedUser == ""
+	case AuthClientCert:
+		return !s.authedViaCert
+	}
+	// AuthEither: missing if neither path succeeded.
+	return s.authedUser == "" && !s.authedViaCert
+}
+
+// handleSTARTTLS upgrades the connection. Returns true if the upgrade
+// happened (caller should continue the loop with the new conn); false
+// on error or unsupported config (writeReply already done).
+func (s *session) handleSTARTTLS() bool {
+	if s.l.tlsConfig == nil {
+		_ = s.writeReply(502, "5.5.1 STARTTLS not supported")
+		return false
+	}
+	if s.tlsActive {
+		_ = s.writeReply(503, "5.5.1 TLS already active")
+		return false
+	}
+	if err := s.writeReply(220, "2.0.0 Ready to start TLS"); err != nil {
+		return false
+	}
+	tlsConn := tls.Server(s.conn, s.l.tlsConfig)
+	if err := tlsConn.HandshakeContext(context.Background()); err != nil {
+		s.logger.Info("smtp_tls_handshake_failed", slog.String("error", err.Error()))
+		return false
+	}
+	s.conn = tlsConn
+	s.tp = textproto.NewConn(tlsConn)
+	s.tlsActive = true
+	// Reset session state per RFC: STARTTLS forgets any EHLO state.
+	s.resetTransaction()
+	s.authedUser = ""
+
+	// If the client presented a verified cert and we're in cert-auth
+	// mode, mark the session authed.
+	if len(tlsConn.ConnectionState().VerifiedChains) > 0 {
+		s.authedViaCert = true
+	}
+	s.logger.Info("smtp_tls_established")
+	return true
+}
+
+func (s *session) handleAUTH(arg string) {
+	if s.l.cfg.RequireTLS && !s.tlsActive {
+		_ = s.writeReply(530, "5.7.0 Must issue STARTTLS first")
+		return
+	}
+	if !s.canAdvertiseAuth() {
+		_ = s.writeReply(502, "5.5.1 AUTH not supported")
+		return
+	}
+	// Accept only AUTH PLAIN for v1.0.
+	const plainPrefix = "PLAIN"
+	if len(arg) < len(plainPrefix) || !strings.EqualFold(arg[:len(plainPrefix)], plainPrefix) {
+		_ = s.writeReply(504, "5.5.4 Auth mechanism not supported (PLAIN only)")
+		return
+	}
+	credsB64 := strings.TrimSpace(arg[len(plainPrefix):])
+	if credsB64 == "" {
+		_ = s.writeReply(334, "")
+		// Next line should be the base64 credentials.
+		line, err := s.tp.ReadLine()
+		if err != nil {
+			return
+		}
+		credsB64 = line
+	}
+	raw, err := base64.StdEncoding.DecodeString(credsB64)
+	if err != nil {
+		_ = s.writeReply(535, "5.7.8 Malformed AUTH credentials")
+		return
+	}
+	// PLAIN format: \x00<user>\x00<pass>
+	parts := bytes.SplitN(raw, []byte{0}, 3)
+	if len(parts) != 3 {
+		_ = s.writeReply(535, "5.7.8 Malformed AUTH credentials")
+		return
+	}
+	user := string(parts[1])
+	pass := string(parts[2])
+	if !s.verifyUser(user, pass) {
+		_ = s.writeReply(535, "5.7.8 Authentication failed")
+		s.logger.Info("smtp_auth_failed", slog.String("user", user))
+		return
+	}
+	s.authedUser = user
+	_ = s.writeReply(235, "2.7.0 Authentication successful")
+	s.logger.Info("smtp_auth_ok", slog.String("user", user))
+}
+
+func (s *session) verifyUser(user, pass string) bool {
+	for _, u := range s.l.cfg.SMTPUsers {
+		// Constant-time comparison so we don't leak which usernames
+		// exist via timing.
+		userMatch := subtle.ConstantTimeCompare([]byte(u.Username), []byte(user)) == 1
+		passMatch := subtle.ConstantTimeCompare([]byte(u.Password), []byte(pass)) == 1
+		if userMatch && passMatch {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *session) handleMAIL(arg string) {
+	if s.l.cfg.RequireTLS && !s.tlsActive {
+		_ = s.writeReply(530, "5.7.0 Must issue STARTTLS first")
+		return
+	}
+	if s.authRequiredAndMissing() {
+		_ = s.writeReply(530, "5.7.0 Authentication required")
+		return
+	}
+	addr := extractEnvelopeAddress(arg, "FROM:")
+	if addr == "" {
+		_ = s.writeReply(501, "5.5.4 Syntax: MAIL FROM:<address>")
+		return
+	}
+	if !matchesAllowlist(addr, s.l.cfg.AllowedSenders) {
+		_ = s.writeReply(550, "5.7.1 Sender not authorized")
+		s.logger.Info("smtp_sender_rejected", slog.String("from", addr))
+		return
+	}
+	s.resetTransaction()
+	s.mailFrom = addr
+	s.transaction = true
+	_ = s.writeReply(250, "2.1.0 OK")
+}
+
+func (s *session) handleRCPT(arg string) {
+	if !s.transaction {
+		_ = s.writeReply(503, "5.5.1 MAIL FROM required first")
+		return
+	}
+	addr := extractEnvelopeAddress(arg, "TO:")
+	if addr == "" {
+		_ = s.writeReply(501, "5.5.4 Syntax: RCPT TO:<address>")
+		return
+	}
+	cap := s.l.cfg.EffectiveMaxRecipients()
+	if cap > 0 && len(s.rcptTo) >= cap {
+		_ = s.writeReply(452, "4.5.3 Too many recipients")
+		return
+	}
+	if len(s.l.cfg.AllowedRecipients) > 0 && !matchesAllowlist(addr, s.l.cfg.AllowedRecipients) {
+		_ = s.writeReply(550, "5.7.1 Recipient not authorized")
+		s.logger.Info("smtp_recipient_rejected", slog.String("to", addr))
+		return
+	}
+	s.rcptTo = append(s.rcptTo, addr)
+	_ = s.writeReply(250, "2.1.5 OK")
+}
+
+func (s *session) handleDATA() {
+	if !s.transaction {
+		_ = s.writeReply(503, "5.5.1 MAIL FROM required first")
+		return
+	}
+	if len(s.rcptTo) == 0 {
+		_ = s.writeReply(503, "5.5.1 RCPT TO required first")
+		return
+	}
+	if err := s.writeReply(354, "End data with <CR><LF>.<CR><LF>"); err != nil {
+		return
+	}
+	// Bounded read; reject DATA exceeding the configured cap.
+	r := s.tp.DotReader()
+	buf := &bytes.Buffer{}
+	limited := io.LimitReader(r, s.l.maxBody+1) // +1 so we detect overflow
+	n, err := io.Copy(buf, limited)
+	if err != nil {
+		_ = s.writeReply(451, "4.3.0 Read error")
+		s.resetTransaction()
+		return
+	}
+	if s.l.maxBody > 0 && n > s.l.maxBody {
+		_ = s.writeReply(552, "5.3.4 Message too big")
+		s.resetTransaction()
+		// Drain any remaining data so the protocol state stays valid.
+		_, _ = io.Copy(io.Discard, r)
+		return
+	}
+
+	msg, err := parseMIMEToMessage(buf.Bytes(), s.mailFrom, s.rcptTo)
+	if err != nil {
+		_ = s.writeReply(550, "5.6.0 Malformed message: "+err.Error())
+		s.resetTransaction()
+		return
+	}
+
+	// Hand off to the outbound transport.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	submissionID := uuid.NewString()
+	result, sendErr := s.l.transport.Send(ctx, msg)
+	if sendErr != nil {
+		_ = s.writeReply(451, "4.0.0 Upstream transport failed")
+		s.logger.Error("smtp_submission_failed",
+			slog.String("submission_id", submissionID),
+			slog.String("error", sendErr.Error()),
+		)
+		s.recordSendFailed(sendErr)
+		s.resetTransaction()
+		return
+	}
+	_ = s.writeReply(250, "2.0.0 OK queued as "+submissionID)
+	s.logger.Info("smtp_submission_sent",
+		slog.String("submission_id", submissionID),
+		slog.String("transport_message_id", result.MessageID),
+		slog.Int64("size_bytes", n),
+	)
+	s.recordSendOk()
+	s.resetTransaction()
+}
+
+func (s *session) recordSendOk() {
+	if s.l.recorder == nil {
+		return
+	}
+	// Use a synthetic "smtp" ingress label so operators can split
+	// inbound-via-HTTP from inbound-via-SMTP in metrics.
+	s.l.recorder.Sent("smtp_listener", s.l.cfg.Transport.Type, 0)
+}
+
+func (s *session) recordSendFailed(err error) {
+	if s.l.recorder == nil {
+		return
+	}
+	cls := "unknown"
+	var te *transport.TransportError
+	if asTransportError(err, &te) {
+		cls = te.Class.String()
+	}
+	s.l.recorder.Failed("smtp_listener", s.l.cfg.Transport.Type, cls)
+}
+
+// asTransportError is a small wrapper around errors.As to avoid an
+// extra import line at the call site.
+func asTransportError(err error, out **transport.TransportError) bool {
+	for cur := err; cur != nil; cur = unwrap(cur) {
+		if te, ok := cur.(*transport.TransportError); ok {
+			*out = te
+			return true
+		}
+	}
+	return false
+}
+
+func unwrap(err error) error {
+	if u, ok := err.(interface{ Unwrap() error }); ok {
+		return u.Unwrap()
+	}
+	return nil
+}
+
+func (s *session) resetTransaction() {
+	s.mailFrom = ""
+	s.rcptTo = nil
+	s.transaction = false
+}
+
+// splitCommand returns ("EHLO", "client.host") for "EHLO client.host"
+// and ("QUIT", "") for "QUIT".
+func splitCommand(line string) (cmd, arg string) {
+	idx := strings.IndexByte(line, ' ')
+	if idx < 0 {
+		return line, ""
+	}
+	return line[:idx], line[idx+1:]
+}
+
+// extractEnvelopeAddress parses the address portion of a MAIL FROM or
+// RCPT TO argument. Examples:
+//
+//	"FROM:<noreply@example.com>" → "noreply@example.com"
+//	"TO:<a@b.com> SIZE=1024"     → "a@b.com"
+//
+// prefix is the expected SMTP prefix ("FROM:" or "TO:"); case-
+// insensitive. Returns "" on parse failure.
+func extractEnvelopeAddress(arg, prefix string) string {
+	if len(arg) < len(prefix) || !strings.EqualFold(arg[:len(prefix)], prefix) {
+		return ""
+	}
+	rest := strings.TrimSpace(arg[len(prefix):])
+	if !strings.HasPrefix(rest, "<") {
+		return ""
+	}
+	end := strings.IndexByte(rest, '>')
+	if end < 0 {
+		return ""
+	}
+	return rest[1:end]
+}
+
+// matchesAllowlist returns true if addr matches one of the entries. An
+// entry can be an exact address ("noreply@example.com") or a domain
+// wildcard ("*@example.com"). Star ("*") matches anything.
+func matchesAllowlist(addr string, allowlist []string) bool {
+	for _, entry := range allowlist {
+		if entry == "*" {
+			return true
+		}
+		if entry == addr {
+			return true
+		}
+		if strings.HasPrefix(entry, "*@") {
+			domain := entry[2:]
+			if at := strings.IndexByte(addr, '@'); at >= 0 && addr[at+1:] == domain {
+				return true
+			}
+		}
+	}
+	return false
+}
+package smtp
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
+	"strings"
+
+	"github.com/craigmccaskill/posthorn/transport"
+)
+
+// parseMIMEToMessage converts a DATA blob into a transport.Message
+// (FR68, NFR22).
+//
+// Key NFR22 invariants:
+//
+//   - The transport.Message.To field is taken from envelopeRcpts (the
+//     SMTP RCPT TO commands), NEVER from the MIME `To:`/`Cc:`/`Bcc:`
+//     headers. A malicious client sending `Subject: hi\r\nBcc: victim`
+//     can't add recipients to the outbound send — `Bcc:` lands in the
+//     parsed header map but never reaches the transport.
+//
+//   - The MIME `From:` and `Subject:` headers are passed to the
+//     transport as structured string values. The transport's own NFR1
+//     defense (struct-based JSON marshaling, multipart writers) prevents
+//     CRLF in those values from constructing sibling headers in the
+//     outbound message.
+//
+//   - For multipart bodies we prefer the `text/plain` part; HTML-only
+//     bodies are rejected (v2 will add HTML support).
+func parseMIMEToMessage(data []byte, envelopeFrom string, envelopeRcpts []string) (transport.Message, error) {
+	m, err := mail.ReadMessage(bytes.NewReader(data))
+	if err != nil {
+		return transport.Message{}, fmt.Errorf("parse MIME headers: %w", err)
+	}
+
+	// Decode the Subject header (RFC 2047 unfold/decode if needed).
+	dec := &mime.WordDecoder{}
+	subject, err := dec.DecodeHeader(m.Header.Get("Subject"))
+	if err != nil {
+		// Pass through undecoded on error rather than failing the send.
+		subject = m.Header.Get("Subject")
+	}
+
+	// From: header is what we'll set as the outbound From. Decode
+	// any RFC 2047 encoded display name.
+	fromHdr := m.Header.Get("From")
+	if decoded, err := dec.DecodeHeader(fromHdr); err == nil {
+		fromHdr = decoded
+	}
+	if fromHdr == "" {
+		// Fall back to the envelope sender — RFC 5321 requires it
+		// even when the message lacks a From header.
+		fromHdr = envelopeFrom
+	}
+
+	// Reply-To: optional pass-through.
+	replyTo := m.Header.Get("Reply-To")
+	if decoded, err := dec.DecodeHeader(replyTo); err == nil {
+		replyTo = decoded
+	}
+
+	body, err := extractPlainTextBody(m)
+	if err != nil {
+		return transport.Message{}, err
+	}
+
+	return transport.Message{
+		From:     fromHdr,
+		To:       append([]string(nil), envelopeRcpts...), // FR68/NFR22: envelope only
+		ReplyTo:  replyTo,
+		Subject:  subject,
+		BodyText: body,
+	}, nil
+}
+
+// extractPlainTextBody returns the text/plain content of a parsed MIME
+// message. For multipart messages, walks the parts and prefers
+// text/plain over text/html. HTML-only messages are rejected with a
+// clear error (HTML body support is v2 scope).
+func extractPlainTextBody(m *mail.Message) (string, error) {
+	contentType := m.Header.Get("Content-Type")
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		// No Content-Type → assume text/plain US-ASCII per RFC 822.
+		buf, err := io.ReadAll(m.Body)
+		if err != nil {
+			return "", fmt.Errorf("read body: %w", err)
+		}
+		return string(buf), nil
+	}
+
+	switch {
+	case mediaType == "" || strings.HasPrefix(mediaType, "text/plain"):
+		buf, err := io.ReadAll(m.Body)
+		if err != nil {
+			return "", fmt.Errorf("read body: %w", err)
+		}
+		return string(buf), nil
+	case strings.HasPrefix(mediaType, "text/html"):
+		return "", fmt.Errorf("HTML-only message body not supported in v1.0; send multipart/alternative with a text/plain part")
+	case strings.HasPrefix(mediaType, "multipart/"):
+		boundary := params["boundary"]
+		if boundary == "" {
+			return "", fmt.Errorf("multipart Content-Type missing boundary")
+		}
+		return readPlainTextFromMultipart(m.Body, boundary)
+	default:
+		return "", fmt.Errorf("unsupported Content-Type: %s", mediaType)
+	}
+}
+
+// readPlainTextFromMultipart walks the parts of a multipart body and
+// returns the first text/plain content found. Returns an error if no
+// text/plain part exists.
+func readPlainTextFromMultipart(body io.Reader, boundary string) (string, error) {
+	mr := multipart.NewReader(body, boundary)
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			return "", fmt.Errorf("multipart message has no text/plain part")
+		}
+		if err != nil {
+			return "", fmt.Errorf("multipart read: %w", err)
+		}
+		ct := part.Header.Get("Content-Type")
+		mediaType, _, _ := mime.ParseMediaType(ct)
+		if mediaType == "" || strings.HasPrefix(mediaType, "text/plain") {
+			buf, err := io.ReadAll(part)
+			_ = part.Close()
+			if err != nil {
+				return "", fmt.Errorf("read text/plain part: %w", err)
+			}
+			return string(buf), nil
+		}
+		_ = part.Close()
+	}
+}
+// Package smtp implements Posthorn's inbound SMTP listener (FR60–FR68,
+// NFR22, NFR23, ADR-12, ADR-13). Internal apps that emit SMTP — Ghost's
+// admin login, Gitea's notifications, legacy on-prem systems — point at
+// this listener and Posthorn forwards their messages via the configured
+// outbound HTTP API transport.
+//
+// Posthorn is NOT a mail server. It doesn't host mailboxes, doesn't act
+// as an MX, doesn't do inbound receive-side spam filtering. The SMTP
+// listener is an authenticated relay for known internal clients only —
+// open-relay prevention (sender allowlist + recipient allowlist/cap +
+// AUTH required + STARTTLS required) is the structural defense.
+package smtp
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/craigmccaskill/posthorn/config"
+)
+
+// AuthMode selects which authentication shapes the listener accepts.
+type AuthMode string
+
+const (
+	// AuthSMTP requires SMTP AUTH PLAIN (FR63). The default.
+	AuthSMTP AuthMode = "smtp-auth"
+	// AuthClientCert requires a TLS client certificate signed by the
+	// configured CA (FR63, FR66).
+	AuthClientCert AuthMode = "client-cert"
+	// AuthEither accepts either SMTP AUTH or client-cert.
+	AuthEither AuthMode = "either"
+	// AuthNone disables authentication on the listener. The sender
+	// allowlist + recipient cap remain in force as the only gates.
+	// Only safe when the listener is bound to a private network
+	// (Docker bridge, loopback) where network access already implies
+	// trust. The validator refuses to combine AuthNone with a public
+	// bind address only by convention — exposing a bare-listener
+	// publicly is the operator's responsibility to avoid.
+	AuthNone AuthMode = "none"
+)
+
+// User is a single SMTP AUTH PLAIN credential pair.
+type User struct {
+	Username string `toml:"username"`
+	Password string `toml:"password"`
+}
+
+// ListenerConfig is the top-level [smtp_listener] block. When the
+// operator's TOML includes this block, cmd/posthorn starts an SMTP
+// ingress alongside the HTTP one.
+type ListenerConfig struct {
+	// Listen is the TCP address (e.g. ":2525"). Required.
+	Listen string `toml:"listen"`
+
+	// RequireTLS forces STARTTLS upgrade before AUTH/MAIL/RCPT.
+	// Default true; setting to false is not recommended outside local
+	// development.
+	RequireTLS bool `toml:"require_tls"`
+
+	// TLSCert / TLSKey are filesystem paths to the certificate and
+	// key used for STARTTLS. Required when RequireTLS is true OR when
+	// AuthRequired is "client-cert" (TLS is mandatory for cert auth).
+	TLSCert string `toml:"tls_cert"`
+	TLSKey  string `toml:"tls_key"`
+
+	// ClientCertCA is the filesystem path to a PEM-encoded CA bundle
+	// whose-signed client certs are accepted. Required when
+	// AuthRequired is "client-cert" or "either".
+	ClientCertCA string `toml:"client_cert_ca"`
+
+	// AuthRequired selects the auth mode. Default "smtp-auth".
+	AuthRequired AuthMode `toml:"auth_required"`
+
+	// SMTPUsers is the list of valid AUTH PLAIN credential pairs.
+	// Required when AuthRequired is "smtp-auth" or "either".
+	SMTPUsers []User `toml:"smtp_users"`
+
+	// AllowedSenders is the sender allowlist (FR64). Each entry is
+	// either an exact address (`noreply@example.com`) or a domain
+	// wildcard (`*@example.com`). Required (non-empty).
+	AllowedSenders []string `toml:"allowed_senders"`
+
+	// AllowedRecipients is the recipient allowlist (FR65). Same
+	// syntax as AllowedSenders. EITHER this or MaxRecipientsPerSession
+	// must be set to a meaningful bound.
+	AllowedRecipients []string `toml:"allowed_recipients"`
+
+	// MaxRecipientsPerSession is the open-relay-prevention cap on
+	// RCPT TO commands per session (FR65). Default 10 when unset and
+	// AllowedRecipients is empty.
+	MaxRecipientsPerSession int `toml:"max_recipients_per_session"`
+
+	// MaxMessageSize is the maximum DATA blob size (FR66). Format
+	// matches the existing max_body_size shape ("1MB", "32KB", etc.).
+	// Default "1MB".
+	MaxMessageSize string `toml:"max_message_size"`
+
+	// IdleTimeout closes a connection idle this long. Default 60s.
+	IdleTimeout config.Duration `toml:"idle_timeout"`
+
+	// Transport is the outbound transport block — same shape as
+	// [endpoints.transport] (FR68).
+	Transport config.TransportConfig `toml:"transport"`
+}
+
+// Validate runs parse-time checks on the listener config. Returns the
+// first error so operators see actionable feedback. Order: listen,
+// allowed_senders (most fundamental), auth shape, TLS shape, then
+// detail checks.
+func (c *ListenerConfig) Validate() error {
+	if c.Listen == "" {
+		return errors.New("smtp_listener.listen is required (e.g., \":2525\")")
+	}
+	if len(c.AllowedSenders) == 0 {
+		return errors.New("smtp_listener.allowed_senders: required (non-empty); open-relay prevention demands a sender allowlist")
+	}
+	mode := c.AuthRequired
+	if mode == "" {
+		mode = AuthSMTP
+	}
+	switch mode {
+	case AuthSMTP, AuthClientCert, AuthEither, AuthNone:
+		// ok
+	default:
+		return fmt.Errorf("smtp_listener.auth_required: must be one of %q, %q, %q, or %q; got %q — see /deployment/api-mode-deployment/ for the internal-only deployment pattern",
+			AuthSMTP, AuthClientCert, AuthEither, AuthNone, c.AuthRequired)
+	}
+
+	// AuthSMTP / AuthEither require at least one user.
+	if mode == AuthSMTP || mode == AuthEither {
+		if len(c.SMTPUsers) == 0 {
+			return fmt.Errorf("smtp_listener.smtp_users: at least one user required when auth_required = %q", mode)
+		}
+		for i, u := range c.SMTPUsers {
+			if strings.TrimSpace(u.Username) == "" {
+				return fmt.Errorf("smtp_listener.smtp_users[%d].username: required", i)
+			}
+			if u.Password == "" {
+				return fmt.Errorf("smtp_listener.smtp_users[%d].password: required", i)
+			}
+		}
+	}
+
+	// Client-cert mode requires a CA.
+	if mode == AuthClientCert || mode == AuthEither {
+		if c.ClientCertCA == "" {
+			return fmt.Errorf("smtp_listener.client_cert_ca: required when auth_required = %q", mode)
+		}
+	}
+
+	// STARTTLS / TLS-only client cert require cert + key.
+	// AuthNone with require_tls=false is the intentional internal-network
+	// path that skips both — the sender allowlist + recipient cap remain
+	// as the only gates, appropriate only on a private network where
+	// network access already implies trust.
+	if c.RequireTLS || mode == AuthClientCert || mode == AuthEither {
+		if c.TLSCert == "" {
+			return errors.New("smtp_listener.tls_cert: required when require_tls=true or auth_required includes client-cert")
+		}
+		if c.TLSKey == "" {
+			return errors.New("smtp_listener.tls_key: required when require_tls=true or auth_required includes client-cert")
+		}
+	}
+
+	// Open-relay prevention (FR65): require one of allowlist or cap.
+	if len(c.AllowedRecipients) == 0 && c.MaxRecipientsPerSession == 0 {
+		// Both unset — set a default cap rather than leaving the
+		// listener as an open relay. Operator can explicitly opt
+		// into "no cap" by setting a very large value or supplying
+		// an allowlist with "*".
+		// Documented default: 10.
+	} else if c.MaxRecipientsPerSession < 0 {
+		return fmt.Errorf("smtp_listener.max_recipients_per_session: must be non-negative, got %d", c.MaxRecipientsPerSession)
+	}
+
+	if c.IdleTimeout.Std() < 0 {
+		return fmt.Errorf("smtp_listener.idle_timeout: must be non-negative, got %v", c.IdleTimeout.Std())
+	}
+
+	return nil
+}
+
+// EffectiveAuthMode returns the configured AuthRequired, defaulting to
+// AuthSMTP when unset.
+func (c *ListenerConfig) EffectiveAuthMode() AuthMode {
+	if c.AuthRequired == "" {
+		return AuthSMTP
+	}
+	return c.AuthRequired
+}
+
+// EffectiveMaxRecipients returns the configured cap, defaulting to 10
+// when unset and AllowedRecipients is also empty.
+func (c *ListenerConfig) EffectiveMaxRecipients() int {
+	if c.MaxRecipientsPerSession > 0 {
+		return c.MaxRecipientsPerSession
+	}
+	if len(c.AllowedRecipients) == 0 {
+		return 10 // default open-relay-prevention cap
+	}
+	// Allowlist is in effect; allow unlimited recipients matching it.
+	return 0
+}
+
+// EffectiveIdleTimeout returns the configured idle timeout, defaulting
+// to 60s when unset.
+func (c *ListenerConfig) EffectiveIdleTimeout() time.Duration {
+	if c.IdleTimeout.Std() == 0 {
+		return 60 * time.Second
+	}
+	return c.IdleTimeout.Std()
+}
