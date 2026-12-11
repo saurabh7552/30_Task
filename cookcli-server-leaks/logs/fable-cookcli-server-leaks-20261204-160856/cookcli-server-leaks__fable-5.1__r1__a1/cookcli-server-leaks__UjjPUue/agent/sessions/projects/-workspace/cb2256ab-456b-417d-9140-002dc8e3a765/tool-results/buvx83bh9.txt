@@ -1,0 +1,1197 @@
+use crate::server::handlers::common::check_path;
+use crate::server::{activity, AppState};
+use crate::util::recipe_info::{resolve_recipe_info, RecipeInfo};
+use crate::util::PARSER;
+use crate::web::viewer::Viewer;
+use anyhow::Context as _;
+use axum::{
+    extract::{Extension, State},
+    http::StatusCode,
+    Json,
+};
+use camino::{Utf8Path, Utf8PathBuf};
+use cookcli_core::shopping_list::{
+    extract_ingredients, recipe_display_name, ExtractOptions, ScaledRecipe, ShoppingIngredients,
+    ShoppingListStore, StoredEntry,
+};
+use cooklang::ingredient_list::IngredientList;
+use serde::Deserialize;
+use serde_json;
+use std::sync::Arc;
+
+#[derive(Debug, Deserialize)]
+pub struct RecipeRequest {
+    recipe: String,
+    scale: Option<f64>,
+    /// Which sub-recipe references to include. `None` = all.
+    included_references: Option<Vec<String>>,
+}
+
+pub async fn shopping_list(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Json(payload): axum::extract::Json<Vec<RecipeRequest>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let mut ingredients = ShoppingIngredients::default();
+    let core_ctx = cookcli_core::Context::new(state.base_path.clone());
+
+    for entry in payload {
+        let name = entry.recipe;
+        // Straight to `cooklang_find`, which joins it to the recipe directory
+        // and asks the filesystem. Checked before that happens, not after:
+        // on Windows, merely looking up `\\host\share` hands that host the
+        // user's NTLM hash.
+        check_path(&name)?;
+        let recipe = ScaledRecipe {
+            source: cookcli_core::RecipeSource::Path(name.as_str().into()),
+            scale: entry.scale.unwrap_or(1.0),
+        };
+
+        let diagnostics = extract_ingredients(
+            &core_ctx,
+            &recipe,
+            &ExtractOptions {
+                ignore_references: false,
+                included_references: entry.included_references.as_deref(),
+                // The web list has no way to choose optional ingredients yet,
+                // so it keeps listing them alongside the required ones.
+                include_optional: true,
+            },
+            &mut ingredients,
+        )
+        .map_err(|e| {
+            tracing::error!("Error processing recipe: {}", e);
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+        })?;
+
+        for diagnostic in diagnostics {
+            tracing::warn!("Recipe '{}': {}", name, diagnostic.message);
+        }
+    }
+
+    let mut list = merged(ingredients);
+
+    // Load aisle configuration with lenient parsing
+    let aisle_content = if let Some(path) = &state.aisle_file() {
+        match std::fs::read_to_string(path) {
+            Ok(content) => {
+                tracing::debug!("Loaded aisle file from: {:?}", path);
+                content
+            }
+            Err(e) => {
+                tracing::warn!("Failed to read aisle file from {:?}: {}", path, e);
+                String::new()
+            }
+        }
+    } else {
+        tracing::debug!("No aisle file configured");
+        String::new()
+    };
+
+    // Parse aisle with lenient parsing
+    let aisle_result = cooklang::aisle::parse_lenient(&aisle_content);
+
+    if aisle_result.report().has_warnings() {
+        for warning in aisle_result.report().warnings() {
+            tracing::warn!("Aisle configuration warning: {}", warning);
+        }
+    }
+
+    let aisle = aisle_result.output().cloned().unwrap_or_default();
+
+    // Load pantry configuration
+    let pantry_conf = if let Some(path) = &state.pantry_path {
+        match std::fs::read_to_string(path) {
+            Ok(content) => {
+                tracing::debug!("Loaded pantry file from: {:?}", path);
+                // Parse pantry file using cooklang pantry parser
+                let result = cooklang::pantry::parse_lenient(&content);
+
+                if result.report().has_warnings() {
+                    for warning in result.report().warnings() {
+                        tracing::warn!("Pantry configuration warning: {}", warning);
+                    }
+                }
+
+                result.output().cloned()
+            }
+            Err(e) => {
+                tracing::warn!("Failed to read pantry file from {:?}: {}", path, e);
+                None
+            }
+        }
+    } else {
+        tracing::debug!("No pantry file configured");
+        None
+    };
+
+    // Use common names from aisle configuration
+    list = list.use_common_names(&aisle, PARSER.converter());
+
+    // Track pantry items that were found and subtracted (excluding zero quantities)
+    let mut pantry_items = Vec::new();
+    if let Some(ref pantry) = pantry_conf {
+        // Check which items from the original list are in the pantry with non-zero quantity
+        for (ingredient_name, _) in list.iter() {
+            if let Some((_, pantry_item)) = pantry.find_ingredient(ingredient_name) {
+                // Check if the pantry item has a non-zero quantity
+                if let Some(qty_str) = pantry_item.quantity() {
+                    // Special case for unlimited
+                    if qty_str == "unlim" || qty_str == "unlimited" {
+                        pantry_items.push(ingredient_name.clone());
+                    } else if let Some((value, _)) = pantry_item.parsed_quantity() {
+                        // Only include if quantity is greater than 0
+                        if value > 0.0 {
+                            pantry_items.push(ingredient_name.clone());
+                        }
+                    }
+                } else {
+                    // No quantity specified means we have it (backward compatibility)
+                    pantry_items.push(ingredient_name.clone());
+                }
+            }
+        }
+    }
+
+    // Apply pantry subtraction if pantry is available
+    let final_list = if let Some(ref pantry) = pantry_conf {
+        list.subtract_pantry(pantry, PARSER.converter())
+    } else {
+        list
+    };
+
+    let categories = final_list.categorize(&aisle);
+
+    // Build the response
+    let mut shopping_categories = Vec::new();
+
+    for (category, items) in categories {
+        let mut entries: Vec<(String, _)> = items.into_iter().collect();
+
+        // The "other" bucket holds ingredients with no aisle category. They
+        // arrive in recipe insertion order, which is unhelpful when scanning
+        // a long list — sort alphabetically (case-insensitive) so shoppers
+        // can find items predictably.
+        if category == "other" {
+            entries.sort_by_key(|(a, _)| a.to_lowercase());
+        }
+
+        let mut shopping_items = Vec::new();
+        for (name, qty) in entries {
+            let item_json = serde_json::json!({
+                "name": name,
+                // Not `into_vec()`: that yields the components in the group's
+                // own random order, so an ingredient measured two ways came
+                // back differently on every request.
+                "quantities": crate::util::format::quantity::ordered_components(&qty)
+            });
+            shopping_items.push(item_json);
+        }
+
+        if !shopping_items.is_empty() {
+            shopping_categories.push(serde_json::json!({
+                "category": category,
+                "items": shopping_items
+            }));
+        }
+    }
+
+    // Load checked state
+    let store = ShoppingListStore::new(&state.base_path);
+    let checked = store.checked_set().unwrap_or_default();
+
+    let json_value = serde_json::json!({
+        "categories": shopping_categories,
+        "pantry_items": pantry_items,
+        "checked": checked.into_iter().collect::<Vec<_>>()
+    });
+    Ok(Json(json_value))
+}
+
+pub async fn get_shopping_list_items(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<StoredEntry>>, (StatusCode, Json<serde_json::Value>)> {
+    let store = ShoppingListStore::new(&state.base_path);
+    let mut items = store.load().map_err(|e| {
+        tracing::error!("Failed to load shopping list: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    let core_ctx = cookcli_core::Context::new(state.base_path.clone());
+    name_by_title(&core_ctx, &mut items);
+    Ok(Json(items))
+}
+
+/// Name every entry — menus, the recipes in them, and the sub-recipes each
+/// pulls in — by the title its file declares rather than by its file name.
+///
+/// Done on the way out rather than stored, so a list written before this, or
+/// a recipe retitled since, still shows the current title.
+fn name_by_title(ctx: &cookcli_core::Context, entries: &mut [StoredEntry]) {
+    for entry in entries {
+        // `None` only when the stored path is not one to look up; keep the
+        // file name then, and read sub-references from the root.
+        let path = cookcli_core::resolve_reference(Utf8Path::new(""), &entry.path);
+        if let Some(title) = path.as_deref().and_then(|path| recipe_title(ctx, path)) {
+            entry.name = title;
+        }
+
+        if let Some(refs) = &entry.included_references {
+            // A reference that steps up does so from the directory of the
+            // recipe writing it — see `resolve_reference`.
+            let dir = path
+                .as_deref()
+                .and_then(Utf8Path::parent)
+                .unwrap_or(Utf8Path::new(""));
+            entry.included_reference_names = Some(
+                refs.iter()
+                    .map(|reference| {
+                        cookcli_core::resolve_reference(dir, reference)
+                            .and_then(|path| recipe_title(ctx, &path))
+                            .unwrap_or_else(|| recipe_display_name(reference))
+                    })
+                    .collect(),
+            );
+        }
+
+        if let Some(recipes) = &mut entry.recipes {
+            name_by_title(ctx, recipes);
+        }
+    }
+}
+
+/// The recipe's metadata `title`, or its file stem when it declares none.
+/// `None` when it cannot be read, so the caller keeps the name it has.
+///
+/// `path` must already be a safe relative path: `cooklang-find` joins it to
+/// the recipe directory and asks the filesystem.
+fn recipe_title(ctx: &cookcli_core::Context, path: &Utf8Path) -> Option<String> {
+    let request = cookcli_core::recipe::ReadRequest {
+        source: cookcli_core::RecipeSource::Path(path.to_owned()),
+        scale: 1.0,
+    };
+    match cookcli_core::recipe::read(ctx, request) {
+        Ok(outcome) => Some(outcome.value.title).filter(|title| !title.is_empty()),
+        Err(e) => {
+            tracing::debug!("No title for shopping list entry '{path}': {e}");
+            None
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddItemRequest {
+    pub path: String,
+    pub scale: f64,
+    /// Which sub-recipe references to include. `None` = all (menus, backward compat).
+    pub included_references: Option<Vec<String>>,
+}
+
+pub async fn add_to_shopping_list(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Json(payload): Json<AddItemRequest>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    // Nothing is read here, but the path is persisted and resolved later —
+    // by `/api/shopping_list` when the page posts it back, and by
+    // `aggregate_current_ingredient_names` on the way to a compact. Refuse it
+    // at the door rather than storing something those have to defend against.
+    check_path(&payload.path)?;
+
+    let store = ShoppingListStore::new(&state.base_path);
+    let added = format!(
+        "added {}{} to the shopping list",
+        activity::quoted(&payload.path),
+        scaled(payload.scale)
+    );
+    // `name` is derived from `path` on load — any client-supplied display
+    // name would be silently discarded, so it's not accepted here.
+    let item = StoredEntry {
+        name: recipe_display_name(&payload.path),
+        path: payload.path,
+        scale: payload.scale,
+        included_references: payload.included_references,
+        included_reference_names: None,
+        recipes: None,
+    };
+
+    store.add(item).map_err(|e| {
+        tracing::error!("Failed to add to shopping list: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    activity::record(&viewer, added);
+
+    Ok(StatusCode::OK)
+}
+
+/// ` ×2` after what was added at another scale than 1, nothing otherwise.
+fn scaled(scale: f64) -> String {
+    if scale == 1.0 {
+        String::new()
+    } else {
+        format!(" ×{scale}")
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RemoveItemRequest {
+    pub path: String,
+}
+
+pub async fn remove_from_shopping_list(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Json(payload): Json<RemoveItemRequest>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    let store = ShoppingListStore::new(&state.base_path);
+    store.remove(&payload.path).map_err(|e| {
+        tracing::error!("Failed to remove from shopping list: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    activity::record(
+        &viewer,
+        format_args!(
+            "removed {} from the shopping list",
+            activity::quoted(&payload.path)
+        ),
+    );
+
+    // Compact the checked log now that one recipe is gone: stale checks
+    // (ingredients no longer referenced by any remaining recipe) can drop.
+    // Best-effort — a failure here must not break the remove itself.
+    // Serialize against concurrent check/uncheck/compact.
+    let _guard = state.checked_log_lock.lock().await;
+    match aggregate_current_ingredient_names(&state) {
+        Ok(names) => {
+            if let Err(e) = store.compact(names) {
+                tracing::warn!("Failed to compact checked log after remove: {:?}", e);
+            }
+        }
+        Err(e) => tracing::warn!(
+            "Skipping compact after remove — aggregation failed: {:?}",
+            e
+        ),
+    }
+
+    Ok(StatusCode::OK)
+}
+
+pub async fn clear_shopping_list(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    // Acquire the checked-log lock so a concurrent check/uncheck can't
+    // recreate `.shopping-checked` between our remove_file and the caller's
+    // view of a cleared list.
+    let _guard = state.checked_log_lock.lock().await;
+    let store = ShoppingListStore::new(&state.base_path);
+    store.clear().map_err(|e| {
+        tracing::error!("Failed to clear shopping list: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    activity::record(&viewer, "cleared the shopping list");
+
+    Ok(StatusCode::OK)
+}
+
+// -- Check/uncheck endpoints --
+
+#[derive(Debug, Deserialize)]
+pub struct CheckItemRequest {
+    pub name: String,
+}
+
+impl CheckItemRequest {
+    /// The ingredient's name, trimmed, as the checked log reads it back.
+    ///
+    /// A blank name only wrote a `+ ` line matching nothing, and a line break
+    /// would turn one request into several log entries, so both are refused.
+    fn ingredient(&self) -> Result<&str, (StatusCode, Json<serde_json::Value>)> {
+        let name = self.name.trim();
+        if name.is_empty() || name.contains(['\n', '\r']) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "Invalid ingredient name" })),
+            ));
+        }
+        Ok(name)
+    }
+}
+
+pub async fn check_shopping_item(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Json(payload): Json<CheckItemRequest>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    let name = payload.ingredient()?;
+    let _guard = state.checked_log_lock.lock().await;
+    let store = ShoppingListStore::new(&state.base_path);
+    store.check(name).map_err(|e| {
+        tracing::error!("Failed to check item: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    activity::record(
+        &viewer,
+        format_args!(
+            "checked off {} on the shopping list",
+            activity::quoted(name)
+        ),
+    );
+    Ok(StatusCode::OK)
+}
+
+pub async fn uncheck_shopping_item(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Json(payload): Json<CheckItemRequest>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    let name = payload.ingredient()?;
+    let _guard = state.checked_log_lock.lock().await;
+    let store = ShoppingListStore::new(&state.base_path);
+    store.uncheck(name).map_err(|e| {
+        tracing::error!("Failed to uncheck item: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    activity::record(
+        &viewer,
+        format_args!("unchecked {} on the shopping list", activity::quoted(name)),
+    );
+    Ok(StatusCode::OK)
+}
+
+pub async fn get_checked_items(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<String>>, (StatusCode, Json<serde_json::Value>)> {
+    let store = ShoppingListStore::new(&state.base_path);
+    let checked = store.checked_set().map_err(|e| {
+        tracing::error!("Failed to get checked items: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    Ok(Json(checked.into_iter().collect()))
+}
+
+pub async fn compact_checked(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    let _guard = state.checked_log_lock.lock().await;
+    let store = ShoppingListStore::new(&state.base_path);
+    let names = aggregate_current_ingredient_names(&state).map_err(|e| {
+        tracing::error!("Failed to aggregate ingredients for compact: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    store.compact(names).map_err(|e| {
+        tracing::error!("Failed to compact checked list: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+    activity::record(
+        &viewer,
+        "dropped the shopping list's checks for items no longer on it",
+    );
+    Ok(StatusCode::OK)
+}
+
+/// Aggregate the ingredient names a user would see for the currently-stored
+/// shopping list. Walks every recipe reference persisted in `.shopping-list`
+/// and expands it through `extract_ingredients`, honoring any
+/// `included_references` and recipe scale factors.
+///
+/// Returns names in their raw (non-common) form — `compact_checked` does a
+/// case-insensitive comparison so that's fine for the stale-check step.
+///
+/// Returns `Err(..)` if any recipe fails to parse. The caller should refuse
+/// to compact in that case — a partial ingredient set would mark otherwise-
+/// valid checks as stale and wipe them, which is how the original bug this
+/// module was fixing manifested.
+fn aggregate_current_ingredient_names(state: &AppState) -> anyhow::Result<Vec<String>> {
+    let store = ShoppingListStore::new(&state.base_path);
+    let items = store.load()?;
+    let mut list = ShoppingIngredients::default();
+    let core_ctx = cookcli_core::Context::new(state.base_path.clone());
+
+    // Each entry is aggregated independently: the shopping list may
+    // legitimately contain the same recipe more than once (e.g. duplicate
+    // entries from the legacy format), and that is not a cycle.
+    let mut add = |path: &str, scale: f64, included: Option<&[String]>| -> anyhow::Result<()> {
+        // `.shopping-list` is a file, and one written before these endpoints
+        // checked what they stored can still hold a path that leaves the
+        // recipe directory. Skipping it costs the compact the ingredients of
+        // an entry that was never a recipe in this collection; following it
+        // would read whatever it names.
+        if !crate::util::is_safe_relative_path(path) {
+            tracing::warn!(
+                "Ignoring stored shopping list path outside the recipe directory: {path}"
+            );
+            return Ok(());
+        }
+        extract_ingredients(
+            &core_ctx,
+            &ScaledRecipe {
+                source: cookcli_core::RecipeSource::Path(path.into()),
+                scale,
+            },
+            &ExtractOptions {
+                ignore_references: false,
+                included_references: included,
+                include_optional: true,
+            },
+            &mut list,
+        )
+        .with_context(|| format!("aggregating ingredients for {path} at scale {scale}"))?;
+        Ok(())
+    };
+
+    for item in &items {
+        if let Some(recipes) = &item.recipes {
+            // Menu/plan entry — expand each nested recipe.
+            for recipe in recipes {
+                add(
+                    &recipe.path,
+                    recipe.scale,
+                    recipe.included_references.as_deref(),
+                )?;
+            }
+        } else {
+            add(&item.path, item.scale, item.included_references.as_deref())?;
+        }
+    }
+
+    Ok(merged(list).iter().map(|(name, _)| name.clone()).collect())
+}
+
+/// Fold the optional ingredients into the required ones, the way the web list
+/// has always shown them.
+fn merged(ingredients: ShoppingIngredients) -> IngredientList {
+    let ShoppingIngredients {
+        mut required,
+        optional,
+    } = ingredients;
+    for (name, quantity) in optional.iter() {
+        required.add_ingredient(name.clone(), quantity, PARSER.converter());
+    }
+    required
+}
+
+// -- Add menu (bulk) endpoint --
+
+#[derive(Debug, Deserialize)]
+pub struct AddMenuRequest {
+    pub path: String,
+    pub scale: f64,
+}
+
+/// Add all recipe references from a menu to the shopping list as a single
+/// plan entry with recipes nested inside.
+pub async fn add_menu_to_shopping_list(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Json(payload): Json<AddMenuRequest>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    check_path(&payload.path)?;
+
+    let store = ShoppingListStore::new(&state.base_path);
+    let menu_scale = payload.scale;
+
+    let recipe_path = Utf8PathBuf::from(&payload.path);
+    let entry = cooklang_find::get_recipe(vec![&state.base_path], &recipe_path).map_err(|e| {
+        tracing::error!("Menu not found: {}", payload.path);
+        (
+            StatusCode::NOT_FOUND,
+            Json(
+                serde_json::json!({ "error": format!("Menu not found: {}: {}", payload.path, e) }),
+            ),
+        )
+    })?;
+
+    // References come back with their factor already resolved: `{target%unit}`
+    // against the referenced recipe's servings/yield, times the menu scale.
+    let menu = crate::util::menu::load_menu(&entry, &recipe_path, &state.base_path, menu_scale)
+        .map_err(|e| {
+            tracing::error!("Failed to parse menu: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("Failed to parse menu: {e}") })),
+            )
+        })?;
+
+    let mut recipes = Vec::new();
+
+    for section in &menu.sections {
+        for item in section.meals.iter().flat_map(|meal| &meal.items) {
+            let cooklang_find::MenuItem::RecipeReference { path, scale, .. } = item else {
+                continue;
+            };
+            if crate::util::menu::is_outside_reference(path) {
+                tracing::warn!(
+                    "Skipping recipe reference '{}' in menu '{}': it points outside the \
+                     recipe directory",
+                    path,
+                    payload.path
+                );
+                continue;
+            }
+
+            // Resolve this recipe's sub-recipe references
+            let info = match resolve_recipe_info(&state.base_path, path) {
+                Ok(info) => info,
+                Err(e) => {
+                    tracing::warn!("Could not resolve referenced recipe '{}': {}", path, e);
+                    RecipeInfo::default()
+                }
+            };
+
+            recipes.push(StoredEntry {
+                name: recipe_display_name(path),
+                path: path.clone(),
+                scale: scale.unwrap_or(menu_scale),
+                included_references: Some(info.sub_refs),
+                included_reference_names: None,
+                recipes: None,
+            });
+        }
+    }
+
+    let added = format!(
+        "added menu {}{} to the shopping list",
+        activity::quoted(&payload.path),
+        scaled(menu_scale)
+    );
+    store
+        .add_menu(payload.path, menu_scale, recipes)
+        .map_err(|e| {
+            tracing::error!("Failed to add menu to shopping list: {:?}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+        })?;
+    activity::record(&viewer, added);
+
+    Ok(StatusCode::OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CheckItemRequest;
+
+    fn ingredient(name: &str) -> Option<String> {
+        CheckItemRequest {
+            name: name.to_string(),
+        }
+        .ingredient()
+        .ok()
+        .map(str::to_string)
+    }
+
+    #[test]
+    fn a_checked_name_is_trimmed() {
+        assert_eq!(ingredient("  olive oil "), Some("olive oil".to_string()));
+    }
+
+    #[test]
+    fn a_blank_or_multi_line_name_is_refused() {
+        for name in ["", "   ", "milk\n- eggs", "milk\r+ eggs"] {
+            assert_eq!(ingredient(name), None, "{name:?}");
+        }
+    }
+}
+use super::common::json_error;
+use axum::{
+    extract::{Extension, Json, Path, Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+};
+use camino::Utf8PathBuf;
+use chrono::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json;
+use std::sync::Arc;
+
+use crate::server::{activity, AppState};
+use crate::web::viewer::Viewer;
+
+/// Load and parse the pantry file asynchronously.
+async fn load_pantry(
+    state: &AppState,
+) -> Result<cooklang::pantry::PantryConf, (StatusCode, Json<serde_json::Value>)> {
+    let pantry_path = get_pantry_path(state)?;
+
+    let content = tokio::fs::read_to_string(pantry_path.as_std_path())
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to read pantry file: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json_error(format!("Failed to read pantry file: {e}")),
+            )
+        })?;
+
+    let result = cooklang::pantry::parse_lenient(&content);
+    result.output().cloned().ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            json_error("Failed to parse pantry configuration"),
+        )
+    })
+}
+
+fn get_pantry_path(
+    state: &AppState,
+) -> Result<&Utf8PathBuf, (StatusCode, Json<serde_json::Value>)> {
+    state.pantry_path.as_ref().ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            json_error("Pantry configuration not found"),
+        )
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddPantryItem {
+    pub section: String,
+    pub name: String,
+    pub quantity: Option<String>,
+    pub bought: Option<String>,
+    pub expire: Option<String>,
+    pub low: Option<String>,
+}
+
+impl AddPantryItem {
+    /// The item with the spaces typed around each field taken off, and blank
+    /// attributes left unset.
+    ///
+    /// The pantry is matched against recipe ingredients by name, so ` Milk`
+    /// kept as typed is never taken off a shopping list that asks for `milk`,
+    /// and a quantity of ` unlim` is not unlimited.
+    ///
+    /// # Errors
+    ///
+    /// When the section or the name is blank.
+    fn trimmed(self) -> Result<Self, &'static str> {
+        let section = self.section.trim().to_string();
+        let name = self.name.trim().to_string();
+        if section.is_empty() {
+            return Err("Section cannot be empty");
+        }
+        if name.is_empty() {
+            return Err("Item name cannot be empty");
+        }
+
+        let attribute = |value: Option<String>| {
+            value
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        Ok(Self {
+            section,
+            name,
+            quantity: attribute(self.quantity),
+            bought: attribute(self.bought),
+            expire: attribute(self.expire),
+            low: attribute(self.low),
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdatePantryItem {
+    pub quantity: Option<String>,
+    pub bought: Option<String>,
+    pub expire: Option<String>,
+    pub low: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApiResponse {
+    pub success: bool,
+    pub message: String,
+}
+
+pub async fn add_item(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Json(item): Json<AddPantryItem>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let item = item
+        .trimmed()
+        .map_err(|e| (StatusCode::BAD_REQUEST, json_error(e)))?;
+    let pantry_path = get_pantry_path(&state)?;
+    let mut pantry_conf = load_pantry(&state).await.unwrap_or_default();
+
+    // Create new item
+    let new_item = if item.quantity.is_some()
+        || item.bought.is_some()
+        || item.expire.is_some()
+        || item.low.is_some()
+    {
+        cooklang::pantry::PantryItem::WithAttributes(cooklang::pantry::ItemWithAttributes {
+            name: item.name.clone(),
+            quantity: item.quantity,
+            bought: item.bought,
+            expire: item.expire,
+            low: item.low,
+        })
+    } else {
+        cooklang::pantry::PantryItem::Simple(item.name.clone())
+    };
+
+    // Add item to the specified section
+    pantry_conf
+        .sections
+        .entry(item.section.clone())
+        .or_insert_with(Vec::new)
+        .push(new_item);
+
+    // Rebuild index
+    pantry_conf.rebuild_index();
+
+    // Serialize back to regular TOML format (not array format)
+    let new_content = serialize_pantry_to_regular_toml(&pantry_conf);
+
+    // Write back to file
+    tokio::fs::write(pantry_path.as_std_path(), new_content)
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to write pantry file: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json_error(format!("Failed to write pantry file: {e}")),
+            )
+        })?;
+
+    activity::record(
+        &viewer,
+        format_args!(
+            "added {} to the {} section of the pantry",
+            activity::quoted(&item.name),
+            activity::quoted(&item.section)
+        ),
+    );
+
+    Ok(Json(ApiResponse {
+        success: true,
+        message: format!("Added {} to {}", item.name, item.section),
+    }))
+}
+
+pub async fn remove_item(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Path((section, name)): Path<(String, String)>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let pantry_path = get_pantry_path(&state)?;
+    let mut pantry_conf = load_pantry(&state).await?;
+
+    // Remove item from the specified section
+    if let Some(items) = pantry_conf.sections.get_mut(&section) {
+        items.retain(|item| item.name() != name);
+
+        // Remove section if empty
+        if items.is_empty() {
+            pantry_conf.sections.shift_remove(&section);
+        }
+    } else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            json_error(format!("Section not found: {section}")),
+        ));
+    }
+
+    // Rebuild index
+    pantry_conf.rebuild_index();
+
+    // Serialize back to regular TOML format (not array format)
+    let new_content = serialize_pantry_to_regular_toml(&pantry_conf);
+
+    // Write back to file
+    tokio::fs::write(pantry_path.as_std_path(), new_content)
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to write pantry file: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json_error(format!("Failed to write pantry file: {e}")),
+            )
+        })?;
+
+    activity::record(
+        &viewer,
+        format_args!(
+            "removed {} from the {} section of the pantry",
+            activity::quoted(&name),
+            activity::quoted(&section)
+        ),
+    );
+
+    Ok(Json(ApiResponse {
+        success: true,
+        message: format!("Removed {name} from {section}"),
+    }))
+}
+
+pub async fn update_item(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+    Path((section, name)): Path<(String, String)>,
+    Json(update): Json<UpdatePantryItem>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let pantry_path = get_pantry_path(&state)?;
+    let mut pantry_conf = load_pantry(&state).await?;
+
+    // Find and update the item
+    if let Some(items) = pantry_conf.sections.get_mut(&section) {
+        for item in items.iter_mut() {
+            if item.name() == name {
+                // Convert to WithAttributes if needed
+                let updated_item = match item {
+                    cooklang::pantry::PantryItem::Simple(item_name) => {
+                        if update.quantity.is_some()
+                            || update.bought.is_some()
+                            || update.expire.is_some()
+                            || update.low.is_some()
+                        {
+                            cooklang::pantry::PantryItem::WithAttributes(
+                                cooklang::pantry::ItemWithAttributes {
+                                    name: item_name.clone(),
+                                    quantity: update.quantity.clone(),
+                                    bought: update.bought.clone(),
+                                    expire: update.expire.clone(),
+                                    low: update.low,
+                                },
+                            )
+                        } else {
+                            cooklang::pantry::PantryItem::Simple(item_name.clone())
+                        }
+                    }
+                    cooklang::pantry::PantryItem::WithAttributes(attrs) => {
+                        cooklang::pantry::PantryItem::WithAttributes(
+                            cooklang::pantry::ItemWithAttributes {
+                                name: attrs.name.clone(),
+                                quantity: update.quantity.clone().or(attrs.quantity.clone()),
+                                bought: update.bought.clone().or(attrs.bought.clone()),
+                                expire: update.expire.clone().or(attrs.expire.clone()),
+                                low: update.low.clone().or(attrs.low.clone()),
+                            },
+                        )
+                    }
+                };
+                *item = updated_item;
+                break;
+            }
+        }
+    } else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            json_error(format!("Section not found: {section}")),
+        ));
+    }
+
+    // Rebuild index
+    pantry_conf.rebuild_index();
+
+    // Serialize back to regular TOML format (not array format)
+    let new_content = serialize_pantry_to_regular_toml(&pantry_conf);
+
+    // Write back to file
+    tokio::fs::write(pantry_path.as_std_path(), new_content)
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to write pantry file: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json_error(format!("Failed to write pantry file: {e}")),
+            )
+        })?;
+
+    activity::record(
+        &viewer,
+        format_args!(
+            "updated {} in the {} section of the pantry",
+            activity::quoted(&name),
+            activity::quoted(&section)
+        ),
+    );
+
+    Ok(Json(ApiResponse {
+        success: true,
+        message: format!("Updated {name} in {section}"),
+    }))
+}
+
+pub async fn get_pantry(
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let pantry_conf = load_pantry(&state).await?;
+    Ok(Json(pantry_conf))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExpiringQuery {
+    pub days: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExpiringItemResponse {
+    pub section: String,
+    pub name: String,
+    pub expire: String,
+    pub days_remaining: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DepletedItemResponse {
+    pub section: String,
+    pub name: String,
+    pub low: Option<String>,
+}
+
+pub async fn get_expiring(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<ExpiringQuery>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let days = query.days.unwrap_or(7);
+    if days < 0 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            json_error("days must be non-negative"),
+        ));
+    }
+
+    let pantry_conf = load_pantry(&state).await?;
+    let today = Local::now().date_naive();
+    // A `days` big enough to run off the end of the calendar means every date
+    // is within it. Saturating rather than panicking matters here more than in
+    // the CLI: `days` comes straight off the query string, so an out-of-range
+    // value would take down the request handler.
+    let threshold = today
+        .checked_add_signed(chrono::Duration::days(days))
+        .unwrap_or(NaiveDate::MAX);
+
+    let mut items = Vec::new();
+
+    for (section, section_items) in &pantry_conf.sections {
+        for item in section_items {
+            if let Some(expire_str) = item.expire() {
+                if let Some(date) = parse_date(expire_str) {
+                    if date <= threshold {
+                        let days_remaining = (date - today).num_days();
+                        items.push(ExpiringItemResponse {
+                            section: section.clone(),
+                            name: item.name().to_string(),
+                            expire: date.format("%Y-%m-%d").to_string(),
+                            days_remaining,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Sort by days_remaining so most urgent items come first
+    items.sort_by_key(|item| item.days_remaining);
+
+    Ok(Json(items))
+}
+
+pub async fn get_depleted(
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let pantry_conf = load_pantry(&state).await?;
+    let mut items = Vec::new();
+
+    for (section, section_items) in &pantry_conf.sections {
+        for item in section_items {
+            if item.is_low() {
+                items.push(DepletedItemResponse {
+                    section: section.clone(),
+                    name: item.name().to_string(),
+                    low: item.low().map(|l| l.to_string()),
+                });
+            }
+        }
+    }
+
+    Ok(Json(items))
+}
+
+/// Parse a date string supporting multiple formats
+pub fn parse_date(date_str: &str) -> Option<NaiveDate> {
+    let formats = [
+        "%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y", "%m/%d/%Y", "%Y.%m.%d", "%d-%m-%Y",
+    ];
+
+    for format in &formats {
+        if let Ok(date) = NaiveDate::parse_from_str(date_str, format) {
+            return Some(date);
+        }
+    }
+
+    None
+}
+
+fn serialize_pantry_to_regular_toml(pantry_conf: &cooklang::pantry::PantryConf) -> String {
+    cooklang::pantry::to_toml_string(pantry_conf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AddPantryItem;
+
+    fn item(section: &str, name: &str, quantity: Option<&str>) -> AddPantryItem {
+        AddPantryItem {
+            section: section.to_string(),
+            name: name.to_string(),
+            quantity: quantity.map(str::to_string),
+            bought: None,
+            expire: Some(" 2026-01-01 ".to_string()),
+            low: Some("   ".to_string()),
+        }
+    }
+
+    #[test]
+    fn a_new_item_is_trimmed() {
+        let added = item(" fridge ", " Milk ", Some(" unlim "))
+            .trimmed()
+            .unwrap();
+        assert_eq!(added.section, "fridge");
+        assert_eq!(added.name, "Milk");
+        assert_eq!(added.quantity.as_deref(), Some("unlim"));
+        assert_eq!(added.expire.as_deref(), Some("2026-01-01"));
+        // A blank attribute is not an attribute.
+        assert_eq!(added.low, None);
+    }
+
+    #[test]
+    fn a_blank_name_or_section_is_refused() {
+        assert!(item("fridge", "   ", None).trimmed().is_err());
+        assert!(item(" ", "Milk", None).trimmed().is_err());
+    }
+}

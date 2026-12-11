@@ -1,0 +1,125 @@
+diff --git a/src/server/handlers/common.rs b/src/server/handlers/common.rs
+index 16706d8..58204c0 100755
+--- a/src/server/handlers/common.rs
++++ b/src/server/handlers/common.rs
+@@ -27,6 +27,103 @@ pub fn is_request_path(path: &str) -> bool {
+             .all(|component| !component.as_str().starts_with('.'))
+ }
+ 
++/// `path` relative to `base`, `/`-separated, or `""` for `base` itself.
++/// `None` when `path` is not under `base`.
++pub fn relative_to_base(base: &Utf8Path, path: &Utf8Path) -> Option<String> {
++    let rel = path.strip_prefix(base).ok()?;
++    Some(
++        rel.components()
++            .map(|c| c.as_str())
++            .collect::<Vec<_>>()
++            .join("/"),
++    )
++}
++
++/// Rewrite `text` so it never spells out `base`: occurrences of a path under
++/// it become relative, `base` itself becomes empty, and any other absolute
++/// path (a configuration folder outside the recipe directory) becomes
++/// `…/<file name>`.
++pub fn sanitize_text(base: &Utf8Path, text: &str) -> String {
++    let base_str = base.as_str().trim_end_matches('/');
++    if base_str.is_empty() {
++        return text.to_string();
++    }
++    let mut out = text.replace(&format!("{base_str}/"), "");
++    out = out.replace(base_str, "");
++    // Remaining absolute Unix paths are outside the recipe directory.
++    // Replace each `/a/b/c` run (no spaces or quotes) with `…/<last>`.
++    let mut result = String::with_capacity(out.len());
++    let mut chars = out.chars().peekable();
++    while let Some(c) = chars.next() {
++        // An absolute path starts only where a word does not continue.
++        let at_word_start = result
++            .chars()
++            .last()
++            .is_none_or(|prev| !(prev.is_alphanumeric() || matches!(prev, '/' | '.' | '_' | '-')));
++        if c == '/' && at_word_start {
++            let mut token = String::from("/");
++            while let Some(&next) = chars.peek() {
++                if next.is_whitespace() || matches!(next, '"' | '\'' | '`' | '<' | '>' | '(' | ')' | '[' | ']' | ':' ) && false {
++                    break;
++                }
++                if next.is_whitespace() || matches!(next, '"' | '\'' | '`') {
++                    break;
++                }
++                token.push(chars.next().unwrap());
++            }
++            // Trim trailing punctuation that is not part of the path.
++            let trimmed_len = token
++                .trim_end_matches([',', ';', ')', ']', '}'])
++                .len();
++            let (path_part, suffix) = token.split_at(trimmed_len);
++            if path_part.len() > 1 && path_part.contains('/') {
++                let name = path_part.rsplit('/').next().unwrap_or("");
++                // Only rewrite when it looks like a filesystem path with
++                // at least a directory and a file, not a URL-ish fragment.
++                if path_part.matches('/').count() >= 2 {
++                    result.push_str("…/");
++                    result.push_str(name);
++                    result.push_str(suffix);
++                    continue;
++                }
++            }
++            result.push_str(&token);
++        } else {
++            result.push(c);
++        }
++    }
++    result
++}
++
++/// Apply [`sanitize_text`] to every string in a JSON value, turning
++/// absolute paths under `base` into relative ones in place.
++pub fn sanitize_json(base: &Utf8Path, value: &mut serde_json::Value) {
++    match value {
++        serde_json::Value::String(s) => {
++            *s = sanitize_text(base, s);
++        }
++        serde_json::Value::Array(items) => {
++            for item in items {
++                sanitize_json(base, item);
++            }
++        }
++        serde_json::Value::Object(map) => {
++            for item in map.values_mut() {
++                sanitize_json(base, item);
++            }
++        }
++        _ => {}
++    }
++}
++
++/// Whether `path` names a `.cook`/`.menu` file, has another extension, or
++/// has none. `Some(true)` = recipe extension, `Some(false)` = other
++/// extension, `None` = no extension.
++pub fn recipe_extension_ok(path: &str) -> Option<bool> {
++    let ext = Utf8Path::new(path).extension()?;
++    Some(ext.eq_ignore_ascii_case("cook") || ext.eq_ignore_ascii_case("menu"))
++}
++
+ pub fn check_path(p: &str) -> Result<(), ApiError> {
+     if !is_request_path(p) {
+         tracing::error!("Invalid path: {p}");
+diff --git a/src/server/handlers/pantry.rs b/src/server/handlers/pantry.rs
+index f915647..81ed955 100755
+--- a/src/server/handlers/pantry.rs
++++ b/src/server/handlers/pantry.rs
+@@ -79,6 +79,12 @@ impl AddPantryItem {
+         if name.is_empty() {
+             return Err("Item name cannot be empty");
+         }
++        if section == "." || section == ".." || section.contains(['/', '\\', '#', '?']) || section.chars().any(char::is_control) {
++            return Err("Invalid section");
++        }
++        if name == "." || name == ".." || name.chars().any(char::is_control) {
++            return Err("Invalid item name");
++        }
+ 
+         let attribute = |value: Option<String>| {
+             value

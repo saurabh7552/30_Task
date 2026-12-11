@@ -1,0 +1,52 @@
+tests/recipe_image_api_test.rs:411:async fn recipe_files_are_served_for_revalidation() {
+#[tokio::test]
+async fn recipes_only_asks_guests_to_sign_in_for_the_rest() {
+    let fixture = recipes_only_fixture();
+    fixture.write_roles(&[("alice", "secret", "shopper")]);
+    let server = start(fixture, &["--recipes-only"], &[]).await;
+
+    for path in RECIPE_PAGES {
+        assert_eq!(status(&server, path, None).await, StatusCode::OK, "{path}");
+    }
+    let page = get_page(&server, "/shopping-list", None).await;
+    assert_eq!(page.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&page), "/login?next=%2Fshopping-list");
+    assert_eq!(
+        status(&server, "/api/shopping_list/items", None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        status(&server, "/api/static/.shopping-list", None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let home = get_page(&server, "/", None).await.text().await.unwrap();
+    assert!(home.contains("Sign in"), "no sign-in link");
+    assert!(!home.contains("<a href=\"/shopping-list\""));
+
+    // Signed in, the role decides as usual.
+    let cookie = signed_in_cookie(&server, "alice", "secret").await;
+    for path in [
+        "/shopping-list",
+        "/pantry",
+        "/api/menus",
+        "/api/static/.shopping-list",
+    ] {
+        assert_eq!(
+            status(&server, path, Some(&cookie)).await,
+            StatusCode::OK,
+            "{path}"
+        );
+    }
+    let home = get_page(&server, "/", Some(&cookie))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(home.contains("<a href=\"/shopping-list\""));
+    assert!(home.contains("window.__RECIPES_ONLY__ = false"));
+    let recipe = get_page(&server, "/recipe/Recipe.cook", Some(&cookie))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(recipe.contains("onclick=\"addToShoppingList"));

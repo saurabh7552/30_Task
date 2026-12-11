@@ -1,0 +1,41 @@
+761:fn build_compress_writes_gzip_variants() {
+762-    let tmp = TempDir::new().unwrap();
+763-    let out = tmp.path().join("_site");
+764-    let seed = seed_dir();
+765-
+766-    Command::cargo_bin("cook")
+767-        .unwrap()
+768-        .args([
+769-            "build",
+770-            "web",
+771-            out.to_str().unwrap(),
+772-            "--base-path",
+773-            seed.to_str().unwrap(),
+774-            "--compress",
+775-        ])
+776-        .assert()
+777-        .success()
+778-        .stdout(predicate::str::contains("compressed"));
+779-
+780-    // Text assets get a sibling .gz whose contents decompress to the original.
+781-    for file in [
+782-        "index.html",
+783-        "static/css/output.css",
+784-        "static/search-index.js",
+785-    ] {
+786-        let gz_path = out.join(format!("{file}.gz"));
+787-        assert!(gz_path.is_file(), "{file}.gz should exist");
+788-
+789-        let mut decoder = flate2::read::GzDecoder::new(std::fs::File::open(&gz_path).unwrap());
+790-        let mut decompressed = Vec::new();
+791-        std::io::Read::read_to_end(&mut decoder, &mut decompressed).unwrap();
+792-        let original = std::fs::read(out.join(file)).unwrap();
+793-        assert_eq!(
+794-            decompressed, original,
+795-            "{file}.gz should decompress to {file}"
+796-        );
+797-    }
+798-
+799-    // Already-compressed assets (images) must not get .gz variants.
+800-    let image_gz: Vec<_> = walkdir::WalkDir::new(&out)
+801-        .into_iter()

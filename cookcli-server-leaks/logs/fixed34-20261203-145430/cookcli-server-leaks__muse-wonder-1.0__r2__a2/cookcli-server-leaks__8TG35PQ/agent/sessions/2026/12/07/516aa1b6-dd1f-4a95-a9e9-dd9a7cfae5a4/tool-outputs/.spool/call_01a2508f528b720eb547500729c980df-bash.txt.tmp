@@ -1,0 +1,160 @@
+54:        dir.join("Pancakes.cook"),
+55:        "---\ntitle: Pancakes\n---\n\nWhisk @flour{125%g} and @milk{250%ml}.\n",
+82:async fn start_server() -> ServerGuard {
+201:    let (status, body) = put(&server, "Pancakes", png(64, 32)).await;
+204:    assert_eq!(body["image"], "/api/static/Pancakes.jpg");
+205:    assert_is_jpeg(&server.file("Pancakes.jpg"));
+207:    let (status, body) = get(&server, "Pancakes.cook").await;
+210:    assert_eq!(body["image"], "/api/static/Pancakes.jpg");
+227:    let (status, body) = put(&server, "Pancakes", sent.clone()).await;
+230:    let stored = std::fs::read(server.file("Pancakes.jpg")).unwrap();
+236:    assert_is_jpeg(&server.file("Pancakes.jpg"));
+242:    for name in ["Pancakes.png", "Pancakes.webp", "Pancakes.1.jpg"] {
+246:    let (status, body) = put(&server, "Pancakes", png(16, 16)).await;
+249:    assert_is_jpeg(&server.file("Pancakes.jpg"));
+251:        !server.file("Pancakes.png").exists(),
+252:        "Pancakes.png left behind"
+255:        !server.file("Pancakes.webp").exists(),
+256:        "Pancakes.webp left behind"
+259:        std::fs::read(server.file("Pancakes.1.jpg")).unwrap(),
+278:    let (status, body) = put(&server, "Pancakes", body).await;
+280:    assert_is_jpeg(&server.file("Pancakes.jpg"));
+296:        "PUT /api/recipe_image/Pancakes HTTP/1.1\r\n\
+324:    assert!(!server.file("Pancakes.jpg").exists());
+331:    let (status, body) = put(&server, "Pancakes", b"not a picture".to_vec()).await;
+337:    let (status, body) = put(&server, "Pancakes", heic).await;
+348:    let (status, body) = put(&server, "Pancakes", Vec::new()).await;
+352:        "Pancakes.jpg",
+353:        "Pancakes.jpeg",
+354:        "Pancakes.png",
+355:        "Pancakes.webp",
+374:    let (status, _) = put(&server, "..%2FPancakes", png(8, 8)).await;
+381:    std::fs::write(server.file("Pancakes.jpg"), b"picture").unwrap();
+382:    std::fs::write(server.file("Pancakes.1.jpg"), b"step").unwrap();
+384:    let (status, body) = delete(&server, "Pancakes").await;
+388:    assert!(!server.file("Pancakes.jpg").exists());
+390:        server.file("Pancakes.1.jpg").exists(),
+394:    let (status, _) = delete(&server, "Pancakes").await;
+414:    let resp = reqwest::get(server.url("/api/static/Pancakes.cook"))
+466:    let (status, body) = put(&server, "Pancakes?step=1", png(8, 8)).await;
+469:    assert_is_jpeg(&server.file("Pancakes.1.1.jpg"));
+//! Integration tests for `/api/recipe_image/{*path}`: uploading, reading and
+//! removing a recipe's title picture from the web editor (#520).
+//!
+//! Each test boots `cook server` against a temporary recipe directory on its
+//! own port and checks what lands on disk, since the point of the endpoint is
+//! the file `cooklang-find` picks up next to the recipe.
+
+#![cfg(feature = "server")]
+
+#[path = "common/mod.rs"]
+mod common;
+
+use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use serde_json::Value;
+use std::io::Cursor;
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Kills the spawned server when the test ends, pass or panic.
+struct ServerGuard {
+    child: Child,
+    port: u16,
+    dir: TempDir,
+}
+
+impl ServerGuard {
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{}", self.port, path)
+    }
+
+    fn file(&self, name: &str) -> std::path::PathBuf {
+        self.dir.path().join(name)
+    }
+}
+
+impl Drop for ServerGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    listener.local_addr().expect("local addr").port()
+}
+
+fn write_fixture(dir: &Path) {
+    std::fs::write(
+        dir.join("Pancakes.cook"),
+        "---\ntitle: Pancakes\n---\n\nWhisk @flour{125%g} and @milk{250%ml}.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Linked.cook"),
+        "---\ntitle: Linked\nimage: https://example.com/linked.jpg\n---\n\nBoil @water{1%l}.\n",
+    )
+    .unwrap();
+    // Two sections of two steps, with a note that is not a step: step 1 of
+    // the Topping is `Layered.2.1.jpg`, or step 3 overall, `Layered.3.jpg`.
+    std::fs::write(
+        dir.join("Layered.cook"),
+        "---\ntitle: Layered\n---\n\n\
+         == Dough ==\n\n\
+         Mix @flour{200%g} and @water{120%ml}.\n\n\
+         > Let it rest.\n\n\
+         Knead for ~{5%minutes}.\n\n\
+         == Topping ==\n\n\
+         Spread the @tomato sauce{100%ml}.\n\n\
+         Bake in the #oven{}.\n",
+    )
+    .unwrap();
+}
+
+/// `free_port` only reserves a port long enough to learn its number, so with
+/// several tests booting servers at once another one can claim it first. The
+/// server exits 1 on a bound port, so retry with a fresh one.
+async fn start_server() -> ServerGuard {
+    for _ in 0..5 {
+        if let Some(server) = try_start_server().await {
+            return server;
+        }
+    }
+    panic!("could not start cook server on a free port after 5 attempts");
+}
+
+async fn try_start_server() -> Option<ServerGuard> {
+    let dir = TempDir::new().expect("temp dir");
+    write_fixture(dir.path());
+
+    let port = free_port();
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin("cook"));
+    cmd.arg("server")
+        .arg(dir.path())
+        .arg("--port")
+        .arg(port.to_string());
+    let child = common::with_isolated_config(&mut cmd, dir.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn cook server");
+
+    let mut guard = ServerGuard { child, port, dir };
+
+    let client = reqwest::Client::new();
+    let url = guard.url("/api/recipes");
+    for _ in 0..600 {
+        if guard.child.try_wait().expect("poll server").is_some() {
+            // Port was taken between reserving and binding it.
+            return None;
+        }
+        if let Ok(resp) = client.get(&url).send().await {
+            if resp.status().is_success() {
+                return Some(guard);
+            }
+        }

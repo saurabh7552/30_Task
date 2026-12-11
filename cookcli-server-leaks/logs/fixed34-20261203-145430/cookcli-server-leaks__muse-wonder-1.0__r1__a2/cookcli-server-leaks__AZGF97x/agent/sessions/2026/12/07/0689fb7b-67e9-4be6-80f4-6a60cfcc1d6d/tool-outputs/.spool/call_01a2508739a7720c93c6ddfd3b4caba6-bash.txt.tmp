@@ -1,0 +1,120 @@
+crates/core/src/shopping_list/mod.rs:33://! [`generate`] is the whole command: it loads the aisle and pantry
+crates/core/src/shopping_list/mod.rs:58:    aisle::AisleConf, convert::Converter, ingredient_list::IngredientList, pantry::PantryConf,
+crates/core/src/shopping_list/mod.rs:64:/// Where to find the aisle configuration format, quoted when there is none.
+crates/core/src/shopping_list/mod.rs:128:    /// aisle category, and is subtracted from by the pantry — exactly as that
+crates/core/src/shopping_list/mod.rs:182:    /// The ingredient's name, after aisle synonyms have been folded onto the
+crates/core/src/shopping_list/mod.rs:211:/// A group of ingredients sharing an aisle category.
+crates/core/src/shopping_list/mod.rs:218:    /// The category's name, as spelled in the aisle configuration. Ingredients
+crates/core/src/shopping_list/mod.rs:229:/// grouped and ordered by the aisle configuration. Which one to show is the
+crates/core/src/shopping_list/mod.rs:240:    /// The same ingredients grouped by aisle category. Empty categories are
+crates/core/src/shopping_list/mod.rs:268:    fn build(required: IngredientList, optional: IngredientList, aisle: &AisleConf) -> Self {
+crates/core/src/shopping_list/mod.rs:282:        // Categories keep the aisle configuration's order, with "other" last,
+crates/core/src/shopping_list/mod.rs:285:            aisle
+crates/core/src/shopping_list/mod.rs:293:            for (category, items) in list.categorize(aisle) {
+crates/core/src/shopping_list/mod.rs:336:/// convert; the aisle configuration from [`Context::aisle`] folds synonyms onto
+crates/core/src/shopping_list/mod.rs:343:/// be parsed, no aisle configuration at all — come back as
+crates/core/src/shopping_list/mod.rs:365:    let aisle_text = ctx.aisle().read()?;
+crates/core/src/shopping_list/mod.rs:366:    let aisle = load_aisle(aisle_text.as_deref(), ctx.aisle(), &mut diagnostics);
+crates/core/src/shopping_list/mod.rs:393:    let mut required = list.required.use_common_names(&aisle, PARSER.converter());
+crates/core/src/shopping_list/mod.rs:394:    let mut optional = list.optional.use_common_names(&aisle, PARSER.converter());
+crates/core/src/shopping_list/mod.rs:401:        AggregatedList::build(required, optional, &aisle),
+crates/core/src/shopping_list/mod.rs:471:/// Parse an aisle configuration, degrading to an empty one rather than failing.
+crates/core/src/shopping_list/mod.rs:473:/// An unparseable aisle file is reported as a warning and the list comes out
+crates/core/src/shopping_list/mod.rs:476:fn load_aisle<'a>(
+crates/core/src/shopping_list/mod.rs:483:            "no aisle configuration found, so the list will not be categorised",
+crates/core/src/shopping_list/mod.rs:486:            "the aisle file format is documented at {AISLE_DOCS}"
+crates/core/src/shopping_list/mod.rs:492:    let parsed = cooklang::aisle::parse_lenient(text);
+crates/core/src/shopping_list/mod.rs:495:            Diagnostic::warning(format!("aisle configuration: {warning}")),
+crates/core/src/shopping_list/mod.rs:502:                "aisle configuration could not be parsed, so the list will not be categorised",
+crates/core/src/shopping_list/tests.rs:30:/// `~/.config/cook/aisle.conf`.
+crates/core/src/shopping_list/tests.rs:174:fn ingredients_are_categorised_by_the_aisle_configuration() {
+crates/core/src/shopping_list/tests.rs:176:    let ctx = ctx(&dir).with_aisle(ConfigSource::Inline(AISLE.to_string()));
+crates/core/src/shopping_list/tests.rs:188:/// Without an aisle configuration everything lands in `other`, and the caller
+crates/core/src/shopping_list/tests.rs:191:fn a_missing_aisle_configuration_warns_and_leaves_everything_uncategorised() {
+crates/core/src/shopping_list/tests.rs:207:        .find(|d| d.message.contains("no aisle configuration"))
+crates/core/src/shopping_list/tests.rs:219:fn aisle_synonyms_fold_onto_one_name() {
+crates/core/src/shopping_list/tests.rs:224:    let ctx = ctx(&dir).with_aisle(ConfigSource::Inline(
+crates/core/src/shopping_list/tests.rs:239:/// unparseable aisle file is a warning, not a failure.
+crates/core/src/shopping_list/tests.rs:241:fn a_malformed_aisle_configuration_warns_and_falls_back() {
+crates/core/src/shopping_list/tests.rs:243:    let path = base(&dir).join("aisle.conf");
+crates/core/src/shopping_list/tests.rs:244:    std::fs::write(&path, "this is not [ a valid ((( aisle config\n===\n%%%\n").unwrap();
+crates/core/src/shopping_list/tests.rs:245:    let ctx = ctx(&dir).with_aisle(ConfigSource::Path(path.clone()));
+crates/core/src/shopping_list/tests.rs:261:        .unwrap_or_else(|| panic!("expected a warning about the aisle file"));
+crates/core/src/shopping_list/tests.rs:264:        diagnostic.message.contains("aisle configuration"),
+crates/core/src/shopping_list/tests.rs:275:fn an_unreadable_aisle_file_is_an_io_error_naming_it() {
+crates/core/src/shopping_list/tests.rs:277:    let missing = Utf8PathBuf::from("/nonexistent/aisle.conf");
+crates/core/src/shopping_list/tests.rs:278:    let ctx = ctx(&dir).with_aisle(ConfigSource::Path(missing.clone()));
+crates/core/src/shopping_list/tests.rs:1303:/// Optional items sit in their aisle category after the required ones, and a
+crates/core/src/shopping_list/tests.rs:1309:    let ctx = ctx(&dir).with_aisle(ConfigSource::Inline(AISLE.to_string()));
+crates/core/src/shopping_list/tests.rs:1382:    let ctx = ctx(&dir).with_aisle(ConfigSource::Inline(AISLE.to_string()));
+crates/core/src/shopping_list/tests.rs:1456:    let ctx = ctx(&dir).with_aisle(ConfigSource::Inline(AISLE.to_string()));
+crates/core/src/shopping_list/tests.rs:1871:/// aisle configuration like any other; one the configuration does not mention
+crates/core/src/shopping_list/tests.rs:1874:fn an_extra_item_is_grouped_by_the_aisle_configuration() {
+crates/core/src/shopping_list/tests.rs:1876:    let ctx = ctx(&dir).with_aisle(ConfigSource::Inline(AISLE.to_string()));
+crates/core/src/context.rs:11:/// See [`global_config_path`]. Set it to point every global lookup — aisle,
+crates/core/src/context.rs:15:const AUTO_AISLE: &str = "aisle.conf";
+crates/core/src/context.rs:27:    aisle: ConfigSource,
+crates/core/src/context.rs:32:    /// A context with no aisle or pantry configuration. Touches nothing.
+crates/core/src/context.rs:36:            aisle: ConfigSource::None,
+crates/core/src/context.rs:41:    /// A context with aisle and pantry resolved using CookCLI's search order:
+crates/core/src/context.rs:65:        let aisle = Self::discover_one(&base_path, AUTO_AISLE);
+crates/core/src/context.rs:66:        let pantry = Self::discover_one(&base_path, AUTO_PANTRY);
+crates/core/src/context.rs:69:            aisle,
+crates/core/src/context.rs:109:    /// Replace the aisle configuration, whatever discovery found.
+crates/core/src/context.rs:110:    pub fn with_aisle(mut self, source: ConfigSource) -> Self {
+crates/core/src/context.rs:111:        self.aisle = source;
+crates/core/src/context.rs:133:    /// The aisle configuration to categorise shopping list ingredients with.
+crates/core/src/context.rs:134:    pub fn aisle(&self) -> &ConfigSource {
+crates/core/src/context.rs:135:        &self.aisle
+crates/core/src/context.rs:222:        write(&base.join("config").join("aisle.conf"), "[produce]\nleek");
+crates/core/src/context.rs:229:        assert!(ctx.aisle().is_unset(), "new must not discover local config");
+crates/core/src/context.rs:238:    fn with_aisle_overrides() {
+crates/core/src/context.rs:240:            .with_aisle(ConfigSource::Inline("[produce]\nleek".to_string()));
+crates/core/src/context.rs:242:            ctx.aisle().read().unwrap().as_deref(),
+crates/core/src/context.rs:247:            "with_aisle must not set the pantry"
+crates/core/src/context.rs:260:        assert!(ctx.aisle().is_unset(), "with_pantry must not set the aisle");
+crates/core/src/context.rs:267:        write(&base.join("config").join("aisle.conf"), "[produce]\nleek");
+crates/core/src/context.rs:276:            ctx.aisle().path(),
+crates/core/src/context.rs:277:            Some(base.join("config").join("aisle.conf").as_path())
+crates/core/src/context.rs:280:            ctx.pantry().path(),
+crates/core/src/context.rs:281:            Some(base.join("config").join("pantry.conf").as_path())
+crates/core/src/context.rs:288:        // of the prefix is the platform's: `~/.config/cook/aisle.conf` on
+crates/core/src/context.rs:289:        // Linux and `…/Application Support/cook/aisle.conf` on macOS put the
+crates/core/src/context.rs:298:        let path = global_config_path_in(None, "aisle.conf").expect("a home directory");
+crates/core/src/context.rs:301:            Some("aisle.conf"),
+crates/core/src/context.rs:345:        let empty = global_config_path_in(Some(OsStr::new("")), "aisle.conf").expect("a path");
+crates/core/src/context.rs:346:        let unset = global_config_path_in(None, "aisle.conf").expect("a home directory");
+crates/core/src/context.rs:351:    /// a global `aisle.conf` placed there is found when there is no local one.
+crates/core/src/context.rs:353:    fn a_config_dir_env_aisle_is_discoverable() {
+crates/core/src/context.rs:357:        write(&config.join("aisle.conf"), "[produce]\nleek");
+crates/core/src/context.rs:360:            global_config_path_in(Some(OsStr::new(config.as_str())), "aisle.conf").expect("a path");
+crates/core/src/context.rs:361:        let found = Context::search(&base, "aisle.conf", Some(&global));
+crates/core/src/context.rs:363:        assert_eq!(found, ConfigSource::Path(config.join("aisle.conf")));
+crates/core/src/context.rs:391:    // `~/.config/cook/aisle.conf`.
+crates/core/src/context.rs:396:        let local = base.join("config").join("aisle.conf");
+crates/core/src/context.rs:397:        let global = base.join("global").join("aisle.conf");
+crates/core/src/context.rs:401:        let found = Context::search(&base, "aisle.conf", Some(&global));
+crates/core/src/diagnostic.rs:136:/// as it is named to the user — `"pantry"`, `"aisle"` — and is used only for
+crates/core/src/diagnostic.rs:201:            parse_failure(&[Diagnostic::warning("only a warning")], "aisle"),
+crates/core/src/diagnostic.rs:202:            "the aisle configuration could not be parsed"
+crates/core/src/diagnostic.rs:208:        let d = Diagnostic::warning("bad aisle line");
+crates/core/src/diagnostic.rs:210:        assert_eq!(d.message, "bad aisle line");
+crates/core/src/diagnostic.rs:223:        let d = Diagnostic::error("boom").at_file("config/aisle.conf");
+crates/core/src/diagnostic.rs:227:            Some("config/aisle.conf")
+crates/core/src/doctor.rs:13://! [`aisle_coverage`] and [`pantry_coverage`] answer the other two questions
+crates/core/src/doctor.rs:15://! `aisle.conf`, and which of them are already in the pantry.
+crates/core/src/doctor.rs:305:                    Diagnostic::error(format!("Failed to read file: {e}")).at_file(path.clone())
+crates/core/src/doctor.rs:634:/// Check the collection's ingredients against the aisle configuration
+crates/core/src/doctor.rs:635:/// [`Context::aisle`] names — the question `cook doctor aisle` asks.
+crates/core/src/doctor.rs:639:/// no aisle configuration nothing is known; see
+crates/core/src/doctor.rs:644:/// doctor aisle` compared with `eq_ignore_ascii_case` before this moved here,
+crates/core/src/doctor.rs:654:/// - [`CoreError::Config`] if it cannot be parsed at all. `cooklang`'s aisle
+crates/core/src/doctor.rs:662:pub fn aisle_coverage(
+crates/core/src/doctor.rs:666:    let source = ctx.aisle();
+crates/core/src/doctor.rs:671:        let parsed = cooklang::aisle::parse_lenient(&text);
+crates/core/src/doctor.rs:675:            .ok_or_else(|| config_error(source, "aisle", &diagnostics))?;
+crates/core/src/doctor.rs:697:/// Exactly as [`aisle_coverage`], except that [`CoreError::Config`] is
+crates/core/src/doctor.rs:1051:                .starts_with("Failed to read file"),
+crates/core/src/doctor.rs:1786:    fn aisle_ctx(dir: &tempfile::TempDir, conf: &str) -> Context {
+crates/core/src/doctor.rs:1787:        Context::new(base(dir)).with_aisle(ConfigSource::Inline(conf.to_string()))
+crates/core/src/doctor.rs:1794:    fn checked(ctx: &Context, aisle: bool) -> Outcome<IngredientCoverage> {

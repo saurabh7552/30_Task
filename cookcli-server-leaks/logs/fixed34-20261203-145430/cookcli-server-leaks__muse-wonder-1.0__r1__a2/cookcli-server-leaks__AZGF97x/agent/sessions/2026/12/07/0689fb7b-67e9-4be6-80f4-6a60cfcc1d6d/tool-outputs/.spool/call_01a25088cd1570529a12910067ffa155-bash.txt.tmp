@@ -1,0 +1,43 @@
+src/server/auth/mod.rs:83:    pub fn viewer(&self, headers: &HeaderMap) -> Viewer {
+src/server/auth/mod.rs-84-        let users = self.users();
+src/server/auth/mod.rs-85-        session::read_cookie(headers)
+src/server/auth/mod.rs-86-            .and_then(|value| {
+src/server/auth/mod.rs-87-                self.key
+src/server/auth/mod.rs-88-                    .verify(value, session::now(), |name| users.hash(name))
+src/server/auth/mod.rs-89-            })
+src/server/auth/mod.rs-90-            .filter(|session| !self.revoked.contains(session.id))
+src/server/auth/mod.rs-91-            .and_then(|session| Some((users.role(session.user)?, session.user)))
+src/server/auth/mod.rs-92-            .map_or_else(Viewer::guest, |(role, user)| Viewer::signed_in(user, role))
+src/server/auth/mod.rs-93-    }
+src/server/auth/mod.rs-94-
+src/server/auth/mod.rs-95-    /// Ends the session this request's cookie stands for, so no copy of the
+src/server/auth/mod.rs-96-    /// cookie works again. Does nothing for a request without a valid one:
+src/server/auth/mod.rs-97-    /// only genuine sessions are recorded, which keeps the list short.
+src/server/auth/mod.rs-98-    pub async fn sign_out(self: &Arc<Self>, headers: &HeaderMap) {
+src/server/auth/mod.rs-99-        let Some(value) = session::read_cookie(headers).map(str::to_owned) else {
+src/server/auth/mod.rs-100-            return;
+src/server/auth/mod.rs-101-        };
+src/server/auth/mod.rs-102-        let auth = Arc::clone(self);
+src/server/auth/mod.rs-103-        // On the blocking pool: recording a sign-out writes a file.
+--
+src/server/auth/mod.rs:83:    pub fn viewer(&self, headers: &HeaderMap) -> Viewer {
+src/server/auth/mod.rs-84-        let users = self.users();
+src/server/auth/mod.rs-85-        session::read_cookie(headers)
+src/server/auth/mod.rs-86-            .and_then(|value| {
+src/server/auth/mod.rs-87-                self.key
+src/server/auth/mod.rs-88-                    .verify(value, session::now(), |name| users.hash(name))
+src/server/auth/mod.rs-89-            })
+src/server/auth/mod.rs-90-            .filter(|session| !self.revoked.contains(session.id))
+src/server/auth/mod.rs-91-            .and_then(|session| Some((users.role(session.user)?, session.user)))
+src/server/auth/mod.rs-92-            .map_or_else(Viewer::guest, |(role, user)| Viewer::signed_in(user, role))
+src/server/auth/mod.rs-93-    }
+src/server/auth/mod.rs-94-
+src/server/auth/mod.rs-95-    /// Ends the session this request's cookie stands for, so no copy of the
+src/server/auth/mod.rs-96-    /// cookie works again. Does nothing for a request without a valid one:
+src/server/auth/mod.rs-97-    /// only genuine sessions are recorded, which keeps the list short.
+src/server/auth/mod.rs-98-    pub async fn sign_out(self: &Arc<Self>, headers: &HeaderMap) {
+src/server/auth/mod.rs-99-        let Some(value) = session::read_cookie(headers).map(str::to_owned) else {
+src/server/auth/mod.rs-100-            return;
+src/server/auth/mod.rs-101-        };
+src/server/auth/mod.rs-102-        let auth = Arc::clone(self);
+src/server/auth/mod.rs-103-        // On the blocking pool: recording a sign-out writes a file.

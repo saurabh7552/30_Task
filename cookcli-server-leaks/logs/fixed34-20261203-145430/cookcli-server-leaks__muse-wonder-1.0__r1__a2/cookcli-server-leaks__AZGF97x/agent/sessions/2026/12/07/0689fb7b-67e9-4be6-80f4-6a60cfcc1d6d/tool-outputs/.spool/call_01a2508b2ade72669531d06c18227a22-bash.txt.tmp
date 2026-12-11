@@ -1,0 +1,57 @@
+impl AisleConf<'_> {
+    /// Returns a reversed configuration, where each key is an ingredient
+    /// and the value is its category.
+    #[deprecated = "Use `ingredients_info` instead"]
+    pub fn reverse(&self) -> HashMap<String, &str> {
+        self.ingredients_info()
+            .into_iter()
+            .map(|(n, i)| (n, i.name))
+            .collect()
+    }
+
+    /// Returns the sort key (`category_index`, `ingredient_index`) for an ingredient.
+    ///
+    /// Performs case-insensitive lookup. Returns `None` if the ingredient
+    /// is not found in any category. Synonym names return the same position
+    /// as their primary name.
+    pub fn ingredient_sort_key(&self, name: &str) -> Option<(usize, usize)> {
+        let lower = name.to_lowercase();
+        for (cat_idx, category) in self.categories.iter().enumerate() {
+            for (igr_idx, ingredient) in category.ingredients.iter().enumerate() {
+                for n in &ingredient.names {
+                    if n.to_lowercase() == lower {
+                        return Some((cat_idx, igr_idx));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Returns a reversed configuration, where each ingredient has a
+    /// corresponding [`IngredientInfo`]
+    ///
+    /// The keys are lowercase for case-insensitive lookups. Use
+    /// `name.to_lowercase()` when looking up ingredients.
+    pub fn ingredients_info(&self) -> HashMap<String, IngredientInfo<'_>> {
+        let mut map = HashMap::with_capacity(self.len.get());
+        for cat in &self.categories {
+            for igr in &cat.ingredients {
+                let Some(common_name) = igr.names.first() else {
+                    continue;
+                };
+
+                for name in &igr.names {
+                    let info = IngredientInfo {
+                        name,
+                        common_name,
+                        category: cat.name,
+                    };
+                    // Store lowercase key for case-insensitive lookups
+                    map.insert(name.to_lowercase(), info);
+                }
+            }
+        }
+        self.len.set(map.len());
+        map
+    }

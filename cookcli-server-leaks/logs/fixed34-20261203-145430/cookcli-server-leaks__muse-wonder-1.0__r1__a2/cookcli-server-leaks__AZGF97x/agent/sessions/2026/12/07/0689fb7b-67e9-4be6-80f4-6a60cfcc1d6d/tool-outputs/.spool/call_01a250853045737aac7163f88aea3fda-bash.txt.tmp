@@ -1,0 +1,162 @@
+src/args.rs
+src/build/feed.rs
+src/build/index.rs
+src/build/links.rs
+src/build/mod.rs
+src/build/renderer.rs
+src/build/sitemap.rs
+src/build/writer.rs
+src/completions.rs
+src/doctor.rs
+src/import.rs
+src/lib.rs
+src/login.rs
+src/logout.rs
+src/lsp.rs
+src/main.rs
+src/pantry.rs
+src/recipe/mod.rs
+src/recipe/read.rs
+src/report.rs
+src/search.rs
+src/seed.rs
+src/server/activity.rs
+src/server/aisle_file.rs
+src/server/auth/cli.rs
+src/server/auth/handlers.rs
+src/server/auth/middleware.rs
+src/server/auth/mod.rs
+src/server/auth/revoked.rs
+src/server/auth/session.rs
+src/server/auth/users.rs
+src/server/auth/watcher.rs
+src/server/cors.rs
+src/server/fs_atomic.rs
+src/server/handlers/aisles.rs
+src/server/handlers/common.rs
+src/server/handlers/menus.rs
+src/server/handlers/mod.rs
+src/server/handlers/pantry.rs
+src/server/handlers/plans.rs
+src/server/handlers/recipe_image.rs
+src/server/handlers/recipe_rename.rs
+src/server/handlers/recipes.rs
+src/server/handlers/shopping_list.rs
+src/server/handlers/shopping_list_events.rs
+src/server/handlers/stats.rs
+src/server/handlers/sync.rs
+src/server/lsp_bridge.rs
+src/server/mod.rs
+src/server/plan_text.rs
+src/server/rename.rs
+src/server/shopping_list_watcher.rs
+src/server/title_image.rs
+src/server/ui.rs
+src/shopping_list.rs
+src/sync/device_flow.rs
+src/sync/endpoints.rs
+src/sync/mod.rs
+src/sync/runner.rs
+src/sync/session.rs
+src/update.rs
+src/util/menu.rs
+src/util/mod.rs
+src/util/recipe_info.rs
+src/web/api_docs.rs
+src/web/api_docs_md.rs
+src/web/builders.rs
+src/web/i18n.rs
+src/web/language.rs
+src/web/menus.rs
+src/web/mod.rs
+src/web/plan.rs
+src/web/templates.rs
+src/web/viewer.rs
+tests/aisles_api_test.rs
+tests/api_docs_md_test.rs
+tests/basic_test.rs
+tests/build.rs
+tests/cli_integration_test.rs
+tests/completions_test.rs
+tests/config_dir_env_test.rs
+tests/cors_test.rs
+tests/doctor_characterization_test.rs
+tests/document_formats_test.rs
+tests/edge_cases_test.rs
+tests/locales_test.rs
+tests/lsp_sessions_test.rs
+tests/menu_api_test.rs
+tests/new_menu_test.rs
+tests/output_formats_test.rs
+tests/pantry_test.rs
+tests/path_traversal_test.rs
+tests/plan_edit_test.rs
+tests/random_recipe_test.rs
+tests/recipe_api_tags_test.rs
+tests/recipe_file_api_test.rs
+tests/recipe_image_api_test.rs
+tests/recipe_rename_api_test.rs
+tests/recipe_test.rs
+tests/report_test.rs
+tests/schema_output_test.rs
+tests/server_auth_test.rs
+tests/server_feed_test.rs
+tests/shopping_list_characterization_test.rs
+tests/shopping_list_events_test.rs
+tests/shopping_list_path_traversal_test.rs
+tests/shopping_list_test.rs
+tests/shopping_list_titles_test.rs
+tests/snapshot_test.rs
+tests/step_images_test.rs
+# Docker
+IMAGE_NAME := $(shell yq '.services.cookcli.image' docker-compose.yml)
+
+all: build
+
+build: assets
+	cargo build
+
+css:
+	npm run build-css
+
+css-watch:
+	npm run watch-css
+
+js:
+	npm run build-js
+
+assets: css js
+
+dev_assets:
+	npm run watch-css & npm run watch-js
+
+release: assets
+	cargo build --release
+
+dev_server: assets
+	cargo run -- server ./seed --port 9080
+
+dev: css-watch
+	cargo run -- server ./seed
+
+test:
+	cargo test
+
+clean:
+	cargo clean
+	rm -rf static/css/tailwind.css
+	rm -rf static/js/editor.bundle.js
+
+docker-build:
+	docker build -t $(IMAGE_NAME) .
+
+# Thin-LTO build for trying a change locally; not for publishing.
+docker-build-dev:
+	docker build --build-arg CARGO_PROFILE=docker-dev -t cookcli:dev .
+
+docker-push:
+	docker push $(IMAGE_NAME)
+
+docker: docker-build docker-push
+
+.PHONY: all build release dev_server test clean css js assets dev_assets docker-build docker-build-dev docker-push docker

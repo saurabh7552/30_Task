@@ -1,0 +1,112 @@
+411:async fn recipe_files_are_served_for_revalidation() {
+412-    let server = start_server().await;
+413-
+414-    let resp = reqwest::get(server.url("/api/static/Pancakes.cook"))
+415-        .await
+416-        .expect("GET static file");
+417-    assert_eq!(resp.status(), 200);
+418-    assert_eq!(
+419-        resp.headers()
+420-            .get("cache-control")
+421-            .and_then(|v| v.to_str().ok()),
+422-        Some("no-cache")
+423-    );
+424-}
+425-
+426-// Step pictures (#562): `?section=S&step=N` on the same route.
+427-
+428-#[tokio::test]
+429-async fn a_step_upload_is_stored_under_its_section_and_step() {
+430-    let server = start_server().await;
+431-
+432-    let (status, body) = put(&server, "Layered?section=2&step=1", png(32, 16)).await;
+433-    assert_eq!(status, 200, "{body}");
+434-    assert_eq!(body["section"], 2);
+435-    assert_eq!(body["step"], 1);
+436-    assert_eq!(body["source"], "file");
+437-    assert_eq!(body["image"], "/api/static/Layered.2.1.jpg");
+438-    assert_is_jpeg(&server.file("Layered.2.1.jpg"));
+439-    assert!(
+440-        !server.file("Layered.jpg").exists(),
+441-        "a step upload must not set the title picture"
+442-    );
+443-
+444-    let (status, body) = get(&server, "Layered.cook?section=2&step=1").await;
+445-    assert_eq!(status, 200, "{body}");
+446-    assert_eq!(body["image"], "/api/static/Layered.2.1.jpg");
+447-
+448-    // The recipe page shows it on that step, and on no other.
+449-    let page = reqwest::get(server.url("/recipe/Layered.cook"))
+450-        .await
+451-        .expect("GET recipe page")
+452-        .text()
+453-        .await
+454-        .unwrap();
+455-    assert_eq!(
+456-        page.matches(r#"src="/api/static/Layered.2.1.jpg""#).count(),
+457-        1,
+458-        "the step picture should appear once on the recipe page"
+459-    );
+460-}
+461-
+1381:async fn recipes_only_asks_guests_to_sign_in_for_the_rest() {
+1382-    let fixture = recipes_only_fixture();
+1383-    fixture.write_roles(&[("alice", "secret", "shopper")]);
+1384-    let server = start(fixture, &["--recipes-only"], &[]).await;
+1385-
+1386-    for path in RECIPE_PAGES {
+1387-        assert_eq!(status(&server, path, None).await, StatusCode::OK, "{path}");
+1388-    }
+1389-    let page = get_page(&server, "/shopping-list", None).await;
+1390-    assert_eq!(page.status(), StatusCode::SEE_OTHER);
+1391-    assert_eq!(location(&page), "/login?next=%2Fshopping-list");
+1392-    assert_eq!(
+1393-        status(&server, "/api/shopping_list/items", None).await,
+1394-        StatusCode::UNAUTHORIZED
+1395-    );
+1396-    assert_eq!(
+1397-        status(&server, "/api/static/.shopping-list", None).await,
+1398-        StatusCode::UNAUTHORIZED
+1399-    );
+1400-    let home = get_page(&server, "/", None).await.text().await.unwrap();
+1401-    assert!(home.contains("Sign in"), "no sign-in link");
+1402-    assert!(!home.contains("<a href=\"/shopping-list\""));
+1403-
+1404-    // Signed in, the role decides as usual.
+1405-    let cookie = signed_in_cookie(&server, "alice", "secret").await;
+1406-    for path in [
+1407-        "/shopping-list",
+1408-        "/pantry",
+1409-        "/api/menus",
+1410-        "/api/static/.shopping-list",
+1411-    ] {
+1412-        assert_eq!(
+1413-            status(&server, path, Some(&cookie)).await,
+1414-            StatusCode::OK,
+1415-            "{path}"
+1416-        );
+1417-    }
+1418-    let home = get_page(&server, "/", Some(&cookie))
+1419-        .await
+1420-        .text()
+1421-        .await
+1422-        .unwrap();
+1423-    assert!(home.contains("<a href=\"/shopping-list\""));
+1424-    assert!(home.contains("window.__RECIPES_ONLY__ = false"));
+1425-    let recipe = get_page(&server, "/recipe/Recipe.cook", Some(&cookie))
+1426-        .await
+1427-        .text()
+1428-        .await
+1429-        .unwrap();
+1430-    assert!(recipe.contains("onclick=\"addToShoppingList"));
+1431-    // A shopper still may not edit.
+1432-    assert_eq!(
+1433-        status(&server, "/edit/Recipe.cook", Some(&cookie)).await,
+1434-        StatusCode::FORBIDDEN
+1435-    );
+1436-}
+1437-
+1438-#[tokio::test]
+1439-async fn recipes_only_can_come_from_the_environment() {
+1440-    let server = start(
+1441-        recipes_only_fixture(),

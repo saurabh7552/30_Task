@@ -1,0 +1,22 @@
+37:    http::{header, HeaderValue, Response, StatusCode},
+
+/// `POST /api/aisles`: starts an empty `config/aisle.conf` in the recipe
+/// directory, where none was found.
+pub async fn create_aisles(
+    State(state): State<Arc<AppState>>,
+    Extension(viewer): Extension<Viewer>,
+) -> Result<(StatusCode, Json<Aisles>), ApiError> {
+    let _guard = state.aisle_lock.lock().await;
+    if let Some(path) = state.aisle_file() {
+        return Err((
+            StatusCode::CONFLICT,
+            json_error("There is already an aisle file"),
+        ));
+    }
+
+    let path = state.local_aisle_file();
+    let created = async {
+        if let Some(dir) = path.parent() {
+            tokio::fs::create_dir_all(dir).await?;
+        }
+        tokio::fs::OpenOptions::new()

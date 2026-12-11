@@ -1,0 +1,67 @@
+        .header(reqwest::header::HOST, host)
+        .send()
+        .await
+        .expect("GET request")
+}
+
+#[tokio::test]
+async fn a_rebound_host_name_cannot_read() {
+    // The rebinding page is same-origin with the server as far as the browser
+    // is concerned, so no CORS header would stop it reading. Only the Host
+    // gives it away.
+    let server = start_server(&[]).await;
+    let host = format!("evil.test:{}", server.port);
+
+    for path in [
+        "/",
+        "/api/recipes",
+        "/api/recipes/raw/Recipe",
+        "/api/static/Recipe.cook",
+        "/preferences",
+        "/static/css/output.css",
+    ] {
+        let resp = get_as(&server, &host, path).await;
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{path}: a request sent to a host name must not be answered, got {status}: {body}"
+        );
+        assert!(
+            body.contains(&format!("--cors-origin http://{host}")),
+            "{path}: refusal must name the flag that allows this host, got: {body}"
+        );
+        assert!(
+            !body.contains("Recipe.cook") && !body.contains("flour"),
+    "/api/recipes/raw/Recipe.cook",
+    "/api/search?q=flour",
+    "/api/static/Recipe.jpg",
+];
+
+/// What they may not.
+const OTHER_PAGES: &[&str] = &[
+    "/shopping-list",
+    "/pantry",
+    "/edit/Recipe.cook",
+    "/new",
+    "/api-docs",
+    "/api/shopping_list/items",
+    "/api/pantry",
+    "/api/menus",
+    "/api/stats",
+    "/api/static/.shopping-list",
+    "/api/static/config/pantry.conf",
+];
+
+#[tokio::test]
+async fn recipes_only_without_users_shows_everyone_only_recipes() {
+    let server = start(recipes_only_fixture(), &["--recipes-only"], &[]).await;
+
+    for path in RECIPE_PAGES {
+        assert_eq!(status(&server, path, None).await, StatusCode::OK, "{path}");
+    }
+    // Nobody can sign in, so to the visitor the rest does not exist.
+    for path in OTHER_PAGES {
+        assert_eq!(
+            status(&server, path, None).await,

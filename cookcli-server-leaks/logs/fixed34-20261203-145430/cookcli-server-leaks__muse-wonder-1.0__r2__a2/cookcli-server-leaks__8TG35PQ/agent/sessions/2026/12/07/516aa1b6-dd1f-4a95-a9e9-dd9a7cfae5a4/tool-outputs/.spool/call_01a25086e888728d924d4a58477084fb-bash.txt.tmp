@@ -1,0 +1,66 @@
+tests/recipe_file_api_test.rs:48:    (".shopping-list", "./list-marker{1}\n", "list-marker"),
+tests/recipe_rename_api_test.rs:45:    (".shopping-list", b"./Pasta{1}\n"),
+tests/server_auth_test.rs:1282:    std::fs::write(recipes.join(".shopping-list"), "./Recipe.cook\n").unwrap();
+tests/shopping_list_characterization_test.rs:174:        "`cook shopping-list {}` failed with {}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+tests/shopping_list_events_test.rs:57:    std::fs::write(root.join(".shopping-list"), "./Soup\n").unwrap();
+crates/core/src/shopping_list/store.rs:93:/// multiplier at all — the `.shopping-list` format treats a bare path as
+355:pub fn write(list: &ShoppingList, mut w: impl std::io::Write) -> std::io::Result<()> {
+356-    write_items(&list.items, 0, &mut w)
+357-}
+358-
+359:fn write_items(
+360-    items: &[ShoppingListItem],
+361-    depth: usize,
+362-    w: &mut impl std::io::Write,
+363-) -> std::io::Result<()> {
+364-    let indent = "  ".repeat(depth);
+365-    let is_optional = |item: &&ShoppingListItem| {
+366-        depth > 0
+367-            && match item {
+368-                ShoppingListItem::Recipe(r) => r.optional,
+369-                ShoppingListItem::Ingredient(i) => i.optional,
+370-            }
+371-    };
+372-    let (selections, rest): (Vec<_>, Vec<_>) = items.iter().partition(is_optional);
+373-    for item in selections.iter().chain(rest.iter()) {
+374-        let marker = if is_optional(item) { "? " } else { "" };
+375-        match item {
+376-            ShoppingListItem::Recipe(recipe) => {
+377-                write!(w, "{indent}{marker}./{}", recipe.path)?;
+378-                if let Some(m) = recipe.multiplier {
+379-                    if m.fract() == 0.0 {
+--
+467:pub fn write_check_entry(entry: &CheckEntry, mut w: impl std::io::Write) -> std::io::Result<()> {
+468-    match entry {
+469-        CheckEntry::Checked(name) => writeln!(w, "+ {name}"),
+470-        CheckEntry::Unchecked(name) => writeln!(w, "- {name}"),
+471-    }
+472-}
+473-
+474-/// Compact a checked log against the set of ingredient names currently in
+475-/// the shopping list: keep only `+ name` entries for ingredients that are
+476-/// still present.
+477-///
+478-/// `current_ingredients` must be the actual ingredient names as they would
+479-/// be rendered to the user — after aggregating referenced recipes, applying
+480-/// any pantry/aisle filtering, etc. A raw on-disk `ShoppingList` usually
+481-/// contains only recipe *references* (not `Ingredient` items), so callers
+482-/// that persist lists that way must expand them first. Passing an iterator
+483-/// rather than a `ShoppingList` makes this contract explicit.
+484-///
+485-/// Matching is case-insensitive; returned `+ name` entries preserve the
+486-/// lowercased form stored in `checked_set`.
+487-pub fn compact_checked<'a, I>(entries: &[CheckEntry], current_ingredients: I) -> Vec<CheckEntry>
+--
+785:    fn write_roundtrip() {
+786-        let input = "\
+787-./Breakfast/Easy Pancakes{2}
+788-  ./Some/Nested Recipe{2}
+789-free hand ingredient{4%l}
+790-salt
+791-";
+792-        let list = parse(input).unwrap();
+793-        let mut buf = Vec::new();
+794-        write(&list, &mut buf).unwrap();
+795-        let output = String::from_utf8(buf).unwrap();
+796-        let list2 = parse(&output).unwrap();

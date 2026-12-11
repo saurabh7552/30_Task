@@ -1,0 +1,71 @@
+// ---------------------------------------------------------------------------
+// Checked file (.shopping-checked) — append-only log of checked/unchecked items
+// ---------------------------------------------------------------------------
+
+/// An entry in the checked log
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckEntry {
+    /// Ingredient was checked (acquired): `+ name`
+    Checked(String),
+    /// Ingredient was unchecked: `- name`
+    Unchecked(String),
+}
+
+/// Parse a `.shopping-checked` file and return the list of log entries.
+///
+/// This is an append-only log format: lines that don't match `+ <name>` or
+/// `- <name>` (including malformed entries like `+salt` with no space) are
+/// silently skipped so a corrupted suffix can't prevent the rest of the log
+/// from replaying.
+pub fn parse_checked(input: &str) -> Vec<CheckEntry> {
+    let mut entries = Vec::new();
+    for line in input.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix("+ ") {
+            let name = name.trim();
+            if !name.is_empty() {
+                entries.push(CheckEntry::Checked(name.to_string()));
+            }
+        } else if let Some(name) = line.strip_prefix("- ") {
+            let name = name.trim();
+            if !name.is_empty() {
+                entries.push(CheckEntry::Unchecked(name.to_string()));
+            }
+        }
+    }
+    entries
+}
+
+/// Replay a checked log and return the set of ingredient names that are
+/// currently checked.
+///
+/// Matching is case-insensitive, so the returned set contains **lowercased
+/// names only** — compare against your shopping list with
+/// `name.to_lowercase()`.
+pub fn checked_set(entries: &[CheckEntry]) -> std::collections::HashSet<String> {
+    use std::collections::HashMap;
+    let mut state: HashMap<String, bool> = HashMap::new();
+    for entry in entries {
+        match entry {
+            CheckEntry::Checked(name) => {
+                state.insert(name.to_lowercase(), true);
+            }
+            CheckEntry::Unchecked(name) => {
+                state.insert(name.to_lowercase(), false);
+            }
+        }
+    }
+    state
+        .into_iter()
+        .filter_map(|(name, checked)| if checked { Some(name) } else { None })
+        .collect()
+}
+
+/// Write a single check entry to the log.
+pub fn write_check_entry(entry: &CheckEntry, mut w: impl std::io::Write) -> std::io::Result<()> {
+    match entry {
+        CheckEntry::Checked(name) => writeln!(w, "+ {name}"),
+        CheckEntry::Unchecked(name) => writeln!(w, "- {name}"),

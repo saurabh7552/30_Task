@@ -1,0 +1,40 @@
+27:fn list_file(dir: &tempfile::TempDir) -> String {
+28-    std::fs::read_to_string(base(dir).join(".shopping-list").as_std_path()).unwrap()
+29-}
+30-
+31-fn checked_file(dir: &tempfile::TempDir) -> String {
+32-    std::fs::read_to_string(base(dir).join(".shopping-checked").as_std_path()).unwrap()
+33-}
+--
+84:        list_file(&dir).contains("{2.5}"),
+85-        "the multiplier must be written: {:?}",
+86:        list_file(&dir)
+87-    );
+88-    assert_eq!(store.load().unwrap()[0].scale, 2.5);
+89-}
+90-
+91-/// A scale of 1 is written as a bare path — the format's implicit ×1 — and has
+92-/// to read back as 1 rather than as nothing.
+--
+100:        !list_file(&dir).contains('{'),
+101-        "no multiplier expected: {:?}",
+102:        list_file(&dir)
+103-    );
+104-    assert_eq!(store.load().unwrap()[0].scale, 1.0);
+105-}
+106-
+107-#[test]
+108-fn included_references_are_stored_as_children_and_read_back() {
+--
+464:    let long = list_file(&dir);
+465-
+466-    // Replacing 40 entries with 1 shrinks the file by an order of magnitude.
+467-    // Were it truncated in place, the inode holding `long` would shrink too.
+468-    let before = std::fs::metadata(base(&dir).join(".shopping-list").as_std_path()).unwrap();
+469-    store.clear().expect("clears");
+470-    let after = std::fs::metadata(base(&dir).join(".shopping-list").as_std_path()).unwrap();
+--
+473:    assert_eq!(list_file(&dir), "", "the list really was replaced");
+474-    #[cfg(unix)]
+475-    {
+476-        use std::os::unix::fs::MetadataExt as _;

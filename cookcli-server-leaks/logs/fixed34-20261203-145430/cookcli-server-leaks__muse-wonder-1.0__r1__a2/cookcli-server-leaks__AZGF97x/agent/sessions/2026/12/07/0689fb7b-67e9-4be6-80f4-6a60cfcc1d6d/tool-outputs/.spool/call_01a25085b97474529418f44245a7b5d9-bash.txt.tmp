@@ -1,0 +1,168 @@
+use crate::model::RecipeEntry;
+use camino::Utf8PathBuf;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// Represents a node in a hierarchical recipe directory tree.
+///
+/// Each node can represent either:
+/// - A directory (with `recipe` = None and potentially non-empty `children`)
+/// - A recipe file (with `recipe` = Some and empty `children`)
+///
+/// The tree structure mirrors the filesystem hierarchy, making it easy to
+/// navigate and display recipes organized by their directory structure.
+///
+/// # Fields
+///
+/// * `name` - The name of this node (directory or recipe name)
+/// * `path` - The full filesystem path to this node
+/// * `recipe` - Optional recipe data if this node represents a recipe file
+/// * `children` - Child nodes indexed by their names
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RecipeTree {
+    /// Name of the current node (directory name or recipe name)
+    pub name: String,
+    /// Full path to this node
+    pub path: Utf8PathBuf,
+    /// If this is a recipe, contains the Recipe struct
+    pub recipe: Option<RecipeEntry>,
+    /// Child directories and recipes
+    pub children: HashMap<String, RecipeTree>,
+}
+
+impl RecipeTree {
+    pub(crate) fn new(name: String, path: Utf8PathBuf) -> Self {
+        RecipeTree {
+            name,
+            path,
+            recipe: None,
+            children: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn new_with_recipe(name: String, path: Utf8PathBuf, recipe: RecipeEntry) -> Self {
+        RecipeTree {
+            name,
+            path,
+            recipe: Some(recipe),
+            children: HashMap::new(),
+        }
+    }
+
+    /// Number of recipes in this subtree.
+    ///
+    /// Counts this node when it carries a recipe, plus every recipe below it.
+    /// A recipe node therefore counts as `1`, and a directory node reports all
+    /// the recipes it holds however deeply they are nested — which is what a
+    /// browsing UI needs to show next to a folder.
+    pub fn recipe_count(&self) -> usize {
+        let own = usize::from(self.recipe.is_some());
+        own + self
+            .children
+            .values()
+            .map(RecipeTree::recipe_count)
+            .sum::<usize>()
+    }
+}
+---
+        }
+        // For section 0 (linear recipes), use section index 0
+        // For section 1+, convert to zero-indexed (section - 1)
+        let section_idx = if section == 0 { 0 } else { section - 1 };
+        self.images.get(&section_idx)?.get(&(step - 1))
+    }
+}
+
+/// Represents the source of a recipe.
+///
+/// A recipe can come from either:
+/// - A file path on the filesystem
+/// - Direct content (e.g., from stdin or programmatically created)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "source_type")]
+pub enum RecipeSource {
+    Path {
+        path: Utf8PathBuf,
+    },
+    Content {
+        content: String,
+        name: Option<String>,
+    },
+}
+
+/// Represents a single recipe or menu entry.
+///
+/// This structure encapsulates all information about a recipe including:
+/// - Its source (file path or content)
+/// - Metadata extracted from YAML frontmatter
+/// - Cached computed values like name and title image
+///
+/// # Examples
+///
+/// ```no_run
+/// use cooklang_find::RecipeEntry;
+/// use camino::Utf8PathBuf;
+///
+/// // Load a recipe from a file
+/// let recipe = RecipeEntry::from_path(Utf8PathBuf::from("recipes/pancakes.cook"))?;
+///
+/// // Access recipe information
+/// let name = recipe.name();
+/// let metadata = recipe.metadata();
+/// let content = recipe.content()?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(from = "RecipeEntryData", into = "RecipeEntryData")]
+pub struct RecipeEntry {
+    /// Source of the recipe (path or content)
+    source: RecipeSource,
+    /// Metadata; read on first access for entries from `from_path_lazy`
+    metadata: OnceLock<Metadata>,
+
+    /// Cached name of the recipe (from file stem, title, or provided name)
+    name: OnceLock<Option<String>>,
+    /// Optional path or URL to the title image
+    title_image: OnceLock<Option<String>>,
+    /// Cached step and section images
+    step_images: OnceLock<StepImageCollection>,
+    /// Whether this is a menu file (*.menu) rather than a regular recipe
+    is_menu: OnceLock<bool>,
+}
+
+/// Serialized form of a [`RecipeEntry`]: its source and metadata.
+#[derive(Serialize, Deserialize)]
+struct RecipeEntryData {
+    source: RecipeSource,
+    metadata: Metadata,
+}
+
+impl From<RecipeEntry> for RecipeEntryData {
+    fn from(entry: RecipeEntry) -> Self {
+        let metadata = entry.metadata().clone();
+        RecipeEntryData {
+            source: entry.source,
+            metadata,
+        }
+    }
+}
+
+impl From<RecipeEntryData> for RecipeEntry {
+    fn from(data: RecipeEntryData) -> Self {
+        RecipeEntry::new(data.source, OnceLock::from(data.metadata))
+    }
+}
+
+impl Clone for RecipeEntry {
+    fn clone(&self) -> Self {
+        // Metadata is kept if it was loaded; derived fields are recomputed
+        // on demand.
+        RecipeEntry::new(self.source.clone(), self.metadata.clone())
+    }
+}
+
+impl RecipeEntry {
+    fn new(source: RecipeSource, metadata: OnceLock<Metadata>) -> Self {
+        RecipeEntry {
+            source,
+            metadata,

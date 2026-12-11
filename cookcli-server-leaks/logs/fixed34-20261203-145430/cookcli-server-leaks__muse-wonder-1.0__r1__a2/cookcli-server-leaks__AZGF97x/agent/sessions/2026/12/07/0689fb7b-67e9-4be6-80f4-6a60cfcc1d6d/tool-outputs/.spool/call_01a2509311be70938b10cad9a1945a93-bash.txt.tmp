@@ -1,0 +1,88 @@
+28:    std::fs::read_to_string(base(dir).join(".shopping-list").as_std_path()).unwrap()
+240:    let path = base(&dir).join(".shopping-list");
+354:        [".shopping-list", ".shopping_list.txt.bak"],
+419:/// The failure is forced by making `.shopping-list` a non-empty directory,
+425:    let path = base(&dir).join(".shopping-list");
+435:        [".shopping-list"],
+468:    let before = std::fs::metadata(base(&dir).join(".shopping-list").as_std_path()).unwrap();
+470:    let after = std::fs::metadata(base(&dir).join(".shopping-list").as_std_path()).unwrap();
+use super::*;
+
+fn temp() -> tempfile::TempDir {
+    tempfile::TempDir::new().unwrap()
+}
+
+fn base(dir: &tempfile::TempDir) -> Utf8PathBuf {
+    Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap()
+}
+
+fn store(dir: &tempfile::TempDir) -> ShoppingListStore {
+    ShoppingListStore::new(&base(dir))
+}
+
+/// A plain recipe entry, as a caller of [`ShoppingListStore::add`] builds one.
+fn entry(path: &str, scale: f64) -> StoredEntry {
+    StoredEntry {
+        name: recipe_display_name(path),
+        path: path.to_string(),
+        scale,
+        included_references: None,
+        included_reference_names: None,
+        recipes: None,
+    }
+}
+
+fn list_file(dir: &tempfile::TempDir) -> String {
+    std::fs::read_to_string(base(dir).join(".shopping-list").as_std_path()).unwrap()
+}
+
+fn checked_file(dir: &tempfile::TempDir) -> String {
+    std::fs::read_to_string(base(dir).join(".shopping-checked").as_std_path()).unwrap()
+}
+
+fn write(path: &Utf8Path, contents: &str) {
+    std::fs::write(path.as_std_path(), contents).unwrap();
+}
+
+/// Names in the collection directory, sorted, so a stray temporary file shows
+/// up rather than being missed.
+fn names_in(dir: &tempfile::TempDir) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+// -- Round trips ------------------------------------------------------------
+
+#[test]
+fn a_collection_with_no_list_reads_as_an_empty_one() {
+    let dir = temp();
+    assert!(store(&dir).load().expect("loads").is_empty());
+}
+
+#[test]
+fn an_added_recipe_comes_back_with_its_path_name_and_scale() {
+    let dir = temp();
+    let store = store(&dir);
+    store
+        .add(entry("Breakfast/Easy Pancakes.cook", 2.0))
+        .unwrap();
+
+    let items = store.load().expect("loads");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, "Breakfast/Easy Pancakes.cook");
+    assert_eq!(items[0].name, "Easy Pancakes");
+    assert_eq!(items[0].scale, 2.0);
+    assert_eq!(items[0].included_references.as_deref(), Some(&[][..]));
+    assert!(items[0].recipes.is_none());
+}
+
+/// The multiplier is the whole point of storing a scale: losing it on the way
+/// to disk or back buys the wrong amount of everything.
+#[test]
+fn a_multiplier_survives_the_round_trip() {
+    let dir = temp();
+    let store = store(&dir);

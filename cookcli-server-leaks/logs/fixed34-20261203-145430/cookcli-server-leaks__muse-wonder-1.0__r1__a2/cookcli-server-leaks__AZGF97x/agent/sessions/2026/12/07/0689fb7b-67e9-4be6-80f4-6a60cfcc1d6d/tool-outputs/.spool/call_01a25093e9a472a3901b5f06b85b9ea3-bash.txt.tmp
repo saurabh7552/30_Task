@@ -1,0 +1,141 @@
+    let items = parse_items(&lines, 0, 0, lines.len())?;
+    Ok(ShoppingList { items })
+}
+
+struct ParsedLine<'a> {
+    content: &'a str,
+    indent: usize,
+    offset: usize,
+}
+
+fn collect_lines(input: &str) -> Vec<ParsedLine<'_>> {
+    let mut lines = Vec::new();
+    let mut offset = 0;
+
+    for line in input.split('\n') {
+        let line_len = line.len();
+        let line = line.trim_end_matches('\r');
+
+        // Strip inline/line comments starting with --
+        let content = match line.split_once("--") {
+            Some((before, _)) => before,
+            None => line,
+        };
+
+        let indent = content.len() - content.trim_start_matches(' ').len();
+        let content = content.trim();
+
+        if !content.is_empty() {
+            lines.push(ParsedLine {
+                content,
+                indent,
+                offset,
+            });
+        }
+
+        offset += line_len + 1;
+    }
+
+    lines
+}
+
+/// Strip block comments `[- ... -]` from the input, preserving newlines so
+/// line numbers stay stable. Each block comment is replaced with a single
+/// space so adjacent tokens don't get glued together.
+///
+/// Returns `ShoppingListError::Parse` if a `[-` is opened but never closed.
+fn strip_block_comments(input: &str) -> Result<String, ShoppingListError> {
+    let mut result = String::with_capacity(input.len());
+    let mut chars = input.char_indices().peekable();
+
+    while let Some((i, c)) = chars.next() {
+        if c == '[' && input[i..].starts_with("[-") {
+            // Skip the opening [-
+            chars.next(); // skip '-'
+            let open_offset = i;
+            let mut terminated = false;
+            // Find matching -]
+            loop {
+                match chars.next() {
+                    Some((_, '\n')) => result.push('\n'),
+                    Some((j, '-')) if input[j..].starts_with("-]") => {
+                        chars.next(); // skip ']'
+                        terminated = true;
+                        break;
+                    }
+                    Some(_) => {} // drop character
+                    None => break,
+                }
+            }
+            if !terminated {
+                return Err(ShoppingListError::Parse {
+                    span: Span::new(open_offset, input.len()),
+                    message: "unterminated block comment (missing `-]`)".to_string(),
+                });
+            }
+            // Replace the block with a single space so surrounding tokens
+            // don't get glued together (e.g. "a[-x-]b" -> "a b").
+            result.push(' ');
+        } else {
+            result.push(c);
+        }
+    }
+
+    Ok(result)
+}
+
+fn parse_items(
+    lines: &[ParsedLine<'_>],
+    base_indent: usize,
+    start: usize,
+    end: usize,
+) -> Result<Vec<ShoppingListItem>, ShoppingListError> {
+    let mut items = Vec::new();
+    let mut i = start;
+
+    while i < end {
+        let line = &lines[i];
+
+        if line.indent < base_indent {
+            break;
+        }
+
+        if line.indent != base_indent {
+            return Err(ShoppingListError::InvalidIndentation {
+                span: Span::new(line.offset, line.offset + line.content.len()),
+            });
+        }
+
+        // Selection line: `? ` followed by an ingredient or a recipe reference
+        let (optional, line) = match line.content.strip_prefix("? ") {
+            Some(rest) => {
+                if base_indent == 0 {
+                    return Err(ShoppingListError::TopLevelSelection {
+                        span: Span::new(line.offset, line.offset + line.content.len()),
+                    });
+                }
+                let rest = rest.trim_start();
+                let offset = line.offset + line.indent + (line.content.len() - rest.len());
+                let line = ParsedLine {
+                    content: rest,
+                    indent: line.indent,
+                    offset,
+                };
+                (true, line)
+            }
+            None => (
+                false,
+                ParsedLine {
+                    content: line.content,
+                    indent: line.indent,
+                    offset: line.offset,
+                },
+            ),
+        };
+        let line = &line;
+
+        if line.content.starts_with("./") {
+            let (path, multiplier) = parse_recipe_line(line)?;
+
+            let child_indent = base_indent + 2;
+            let child_start = i + 1;

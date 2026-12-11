@@ -1,0 +1,30 @@
+8://! Users are written with tiny argon2 parameters so signing in stays fast in
+60:        self.config_dir().join("users.toml")
+89:    fn write_roles(&self, users: &[(&str, &str, &str)]) {
+136:    use argon2::password_hash::{PasswordHasher, SaltString};
+137:    use argon2::{Algorithm, Argon2, Params, Version};
+763:    fixture.write_roles(&[
+910:    fixture.write_roles(&[("bob", "pw", "editor")]);
+948:    fixture.write_roles(&[("bob", "pw", "reader")]);
+1045:    assert!(stderr.contains("not an argon2 hash"), "{stderr}");
+1051:    fixture.write_roles(&[("alice", "secret", "chef")]);
+1059:    let inside = fixture.recipes.path().join("users.toml");
+1160:            .any(|line| line.starts_with("alice = \"$argon2id$")),
+1200:    assert!(hash.starts_with("$argon2id$"), "{hash}");
+1383:    fixture.write_roles(&[("alice", "secret", "shopper")]);
+89:    fn write_roles(&self, users: &[(&str, &str, &str)]) {
+90-        let mut text = String::from("[users]\n");
+91-        for (name, password, role) in users {
+92-            text.push_str(&format!(
+93-                "\"{name}\" = {{ hash = \"{}\", role = \"{role}\" }}\n",
+94-                tiny_hash(password)
+95-            ));
+96-        }
+97-        std::fs::write(self.users_file(), text).unwrap();
+98-    }
+99-
+100-    /// A `cook` command isolated to this fixture's configuration directory.
+101-    fn cook(&self) -> Command {
+102-        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin("cook"));
+103-        common::with_isolated_config(&mut cmd, self.config_root.path());
+104-        cmd

@@ -1,0 +1,167 @@
+
+        categorized
+    }
+
+    /// Iterate over all ingredients in insertion order
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &GroupedQuantity)> {
+        self.0.iter()
+    }
+
+    /// Replace names of ingredients with common names given by aisle configuration.
+    ///
+    /// Matching is case-insensitive.
+    pub fn use_common_names(self, aisle: &AisleConf, converter: &Converter) -> Self {
+        let ingredients_info = aisle.ingredients_info();
+        let mut normalized = Self::new();
+        for (ingredient_name, quantity) in self.iter() {
+            // Use lowercase for case-insensitive lookup
+            let common_name = ingredients_info
+                .get(&ingredient_name.to_lowercase())
+                .map(|info| info.common_name.to_string())
+                .unwrap_or(ingredient_name.to_string());
+            normalized.add_ingredient(common_name, quantity, converter);
+        }
+        normalized
+    }
+}
+
+impl IntoIterator for IngredientList {
+    type Item = (String, GroupedQuantity);
+
+    type IntoIter = indexmap::map::IntoIter<String, GroupedQuantity>;
+
+    /// Iterate over all ingredients in insertion order
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// Ingredient list split into categories.
+///
+/// Obtained from [`IngredientList::categorize`].
+#[derive(Debug, Default)]
+pub struct CategorizedIngredientList {
+    /// One ingredient list per category
+    ///
+    /// Categories are ordered according to the aisle configuration file order.
+    pub categories: IndexMap<String, IngredientList>,
+    /// Ingredients with no category assigned
+    pub other: IngredientList,
+}
+
+impl CategorizedIngredientList {
+    /// Iterate over all categories sorted by their name. If [`Self::other`] is
+    /// not empty, adds an `"other"` category at the end.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &IngredientList)> {
+        CategorizedIter {
+            categories: self.categories.iter(),
+            other: Some(&self.other),
+        }
+    }
+}
+/// any pantry/aisle filtering, etc. A raw on-disk `ShoppingList` usually
+/// contains only recipe *references* (not `Ingredient` items), so callers
+/// that persist lists that way must expand them first. Passing an iterator
+/// rather than a `ShoppingList` makes this contract explicit.
+///
+/// Matching is case-insensitive; returned `+ name` entries preserve the
+/// lowercased form stored in `checked_set`.
+pub fn compact_checked<'a, I>(entries: &[CheckEntry], current_ingredients: I) -> Vec<CheckEntry>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let current = checked_set(entries);
+    let list_ingredients: std::collections::HashSet<String> = current_ingredients
+        .into_iter()
+        .map(|n| n.to_lowercase())
+        .collect();
+
+    let mut compacted: Vec<CheckEntry> = current
+        .into_iter()
+        .filter(|name| list_ingredients.contains(name))
+        .map(CheckEntry::Checked)
+        .collect();
+    compacted.sort_by(|a, b| {
+        // Only `Checked` entries are ever pushed above, but match both arms
+        // so this stays correct if the collection logic ever changes.
+        let name_of = |e: &CheckEntry| match e {
+            CheckEntry::Checked(n) | CheckEntry::Unchecked(n) => n.clone(),
+        };
+        name_of(a).cmp(&name_of(b))
+    });
+    compacted
+}
+
+/// Collect all ingredient names from a shopping list (recursively).
+///
+/// This only finds `Ingredient` items. Lists that only store recipe
+/// *references* will produce an empty result — in that case, caller must
+/// expand the references via their own recipe parser before feeding names
+/// into [`compact_checked`].
+pub fn collect_ingredient_names(list: &ShoppingList) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_ingredient_names_from_items(&list.items, &mut names);
+    names
+}
+
+fn collect_ingredient_names_from_items(items: &[ShoppingListItem], names: &mut Vec<String>) {
+    for item in items {
+        match item {
+            ShoppingListItem::Ingredient(i) => names.push(i.name.clone()),
+            ShoppingListItem::Recipe(r) => {
+                collect_ingredient_names_from_items(&r.children, names);
+25:pub struct AisleConf<'a> {
+26-    /// List of categories
+27-    #[serde(borrow)]
+28-    pub categories: Vec<Category<'a>>,
+29-    // optimizationo for consecutive calls os `ingredients_info`
+30-    #[serde(skip)]
+31-    len: std::cell::Cell<usize>,
+32-}
+33-
+34-/// A category, or aisle
+35-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+36:pub struct Category<'a> {
+37-    /// Name of the category
+38-    #[serde(borrow)]
+39-    pub name: &'a str,
+40-    /// List of ingredients belonging to this category
+41:    pub ingredients: Vec<Ingredient<'a>>,
+42-}
+43-
+44-/// An ingredient belonging to a [`Category`]
+45-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+46:pub struct Ingredient<'a> {
+47-    /// List of names of the ingredient
+48-    #[serde(borrow)]
+49-    pub names: Vec<&'a str>,
+50-}
+51-
+52-/// Information about an ingredient extracted with [`AisleConf::ingredients_info`]
+53:pub struct IngredientInfo<'a> {
+54-    /// Name of the ingredient
+55-    pub name: &'a str,
+56-    /// Common name, the first in the aisle configuration
+57-    ///
+58-    /// This is the name that should be used in lists.
+59-    pub common_name: &'a str,
+60-    /// Category the ingredient is in
+61-    pub category: &'a str,
+62-}
+63-
+64-impl AisleConf<'_> {
+65-    /// Returns a reversed configuration, where each key is an ingredient
+--
+202:                ingredients: Vec::new(),
+203-            };
+204-            if let Some(cat) = current_category.replace(new_cat) {
+205-                categories.push(cat);
+206-            }
+207-        } else if !line.is_empty() {
+208-            let mut names = Vec::new();
+209-            for mut n in line.split('|') {
+210-                n = n.trim();
+211-                if let Some(&other) = used_names.get(n) {
+212-                    if lenient {
+213-                        if let Some(report) = report.as_mut() {
+214-                            let warning = SourceDiag::warning(
