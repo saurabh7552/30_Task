@@ -1,0 +1,70 @@
+==> test/test_output.py <==
+# -*- coding: utf-8 -*-
+
+"""Test output of the various forms of tabular data."""
+
+from __future__ import print_function
+from __future__ import unicode_literals
+import tabulate as tabulate_module
+from tabulate import tabulate, simple_separated_format
+from common import assert_equal, raises, skip
+
+
+# _test_table shows
+#  - coercion of a string to a number,
+#  - left alignment of text,
+#  - decimal point alignment of numbers
+_test_table = [["spam", 41.9999], ["eggs", "451.0"]]
+_test_table_headers = ["strings", "numbers"]
+
+
+def test_plain():
+    "Output: plain with headers"
+    expected = "\n".join(
+        ["strings      numbers", "spam         41.9999", "eggs        451"]
+    )
+    result = tabulate(_test_table, _test_table_headers, tablefmt="plain")
+    assert_equal(expected, result)
+
+
+def test_plain_headerless():
+    "Output: plain without headers"
+    expected = "\n".join(["spam   41.9999", "eggs  451"])
+    result = tabulate(_test_table, tablefmt="plain")
+    assert_equal(expected, result)
+
+
+def test_plain_multiline_headerless():
+    "Output: plain with multiline cells without headers"
+    table = [["foo bar\nbaz\nbau", "hello"], ["", "multiline\nworld"]]
+    expected = "\n".join(
+        ["foo bar    hello", "  baz", "  bau", "         multiline", "           world"]
+    )
+    result = tabulate(table, stralign="center", tablefmt="plain")
+    assert_equal(expected, result)
+
+
+def test_plain_multiline():
+    "Output: plain with multiline cells with headers"
+    table = [[2, "foo\nbar"]]
+    headers = ("more\nspam \x1b[31meggs\x1b[0m", "more spam\n& eggs")
+    expected = "\n".join(
+
+==> test/common.py <==
+import pytest  # noqa
+from pytest import skip, raises  # noqa
+
+
+def assert_equal(expected, result):
+    print("Expected:\n%s\n" % expected)
+    print("Got:\n%s\n" % result)
+    assert expected == result
+
+
+def assert_in(result, expected_set):
+    nums = range(1, len(expected_set) + 1)
+    for i, expected in zip(nums, expected_set):
+        print("Expected %d:\n%s\n" % (i, expected))
+    print("Got:\n%s\n" % result)
+    assert result in expected_set
+deps ok

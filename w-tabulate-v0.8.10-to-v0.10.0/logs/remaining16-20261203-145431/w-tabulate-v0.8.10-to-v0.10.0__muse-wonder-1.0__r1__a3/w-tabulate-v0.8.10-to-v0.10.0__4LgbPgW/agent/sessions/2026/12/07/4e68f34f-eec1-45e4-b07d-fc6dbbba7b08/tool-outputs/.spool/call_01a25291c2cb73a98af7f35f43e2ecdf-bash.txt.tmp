@@ -1,0 +1,120 @@
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+________________________________ test_mediawiki ________________________________
+
+    def test_mediawiki():
+        "Output: mediawiki with headers"
+        expected = "\n".join(
+            [
+                '{| class="wikitable" style="text-align: left;"',
+                "|+ <!-- caption -->",
+                "|-",
+                '! strings   !! align="right"|   numbers',
+                "|-",
+                '| spam      || align="right"|   41.9999',
+                "|-",
+                '| eggs      || align="right"|  451',
+                "|}",
+            ]
+        )
+        result = tabulate(_test_table, _test_table_headers, tablefmt="mediawiki")
+>       assert_equal(expected, result)
+
+test/test_output.py:1115: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+expected = '{| class="wikitable" style="text-align: left;"\n|+ <!-- caption -->\n|-\n! strings   !! align="right"|   numbers\n|-\n| spam      || align="right"|   41.9999\n|-\n| eggs      || align="right"|  451\n|}'
+result = '{| class="wikitable" style="text-align: left;"\n|+ <!-- caption -->\n|-\n! strings   !! style="text-align: right;"|  ...ers\n|-\n| spam      || style="text-align: right;"|   41.9999\n|-\n| eggs      || style="text-align: right;"|  451\n|}'
+
+    def assert_equal(expected, result):
+        print("Expected:\n%s\n" % expected)
+        print("Got:\n%s\n" % result)
+>       assert expected == result
+               ^^^^^^^^^^^^^^^^^^
+E       AssertionError
+
+test/common.py:8: AssertionError
+----------------------------- Captured stdout call -----------------------------
+Expected:
+{| class="wikitable" style="text-align: left;"
+|+ <!-- caption -->
+|-
+! strings   !! align="right"|   numbers
+|-
+| spam      || align="right"|   41.9999
+|-
+| eggs      || align="right"|  451
+|}
+
+Got:
+{| class="wikitable" style="text-align: left;"
+|+ <!-- caption -->
+|-
+! strings   !! style="text-align: right;"|   numbers
+|-
+| spam      || style="text-align: right;"|   41.9999
+|-
+| eggs      || style="text-align: right;"|  451
+|}
+
+___________________________ test_preserve_whitespace ___________________________
+
+    def test_preserve_whitespace():
+        "Output: Default table output, but with preserved leading whitespace."
+        tabulate_module.PRESERVE_WHITESPACE = True
+        table_headers = ["h1", "h2", "h3"]
+        test_table = [["  foo", " bar   ", "foo"]]
+        expected = "\n".join(
+            ["h1     h2       h3", "-----  -------  ----", "  foo   bar     foo"]
+        )
+        result = tabulate(test_table, table_headers)
+>       assert_equal(expected, result)
+
+test/test_output.py:1705: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+expected = 'h1     h2       h3\n-----  -------  ----\n  foo   bar     foo'
+result = 'h1    h2    h3\n----  ----  ----\nfoo   bar   foo'
+
+    def assert_equal(expected, result):
+        print("Expected:\n%s\n" % expected)
+        print("Got:\n%s\n" % result)
+>       assert expected == result
+               ^^^^^^^^^^^^^^^^^^
+E       AssertionError
+
+test/common.py:8: AssertionError
+----------------------------- Captured stdout call -----------------------------
+Expected:
+h1     h2       h3
+-----  -------  ----
+  foo   bar     foo
+
+Got:
+h1    h2    h3
+----  ----  ----
+foo   bar   foo
+
+_________________________ test_wrap_multiword_non_wide _________________________
+
+    def test_wrap_multiword_non_wide():
+        """TextWrapper: non-wide character regression tests"""
+        data = "this is a test string for regression spiltting"
+        for width in range(1, len(data)):
+            orig = OTW(width=width)
+            cust = CTW(width=width)
+    
+>           assert orig.wrap(data) == cust.wrap(
+                data
+            ), "Failure on non-wide char multiword regression check for width " + str(width)
+E           AssertionError: Failure on non-wide char multiword regression check for width 2
+E           assert ['th', 'is', ...e', 'st', ...] == ['th', 'is', ...', 't s', ...]
+E             
+E             At index 3 diff: 'a ' != 'a t'
+E             Left contains one more item: 'g'
+E             Use -v to get more diff
+
+test/test_textwrapper.py:19: AssertionError
+=========================== short test summary info ============================
+FAILED test/test_output.py::test_mediawiki - AssertionError
+FAILED test/test_output.py::test_preserve_whitespace - AssertionError
