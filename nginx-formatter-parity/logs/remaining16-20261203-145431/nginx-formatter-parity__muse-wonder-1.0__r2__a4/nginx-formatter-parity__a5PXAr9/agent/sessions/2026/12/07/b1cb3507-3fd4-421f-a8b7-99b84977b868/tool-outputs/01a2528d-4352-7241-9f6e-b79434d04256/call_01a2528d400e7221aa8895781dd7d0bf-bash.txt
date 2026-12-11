@@ -1,0 +1,1646 @@
+package nginx
+
+// Node is any element of the nginx configuration AST.
+type Node interface {
+	node()
+}
+
+// Directive is a simple statement terminated by ";", such as
+// "listen 80;" or "js_path \"/etc/nginx/njs/\";".
+//
+// InlineComment holds a trailing comment on the same line as the directive
+// (without the leading "#"), if any.
+type Directive struct {
+	Name          string
+	Args          []string
+	InlineComment string
+}
+
+func (*Directive) node() {}
+
+// Block is a directive followed by a "{ ... }" body, such as
+// "http { ... }", "server { ... }" or "location /api { ... }".
+//
+// OpenComment holds a trailing comment on the same line as the opening "{"
+// (rendered as `head { # comment`), if any. InlineComment holds a trailing
+// comment on the same line as the closing "}" (rendered as `} # comment`),
+// if any. Both exclude the leading "#".
+type Block struct {
+	Name          string
+	Args          []string
+	Body          []Node
+	OpenComment   string
+	InlineComment string
+}
+
+func (*Block) node() {}
+
+// RawBlock is a block whose body is an opaque script (e.g. OpenResty
+// *_by_lua_block). Raw holds the verbatim text between the outermost
+// "{" and "}" (excluding the braces), so the embedded Lua is preserved
+// rather than parsed as nginx syntax.
+//
+// OpenComment holds a trailing comment on the same line as the opening
+// "{" (rendered as `head { # comment`), if any. InlineComment holds a
+// trailing comment on the same line as the closing "}" (rendered as
+// `} # comment`), if any. Both exclude the leading "#".
+type RawBlock struct {
+	Name          string
+	Args          []string
+	Raw           string
+	OpenComment   string
+	InlineComment string
+}
+
+func (*RawBlock) node() {}
+
+// Comment is a standalone "#" comment line (Text excludes the leading "#").
+type Comment struct {
+	Text string
+}
+
+func (*Comment) node() {}
+
+// BlankLine represents one or more blank lines in the source, used by the
+// printer to preserve author-intended spacing between directives.
+type BlankLine struct{}
+
+func (*BlankLine) node() {}
+
+// Config is the root of the AST.
+type Config struct {
+	Nodes []Node
+}
+package nginx
+
+import "fmt"
+
+// Lexer performs character-by-character lexical analysis of an nginx config.
+//
+// It correctly handles single/double quoted strings (whose inner { } ; #
+// characters are not treated as syntax), backslash escapes inside strings,
+// "#" line comments (a "#" inside a string does not start a comment), and
+// variables such as $var and ${var}, which are preserved verbatim as part of
+// the surrounding ident token.
+type Lexer struct {
+	input []rune
+	pos   int
+	line  int
+}
+
+// NewLexer creates a Lexer over the given source string.
+func NewLexer(input string) *Lexer {
+	return &Lexer{
+		input: []rune(input),
+		pos:   0,
+		line:  1,
+	}
+}
+
+func (l *Lexer) peek() rune {
+	if l.pos >= len(l.input) {
+		return 0
+	}
+	return l.input[l.pos]
+}
+
+func (l *Lexer) next() rune {
+	if l.pos >= len(l.input) {
+		return 0
+	}
+	c := l.input[l.pos]
+	l.pos++
+	if c == '\n' {
+		l.line++
+	}
+	return c
+}
+
+func isSpace(c rune) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'
+}
+
+// isDelimiter reports whether c terminates a bare ident token.
+func isDelimiter(c rune) bool {
+	return c == 0 || isSpace(c) || c == ';' || c == '{' || c == '}' || c == '#' || c == '"' || c == '\''
+}
+
+// Next returns the next token from the input.
+func (l *Lexer) Next() Token {
+	// Skip whitespace between tokens.
+	for isSpace(l.peek()) {
+		l.next()
+	}
+
+	startLine := l.line
+	c := l.peek()
+
+	switch c {
+	case 0:
+		return Token{Type: TokenEOF, Line: startLine}
+	case ';':
+		l.next()
+		return Token{Type: TokenSemicolon, Value: ";", Line: startLine}
+	case '{':
+		l.next()
+		return Token{Type: TokenLBrace, Value: "{", Line: startLine}
+	case '}':
+		l.next()
+		return Token{Type: TokenRBrace, Value: "}", Line: startLine}
+	case '#':
+		return l.lexComment(startLine)
+	case '"', '\'':
+		return l.lexString(startLine)
+	default:
+		return l.lexIdent(startLine)
+	}
+}
+
+// ReadRawBlock scans the verbatim body of a raw block (e.g. an OpenResty
+// *_by_lua_block) starting from the position immediately after the opening
+// "{" has already been consumed. It scans character by character until the
+// matching "}" is found, tracking nested "{"/"}" depth.
+//
+// So that braces inside Lua source do not affect the depth count, it skips
+// over: single/double quoted strings (with backslash escapes), Lua long
+// strings/long comments delimited by "[[ ... ]]" or "[=*[ ... ]=*]" (the
+// number of "=" must match to close), long comments "--[[ ... ]]", and plain
+// "-- ..." line comments (skipped to end of line).
+//
+// On success it returns the text between the outermost braces (excluding the
+// braces themselves) with the closing "}" consumed. If the block is never
+// closed it returns an error carrying the line where the block opened.
+func (l *Lexer) ReadRawBlock(openLine int) (string, error) {
+	var sb []rune
+	depth := 1
+	for {
+		c := l.peek()
+		if c == 0 {
+			return "", fmt.Errorf("line %d: unterminated raw block, missing '}'", openLine)
+		}
+		if c == '"' || c == '\'' {
+			quote := l.next()
+			sb = append(sb, quote)
+			for {
+				d := l.peek()
+				if d == 0 {
+					return "", fmt.Errorf("line %d: unterminated raw block, missing '}'", openLine)
+				}
+				if d == '\\' {
+					sb = append(sb, l.next()) // backslash
+					if l.peek() != 0 {
+						sb = append(sb, l.next()) // escaped char, kept verbatim
+					}
+					continue
+				}
+				sb = append(sb, l.next())
+				if d == quote {
+					break
+				}
+			}
+			continue
+		}
+		// Lua comments: "--[[ ... ]]" long comment or "-- ..." line comment.
+		if c == '-' && l.pos+1 < len(l.input) && l.input[l.pos+1] == '-' {
+			sb = append(sb, l.next()) // first '-'
+			sb = append(sb, l.next()) // second '-'
+			if level, ok := l.longBracketLevel(); ok {
+				if err := l.skipLongBracket(&sb, level, openLine); err != nil {
+					return "", err
+				}
+				continue
+			}
+			// Plain line comment: skip to end of line (keep the newline).
+			for l.peek() != 0 && l.peek() != '\n' {
+				sb = append(sb, l.next())
+			}
+			continue
+		}
+		// Lua long string: "[[ ... ]]" or "[=*[ ... ]=*]".
+		if c == '[' {
+			if level, ok := l.longBracketLevel(); ok {
+				if err := l.skipLongBracket(&sb, level, openLine); err != nil {
+					return "", err
+				}
+				continue
+			}
+			sb = append(sb, l.next())
+			continue
+		}
+		if c == '{' {
+			depth++
+			sb = append(sb, l.next())
+			continue
+		}
+		if c == '}' {
+			depth--
+			if depth == 0 {
+				l.next() // consume the matching closing '}'
+				return string(sb), nil
+			}
+			sb = append(sb, l.next())
+			continue
+		}
+		sb = append(sb, l.next())
+	}
+}
+
+// longBracketLevel reports whether the lexer is positioned at the start of a
+// Lua long-bracket opener ("[", "[=[", "[==[", ...). If so it returns the
+// level (number of "=" signs) without consuming any input; otherwise it
+// returns ok == false.
+func (l *Lexer) longBracketLevel() (int, bool) {
+	if l.peek() != '[' {
+		return 0, false
+	}
+	i := l.pos + 1
+	level := 0
+	for i < len(l.input) && l.input[i] == '=' {
+		level++
+		i++
+	}
+	if i < len(l.input) && l.input[i] == '[' {
+		return level, true
+	}
+	return 0, false
+}
+
+// skipLongBracket consumes a Lua long bracket (opener "[=*[", body, closer
+// "]=*]" with a matching level) verbatim into sb. The lexer must be positioned
+// at the opening "[". If the closer is never found it returns an error keyed to
+// openLine.
+func (l *Lexer) skipLongBracket(sb *[]rune, level, openLine int) error {
+	*sb = append(*sb, l.next()) // opening '['
+	for i := 0; i < level; i++ {
+		*sb = append(*sb, l.next()) // '='
+	}
+	*sb = append(*sb, l.next()) // second '['
+	for {
+		c := l.peek()
+		if c == 0 {
+			return fmt.Errorf("line %d: unterminated raw block, missing '}'", openLine)
+		}
+		if c == ']' {
+			// Look ahead for a matching "]=*]" of the same level.
+			i := l.pos + 1
+			cnt := 0
+			for i < len(l.input) && l.input[i] == '=' {
+				cnt++
+				i++
+			}
+			if cnt == level && i < len(l.input) && l.input[i] == ']' {
+				*sb = append(*sb, l.next()) // closing ']'
+				for j := 0; j < level; j++ {
+					*sb = append(*sb, l.next()) // '='
+				}
+				*sb = append(*sb, l.next()) // final ']'
+				return nil
+			}
+		}
+		*sb = append(*sb, l.next())
+	}
+}
+
+func (l *Lexer) lexComment(startLine int) Token {
+	l.next() // consume leading '#'
+	var sb []rune
+	for {
+		c := l.peek()
+		if c == 0 || c == '\n' {
+			break
+		}
+		sb = append(sb, l.next())
+	}
+	return Token{Type: TokenComment, Value: string(sb), Line: startLine}
+}
+
+func (l *Lexer) lexString(startLine int) Token {
+	quote := l.next() // consume opening quote
+	var sb []rune
+	sb = append(sb, quote)
+	for {
+		c := l.peek()
+		if c == 0 {
+			// Unterminated string: return what we have; parser may still use it.
+			break
+		}
+		if c == '\\' {
+			sb = append(sb, l.next()) // backslash
+			if l.peek() != 0 {
+				sb = append(sb, l.next()) // escaped char, kept verbatim
+			}
+			continue
+		}
+		if c == quote {
+			sb = append(sb, l.next()) // closing quote
+			break
+		}
+		sb = append(sb, l.next())
+	}
+	return Token{Type: TokenString, Value: string(sb), Line: startLine}
+}
+
+// lexIdent reads a bare word. A "${...}" variable reference is kept intact
+// (its inner braces are not treated as syntax), and quoted strings embedded
+// directly against the word are not split, so arguments like zone=foo:10m and
+// $var/${var} are preserved verbatim.
+func (l *Lexer) lexIdent(startLine int) Token {
+	var sb []rune
+	for {
+		c := l.peek()
+		// Handle "${...}" so the inner braces aren't taken as block syntax.
+		// Nested braces such as "${a${b}}" are supported by tracking depth and
+		// only stopping at the matching outermost "}".
+		if c == '$' && l.pos+1 < len(l.input) && l.input[l.pos+1] == '{' {
+			sb = append(sb, l.next()) // '$'
+			sb = append(sb, l.next()) // '{'
+			depth := 1
+			for l.peek() != 0 && depth > 0 {
+				d := l.peek()
+				if d == '{' {
+					depth++
+				} else if d == '}' {
+					depth--
+					if depth == 0 {
+						sb = append(sb, l.next()) // matching '}'
+						break
+					}
+				}
+				sb = append(sb, l.next())
+			}
+			continue
+		}
+		// A backslash escapes the next character (e.g. "\ " a literal space in a
+		// regex), keeping it part of the current bare word rather than a token
+		// boundary. Kept verbatim so the escape is preserved on output.
+		if c == '\\' {
+			sb = append(sb, l.next()) // backslash
+			if l.peek() != 0 {
+				sb = append(sb, l.next()) // escaped char, kept verbatim
+			}
+			continue
+		}
+		if isDelimiter(c) {
+			break
+		}
+		sb = append(sb, l.next())
+	}
+	return Token{Type: TokenIdent, Value: string(sb), Line: startLine}
+}
+package nginx
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func tokenTypes(src string) []Token {
+	l := NewLexer(src)
+	var toks []Token
+	for {
+		t := l.Next()
+		toks = append(toks, t)
+		if t.Type == TokenEOF {
+			return toks
+		}
+	}
+}
+
+func TestLexerBasic(t *testing.T) {
+	toks := tokenTypes("listen 80;")
+	want := []TokenType{TokenIdent, TokenIdent, TokenSemicolon, TokenEOF}
+	if len(toks) != len(want) {
+		t.Fatalf("got %d tokens, want %d: %v", len(toks), len(want), toks)
+	}
+	for i, w := range want {
+		if toks[i].Type != w {
+			t.Errorf("token %d: got %s, want %s", i, toks[i].Type, w)
+		}
+	}
+	if toks[0].Value != "listen" || toks[1].Value != "80" {
+		t.Errorf("unexpected values: %v", toks)
+	}
+}
+
+func TestLexerHashInsideString(t *testing.T) {
+	// The '#' inside the double-quoted string must NOT start a comment.
+	toks := tokenTypes(`add_header X-Color "#ffffff";`)
+	if len(toks) != 5 {
+		t.Fatalf("got %d tokens, want 5: %v", len(toks), toks)
+	}
+	if toks[2].Type != TokenString || toks[2].Value != `"#ffffff"` {
+		t.Errorf("string token wrong: %+v", toks[2])
+	}
+	if toks[3].Type != TokenSemicolon {
+		t.Errorf("expected semicolon, got %s", toks[3].Type)
+	}
+}
+
+func TestLexerComment(t *testing.T) {
+	toks := tokenTypes("# a comment\nlisten 80;")
+	if toks[0].Type != TokenComment || toks[0].Value != " a comment" {
+		t.Errorf("comment token wrong: %+v", toks[0])
+	}
+}
+
+func TestLexerSingleAndDoubleQuotes(t *testing.T) {
+	toks := tokenTypes(`log_format m '$remote_addr "$request"';`)
+	if toks[2].Type != TokenString || toks[2].Value != `'$remote_addr "$request"'` {
+		t.Errorf("single-quoted string wrong: %+v", toks[2])
+	}
+}
+
+func TestLexerVariablesPreserved(t *testing.T) {
+	toks := tokenTypes("return 200 ${scheme}://$host;")
+	if toks[1].Value != "200" {
+		t.Errorf("arg wrong: %+v", toks[1])
+	}
+	if toks[2].Type != TokenIdent || toks[2].Value != "${scheme}://$host" {
+		t.Errorf("variable token not preserved verbatim: %+v", toks[2])
+	}
+	if toks[3].Type != TokenSemicolon {
+		t.Errorf("expected semicolon, got %+v", toks[3])
+	}
+}
+
+func TestLexerSubFilterWithSpaces(t *testing.T) {
+	src := `sub_filter '<a href="http://foo">' '<a href="https://bar">';`
+	toks := tokenTypes(src)
+	if toks[0].Value != "sub_filter" {
+		t.Errorf("directive name wrong: %+v", toks[0])
+	}
+	if toks[1].Type != TokenString || toks[1].Value != `'<a href="http://foo">'` {
+		t.Errorf("first arg wrong: %+v", toks[1])
+	}
+	if toks[2].Type != TokenString || toks[2].Value != `'<a href="https://bar">'` {
+		t.Errorf("second arg wrong: %+v", toks[2])
+	}
+}
+
+func TestLexerEscapeInString(t *testing.T) {
+	toks := tokenTypes(`return 200 "a\"b";`)
+	if toks[2].Type != TokenString || toks[2].Value != `"a\"b"` {
+		t.Errorf("escaped quote not handled: %+v", toks[2])
+	}
+}
+
+func TestLexerEscapedSpaceInBareWord(t *testing.T) {
+	// A backslash-escaped space inside a bare word (e.g. an nginx regex) must
+	// not split the word into two idents. The escape is kept verbatim.
+	toks := tokenTypes(`(Edg|Sogou\ web|Curl)`)
+	if toks[0].Type != TokenIdent || toks[0].Value != `(Edg|Sogou\ web|Curl)` {
+		t.Errorf("escaped space in bare word not preserved: %+v", toks[0])
+	}
+	if toks[1].Type != TokenEOF {
+		t.Errorf("expected single ident then EOF, got %+v", toks[1])
+	}
+}
+
+func TestFormatEscapedSpaceInRegexArg(t *testing.T) {
+	src := "server {\n" +
+		"if ($http_user_agent ~ (Edg|Sogou\\ web|Semrushbot|Scrapy|Curl)) { return 403; }\n" +
+		"}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	first := Format(cfg, 4, " ")
+	if !strings.Contains(first, `(Edg|Sogou\ web|Semrushbot|Scrapy|Curl)`) {
+		t.Errorf("escaped space in regex arg not kept intact:\n%s", first)
+	}
+
+	cfg2, err := Parse(first)
+	if err != nil {
+		t.Fatalf("re-parse error: %v\noutput was:\n%s", err, first)
+	}
+	second := Format(cfg2, 4, " ")
+	if first != second {
+		t.Errorf("format not idempotent.\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+}
+
+func TestParseNestedBlocks(t *testing.T) {
+	cfg, err := Parse("http {\nserver {\nlisten 80;\n}\n}")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if len(cfg.Nodes) != 1 {
+		t.Fatalf("expected 1 top node, got %d", len(cfg.Nodes))
+	}
+	http, ok := cfg.Nodes[0].(*Block)
+	if !ok || http.Name != "http" {
+		t.Fatalf("expected http block, got %#v", cfg.Nodes[0])
+	}
+	server, ok := http.Body[0].(*Block)
+	if !ok || server.Name != "server" {
+		t.Fatalf("expected server block, got %#v", http.Body[0])
+	}
+	dir, ok := server.Body[0].(*Directive)
+	if !ok || dir.Name != "listen" || !reflect.DeepEqual(dir.Args, []string{"80"}) {
+		t.Fatalf("expected listen 80, got %#v", server.Body[0])
+	}
+}
+
+func TestParseEmptyBlock(t *testing.T) {
+	cfg, err := Parse("events {}")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	blk, ok := cfg.Nodes[0].(*Block)
+	if !ok || blk.Name != "events" || len(blk.Body) != 0 {
+		t.Fatalf("expected empty events block, got %#v", cfg.Nodes[0])
+	}
+}
+
+func TestParseCommentPositions(t *testing.T) {
+	cfg, err := Parse("# top\nlisten 80; # inline\n# after")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if c, ok := cfg.Nodes[0].(*Comment); !ok || c.Text != " top" {
+		t.Fatalf("expected top comment, got %#v", cfg.Nodes[0])
+	}
+	dir, ok := cfg.Nodes[1].(*Directive)
+	if !ok || dir.InlineComment != " inline" {
+		t.Fatalf("expected inline comment on directive, got %#v", cfg.Nodes[1])
+	}
+	if c, ok := cfg.Nodes[2].(*Comment); !ok || c.Text != " after" {
+		t.Fatalf("expected trailing comment, got %#v", cfg.Nodes[2])
+	}
+}
+
+func TestParseUnbalancedBraces(t *testing.T) {
+	if _, err := Parse("http {\nlisten 80;"); err == nil {
+		t.Error("expected error for missing '}'")
+	}
+	if _, err := Parse("listen 80;\n}"); err == nil {
+		t.Error("expected error for extra '}'")
+	}
+}
+
+func TestParseMissingSemicolon(t *testing.T) {
+	// A directive at the end of a block that omits its trailing ';' is now
+	// tolerated: it parses as a Directive and the formatter re-adds the ';'.
+	cfg, err := Parse("http {\nlisten 80\n}")
+	if err != nil {
+		t.Fatalf("expected tolerant parse, got error: %v", err)
+	}
+	if len(cfg.Nodes) != 1 {
+		t.Fatalf("expected 1 top-level node, got %d", len(cfg.Nodes))
+	}
+	blk, ok := cfg.Nodes[0].(*Block)
+	if !ok {
+		t.Fatalf("expected top-level node to be *Block, got %T", cfg.Nodes[0])
+	}
+	if len(blk.Body) != 1 {
+		t.Fatalf("expected 1 node in http block, got %d", len(blk.Body))
+	}
+	dir, ok := blk.Body[0].(*Directive)
+	if !ok {
+		t.Fatalf("expected block body node to be *Directive, got %T", blk.Body[0])
+	}
+	if dir.Name != "listen" || len(dir.Args) != 1 || dir.Args[0] != "80" {
+		t.Errorf("unexpected directive: name=%q args=%v", dir.Name, dir.Args)
+	}
+}
+
+func TestParseTolerantMissingSemicolonReturn(t *testing.T) {
+	src := "location /api/ro {\n" +
+		"    default_type \"application/json\";\n" +
+		"    return ' { \"code\":200 }'\n" +
+		"}"
+
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("expected tolerant parse, got error: %v", err)
+	}
+
+	blk, ok := cfg.Nodes[0].(*Block)
+	if !ok {
+		t.Fatalf("expected top-level node to be *Block, got %T", cfg.Nodes[0])
+	}
+	if len(blk.Body) != 2 {
+		t.Fatalf("expected 2 nodes in location block, got %d", len(blk.Body))
+	}
+	ret, ok := blk.Body[1].(*Directive)
+	if !ok {
+		t.Fatalf("expected return node to be *Directive, got %T", blk.Body[1])
+	}
+	if ret.Name != "return" {
+		t.Errorf("expected return directive, got name=%q", ret.Name)
+	}
+
+	out := Format(cfg, 4, " ")
+	if !strings.Contains(out, "return ' { \"code\":200 }';") {
+		t.Errorf("expected formatter to re-add ';' to return directive, got:\n%s", out)
+	}
+
+	// Format must be idempotent: Parse -> Format -> Parse -> Format.
+	cfg2, err := Parse(out)
+	if err != nil {
+		t.Fatalf("re-parse of formatted output failed: %v", err)
+	}
+	out2 := Format(cfg2, 4, " ")
+	if out != out2 {
+		t.Errorf("format not idempotent.\n first: %q\nsecond: %q", out, out2)
+	}
+}
+
+func TestRobustnessBacktickAndBraceVar(t *testing.T) {
+	// The old goja approach broke on backticks (template literal delimiters)
+	// and ${...}. The AST pipeline must round-trip them verbatim.
+	src := "location / {\nreturn 200 \"${scheme}://`host`\";\n}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	out := Format(cfg, 4, " ")
+	want := "location / {\n    return 200 \"${scheme}://`host`\";\n}\n"
+	if out != want {
+		t.Errorf("robustness format mismatch.\n got: %q\nwant: %q", out, want)
+	}
+}
+
+func TestFormatEmptyBlockFold(t *testing.T) {
+	cfg, err := Parse("events {}")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	out := Format(cfg, 4, " ")
+	if out != "events {  }" {
+		t.Errorf("empty block not folded: %q", out)
+	}
+}
+
+func TestFormatTabIndent(t *testing.T) {
+	cfg, err := Parse("http {\nlisten 80;\n}")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	out := Format(cfg, 1, "\t")
+	want := "http {\n\tlisten 80;\n}\n"
+	if out != want {
+		t.Errorf("tab indent mismatch.\n got: %q\nwant: %q", out, want)
+	}
+}
+
+func TestParseLuaBlockBasic(t *testing.T) {
+	cfg, err := Parse(`content_by_lua_block { ngx.say("hi") }`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	if len(cfg.Nodes) != 1 {
+		t.Fatalf("expected 1 node, got %d", len(cfg.Nodes))
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if rb.Name != "content_by_lua_block" {
+		t.Errorf("name wrong: %q", rb.Name)
+	}
+	if rb.Raw != ` ngx.say("hi") ` {
+		t.Errorf("raw not preserved verbatim: %q", rb.Raw)
+	}
+}
+
+func TestParseLuaBlockNestedBraces(t *testing.T) {
+	src := "rewrite_by_lua_block { if x then y() end; t = {a=1} }"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if rb.Raw != " if x then y() end; t = {a=1} " {
+		t.Errorf("nested braces not preserved: %q", rb.Raw)
+	}
+}
+
+func TestParseLuaBlockBraceInString(t *testing.T) {
+	// A "}" inside a Lua string must not close the block early.
+	src := `content_by_lua_block { ngx.say("}") }`
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if rb.Raw != ` ngx.say("}") ` {
+		t.Errorf("brace inside string closed block early: %q", rb.Raw)
+	}
+}
+
+func TestParseLuaBlockUnterminated(t *testing.T) {
+	if _, err := Parse("content_by_lua_block { ngx.say('hi')"); err == nil {
+		t.Error("expected error for unterminated raw block")
+	}
+}
+
+func TestFormatLuaBlockIdempotent(t *testing.T) {
+	src := "server {\n" +
+		"    location /lua {\n" +
+		"        content_by_lua_block {\n" +
+		"            local t = {a=1}\n" +
+		"            ngx.say(\"}\")\n" +
+		"        }\n" +
+		"    }\n" +
+		"}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	first := Format(cfg, 4, " ")
+
+	cfg2, err := Parse(first)
+	if err != nil {
+		t.Fatalf("re-parse error: %v\noutput was:\n%s", err, first)
+	}
+	second := Format(cfg2, 4, " ")
+	if first != second {
+		t.Errorf("format not idempotent.\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+
+	// The embedded Lua should be reindented under level+1 and preserved.
+	if !strings.Contains(first, "            local t = {a=1}") {
+		t.Errorf("lua body not reindented as expected:\n%s", first)
+	}
+	if !strings.Contains(first, "ngx.say(\"}\")") {
+		t.Errorf("lua body content missing:\n%s", first)
+	}
+}
+
+func TestFormatLuaBlockInline(t *testing.T) {
+	cfg, err := Parse(`content_by_lua_block { ngx.say("hi") }`)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	out := Format(cfg, 4, " ")
+	want := "content_by_lua_block {\n    ngx.say(\"hi\")\n}\n"
+	if out != want {
+		t.Errorf("inline lua block format mismatch.\n got: %q\nwant: %q", out, want)
+	}
+}
+
+func TestParseNonLuaBlockRegression(t *testing.T) {
+	// A normal block whose name does not end in _by_lua_block must still be
+	// parsed as nginx syntax, not as a raw block.
+	cfg, err := Parse("location / {\nreturn 200;\n}")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	blk, ok := cfg.Nodes[0].(*Block)
+	if !ok || blk.Name != "location" {
+		t.Fatalf("expected normal *Block, got %#v", cfg.Nodes[0])
+	}
+	if _, ok := blk.Body[0].(*Directive); !ok {
+		t.Fatalf("expected directive body, got %#v", blk.Body[0])
+	}
+}
+
+// --- S1: comments on the close-brace line vs open-brace line ---
+
+func TestBlockCloseBraceComment(t *testing.T) {
+	src := "http {\n    listen 80;\n} # after close"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	blk, ok := cfg.Nodes[0].(*Block)
+	if !ok {
+		t.Fatalf("expected *Block, got %#v", cfg.Nodes[0])
+	}
+	if blk.InlineComment != " after close" {
+		t.Errorf("close-brace comment not captured on InlineComment: %q", blk.InlineComment)
+	}
+	if blk.OpenComment != "" {
+		t.Errorf("unexpected open-brace comment: %q", blk.OpenComment)
+	}
+	out := Format(cfg, 4, " ")
+	want := "http {\n    listen 80;\n} # after close\n"
+	if out != want {
+		t.Errorf("close-brace comment rendered wrong.\n got: %q\nwant: %q", out, want)
+	}
+}
+
+func TestBlockOpenBraceComment(t *testing.T) {
+	src := "http { # on open\n    listen 80;\n}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	blk, ok := cfg.Nodes[0].(*Block)
+	if !ok {
+		t.Fatalf("expected *Block, got %#v", cfg.Nodes[0])
+	}
+	if blk.OpenComment != " on open" {
+		t.Errorf("open-brace comment not captured: %q", blk.OpenComment)
+	}
+	if blk.InlineComment != "" {
+		t.Errorf("unexpected close-brace comment: %q", blk.InlineComment)
+	}
+	out := Format(cfg, 4, " ")
+	want := "http { # on open\n    listen 80;\n}\n"
+	if out != want {
+		t.Errorf("open-brace comment rendered wrong.\n got: %q\nwant: %q", out, want)
+	}
+}
+
+func TestBlockBothBraceComments(t *testing.T) {
+	src := "http { # on open\n    listen 80;\n} # after close"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	out := Format(cfg, 4, " ")
+	want := "http { # on open\n    listen 80;\n} # after close\n"
+	if out != want {
+		t.Errorf("both brace comments rendered wrong.\n got: %q\nwant: %q", out, want)
+	}
+	// Idempotence.
+	cfg2, err := Parse(out)
+	if err != nil {
+		t.Fatalf("re-parse error: %v", err)
+	}
+	if second := Format(cfg2, 4, " "); second != out {
+		t.Errorf("not idempotent.\nfirst: %q\nsecond: %q", out, second)
+	}
+}
+
+func TestRawBlockCloseBraceComment(t *testing.T) {
+	src := "content_by_lua_block {\n    ngx.say(\"hi\")\n} # note"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if rb.InlineComment != " note" {
+		t.Errorf("close-brace comment not on InlineComment: %q", rb.InlineComment)
+	}
+	if strings.Contains(rb.Raw, "note") {
+		t.Errorf("close-brace comment polluted Raw body: %q", rb.Raw)
+	}
+	first := Format(cfg, 4, " ")
+	want := "content_by_lua_block {\n    ngx.say(\"hi\")\n} # note\n"
+	if first != want {
+		t.Errorf("raw block close comment rendered wrong.\n got: %q\nwant: %q", first, want)
+	}
+	// format(format(x)) == format(x): re-parse must not eat "# note" as Lua.
+	cfg2, err := Parse(first)
+	if err != nil {
+		t.Fatalf("re-parse error: %v\noutput was:\n%s", err, first)
+	}
+	rb2, ok := cfg2.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock on re-parse, got %#v", cfg2.Nodes[0])
+	}
+	if strings.Contains(rb2.Raw, "note") {
+		t.Errorf("re-parse polluted Raw body with close comment: %q", rb2.Raw)
+	}
+	if second := Format(cfg2, 4, " "); second != first {
+		t.Errorf("raw block with close comment not idempotent.\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+}
+
+// --- M2: Lua long strings / long comments inside raw blocks ---
+
+func TestRawBlockLuaLongString(t *testing.T) {
+	src := "content_by_lua_block {\n    local s = [[ text with } and { ]]\n    ngx.say(s)\n}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if !strings.Contains(rb.Raw, "[[ text with } and { ]]") {
+		t.Errorf("long string not preserved verbatim: %q", rb.Raw)
+	}
+	first := Format(cfg, 4, " ")
+	cfg2, err := Parse(first)
+	if err != nil {
+		t.Fatalf("re-parse error: %v\noutput:\n%s", err, first)
+	}
+	if second := Format(cfg2, 4, " "); second != first {
+		t.Errorf("long-string raw block not idempotent.\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+}
+
+func TestRawBlockLuaLongStringLevel(t *testing.T) {
+	src := "content_by_lua_block {\n    local s = [=[ has ]] and } inside ]=]\n}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if !strings.Contains(rb.Raw, "[=[ has ]] and } inside ]=]") {
+		t.Errorf("leveled long string not preserved: %q", rb.Raw)
+	}
+}
+
+func TestRawBlockLuaLongComment(t *testing.T) {
+	src := "content_by_lua_block {\n    --[[ a } comment { block ]]\n    ngx.say(\"ok\")\n}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if !strings.Contains(rb.Raw, "--[[ a } comment { block ]]") {
+		t.Errorf("long comment not preserved: %q", rb.Raw)
+	}
+}
+
+func TestRawBlockLuaLineComment(t *testing.T) {
+	// An unbalanced brace inside a "-- ..." line comment must not close early.
+	src := "content_by_lua_block {\n    local x = 1 -- close } here\n    ngx.say(x)\n}"
+	cfg, err := Parse(src)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	rb, ok := cfg.Nodes[0].(*RawBlock)
+	if !ok {
+		t.Fatalf("expected *RawBlock, got %#v", cfg.Nodes[0])
+	}
+	if !strings.Contains(rb.Raw, "-- close } here") {
+		t.Errorf("line comment not preserved: %q", rb.Raw)
+	}
+}
+
+// --- M3: nested ${...} variables ---
+
+func TestLexerNestedBraceVar(t *testing.T) {
+	toks := tokenTypes("set $x ${a${b}};")
+	if toks[2].Type != TokenIdent || toks[2].Value != "${a${b}}" {
+		t.Errorf("nested brace var not preserved: %+v", toks[2])
+	}
+	if toks[3].Type != TokenSemicolon {
+		t.Errorf("expected semicolon after nested var, got %+v", toks[3])
+	}
+}
+
+func TestParseNestedBraceVar(t *testing.T) {
+	cfg, err := Parse("set $x ${a${b}};")
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	dir, ok := cfg.Nodes[0].(*Directive)
+	if !ok || dir.Name != "set" {
+		t.Fatalf("expected set directive, got %#v", cfg.Nodes[0])
+	}
+	if !reflect.DeepEqual(dir.Args, []string{"$x", "${a${b}}"}) {
+		t.Errorf("nested var args wrong: %#v", dir.Args)
+	}
+	out := Format(cfg, 4, " ")
+	if out != "set $x ${a${b}};" {
+		t.Errorf("nested var render wrong: %q", out)
+	}
+}
+
+func TestLexerSingleBraceVarUnchanged(t *testing.T) {
+	toks := tokenTypes("return 200 ${ scheme }://$host;")
+	if toks[2].Type != TokenIdent || toks[2].Value != "${ scheme }://$host" {
+		t.Errorf("single-level ${ } var behavior changed: %+v", toks[2])
+	}
+}
+package nginx
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Parser is a recursive-descent parser producing an nginx AST.
+type Parser struct {
+	lex      *Lexer
+	tok      Token
+	lastLine int // line of the most recently consumed (non-lookahead) token
+}
+
+// Parse lexes and parses src into a *Config. It returns an error with a line
+// number on unbalanced braces or a missing semicolon.
+func Parse(src string) (*Config, error) {
+	p := &Parser{lex: NewLexer(src)}
+	p.advance()
+	nodes, err := p.parseNodes(false, 0)
+	if err != nil {
+		return nil, err
+	}
+	if p.tok.Type == TokenRBrace {
+		return nil, fmt.Errorf("line %d: unexpected '}' without matching '{'", p.tok.Line)
+	}
+	return &Config{Nodes: nodes}, nil
+}
+
+func (p *Parser) advance() {
+	p.tok = p.lex.Next()
+}
+
+// parseNodes parses a sequence of nodes until EOF (top level) or a matching
+// '}' (when inBlock is true). openLine is the source line of the opening '{'
+// (0 at the top level) and is used to preserve a leading blank line.
+func (p *Parser) parseNodes(inBlock bool, openLine int) ([]Node, error) {
+	var nodes []Node
+	prevLine := openLine // line where the previous statement (or '{') ended
+	first := true
+
+	for {
+		switch p.tok.Type {
+		case TokenEOF:
+			if inBlock {
+				return nil, fmt.Errorf("line %d: unexpected EOF, missing '}'", p.tok.Line)
+			}
+			return nodes, nil
+		case TokenRBrace:
+			if inBlock {
+				// Preserve a blank line just before the closing '}'.
+				if !first && p.tok.Line-prevLine >= 2 {
+					nodes = append(nodes, &BlankLine{})
+				}
+				return nodes, nil
+			}
+			// Handled by caller (Parse) to report a clear error.
+			return nodes, nil
+		}
+
+		// Detect blank line(s) between statements and preserve as a single
+		// BlankLine node (collapsing multiple blank lines into one). A leading
+		// blank line (before the first statement) is preserved too, relative to
+		// the top of the file or the opening '{'.
+		if first {
+			if p.tok.Line-openLine >= 2 {
+				nodes = append(nodes, &BlankLine{})
+			}
+		} else if p.tok.Line-prevLine >= 2 {
+			nodes = append(nodes, &BlankLine{})
+		}
+		first = false
+
+		node, err := p.parseStatement()
+		if err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, node)
+		prevLine = p.lastLine
+	}
+}
+
+// parseStatement parses a comment, a directive, or a block.
+func (p *Parser) parseStatement() (Node, error) {
+	if p.tok.Type == TokenComment {
+		c := &Comment{Text: p.tok.Value}
+		p.lastLine = p.tok.Line
+		p.advance()
+		return c, nil
+	}
+
+	name := ""
+	var args []string
+	startLine := p.tok.Line
+
+	// First token is the directive/block name.
+	if p.tok.Type == TokenIdent || p.tok.Type == TokenString {
+		name = p.tok.Value
+		p.lastLine = p.tok.Line
+		p.advance()
+	}
+
+	// Collect arguments up to ';', '{', '}', comment or EOF.
+	for {
+		switch p.tok.Type {
+		case TokenIdent, TokenString:
+			args = append(args, p.tok.Value)
+			p.lastLine = p.tok.Line
+			p.advance()
+			continue
+		}
+		break
+	}
+
+	switch p.tok.Type {
+	case TokenLBrace:
+		braceLine := p.tok.Line
+		p.lastLine = p.tok.Line
+		// OpenResty embedded script blocks (e.g. content_by_lua_block) hold
+		// arbitrary Lua that must not be parsed as nginx syntax. The lexer has
+		// already consumed the opening "{"; scan its body verbatim from the raw
+		// character stream, then realign p.tok to the token after the closing
+		// "}" via p.advance().
+		if isRawBlockName(name) {
+			raw, err := p.lex.ReadRawBlock(braceLine)
+			if err != nil {
+				return nil, err
+			}
+			p.lastLine = p.lex.line
+			p.advance()
+			blk := &RawBlock{Name: name, Args: args, Raw: raw}
+			// A comment on the same line as the closing "}" attaches to the
+			// close-brace line (rendered as `} # comment`).
+			blk.InlineComment = p.consumeInlineComment()
+			return blk, nil
+		}
+		p.advance()
+		// A comment on the same line as the opening "{" attaches to the
+		// open-brace line (rendered as `head { # comment`).
+		openComment := ""
+		if p.tok.Type == TokenComment && p.tok.Line == braceLine {
+			openComment = p.tok.Value
+			p.lastLine = p.tok.Line
+			p.advance()
+		}
+		body, err := p.parseNodes(true, braceLine)
+		if err != nil {
+			return nil, err
+		}
+		if p.tok.Type != TokenRBrace {
+			return nil, fmt.Errorf("line %d: missing '}' for block %q opened", p.tok.Line, name)
+		}
+		closeLine := p.tok.Line
+		p.lastLine = p.tok.Line
+		p.advance()
+		blk := &Block{Name: name, Args: args, Body: body, OpenComment: openComment}
+		// A comment on the same line as the closing "}" attaches to the
+		// close-brace line (rendered as `} # comment`).
+		if p.tok.Type == TokenComment && p.tok.Line == closeLine {
+			blk.InlineComment = p.tok.Value
+			p.lastLine = p.tok.Line
+			p.advance()
+		}
+		return blk, nil
+
+	case TokenSemicolon:
+		p.lastLine = p.tok.Line
+		p.advance()
+		dir := &Directive{Name: name, Args: args}
+		dir.InlineComment = p.consumeInlineComment()
+		return dir, nil
+
+	case TokenComment:
+		// A comment appearing where a ';' or '{' is expected: treat as a
+		// standalone/inline comment but the directive is missing its ';'.
+		return nil, fmt.Errorf("line %d: missing ';' after directive %q", p.tok.Line, name)
+
+	case TokenRBrace, TokenEOF:
+		// A directive at the end of a block or file that omits its trailing
+		// ';'. Tolerate it: return the collected directive without consuming
+		// the '}'/EOF so the enclosing parseNodes can close the block or end.
+		// The printer re-adds the ';'. Keep the error when there is no real
+		// directive (name == "") to avoid swallowing genuine syntax errors.
+		if name != "" {
+			return &Directive{Name: name, Args: args}, nil
+		}
+		return nil, fmt.Errorf("line %d: missing ';' after directive %q", startLine, name)
+
+	default:
+		return nil, fmt.Errorf("line %d: unexpected token %s", p.tok.Line, p.tok.Type)
+	}
+}
+
+// isRawBlockName reports whether a block directive name denotes an OpenResty
+// embedded script block whose body must be preserved verbatim rather than
+// parsed as nginx syntax. Detection is by suffix so all *_by_lua_block
+// directives are covered without hardcoding an enumeration.
+func isRawBlockName(name string) bool {
+	return strings.HasSuffix(name, "_by_lua_block")
+}
+
+// consumeInlineComment attaches a trailing comment to a statement when it is
+// on the same source line as the statement's terminator.
+func (p *Parser) consumeInlineComment() string {
+	if p.tok.Type == TokenComment && p.tok.Line == p.lastLine {
+		text := p.tok.Value
+		p.lastLine = p.tok.Line
+		p.advance()
+		return text
+	}
+	return ""
+}
+package nginx
+
+import "strings"
+
+// Format renders cfg back to text using indent copies of char per nesting
+// level. It reproduces the historical formatter's layout: preserved blank
+// lines between statements, a blank line after a "}" whose preceding line is a
+// non-empty non-"}" line, empty blocks rendered as "{  }", and collapsing of
+// 3+ consecutive newlines into 2.
+func Format(cfg *Config, indent int, char string) string {
+	if cfg == nil || len(cfg.Nodes) == 0 {
+		return ""
+	}
+	unit := strings.Repeat(char, indent)
+
+	var lines []string
+	renderNodes(&lines, cfg.Nodes, 0, unit)
+
+	lines = addEmptyLineAfterBraces(lines)
+	out := strings.Join(lines, "\n")
+	out = foldEmptyBrackets(out)
+	return out
+}
+
+func indentOf(level int, unit string) string {
+	return strings.Repeat(unit, level)
+}
+
+func renderNodes(lines *[]string, nodes []Node, level int, unit string) {
+	for _, n := range nodes {
+		switch node := n.(type) {
+		case *BlankLine:
+			*lines = append(*lines, "")
+		case *Comment:
+			*lines = append(*lines, indentOf(level, unit)+"#"+node.Text)
+		case *Directive:
+			*lines = append(*lines, indentOf(level, unit)+renderStatementHead(node.Name, node.Args)+";"+inlineComment(node.InlineComment))
+		case *Block:
+			head := indentOf(level, unit) + renderStatementHead(node.Name, node.Args)
+			if head != "" {
+				head += " "
+			}
+			if len(node.Body) == 0 {
+				// Empty block; rendered as "{  }".
+				*lines = append(*lines, head+"{  }"+inlineComment(node.OpenComment))
+				continue
+			}
+			*lines = append(*lines, head+"{"+inlineComment(node.OpenComment))
+			renderNodes(lines, node.Body, level+1, unit)
+			*lines = append(*lines, indentOf(level, unit)+"}"+inlineComment(node.InlineComment))
+		case *RawBlock:
+			head := indentOf(level, unit) + renderStatementHead(node.Name, node.Args)
+			if head != "" {
+				head += " "
+			}
+			raw := strings.Trim(node.Raw, "\n")
+			if strings.TrimSpace(raw) == "" {
+				// No meaningful body; render like an empty block.
+				*lines = append(*lines, head+"{  }"+inlineComment(node.OpenComment))
+				continue
+			}
+			*lines = append(*lines, head+"{"+inlineComment(node.OpenComment))
+			base := indentOf(level+1, unit)
+			*lines = append(*lines, reindentRawLines(raw, base)...)
+			*lines = append(*lines, indentOf(level, unit)+"}"+inlineComment(node.InlineComment))
+		}
+	}
+}
+
+// reindentRawLines normalizes the verbatim body of a raw block. It strips the
+// common leading whitespace shared by all non-blank lines (so the block is
+// idempotent regardless of the source indentation) and then prefixes each
+// non-blank line with base. Blank lines are emitted empty.
+func reindentRawLines(raw, base string) []string {
+	src := strings.Split(raw, "\n")
+	// Drop leading and trailing whitespace-only lines so the block body sits
+	// flush against its braces (and stays idempotent across reformats).
+	for len(src) > 0 && strings.TrimSpace(src[0]) == "" {
+		src = src[1:]
+	}
+	for len(src) > 0 && strings.TrimSpace(src[len(src)-1]) == "" {
+		src = src[:len(src)-1]
+	}
+	common := -1
+	for _, line := range src {
+		trimmed := strings.TrimRight(line, " \t")
+		if strings.TrimSpace(trimmed) == "" {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if common == -1 || indent < common {
+			common = indent
+		}
+	}
+	if common < 0 {
+		common = 0
+	}
+	out := make([]string, 0, len(src))
+	for _, line := range src {
+		if strings.TrimSpace(line) == "" {
+			out = append(out, "")
+			continue
+		}
+		body := line
+		if len(body) >= common {
+			body = body[common:]
+		} else {
+			body = strings.TrimLeft(body, " \t")
+		}
+		out = append(out, base+strings.TrimRight(body, " \t"))
+	}
+	return out
+}
+
+func renderStatementHead(name string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	if name != "" {
+		parts = append(parts, name)
+	}
+	parts = append(parts, args...)
+	return strings.Join(parts, " ")
+}
+
+func inlineComment(text string) string {
+	if text == "" {
+		return ""
+	}
+	return " #" + text
+}
+
+// addEmptyLineAfterBraces inserts a blank line after any "}" line whose
+// immediately preceding line is a non-empty, non-"}" line, matching the
+// historical add_empty_line_after_nginx_directives behavior.
+func addEmptyLineAfterBraces(lines []string) []string {
+	out := make([]string, 0, len(lines)+4)
+	for i := 0; i < len(lines); i++ {
+		cur := strings.TrimSpace(lines[i])
+		out = append(out, lines[i])
+		if strings.HasPrefix(cur, "}") {
+			var prev string
+			if i > 0 {
+				prev = strings.TrimSpace(lines[i-1])
+			}
+			if prev != "" && !strings.HasPrefix(prev, "}") {
+				out = append(out, "")
+			}
+		}
+	}
+	return out
+}
+
+// foldEmptyBrackets collapses any run of 3+ newlines down to 2, mirroring the
+// historical fold_empty_brackets. (Empty blocks are already rendered as
+// "{  }" directly by renderNodes; this function only normalizes blank runs.)
+func foldEmptyBrackets(s string) string {
+	for strings.Contains(s, "\n\n\n") {
+		s = strings.ReplaceAll(s, "\n\n\n", "\n\n")
+	}
+	return s
+}
+package nginx
+
+// TokenType enumerates the kinds of lexical tokens produced by the Lexer.
+type TokenType int
+
+const (
+	// TokenEOF marks the end of the input.
+	TokenEOF TokenType = iota
+	// TokenIdent is a bare word/argument (directive name, value, variable, etc.).
+	TokenIdent
+	// TokenString is a single- or double-quoted string, including its quotes.
+	TokenString
+	// TokenSemicolon is the ";" statement terminator.
+	TokenSemicolon
+	// TokenLBrace is the "{" that opens a block.
+	TokenLBrace
+	// TokenRBrace is the "}" that closes a block.
+	TokenRBrace
+	// TokenComment is a "#" line comment, including the leading "#".
+	TokenComment
+)
+
+// Token is a single lexical unit with its source position.
+type Token struct {
+	Type  TokenType
+	Value string
+	Line  int
+}
+
+func (t TokenType) String() string {
+	switch t {
+	case TokenEOF:
+		return "EOF"
+	case TokenIdent:
+		return "Ident"
+	case TokenString:
+		return "String"
+	case TokenSemicolon:
+		return "Semicolon"
+	case TokenLBrace:
+		return "LBrace"
+	case TokenRBrace:
+		return "RBrace"
+	case TokenComment:
+		return "Comment"
+	default:
+		return "Unknown"
+	}
+}
+package updater
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// FixReturn normalizes "return" directives so a bare argument is wrapped in
+// double quotes, matching the historical updater behavior. Examples:
+//
+//	return 200 $content;  -> return 200 "$content";
+//	return 200 "ok";      -> return 200 "ok"; (unchanged)
+//	return 200;           -> return 200; (unchanged)
+//	return BACKEND;       -> return BACKEND; (unchanged)
+//	return "ok";          -> return "ok"; (unchanged)
+func FixReturn(s string) string {
+
+	var scene1 = regexp.MustCompile(`return\s+(\d+)\s+(\S+)\s*;`)
+	var scene2 = regexp.MustCompile(`return\s+(\d+)\s+"(\S+)"\s*;`)
+	var scene3 = regexp.MustCompile(`return\s+(\S+)\s*;`)
+	var scene4 = regexp.MustCompile(`return\s+"(\S+)"\s*;`)
+	var scene5 = regexp.MustCompile(`return\s+(\d+)\s*;`)
+	var scene6 = regexp.MustCompile(`return\s+"(.+)"\s*;`)
+	var scene7 = regexp.MustCompile(`return\s+(\d+)\s+"(.+)"\s*;`)
+	var scene8 = regexp.MustCompile(`return\s+(\d+)\s+"([\s|\S|\n|\r|\t]+)"\s*;`)
+	var scene9 = regexp.MustCompile(`return\s+"([\s|\S|\n|\r|\t]+)"\s*;`)
+
+	if scene1.MatchString(s) {
+		if scene2.MatchString(s) { // eg: `return 200 "ok";`
+			return strings.TrimSpace(scene2.ReplaceAllString(s, "return $1 \"$2\";"))
+		} else { // eg: `return 200 $content;`
+			return strings.TrimSpace(scene1.ReplaceAllString(s, "return $1 \"$2\";"))
+		}
+	} else if scene3.MatchString(s) {
+		if scene5.MatchString(s) { // eg: `return 200;`
+			return strings.TrimSpace(scene5.ReplaceAllString(s, "return $1;"))
+		} else if scene6.MatchString(s) { // eg: `return "ok";`
+			if scene4.MatchString(s) {
+				return strings.TrimSpace(scene4.ReplaceAllString(s, "return \"$1\";"))
+			} else {
+				return strings.TrimSpace(scene6.ReplaceAllString(s, "return \"$1\";"))
+			}
+		} else { // eg: `return BACKEND\n;`
+			found := scene3.FindString(s)
+			if !strings.HasPrefix(found, `"`) || !strings.HasSuffix(found, `"`) {
+				return strings.TrimSpace(scene3.ReplaceAllString(s, "return $1;"))
+			} else {
+				return strings.TrimSpace(scene3.ReplaceAllString(s, "return \"$1\";"))
+			}
+		}
+	} else {
+		if scene7.MatchString(s) {
+			return strings.TrimSpace(scene7.ReplaceAllString(s, "return $1 \"$2\";"))
+		} else if scene8.MatchString(s) {
+			return strings.TrimSpace(scene8.ReplaceAllString(s, "return $1 \"$2\";"))
+		} else if scene9.MatchString(s) {
+			return strings.TrimSpace(scene9.ReplaceAllString(s, "return \"$1\";"))
+		}
+	}
+	return s
+}
+
+func ScanFiles(rootDir string) ([]string, error) {
+	if rootDir == "" {
+		return nil, fmt.Errorf("scandir is empty")
+	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	var files []string
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(rel, ".conf") {
+			return nil
+		}
+		if _, err := root.ReadFile(rel); err != nil {
+			return err
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// resolveTarget decides where the formatted single-file output should be
+// written based on the -output value:
+//   - output == ""          -> overwrite inputFile in place
+//   - output is a directory -> filepath.Join(output, filepath.Base(inputFile))
+//   - otherwise             -> treat output as a file path, creating its parent
+//     directory when needed
+func resolveTarget(inputFile string, output string) (string, error) {
+	if output == "" {
+		return inputFile, nil
+	}
+
+	if info, err := os.Stat(output); err == nil && info.IsDir() {
+		return filepath.Join(output, filepath.Base(inputFile)), nil
+	}
+
+	if dir := filepath.Dir(output); dir != "." && dir != "" {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return "", err
+		}
+	}
+	return output, nil
+}
+
+// UpdateConfFile formats a single file. Unlike UpdateConfInDir it does not
+// filter by the .conf suffix, so any file can be formatted.
+func UpdateConfFile(inputFile string, output string, indent int, indentChar string, fn func(s string, indent int, char string) (string, error)) error {
+	// inputFile is provided directly by the user running this local CLI tool via
+	// the --input flag, so reading it is the intended behavior rather than an
+	// untrusted-path file-inclusion risk. Suppress gosec G304 accordingly.
+	buf, err := os.ReadFile(inputFile) // #nosec G304
+	if err != nil {
+		fmt.Printf("Formatter Nginx Conf %s failed, can not open the file\n", err)
+		return err
+	}
+
+	modifiedData, err := fn(FixReturn(string(buf)), indent, indentChar)
+	if err != nil {
+		fmt.Printf("Formatter Nginx Conf %s failed, can not format the file\n", err)
+		return err
+	}
+
+	target, err := resolveTarget(inputFile, output)
+	if err != nil {
+		fmt.Printf("Formatter Nginx Conf %s failed, can not prepare the save dir\n", err)
+		return err
+	}
+
+	if err := os.WriteFile(target, []byte(modifiedData), 0600); err != nil {
+		fmt.Printf("Formatter Nginx Conf %s failed, can not save the file\n", err)
+		return err
+	}
+
+	fmt.Printf("Formatter Nginx Conf %s Successed\n", target)
+	return nil
+}
+
+func UpdateConfInDir(rootDir string, outputDir string, indent int, indentChar string, fn func(s string, indent int, char string) (string, error)) error {
+	files, err := ScanFiles(rootDir)
+	if err != nil {
+		return err
+	}
+
+	inRoot, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = inRoot.Close() }()
+
+	if err := os.MkdirAll(outputDir, 0700); err != nil {
+		fmt.Printf("Formatter Nginx Conf %s failed, can not prepare the save dir\n", err)
+		return err
+	}
+	outRoot, err := os.OpenRoot(outputDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = outRoot.Close() }()
+
+	for _, rel := range files {
+		buf, err := inRoot.ReadFile(rel)
+		if err != nil {
+			fmt.Printf("Formatter Nginx Conf %s failed, can not open the file\n", err)
+			return err
+		}
+
+		modifiedData, err := fn(FixReturn(string(buf)), indent, indentChar)
+		if err != nil {
+			fmt.Printf("Formatter Nginx Conf %s failed, can not format the file\n", err)
+			return err
+		}
+
+		if dir := filepath.Dir(rel); dir != "." {
+			if err := outRoot.MkdirAll(dir, 0700); err != nil {
+				fmt.Printf("Formatter Nginx Conf %s failed, can not prepare the save dir\n", err)
+				return err
+			}
+		}
+
+		if err := outRoot.WriteFile(rel, []byte(modifiedData), 0600); err != nil {
+			fmt.Printf("Formatter Nginx Conf %s failed, can not save the file\n", err)
+			return err
+		}
+
+		fmt.Printf("Formatter Nginx Conf %s Successed\n", rel)
+	}
+	return nil
+}

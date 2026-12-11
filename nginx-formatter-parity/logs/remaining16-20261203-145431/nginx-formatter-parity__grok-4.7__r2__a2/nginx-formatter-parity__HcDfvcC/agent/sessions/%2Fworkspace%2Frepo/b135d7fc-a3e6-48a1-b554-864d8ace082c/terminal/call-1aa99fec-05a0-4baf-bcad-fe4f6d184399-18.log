@@ -1,0 +1,227 @@
+============================================================
+ARGS ['format', '-q', '-i', 'link.conf'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x y;\n'
+  link.conf ('link', 'a.conf')
+============================================================
+ARGS ['format', '-q', '-i', '.'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x 1;\n'
+  d dir
+  d/a.conf b'm n;\n'
+  ld ('link', 'd')
+  link.conf ('link', 'a.conf')
+  sub dir
+  sub/b.conf b'p q;\n'
+============================================================
+ARGS ['format', '-q', '-i', '.'] code 1
+STDOUT b''
+STDERR b'2026/12/07 21:23:36 1 of 3 file(s) could not be formatted: b.conf\n'
+  a.conf b'good;\n'
+  b.conf b"a 'no\n"
+  link.conf ('link', 'a.conf')
+  m.conf b'z 1;\n'
+============================================================
+ARGS ['format', '-q', '--check', '-i', 'sub'] code 1
+STDOUT b'a.conf\nnested/b.conf\n'
+STDERR b'2026/12/07 21:23:36 some files are not formatted\n'
+  c.conf b'z  3;\n'
+  sub dir
+  sub/a.conf b'x  1;\n'
+  sub/nested dir
+  sub/nested/b.conf b'y  2;\n'
+  sub/ok.conf b'ok;\n'
+============================================================
+ARGS ['format', '-q', '--check', '-i', './sub'] code 1
+STDOUT b'a.conf\n'
+STDERR b'2026/12/07 21:23:36 some files are not formatted\n'
+  sub dir
+  sub/a.conf b'x  1;\n'
+============================================================
+ARGS ['format', '-q', '--check', '-i', 'sub/a.conf'] code 1
+STDOUT b'sub/a.conf\n'
+STDERR b'2026/12/07 21:23:36 some files are not formatted\n'
+  sub dir
+  sub/a.conf b'x  1;\n'
+============================================================
+ARGS ['format', '-q', '--check', '-i', './c.conf'] code 1
+STDOUT b'./c.conf\n'
+STDERR b'2026/12/07 21:23:36 some files are not formatted\n'
+  c.conf b'x  1;\n'
+============================================================
+ARGS ['format', '--check', '-q', 'a.conf'] code 1
+STDOUT b'a.conf\n'
+STDERR b'2026/12/07 21:23:36 some files are not formatted\n'
+  a.conf b'x  1;\n'
+============================================================
+ARGS ['format', '-q', '-i', 'a.conf', '-o', 'out'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x  1;\n'
+  out b'x 1;\n'
+============================================================
+ARGS ['format', '-q', '-i', '.', '-o', 'out'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x  1;\n'
+  notes.txt b'keep'
+  out dir
+  out/a.conf b'x 1;\n'
+  out/old.conf b'z  3;\n'
+  out/sub dir
+  out/sub/c.conf b'y 2;\n'
+  sub dir
+  sub/c.conf b'y  2;\n'
+============================================================
+ARGS ['format', '-q', '--check', '-i', '.', '-o', 'out'] code 1
+STDOUT b'a.conf\n'
+STDERR b'Skipping out/b.conf: inside the output directory\n2026/12/07 21:23:36 some files are not formatted\n'
+  a.conf b'x  1;\n'
+  m.conf b'ok;\n'
+  out dir
+  out/b.conf b'y  2;\n'
+============================================================
+ARGS ['format', '-q', '-i', '.', '-o', 'out'] code 1
+STDOUT b''
+STDERR b'2026/12/07 21:23:36 1 of 2 file(s) could not be formatted: b.conf\n'
+  a.conf b'x  1;\n'
+  b.conf b"a 'bad\n"
+  out dir
+  out/a.conf b'x 1;\n'
+  out/b.conf b'y  2;\n'
+============================================================
+ARGS ['format', '-q', '-i', 'sites-enabled'] code 0
+STDOUT b''
+STDERR b''
+  sites-enabled dir
+  sites-enabled/a.conf b'x 1;\n'
+  sites-enabled/default b'server {\nlisten 80;\n}\n'
+============================================================
+ARGS ['format', '-q', '-i', 'a.txt'] code 0
+STDOUT b''
+STDERR b''
+  a.txt b'x 1;\n'
+============================================================
+ARGS ['format', '-q', '-i', 'Missing.conf'] code 1
+STDOUT b''
+STDERR b'2026/12/07 21:23:36 stat Missing.conf: no such file or directory\n'
+============================================================
+ARGS ['format', '-q', '-i', 'a.conf', '-o', 'a.conf'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x 1;\n'
+============================================================
+ARGS ['format', '-q', '-i', '.', '-o', '.'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x 1;\n'
+============================================================
+ARGS ['format', '-q'] code 0
+STDOUT b''
+STDERR b''
+============================================================
+ARGS ['format', '-q', '--check'] code 0
+STDOUT b''
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'content_by_lua_block {\n    local x = "hello\\\n  world"\n    ngx.say(x)\n}\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'content_by_lua_block {\n  local x = "hello\\\n  world"\n  ngx.say(x)\n}\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'content_by_lua_block {\n  local s = [[\n  } { \n\n\n]]\n  ngx.say(s)\n}\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'http { # c\n  server {\n    listen 80;\n  } # e\n}\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'events { # hi\n}\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'events {\n} # bye\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'events { # hi\n} # bye\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'a {  }\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'location ~* ^/foo {  }\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'a {\r\n  x\\\r\n y;\r\n}\r\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'a {\r\n  b;\r\n}\r\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'a {\n  b;\n}\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'return 200 $content;\n'
+STDERR b''
+============================================================
+ARGS ['format', '-q', '-i', 'a.conf', '-c', '\\t', '-n', '1'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'a {\n\tb;\n}\n'
+============================================================
+ARGS ['format', '-q', '-i', 'a.conf', '-c', 'tab', '-n', '1'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'a {\n\tb;\n}\n'
+============================================================
+ARGS ['format', '-q', '-i', 'a.conf', '-c', '\t', '-n', '1'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'a {\n\tb;\n}\n'
+============================================================
+ARGS ['format', '-q', '-i', 'a.conf', '-c', 's'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'a {\n  b;\n}\n'
+============================================================
+ARGS ['format', '-q', '-i', 'a.conf', '-c', ''] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'a {\n  b;\n}\n'
+============================================================
+ARGS ['format', '-q', 'sub'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'y  2;\n'
+  sub dir
+  sub/a.conf b'x 1;\n'
+============================================================
+ARGS ['format', '-q', '-o', 'out', 'sub/a.conf'] code 0
+STDOUT b''
+STDERR b''
+  out b'x 1;\n'
+  sub dir
+  sub/a.conf b'x  1;\n'
+============================================================
+ARGS ['format', '-i', '-'] code 0
+STDOUT b'x 1;\n'
+STDERR b''
+============================================================
+ARGS ['format', '-i', 'a.conf'] code 0
+STDOUT b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n'
+STDERR b''
+  a.conf b'x 1;\n'

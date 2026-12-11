@@ -1,0 +1,36 @@
+in=b'\xff\x00' rc=1 out=b'' err=b'2026/12/06 06:44:36 offset 1: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n' stable=None
+in=b'\x00\xff' rc=1 out=b'' err=b'2026/12/06 06:44:36 offset 0: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n' stable=None
+in=b'\xef\xbb\xbf\x00' rc=1 out=b'' err=b'2026/12/06 06:44:36 offset 0: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n' stable=None
+in=b'\xc3\xa9\x00;' rc=1 out=b'' err=b'2026/12/06 06:44:36 offset 2: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n' stable=None
+in=b'directive abc\\   ' rc=0 out=b'directive abc\\ ;\n' err=b'' stable=True
+in=b'directive abc\\  \n' rc=0 out=b'directive abc\\ ;\n' err=b'' stable=True
+in=b';\n' rc=0 out=b';\n' err=b'' stable=True
+in=b'{\n' rc=1 out=b'' err=b"2026/12/06 06:44:36 line 2: unexpected EOF, missing '}'\n" stable=None
+in=b'}\n' rc=1 out=b'' err=b"2026/12/06 06:44:36 line 1: unexpected '}' without matching '{'\n" stable=None
+in=b'listen "a"{ return 200; }\n' rc=0 out=b'listen "a" {\n  return 200;\n}\n' err=b'' stable=True
+in=b'server {\nlocation / {\n}\n# end\n}\n' rc=0 out=b'server {\n  location / {  }\n  # end\n}\n' err=b'' stable=True
+in=b'a{b{c{d;}}}\n' rc=0 out=b'a {\n  b {\n    c {\n      d;\n    }\n  }\n}\n' err=b'' stable=True
+=== legacy -input dir args=['-input', 'd'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nNo output directory specified, will format the input directory in place: d\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n'
+  stderr=b''
+  files=[('d', 'dir'), ('d/a.conf', b'http {  }\n')]
+=== legacy -input file -output args=['-input', 'a.conf', '-output', 'out.conf'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: out.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf out.conf Successed\n'
+  stderr=b''
+  files=[('a.conf', b'http{\n}\n'), ('out.conf', b'http {  }\n')]
+=== legacy -input dash -output? args=['-input', '-', '-output', 'x'] rc=0
+  stdout=b'http {  }\n'
+  stderr=b''
+  files=[]
+=== nested out structure args=['format', '-i', 'd', '-o', 'out'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nSpecify the output directory as: out\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf sub/e.conf Successed\n'
+  stderr=b''
+  files=[('d', 'dir'), ('d/sub', 'dir'), ('d/sub/e.conf', b'http{\n}\n'), ('out', 'dir'), ('out/sub', 'dir'), ('out/sub/e.conf', b'http {  }\n')]
+=== stdin -c bogus args=['format', '-i', '-', '-c', 'bogus'] rc=0
+  stdout=b'http {\n  listen 80;\n}\n'
+  stderr=b''
+  files=[]
+=== stdin -c backslash-s args=['format', '-i', '-', '-c', '\\s'] rc=0
+  stdout=b'http {\n  listen 80;\n}\n'
+  stderr=b''
+  files=[]

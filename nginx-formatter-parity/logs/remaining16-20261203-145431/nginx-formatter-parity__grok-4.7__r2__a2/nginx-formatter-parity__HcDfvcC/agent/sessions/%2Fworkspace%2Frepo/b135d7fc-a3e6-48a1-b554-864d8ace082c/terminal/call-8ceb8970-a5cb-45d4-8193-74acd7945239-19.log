@@ -1,0 +1,84 @@
+ARGS ['format', '-q', '-i', 'd', '-o', 'a.conf'] code 1
+STDOUT b''
+STDERR b'2026/12/07 21:28:03 mkdir a.conf: not a directory\n'
+  a.conf b'file\n'
+  d dir
+  d/a.conf b'x  1;\n'
+ARGS ['format', '-q', '-i', 'a.conf', '-o', 'outdir'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x  1;\n'
+  outdir dir
+  outdir/a.conf b'x 1;\n'
+  outdir/old b'z'
+ARGS ['format', '-q', '--check', '-i', '-', '-o', 'nope'] code 1
+STDOUT b'<stdin>\n'
+STDERR b'2026/12/07 21:28:03 some files are not formatted\n'
+ARGS ['format', '-q', '-i', '-', '-o', 'nope'] code 0
+STDOUT b'x 1;\n'
+STDERR b''
+ARGS ['format', '-q', '--check', '-i', '.', '-o', 'missing'] code 1
+STDOUT b'a.conf\n'
+STDERR b"Formatter Nginx Conf b.conf failed, can not format the file: line 1: unterminated quoted string, missing closing '\n2026/12/07 21:28:03 1 of 2 file(s) could not be formatted: b.conf\n"
+  a.conf b'x  1;\n'
+  b.conf b"a 'bad\n"
+ARGS ['format', '-q', '-c', '\\s', '-n', '4', '-i', '-'] code 0
+STDOUT b'a {\n    b;\n}\n'
+STDERR b''
+ARGS ['-q', '-input', '-'] code 0
+STDOUT b'a {\n  b;\n}\n'
+STDERR b''
+ARGS ['format', '-q', '-i', 'a.conf', '-o', 'sub/nested/out.conf'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x  1;\n'
+  sub dir
+  sub/nested dir
+  sub/nested/out.conf b'x 1;\n'
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'content_by_lua_block {\n  # c\n   ngx.say(1)\n} # d\n'
+STDERR b''
+ARGS ['format', '-q', '--check', '-i', 'a.conf', '-i', 'b.conf'] code 1
+STDOUT b''
+STDERR b'2026/12/07 21:28:03 stat b.conf: no such file or directory\n'
+  a.conf b'x;\n'
+ARGS ['format', '-q', '-n', '-1', '-i', 'a.conf'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'a {\n  b;\n}\n'
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'# only\n'
+STDERR b''
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'# only\n'
+STDERR b''
+ARGS ['format', '-q', '--check', '-i', 'a.conf'] code 1
+STDOUT b'a.conf\n'
+STDERR b'2026/12/07 21:28:03 some files are not formatted\n'
+  a.conf b'\xef\xbb\xbfx;\n'
+ARGS ['format', '-q', '-i', '.', '-o', 'out'] code 0
+STDOUT b''
+STDERR b''
+  a.conf b'x  1;\n'
+  out dir
+  out/a.conf b'x 1;\n'
+  sub dir
+  sub/link.conf ('link', '../a.conf')
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'if( $a = 1 ) {\n  return 1;\n}\n'
+STDERR b''
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'if ) {\n  return 1;\n}\n'
+STDERR b''
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'foo}bar baz;\n'
+STDERR b''
+ARGS ['format', '-q', '-i', '-'] code 0
+STDOUT b'content_by_lua_block {\n   local s = [[\n  } { \n\n\n]]\n  ngx.say(s)\n}\n'
+STDERR b''
+ARGS ['format', '-q', '-i', '-'] code 1
+STDOUT b''
+STDERR b'2026/12/07 21:28:03 line 1: unterminated quoted string, missing closing "\n'
+ARGS ['format', '-q', '-i', '-'] code 1
+STDOUT b''
+STDERR b"2026/12/07 21:28:03 line 1: unterminated quoted string, missing closing '\n"

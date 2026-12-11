@@ -1,0 +1,56 @@
+check dir symlink: rc=1 stdout=b'real.conf\n' stderr=b'Skipping link.conf: symbolic link\n2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'real.conf': ('file', b'a{b;}\n'), 'link.conf': ('link:real.conf', b'')}
+check dir formatted symlink to unformatted?: rc=0 stdout=b'' stderr=b'Skipping link.conf: symbolic link\n'
+  tree={'real.conf': ('file', b'a {\n  b;\n}\n'), 'link.conf': ('link:real.conf', b'')}
+check single symlink: rc=1 stdout=b'link.conf\n' stderr=b'2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'real.conf': ('file', b'a{b;}\n'), 'link.conf': ('link:real.conf', b'')}
+check sites: rc=1 stdout=b'sites-enabled/default\n' stderr=b'2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n'), 'sites-enabled': ('dir', b''), 'sites-enabled/default': ('file', b'a{b;}\n')}
+check nested sites: rc=1 stdout=b'sub/sites-available/default\nsub/sites-enabled/default\n' stderr=b'2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'sub': ('dir', b''), 'sub/sites-enabled': ('dir', b''), 'sub/sites-available': ('dir', b''), 'sub/sites-enabled/default': ('file', b'a{b;}\n'), 'sub/sites-available/default': ('file', b'a{b;}\n')}
+dir nested sites in-place: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: .\nNo output directory specified, will format the input directory in place: .\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf sub/sites-enabled/default Successed\n' stderr=b''
+  tree={'sub': ('dir', b''), 'sub/sites-enabled': ('dir', b''), 'sub/sites-enabled/default': ('file', b'a {\n  b;\n}\n')}
+check bad file: rc=1 stdout=b'' stderr=b'Formatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n2026/12/07 22:11:46 line 1: unterminated quoted string, missing closing "\n'
+  tree={'a.conf': ('file', b'a "unterminated;\n')}
+check bad dir (one good one bad): rc=1 stdout=b'b.conf\n' stderr=b'Formatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n2026/12/07 22:11:46 1 of 3 file(s) could not be formatted: a.conf\n'
+  tree={'a.conf': ('file', b'a "unterminated;\n'), 'c.conf': ('file', b'a {\n  b;\n}\n'), 'b.conf': ('file', b'a{b;}\n')}
+write bad dir: rc=1 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: .\nSpecify the output directory as: out\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\nFormatter Nginx Conf b.conf Successed\nFormatter Nginx Conf c.conf Successed\n' stderr=b'2026/12/07 22:11:46 1 of 3 file(s) could not be formatted: a.conf\n'
+  tree={'a.conf': ('file', b'a "unterminated;\n'), 'c.conf': ('file', b'a {\n  b;\n}\n'), 'b.conf': ('file', b'a{b;}\n'), 'out': ('dir', b''), 'out/c.conf': ('file', b'a {\n  b;\n}\n'), 'out/b.conf': ('file', b'a {\n  b;\n}\n')}
+write bad dir in-place: rc=1 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: .\nNo output directory specified, will format the input directory in place: .\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\nFormatter Nginx Conf b.conf Successed\n' stderr=b'2026/12/07 22:11:46 1 of 2 file(s) could not be formatted: a.conf\n'
+  tree={'a.conf': ('file', b'a "unterminated;\n'), 'b.conf': ('file', b'a {\n  b;\n}\n')}
+write bad single: rc=1 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n' stderr=b'2026/12/07 22:11:46 line 1: unterminated quoted string, missing closing "\n'
+  tree={'a.conf': ('file', b'a "unterminated;\n')}
+write bad single to output: rc=1 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: out.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n' stderr=b'2026/12/07 22:11:46 line 1: unterminated quoted string, missing closing "\n'
+  tree={'a.conf': ('file', b'a "unterminated;\n')}
+stdin bad: rc=1 stdout=b'' stderr=b'2026/12/07 22:11:46 line 1: unterminated quoted string, missing closing "\n'
+  tree={}
+stdin empty: rc=0 stdout=b'' stderr=b''
+  tree={}
+stdin check empty: rc=0 stdout=b'' stderr=b''
+  tree={}
+stdin with -o and bad: rc=1 stdout=b'' stderr=b'2026/12/07 22:11:46 line 1: unterminated quoted string, missing closing "\n'
+  tree={}
+empty file check: rc=0 stdout=b'' stderr=b''
+  tree={'a.conf': ('file', b'')}
+empty file write: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed (already formatted)\n' stderr=b''
+  tree={'a.conf': ('file', b'')}
+blank file check: rc=1 stdout=b'a.conf\n' stderr=b'2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'a.conf': ('file', b'\n\n')}
+check output flag ignored?: rc=1 stdout=b'a.conf\n' stderr=b'2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}
+check with indent diff: rc=0 stdout=b'' stderr=b''
+  tree={'a.conf': ('file', b'a {\n    b;\n}\n')}
+check with indent 2 on 4: rc=1 stdout=b'a.conf\n' stderr=b'2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'a.conf': ('file', b'a {\n    b;\n}\n')}
+quiet check unformatted: rc=1 stdout=b'a.conf\n' stderr=b'2026/12/07 22:11:46 some files are not formatted\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}
+quiet stdin: rc=0 stdout=b'a {\n  b;\n}\n' stderr=b''
+  tree={}
+-q stdin: rc=0 stdout=b'a {\n  b;\n}\n' stderr=b''
+  tree={}
+root -q stdin?: rc=0 stdout=b'a {\n  b;\n}\n' stderr=b''
+  tree={}
+quiet write: rc=0 stdout=b'' stderr=b''
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n')}
+format --quiet=false check: rc=1 stdout=b'a.conf\n' stderr=b'2026/12/07 22:11:47 some files are not formatted\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}

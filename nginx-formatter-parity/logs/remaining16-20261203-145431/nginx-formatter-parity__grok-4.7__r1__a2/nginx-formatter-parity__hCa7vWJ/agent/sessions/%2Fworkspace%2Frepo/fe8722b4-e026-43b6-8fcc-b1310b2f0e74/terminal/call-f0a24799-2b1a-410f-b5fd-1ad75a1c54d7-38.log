@@ -1,0 +1,289 @@
+## simple rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nlisten 80;\n}\n'
+  OUT b'http {\n  listen 80;\n}\n'
+## simple_noindent_nl rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nlisten 80;\n}'
+  OUT b'http {\n  listen 80;\n}\n'
+## already rc=0/0 changed=False stdin_match=True
+## crlf rc=0/0 changed=True stdin_match=True
+  IN  b'http {\r\nlisten 80;\r\n}\r\n'
+  OUT b'http {\r\n  listen 80;\r\n}\r\n'
+## cr rc=0/0 changed=True stdin_match=True
+  IN  b'http {\rlisten 80;\r}\r'
+  OUT b'http {\n  listen 80;\n}\n'
+## mixed rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nlisten 80;\r\n}\n'
+  OUT b'http {\r\n  listen 80;\r\n}\r\n'
+## mixed2 rc=0/0 changed=True stdin_match=True
+  IN  b'http {\r\nlisten 80;\n}\r\n'
+  OUT b'http {\r\n  listen 80;\r\n}\r\n'
+## bom rc=0/0 changed=True stdin_match=True
+  IN  b'\xef\xbb\xbfhttp {\nlisten 80;\n}\n'
+  OUT b'http {\n  listen 80;\n}\n'
+## bom_only rc=0/0 changed=True stdin_match=True
+  IN  b'\xef\xbb\xbf'
+  OUT b''
+## empty rc=0/0 changed=False stdin_match=True
+## blank rc=0/0 changed=True stdin_match=True
+  IN  b'\n\n\n'
+  OUT b''
+## spaces rc=0/0 changed=True stdin_match=True
+  IN  b'   \n\n'
+  OUT b''
+## crlf_only rc=0/0 changed=True stdin_match=True
+  IN  b'\r\n\r\n'
+  OUT b''
+## events_empty rc=0/0 changed=True stdin_match=True
+  IN  b'events {}'
+  OUT b'events {  }\n'
+## events_space rc=0/0 changed=True stdin_match=True
+  IN  b'events { }'
+  OUT b'events {  }\n'
+## events_fmt rc=0/0 changed=False stdin_match=True
+## events_fmt_crlf rc=0/0 changed=False stdin_match=True
+## events_nl rc=0/0 changed=True stdin_match=True
+  IN  b'events {\n}'
+  OUT b'events {  }\n'
+## return_var rc=0/0 changed=False stdin_match=True
+## return_var_nonew rc=0/0 changed=True stdin_match=True
+  IN  b'return 200 $content;'
+  OUT b'return 200 $content;\n'
+## if_one rc=0/0 changed=True stdin_match=True
+  IN  b'if ($a) { return 200; }\n'
+  OUT b'if ($a) {\n  return 200;\n}\n'
+## if_eq rc=0/0 changed=True stdin_match=True
+  IN  b'if ($a = "") {\nreturn 200;\n}\n'
+  OUT b'if ($a = "") {\n  return 200;\n}\n'
+## if_eq_spaces rc=0/0 changed=True stdin_match=True
+  IN  b'if ( $a = "" ) {\nreturn 200;\n}\n'
+  OUT b'if ( $a = "") {\n  return 200;\n}\n'
+## if_complex rc=0/0 changed=True stdin_match=True
+  IN  b'server {\nif ($http_user_agent ~* (bot|spider)) {\nreturn 403;\n}\n}\n'
+  OUT b'server {\n  if ($http_user_agent ~* (bot|spider)) {\n    return 403;\n  }\n}\n'
+## comment_brace rc=0/0 changed=True stdin_match=True
+  IN  b'http { # open\nlisten 80;\n} # close\n'
+  OUT b'http { # open\n  listen 80;\n} # close\n'
+## comment_brace_tight rc=0/0 changed=True stdin_match=True
+  IN  b'http {#open\nlisten 80;\n}#close\n'
+  OUT b'http { #open\n  listen 80;\n} #close\n'
+## blank_before_close rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nlisten 80;\n\n}\n'
+  OUT b'http {\n  listen 80;\n\n}\n'
+## two_blanks_before_close rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nlisten 80;\n\n\n}\n'
+  OUT b'http {\n  listen 80;\n\n}\n'
+## trailing_blanks rc=0/0 changed=True stdin_match=True
+  IN  b'listen 80;\n\n\n'
+  OUT b'listen 80;\n'
+## no_final_nl rc=0/0 changed=True stdin_match=True
+  IN  b'listen 80;'
+  OUT b'listen 80;\n'
+## multi_blank rc=0/0 changed=True stdin_match=True
+  IN  b'listen 80;\n\n\nlisten 81;\n'
+  OUT b'listen 80;\n\nlisten 81;\n'
+## unterminated_quote rc=1/1 changed=False stdin_match=False
+  IN  b'return 200 "oops;\n'
+  OUT b'return 200 "oops;\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:46 line 1: unterminated quoted string, missing closing "\n'
+## unterminated_squote rc=1/1 changed=False stdin_match=False
+  IN  b"return 200 'oops;\n"
+  OUT b"return 200 'oops;\n"
+  STDIN b''
+  SE b"2026/12/07 21:06:46 line 1: unterminated quoted string, missing closing '\n"
+## unterminated_var rc=1/1 changed=False stdin_match=False
+  IN  b'set $x ${foo;\n'
+  OUT b'set $x ${foo;\n'
+  STDIN b''
+  SE b"2026/12/07 21:06:46 line 1: unterminated variable reference, missing closing '}'\n"
+## trailing_backslash rc=0/0 changed=True stdin_match=True
+  IN  b'set $x foo\\;\n'
+  OUT b'set $x foo\\;;\n'
+## trailing_bs_eof rc=1/1 changed=False stdin_match=False
+  IN  b'set $x foo\\'
+  OUT b'set $x foo\\'
+  STDIN b''
+  SE b'2026/12/07 21:06:46 line 1: trailing backslash at end of input\n'
+## trailing_bs_before_semi rc=0/0 changed=True stdin_match=True
+  IN  b'set $x foo\\;\n'
+  OUT b'set $x foo\\;;\n'
+## binary_nul rc=1/1 changed=False stdin_match=False
+  IN  b'listen 80;\n\x00\xff'
+  OUT b'listen 80;\n\x00\xff'
+  STDIN b''
+  SE b'2026/12/07 21:06:46 offset 11: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n'
+## latin1 rc=1/1 changed=False stdin_match=False
+  IN  b'listen 80; # caf\xe9\n'
+  OUT b'listen 80; # caf\xe9\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:46 input is not valid UTF-8; re-encode the file as UTF-8 before formatting\n'
+## utf8 rc=0/0 changed=False stdin_match=True
+## deep10 rc=0/0 changed=True stdin_match=True
+  IN  b'a {\na {\na {\na {\na {\na {\na {\na {\na {\na {\nlisten 80;\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n'
+  OUT b'a {\n  a {\n    a {\n      a {\n        a {\n          a {\n            a {\n              a {\n                a {\n                  a {\n                    listen 80;\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n'
+## deep40 rc=0/0 changed=True stdin_match=True
+  IN  b'a {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\nlisten 80;\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}'
+  OUT b'a {\n  a {\n    a {\n      a {\n        a {\n          a {\n            a {\n              a {\n                a {\n                  a {\n                    a {\n                      a {\n                        a {\n                          a {\n                            a {\n                              '
+## deep100 rc=1/1 changed=False stdin_match=False
+  IN  b'a {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\n'
+  OUT b'a {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:46 line 65: block nesting too deep (max 64)\n'
+## deep200 rc=1/1 changed=False stdin_match=False
+  IN  b'a {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\n'
+  OUT b'a {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\na {\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:46 line 65: block nesting too deep (max 64)\n'
+## lua rc=0/0 changed=True stdin_match=True
+  IN  b'content_by_lua_block {\n    ngx.say("hi")\n    local t = {a=1}\n}\n'
+  OUT b'content_by_lua_block {\n  ngx.say("hi")\n  local t = {a=1}\n}\n'
+## lua_inline rc=0/0 changed=True stdin_match=True
+  IN  b'content_by_lua_block { ngx.say("}") }\n'
+  OUT b'content_by_lua_block {\n  ngx.say("}")\n}\n'
+## lua_comment rc=0/0 changed=True stdin_match=True
+  IN  b'content_by_lua_block {\n    ngx.say("hi")\n} # note\n'
+  OUT b'content_by_lua_block {\n  ngx.say("hi")\n} # note\n'
+## hash_mid_bare rc=1/1 changed=False stdin_match=False
+  IN  b'add_header X-Color #ffffff;\n'
+  OUT b'add_header X-Color #ffffff;\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:46 line 1: missing \';\' after directive "add_header"\n'
+## quote_mid rc=0/0 changed=False stdin_match=True
+## brace_mid rc=1/1 changed=False stdin_match=False
+  IN  b'set $x foo{bar};\n'
+  OUT b'set $x foo{bar};\n'
+  STDIN b''
+  SE b"2026/12/07 21:06:46 line 2: unexpected EOF, missing '}'\n"
+## semi_in_word rc=0/0 changed=True stdin_match=True
+  IN  b'set $x a;b;\n'
+  OUT b'set $x a;\nb;\n'
+## dollar rc=0/0 changed=False stdin_match=True
+## nested_var rc=0/0 changed=False stdin_match=True
+## unterm_nested rc=1/1 changed=False stdin_match=False
+  IN  b'set $x ${a${b};\n'
+  OUT b'set $x ${a${b};\n'
+  STDIN b''
+  SE b"2026/12/07 21:06:46 line 1: unterminated variable reference, missing closing '}'\n"
+## escape_space rc=0/0 changed=True stdin_match=True
+  IN  b'if ($http_user_agent ~ (Edg|Sogou\\ web|Curl)) { return 403; }\n'
+  OUT b'if ($http_user_agent ~ (Edg|Sogou\\ web|Curl)) {\n  return 403;\n}\n'
+## only_comment rc=0/0 changed=False stdin_match=True
+## comment_no_nl rc=0/0 changed=True stdin_match=True
+  IN  b'# just a comment'
+  OUT b'# just a comment\n'
+## missing_semi rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nlisten 80\n}\n'
+  OUT b'http {\n  listen 80;\n}\n'
+## directive_eof rc=0/0 changed=True stdin_match=True
+  IN  b'listen 80\n'
+  OUT b'listen 80;\n'
+## stray_rbrace rc=1/1 changed=False stdin_match=False
+  IN  b'listen 80;\n}\n'
+  OUT b'listen 80;\n}\n'
+  STDIN b''
+  SE b"2026/12/07 21:06:46 line 2: unexpected '}' without matching '{'\n"
+## only_semi rc=0/0 changed=False stdin_match=True
+## word rc=0/0 changed=True stdin_match=True
+  IN  b'hello\n'
+  OUT b'hello;\n'
+## no_nl_block rc=0/0 changed=True stdin_match=True
+  IN  b'http{listen 80;}'
+  OUT b'http {\n  listen 80;\n}\n'
+## quotes_glued rc=0/0 changed=True stdin_match=True
+  IN  b'add_header A "b"c;\n'
+  OUT b'add_header A "b" c;\n'
+## glued_quote rc=0/0 changed=False stdin_match=True
+## hash_glued rc=0/0 changed=False stdin_match=True
+## long_nl_string rc=0/0 changed=False stdin_match=True
+## bs_nl rc=0/0 changed=False stdin_match=True
+## if_not rc=0/0 changed=True stdin_match=True
+  IN  b'if ($request_method !~ ^(GET|HEAD)$ ) {\nreturn 405;\n}\n'
+  OUT b'if ($request_method !~ ^(GET|HEAD)$) {\n  return 405;\n}\n'
+## map rc=0/0 changed=True stdin_match=True
+  IN  b'map $uri $x {\ndefault 0;\n~*^/a 1;\n}\n'
+  OUT b'map $uri $x {\n  default 0;\n  ~*^/a 1;\n}\n'
+## lua_long rc=0/0 changed=True stdin_match=True
+  IN  b'content_by_lua_block {\nlocal s = [[ }\n{ ]]\nngx.say(s)\n}\n'
+  OUT b'content_by_lua_block {\n  local s = [[ }\n{ ]]\n  ngx.say(s)\n}\n'
+## lua_uneven rc=0/0 changed=True stdin_match=True
+  IN  b'content_by_lua_block {\nngx.say(1)\n        ngx.say(2)\n}\n'
+  OUT b'content_by_lua_block {\n  ngx.say(1)\n          ngx.say(2)\n}\n'
+## lua_blank rc=0/0 changed=True stdin_match=True
+  IN  b'content_by_lua_block {\n\nngx.say(1)\n\n\nngx.say(2)\n\n}\n'
+  OUT b'content_by_lua_block {\n  ngx.say(1)\n\n\n  ngx.say(2)\n}\n'
+## block_comment_same rc=0/0 changed=True stdin_match=True
+  IN  b'events {} # c\n'
+  OUT b'events {\n} # c\n'
+## nested_empty rc=0/0 changed=True stdin_match=True
+  IN  b'http { server { location / { } } }\n'
+  OUT b'http {\n  server {\n    location / {  }\n  }\n}\n'
+## ws_line rc=0/0 changed=True stdin_match=True
+  IN  b'http {\n   \nlisten 80;\n}\n'
+  OUT b'http {\n\n  listen 80;\n}\n'
+## comment_between rc=0/0 changed=True stdin_match=True
+  IN  b'http {\n# c\nlisten 80;\n}\n'
+  OUT b'http {\n  # c\n  listen 80;\n}\n'
+## blank_and_comment_before_brace rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nlisten 80;\n\n# c\n}\n'
+  OUT b'http {\n  listen 80;\n\n  # c\n}\n'
+## close_then_blank_then_dir rc=0/0 changed=True stdin_match=True
+  IN  b'http {\nserver {\nlisten 80;\n}\n\n# c\n}\n'
+  OUT b'http {\n  server {\n    listen 80;\n  }\n\n  # c\n}\n'
+## multiple_top_blank rc=0/0 changed=False stdin_match=True
+## return_rewrite_old rc=0/0 changed=True stdin_match=True
+  IN  b'location / {\nreturn 200 $content;\n}\n'
+  OUT b'location / {\n  return 200 $content;\n}\n'
+## if_stray rc=0/0 changed=True stdin_match=True
+  IN  b'if ( $http_x ) { return 200; }\n'
+  OUT b'if ( $http_x) {\n  return 200;\n}\n'
+## tab_input rc=0/0 changed=True stdin_match=True
+  IN  b'http {\n\tlisten 80;\n}\n'
+  OUT b'http {\n  listen 80;\n}\n'
+## four_space_already rc=0/0 changed=True stdin_match=True
+  IN  b'http {\n    listen 80;\n}\n'
+  OUT b'http {\n  listen 80;\n}\n'
+## empty_http rc=0/0 changed=True stdin_match=True
+  IN  b'http {\n\n}\n'
+  OUT b'http {  }\n'
+## semicolons_only_line rc=0/0 changed=False stdin_match=True
+## quote_escape_eof rc=1/1 changed=False stdin_match=False
+  IN  b'return "abc\\'
+  OUT b'return "abc\\'
+  STDIN b''
+  SE b'2026/12/07 21:06:47 line 1: unterminated quoted string, missing closing "\n'
+## quote_ok rc=0/0 changed=False stdin_match=True
+## var_then_semi rc=0/0 changed=False stdin_match=True
+## var_spaces rc=0/0 changed=False stdin_match=True
+## dollar_brace_plain rc=0/0 changed=False stdin_match=True
+## unbalanced_quote_in_block rc=1/1 changed=False stdin_match=False
+  IN  b'http {\nreturn "oops;\n}\n'
+  OUT b'http {\nreturn "oops;\n}\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:47 line 2: unterminated quoted string, missing closing "\n'
+## binary_high rc=1/1 changed=False stdin_match=False
+  IN  b'\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\n'
+  OUT b'\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:47 input is not valid UTF-8; re-encode the file as UTF-8 before formatting\n'
+## utf16 rc=1/1 changed=False stdin_match=False
+  IN  b'\xff\xfel\x00i\x00s\x00t\x00e\x00n\x00 \x008\x000\x00;\x00\n\x00'
+  OUT b'\xff\xfel\x00i\x00s\x00t\x00e\x00n\x00 \x008\x000\x00;\x00\n\x00'
+  STDIN b''
+  SE b'2026/12/07 21:06:47 offset 3: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n'
+## partial_utf8 rc=1/1 changed=False stdin_match=False
+  IN  b'listen \xc3\n'
+  OUT b'listen \xc3\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:47 input is not valid UTF-8; re-encode the file as UTF-8 before formatting\n'
+## overlong rc=1/1 changed=False stdin_match=False
+  IN  b'listen \xc0\x80;\n'
+  OUT b'listen \xc0\x80;\n'
+  STDIN b''
+  SE b'2026/12/07 21:06:47 input is not valid UTF-8; re-encode the file as UTF-8 before formatting\n'
+## comment_crlf rc=0/0 changed=False stdin_match=True
+## no_newline_at_eof_block rc=0/0 changed=True stdin_match=True
+  IN  b'http {\n  listen 80;\n}'
+  OUT b'http {\n  listen 80;\n}\n'
+## double_semi rc=0/0 changed=True stdin_match=True
+  IN  b'listen 80;;\n'
+  OUT b'listen 80;\n;\n'

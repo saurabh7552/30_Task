@@ -1,0 +1,49 @@
+
+load_module modules/ngx_http_js_module.so;
+
+events {  }
+
+http {
+    js_path "/etc/nginx/njs/";
+
+    js_import main from http/api/set_keyval.js;
+
+    keyval_zone zone=foo:10m;
+
+    server {
+        listen 80;
+
+        location /keyval {
+            js_content main.set_keyval;
+        }
+
+        location /api {
+            internal;
+            api write=on;
+        }
+
+        location /api/ro {
+            api;
+        }
+    }
+}
+
+---RC 0 b''
+IDEMPOTENT True
+BRACE1 b'http { # a\n    server { # b\n        listen 80; # c\n    } # d\n} # e\n'
+BRACE2 b'http { # a\n    server { # b\n        listen 80; # c\n    } # d\n} # e\n' same True
+LUA1
+ server {
+    location /lua {
+        content_by_lua_block {
+            local t = {a=1}
+            ngx.say("}")
+            local s = [[
+  line
+} brace
+]]
+        } # end lua
+    } # end loc
+} # end
+
+LUA same True

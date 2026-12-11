@@ -1,0 +1,68 @@
+two bad dir check: rc=1 stdout=b'c.conf\n' stderr=b'Formatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\nFormatter Nginx Conf b.conf failed, can not format the file: line 1: unterminated quoted string, missing closing \'\n2026/12/07 22:11:56 2 of 3 file(s) could not be formatted: a.conf, b.conf\n'
+  tree={'a.conf': ('file', b'a "x;\n'), 'c.conf': ('file', b'a{b;}\n'), 'b.conf': ('file', b"b 'y;\n")}
+two bad dir write out: rc=1 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: .\nSpecify the output directory as: out\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\nFormatter Nginx Conf b.conf failed, can not format the file: line 1: unterminated quoted string, missing closing \'\nFormatter Nginx Conf c.conf Successed\n' stderr=b'2026/12/07 22:11:56 2 of 3 file(s) could not be formatted: a.conf, b.conf\n'
+  tree={'a.conf': ('file', b'a "x;\n'), 'c.conf': ('file', b'a{b;}\n'), 'b.conf': ('file', b"b 'y;\n"), 'out': ('dir', b''), 'out/c.conf': ('file', b'a {\n  b;\n}\n')}
+check dir no confs: rc=0 stdout=b'' stderr=b''
+  tree={'b.txt': ('file', b'a{b;}\n')}
+check empty dir: rc=0 stdout=b'' stderr=b''
+  tree={}
+check positional: rc=1 stdout=b'a.conf\n' stderr=b'2026/12/07 22:11:56 some files are not formatted\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}
+check positional dir: rc=1 stdout=b'a.conf\n' stderr=b'2026/12/07 22:11:56 some files are not formatted\n'
+  tree={'confdir': ('dir', b''), 'confdir/a.conf': ('file', b'a{b;}\n')}
+stdin positional dash?: rc=0 stdout=b'Nginx Formatter Dev\n\na {\n  b;\n}\n' stderr=b''
+  tree={}
+positional dash with stdin check: rc=1 stdout=b'<stdin>\n' stderr=b'2026/12/07 22:11:56 some files are not formatted\n'
+  tree={}
+input is dir single file output?: rc=1 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: confdir\nSpecify the output directory as: outfile\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf failed, can not prepare the save dir outfile: mkdir outfile: not a directory\n' stderr=b'2026/12/07 22:11:56 mkdir outfile: not a directory\n'
+  tree={'outfile': ('file', b'old'), 'confdir': ('dir', b''), 'confdir/a.conf': ('file', b'a{b;}\n')}
+input dir output inside input: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: .\nSpecify the output directory as: out\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nSkipping out/b.conf: inside the output directory\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a{b;}\n'), 'out': ('dir', b''), 'out/a.conf': ('file', b'a {\n  b;\n}\n'), 'out/b.conf': ('file', b'a{b;}\n')}
+input dir output = input nested deeper: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: confdir\nSpecify the output directory as: confdir/out\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'confdir': ('dir', b''), 'confdir/a.conf': ('file', b'a{b;}\n'), 'confdir/out': ('dir', b''), 'confdir/out/a.conf': ('file', b'a {\n  b;\n}\n')}
+output parent is file single: rc=1 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: afile/out.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf failed, can not prepare the save dir: mkdir afile: not a directory\n' stderr=b'2026/12/07 22:11:56 mkdir afile: not a directory\n'
+  tree={'afile': ('file', b'existing'), 'a.conf': ('file', b'a{b;}\n')}
+input is fifo? skip: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: a.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n')}
+single input is directory via -i confdir -o outputfile existing dir: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: confdir\nSpecify the output directory as: outdir\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'outdir': ('dir', b''), 'confdir': ('dir', b''), 'outdir/a.conf': ('file', b'a {\n  b;\n}\n'), 'confdir/a.conf': ('file', b'a{b;}\n')}
+legacy -input file: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n')}
+legacy -input file -output dir: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: out\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf out/a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a{b;}\n'), 'out': ('dir', b''), 'out/a.conf': ('file', b'a {\n  b;\n}\n')}
+legacy separate args: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 4\nSpecify the indent char as: `[TAB]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a {\n\t\t\t\tb;\n}\n')}
+legacy missing value: rc=1 stdout=b'' stderr=b'2026/12/07 22:11:56 flag needs an argument: --input\n'
+  tree={}
+legacy unknown: rc=1 stdout=b'' stderr=b"2026/12/07 22:11:56 unknown shorthand flag: 'b' in -bogus=1\n"
+  tree={'a.conf': ('file', b'a{b;}\n')}
+root no args: rc=0 stdout=b'Nginx Formatter Dev\n\nNo input directory specified, use the current working directory: /tmp/tmpkc_kbgl6\nNo output directory specified, will format the input directory in place: /tmp/tmpkc_kbgl6\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n')}
+root positional?: rc=1 stdout=b'' stderr=b'2026/12/07 22:11:56 unknown command "a.conf" for "nginx-formatter"\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}
+root --input double dash: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n')}
+format unknown flag: rc=1 stdout=b'' stderr=b'2026/12/07 22:11:56 unknown flag: --bogus\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}
+format -x: rc=1 stdout=b'' stderr=b"2026/12/07 22:11:56 unknown shorthand flag: 'x' in -x\n"
+  tree={'a.conf': ('file', b'a{b;}\n')}
+format extra positional after flags: rc=1 stdout=b'Nginx Formatter Dev\n\n' stderr=b'2026/12/07 22:11:56 cannot use both --input "a.conf" and the positional path "extra"\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}
+format -i missing: rc=1 stdout=b'' stderr=b"2026/12/07 22:11:56 flag needs an argument: 'i' in -i\n"
+  tree={}
+format -n bad: rc=1 stdout=b'' stderr=b'2026/12/07 22:11:56 invalid argument "abc" for "-n, --indent" flag: strconv.ParseInt: parsing "abc": invalid syntax\n'
+  tree={'a.conf': ('file', b'a{b;}\n')}
+format -n negative check: rc=0 stdout=b'a {\n  b;\n}\n' stderr=b''
+  tree={}
+format -i - with positional: rc=1 stdout=b'' stderr=b'2026/12/07 22:11:56 cannot use both --input "-" and the positional path "x"\n'
+  tree={}
+stdin input via --input=-: rc=0 stdout=b'a {\n  b;\n}\n' stderr=b''
+  tree={}
+stdin input via --input -: rc=0 stdout=b'a {\n  b;\n}\n' stderr=b''
+  tree={}
+output = - single file: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: -\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf - Successed\n' stderr=b''
+  tree={'-': ('file', b'a {\n  b;\n}\n'), 'a.conf': ('file', b'a{b;}\n')}
+output empty explicit: rc=0 stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n')}
+input empty explicit: rc=0 stdout=b'Nginx Formatter Dev\n\nNo input directory specified, use the current working directory: /tmp/tmpfg5htg2g\nNo output directory specified, will format the input directory in place: /tmp/tmpfg5htg2g\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n' stderr=b''
+  tree={'a.conf': ('file', b'a {\n  b;\n}\n')}

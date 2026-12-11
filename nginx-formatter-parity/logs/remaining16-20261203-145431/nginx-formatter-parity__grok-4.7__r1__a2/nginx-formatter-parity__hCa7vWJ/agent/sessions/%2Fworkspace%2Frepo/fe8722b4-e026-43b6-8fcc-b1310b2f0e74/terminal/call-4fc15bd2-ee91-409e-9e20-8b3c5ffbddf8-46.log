@@ -1,0 +1,109 @@
+IN  b'events {\nlisten 1;\n}\nhttp {\nlisten 2;\n}\n'
+OUT b'events {\n  listen 1;\n}\n\nhttp {\n  listen 2;\n}\n'
+RC 0 
+---
+IN  b'events {\nlisten 1;\n}\n\nhttp {\nlisten 2;\n}\n'
+OUT b'events {\n  listen 1;\n}\n\nhttp {\n  listen 2;\n}\n'
+RC 0 
+---
+IN  b'events { listen 1; }\nhttp { listen 2; }\n'
+OUT b'events {\n  listen 1;\n}\n\nhttp {\n  listen 2;\n}\n'
+RC 0 
+---
+IN  b'load_module a;\nevents {  }\n'
+OUT b'load_module a;\nevents {  }\n'
+RC 0 
+---
+IN  b'load_module a;\n\nevents {  }\n'
+OUT b'load_module a;\n\nevents {  }\n'
+RC 0 
+---
+IN  b'events {  }\nload_module a;\n'
+OUT b'events {  }\nload_module a;\n'
+RC 0 
+---
+IN  b'server {\nlocation /a { return 1; }\nlocation /b { return 2; }\n}\n'
+OUT b'server {\n  location /a {\n    return 1;\n  }\n\n  location /b {\n    return 2;\n  }\n}\n'
+RC 0 
+---
+IN  b'server {\nlocation /a { return 1; }\n# c\nlocation /b { return 2; }\n}\n'
+OUT b'server {\n  location /a {\n    return 1;\n  }\n\n  # c\n  location /b {\n    return 2;\n  }\n}\n'
+RC 0 
+---
+IN  b'server {\nlocation /a { return 1; }\n\n# c\nlocation /b { return 2; }\n}\n'
+OUT b'server {\n  location /a {\n    return 1;\n  }\n\n  # c\n  location /b {\n    return 2;\n  }\n}\n'
+RC 0 
+---
+IN  b'server {\nlisten 80;\nlocation / { return 1; }\n}\n'
+OUT b'server {\n  listen 80;\n  location / {\n    return 1;\n  }\n}\n'
+RC 0 
+---
+IN  b'server {\nlocation / { return 1; }\nlisten 80;\n}\n'
+OUT b'server {\n  location / {\n    return 1;\n  }\n\n  listen 80;\n}\n'
+RC 0 
+---
+IN  b'server {\nlocation / { } \nlocation /b { }\n}\n'
+OUT b'server {\n  location / {  }\n  location /b {  }\n}\n'
+RC 0 
+---
+IN  b'http {\nserver {  }\nserver {  }\n}\n'
+OUT b'http {\n  server {  }\n  server {  }\n}\n'
+RC 0 
+---
+IN  b'http {\nevents {  }\n#x\n}\n'
+OUT b'http {\n  events {  }\n  #x\n}\n'
+RC 0 
+---
+IN  b'events {\nlisten 1;\n}\n# c\nhttp {\n}\n'
+OUT b'events {\n  listen 1;\n}\n\n# c\nhttp {  }\n'
+RC 0 
+---
+IN  b'events {\nlisten 1;\n}\n\n# c\nhttp {\n}\n'
+OUT b'events {\n  listen 1;\n}\n\n# c\nhttp {  }\n'
+RC 0 
+---
+IN  b'events {}'
+OUT b'events {  }\n'
+RC 0 
+---
+IN  b'events {\nlisten 80;\n}'
+OUT b'events {\n    listen 80;\n}\n'
+RC 0 
+---
+IN  b'events {\nlisten 80;\n}'
+OUT b'events {\n listen 80;\n}\n'
+RC 0 
+---
+IN  b'events {\nlisten 80;\n}'
+OUT b'events {\n        listen 80;\n}\n'
+RC 0 
+---
+IN  b'if ($a = "") { return 1; } # c\n'
+OUT b'if ($a = "") {\n  return 1;\n} # c\n'
+RC 0 
+---
+IN  b'if ( $a ) { return 1; } # c\n'
+OUT b'if ( $a) {\n  return 1;\n} # c\n'
+RC 0 
+---
+IN  b'content_by_lua_block {\nlocal a=1\n\n\n\nlocal b=2\n}\n'
+OUT b'content_by_lua_block {\n    local a=1\n\n\n\n    local b=2\n}\n'
+RC 0 
+---
+IN  b'content_by_lua_block {\nlocal s = [[foo\n  bar\n]]\nlocal t=1\n}\n'
+OUT b'content_by_lua_block {\n    local s = [[foo\n  bar\n]]\n    local t=1\n}\n'
+RC 0 
+---
+IN  b'content_by_lua_block {\nlocal s=[==[\n]\n]==]\nngx.say(1)\n}\n'
+OUT b'content_by_lua_block {\n  local s=[==[\n]\n]==]\n  ngx.say(1)\n}\n'
+RC 0 
+---
+IN  b'content_by_lua_block {\nlocal s=[=[\n]\n]]\nngx.say(1)\n}\n'
+OUT b''
+RC 1 2026/12/07 21:12:16 line 1: unterminated raw block, missing '}'
+
+---
+IN  b'content_by_lua_block {\nngx.say("[[")\nngx.say("]]")\nngx.say("}")\n}\n'
+OUT b'content_by_lua_block {\n  ngx.say("[[")\n  ngx.say("]]")\n  ngx.say("}")\n}\n'
+RC 0 
+---

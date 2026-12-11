@@ -1,0 +1,146 @@
+
+==== stdin no quiet rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== stdin quiet rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== check stdin unformatted rc=1
+STDOUT b'<stdin>\n'
+STDERR b'2026/12/07 21:07:53 some files are not formatted\n'
+
+==== check stdin formatted rc=0
+STDOUT b''
+STDERR b''
+
+==== check stdin quiet already rc=0
+STDOUT b''
+STDERR b''
+
+==== check stdin needs format rc=1
+STDOUT b'<stdin>\n'
+STDERR b'2026/12/07 21:07:53 some files are not formatted\n'
+
+==== positional file rc=0
+STDOUT b'Nginx Formatter Dev\n\nSpecify the working directory as: nginx.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf nginx.conf Successed\n'
+STDERR b''
+ FILE nginx.conf: b'http {\n  listen 80;\n}\n'
+
+==== dir positional in place rc=0
+STDOUT b'Nginx Formatter Dev\n\nSpecify the working directory as: .\nNo output directory specified, will format the input directory in place: .\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\nFormatter Nginx Conf c.conf Successed (already formatted)\nFormatter Nginx Conf sites-available/default Successed\nFormatter Nginx Conf sites-enabled/default Successed\nFormatter Nginx Conf sub/d.conf Successed\n'
+STDERR b''
+ FILE a.conf: b'http {\n  listen 80;\n}\n'
+ FILE b.txt: b'not a config\n'
+ FILE c.conf: b'events {  }\n'
+ FILE readme: b'nope\n'
+ FILE sites-available/default: b'server {\n  listen 82;\n}\n'
+ FILE sites-enabled/default: b'server {\n  listen 80;\n}\n'
+ FILE sites-enabled/other: b'server {\nlisten 83;\n}\n'
+ FILE sub/d.conf: b'server {\n  listen 81;\n}\n'
+
+==== legacy rc=0
+STDOUT b'Nginx Formatter Dev\n\nSpecify the working directory as: nginx.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 4\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf nginx.conf Successed\n'
+STDERR b''
+ FILE nginx.conf: b'http {\n    listen 80;\n}\n'
+
+==== char 'space' rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== char 'tab' rc=0
+STDOUT b'http {\n\t\tlisten 80;\n}\n'
+STDERR b''
+
+==== char '\\s' rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== char '\\t' rc=0
+STDOUT b'http {\n\t\tlisten 80;\n}\n'
+STDERR b''
+
+==== char 's' rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== char '\\s' rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== char '\\t' rc=0
+STDOUT b'http {\n\t\tlisten 80;\n}\n'
+STDERR b''
+
+==== char 'SPACE' rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== char 'Tab' rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== char ' ' rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['format', '-i', '-', '-o', 'out.conf', '-q'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['format', '-i', '-', '--check', '-o', 'x'] rc=1
+STDOUT b'<stdin>\n'
+STDERR b'2026/12/07 21:07:53 some files are not formatted\n'
+
+==== ARGS ['format', 'a', 'b'] rc=1
+STDOUT b''
+STDERR b'2026/12/07 21:07:53 accepts at most 1 arg(s), received 2\n'
+
+==== ARGS ['format', '--input'] rc=1
+STDOUT b''
+STDERR b'2026/12/07 21:07:53 flag needs an argument: --input\n'
+
+==== ARGS ['format', '-n', '-1', '-i', '-', '-q'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['format', '-n', '0', '-i', '-', '-q'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['format', '-n', 'x', '-i', '-'] rc=1
+STDOUT b''
+STDERR b'2026/12/07 21:07:53 invalid argument "x" for "-n, --indent" flag: strconv.ParseInt: parsing "x": invalid syntax\n'
+
+==== ARGS ['format', '--check', '--diff', '-i', '-'] rc=1
+STDOUT b''
+STDERR b'2026/12/07 21:07:53 --check and --diff cannot be combined; --diff already reports what would change\n'
+
+==== ARGS ['-input', '-', '-q'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['format', '-i', 'missing.conf'] rc=1
+STDOUT b'Nginx Formatter Dev\n\nSpecify the working directory as: missing.conf\nNo output directory specified, will format the input directory in place: missing.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\n'
+STDERR b'2026/12/07 21:07:53 stat missing.conf: no such file or directory\n'
+
+==== ARGS ['format', '-i', '-', '-o', '-'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['nosuch'] rc=1
+STDOUT b''
+STDERR b'2026/12/07 21:07:53 unknown command "nosuch" for "nginx-formatter"\n'
+
+==== ARGS ['format', '-i', '-', '--quiet'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['--quiet', 'format', '-i', '-'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''
+
+==== ARGS ['format', '-q', '-i', '-'] rc=0
+STDOUT b'http {\n  listen 80;\n}\n'
+STDERR b''

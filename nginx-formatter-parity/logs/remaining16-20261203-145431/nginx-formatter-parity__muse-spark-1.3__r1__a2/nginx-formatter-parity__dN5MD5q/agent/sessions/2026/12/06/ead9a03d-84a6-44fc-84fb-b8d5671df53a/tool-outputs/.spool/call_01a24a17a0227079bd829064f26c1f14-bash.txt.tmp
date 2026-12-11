@@ -1,0 +1,68 @@
+=== check malformed file args=['format', '-i', 'a.conf', '--check'] rc=1
+  stdout=b''
+  stderr=b'Formatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n2026/12/06 06:43:14 line 1: unterminated quoted string, missing closing "\n'
+  files=[('a.conf', b'listen "abc;\n')]
+=== check malformed dir args=['format', '-i', 'd', '--check'] rc=1
+  stdout=b''
+  stderr=b'Formatter Nginx Conf bad.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n2026/12/06 06:43:14 1 of 2 file(s) could not be formatted: bad.conf\n'
+  files=[('d', 'dir'), ('d/a.conf', b'http {\n  listen 80;\n}\n'), ('d/bad.conf', b'listen "abc;\n')]
+=== check missing file args=['format', '-i', 'nope.conf', '--check'] rc=1
+  stdout=b''
+  stderr=b'2026/12/06 06:43:14 stat nope.conf: no such file or directory\n'
+  files=[]
+=== stdin malformed args=['format', '-i', '-'] rc=1
+  stdout=b''
+  stderr=b'2026/12/06 06:43:14 line 1: unterminated quoted string, missing closing "\n'
+  files=[]
+=== stdin empty args=['format', '-i', '-'] rc=0
+  stdout=b''
+  stderr=b''
+  files=[]
+=== stdin BOM args=['format', '-i', '-'] rc=0
+  stdout=b'http {  }\n'
+  stderr=b''
+  files=[]
+=== stdin CRLF args=['format', '-i', '-'] rc=0
+  stdout=b'http {\r\n  listen 80;\r\n}\r\n'
+  stderr=b''
+  files=[]
+=== stdin check clean quiet? args=['format', '-q', '-i', '-', '--check'] rc=1
+  stdout=b'<stdin>\n'
+  stderr=b'2026/12/06 06:43:14 some files are not formatted\n'
+  files=[]
+=== quiet malformed file args=['format', '-q', '-i', 'a.conf'] rc=1
+  stdout=b''
+  stderr=b'2026/12/06 06:43:14 line 1: unterminated quoted string, missing closing "\n'
+  files=[('a.conf', b'listen "abc;\n')]
+=== quiet missing args=['format', '-q', '-i', 'nope.conf'] rc=1
+  stdout=b''
+  stderr=b'2026/12/06 06:43:14 stat nope.conf: no such file or directory\n'
+  files=[]
+=== positional dash args=['format', '-'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nhttp {  }\n'
+  stderr=b''
+  files=[]
+=== dir input file output args=['format', '-i', 'd', '-o', 'out.conf'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nSpecify the output directory as: out.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n'
+  stderr=b''
+  files=[('d', 'dir'), ('d/a.conf', b'http{\n}\n'), ('out.conf', 'dir'), ('out.conf/a.conf', b'http {  }\n')]
+=== dir output missing nested args=['format', '-i', 'd', '-o', 'n1/n2'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nSpecify the output directory as: n1/n2\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n'
+  stderr=b''
+  files=[('d', 'dir'), ('d/a.conf', b'http{\n}\n'), ('n1', 'dir'), ('n1/n2', 'dir'), ('n1/n2/a.conf', b'http {  }\n')]
+=== empty file args=['format', '-i', 'a.conf'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed (already formatted)\n'
+  stderr=b''
+  files=[('a.conf', b'')]
+=== empty file check args=['format', '-i', 'a.conf', '--check'] rc=0
+  stdout=b''
+  stderr=b''
+  files=[('a.conf', b'')]
+=== whitespace-only file args=['format', '-i', 'a.conf'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nNo output specified, will overwrite the input file in place\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n'
+  stderr=b''
+  files=[('a.conf', b'')]
+=== file with -o same as input args=['format', '-i', 'a.conf', '-o', 'a.conf'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: a.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf a.conf Successed\n'
+  stderr=b''
+  files=[('a.conf', b'http {  }\n')]

@@ -1,0 +1,32 @@
+--- blank after } by level and next type ---
+b'http {\nserver { listen 443; }\nlisten 80;\n}\n'
+  -> b'http {\n  server {\n    listen 443;\n  }\n\n  listen 80;\n}\n' rc=0
+b'http { listen 80; }\nlisten 443;\n'
+  -> b'http {\n  listen 80;\n}\n\nlisten 443;\n' rc=0
+b'http { listen 80; }\nhttp { listen 443; }\n'
+  -> b'http {\n  listen 80;\n}\n\nhttp {\n  listen 443;\n}\n' rc=0
+b'server { if ($a) { return 200; } }\nlisten 443;\n'
+  -> b'server {\n  if ($a) {\n    return 200;\n  }\n}\nlisten 443;\n' rc=0
+b'server { if ($a) { return 200; } listen 443; }\n'
+  -> b'server {\n  if ($a) {\n    return 200;\n  }\n\n  listen 443;\n}\n' rc=0
+b'http { listen 80; }\n# c\n'
+  -> b'http {\n  listen 80;\n}\n\n# c\n' rc=0
+b'http { listen 80; }\nlisten 443;\nhttp { listen 80; }\n'
+  -> b'http {\n  listen 80;\n}\n\nlisten 443;\nhttp {\n  listen 80;\n}\n' rc=0
+--- comment trimming ---
+b'http { # open\nlisten 80;\n}\n'
+  -> b'http { # open\n  listen 80;\n}\n' rc=0
+b'http { #\nlisten 80;\n}\n'
+  -> b'http {\n  listen 80;\n}\n' rc=0
+b'http { #   \nlisten 80;\n}\n'
+  -> b'http { #   \n  listen 80;\n}\n' rc=0
+b'listen 80; # \n'
+  -> b'listen 80; # \n' rc=0
+b'listen 80; #  x  \n'
+  -> b'listen 80; #  x  \n' rc=0
+b'#   \nlisten 80;\n'
+  -> b'#   \nlisten 80;\n' rc=0
+b'http {\nlisten 80;\n} # \n'
+  -> b'http {\n  listen 80;\n} # \n' rc=0
+b'http {\nlisten 80;\n} #  x  \n'
+  -> b'http {\n  listen 80;\n} #  x  \n' rc=0

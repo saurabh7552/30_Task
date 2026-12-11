@@ -1,0 +1,50 @@
+crlf detection comment only crlf later 0 b'listen 80;\r\n# c\r\nlisten 81;\r\n' b''
+crlf first line only in string 0 b'set $x "a\r\nb";\r\nlisten 80;\r\n' b''
+crlf detection one deep 0 b'http {\r\n  listen 80;\r\n}\r\n' b''
+cr only blank 0 b'listen 80;\nlisten 81;\n' b''
+mixed first crlf 0 b'http {\r\n  listen 80;\r\n}\r\n' b''
+no newline at eof crlf last line no 0 b'http {\r\n  listen 80;\r\n}\r\n' b''
+bom middle line 0 b'listen 80;\n\xef\xbb\xbflisten 81;\n' b''
+bom after spaces 0 b'\xef\xbb\xbfhttp {  }\n' b''
+bom double 0 b'\xef\xbb\xbfhttp {  }\n' b''
+bom crlf empty 0 b'' b''
+invalid utf8 bom partial 1 b'' b'2026/12/07 22:11:33 input is not valid UTF-8; re-encode the file as UTF-8 before formatting\n'
+ufeff char 0 b'http {  }\n' b''
+missing semicolon top 0 b'listen 80;\n' b''
+missing semicolon block 0 b'http {\n  listen 80;\n}\n' b''
+missing semi then directive 0 b'listen 80 listen 81;\n' b''
+directive no semi comment 1 b'' b'2026/12/07 22:11:33 line 1: missing \';\' after directive "listen"\n'
+stray semicolon 0 b';\n' b''
+stray semis 0 b';\n;\n;\n' b''
+stray rbrace 1 b'' b"2026/12/07 22:11:33 line 1: unexpected '}' without matching '{'\n"
+stray lbrace 1 b'' b"2026/12/07 22:11:33 line 2: unexpected EOF, missing '}'\n"
+lbrace alone with body 0 b'{\n  listen 80;\n}\n' b''
+empty name semi in block 0 b'http {\n  ;\n}\n' b''
+directive name string 0 b'"foo" bar;\n' b''
+args only? 0 b'80;\n' b''
+unbalanced open 1 b'' b"2026/12/07 22:11:33 line 3: unexpected EOF, missing '}'\n"
+extra close after 1 b'' b"2026/12/07 22:11:33 line 3: unexpected '}' without matching '{'\n"
+comment EOF no newline after directive missing semi 1 b'' b'2026/12/07 22:11:33 line 1: missing \';\' after directive "listen"\n'
+unterminated var in string 0 b'set $x "${a";\n' b''
+unterminated var nested 1 b'' b"2026/12/07 22:11:33 line 1: unterminated variable reference, missing closing '}'\n"
+var braces depth with } in middle 0 b'set $x ${a}b;\n' b''
+backslashes 0 b'set $x \\\\;\n' b''
+backslash double EOF 0 b'set $x foo\\\\;\n' b''
+backslash single EOF newline 0 b'set $x foo\\\n;\n' b''
+string backslash EOF 1 b'' b'2026/12/07 22:11:33 line 1: unterminated quoted string, missing closing "\n'
+sq backslash EOF 1 b'' b"2026/12/07 22:11:33 line 1: unterminated quoted string, missing closing '\n"
+string escaped closing at EOF 1 b'' b'2026/12/07 22:11:33 line 1: unterminated quoted string, missing closing "\n'
+nul offset 1 b'' b'2026/12/07 22:11:33 offset 7: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n'
+del char 0 b'listen \x7f;\n' b''
+control char 0 b'listen \x01;\n' b''
+tab separation 0 b'listen 80;\n' b''
+vertical tab sep 0 b'listen 80;\n' b''
+form feed sep 0 b'listen 80;\n' b''
+nbsp 0 b'listen\xc2\xa080;\n' b''
+unicode arg 0 b'set $x caf\xc3\xa9;\n' b''
+emoji comment 0 b'# caf\xc3\xa9 \xe2\x98\x95\nlisten 80;\n' b''
+very long indent check n=0 with tab 0 b'http {\n  a;\n}\n' b''
+deep raw nesting 0 b'content_by_lua_block {\n  {{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}' b''
+raw unterminated string 1 b'' b"2026/12/07 22:11:33 line 1: unterminated raw block, missing '}'\n"
+raw unterminated long 1 b'' b"2026/12/07 22:11:33 line 1: unterminated raw block, missing '}'\n"
+raw backslash EOF 1 b'' b"2026/12/07 22:11:33 line 1: unterminated raw block, missing '}'\n"

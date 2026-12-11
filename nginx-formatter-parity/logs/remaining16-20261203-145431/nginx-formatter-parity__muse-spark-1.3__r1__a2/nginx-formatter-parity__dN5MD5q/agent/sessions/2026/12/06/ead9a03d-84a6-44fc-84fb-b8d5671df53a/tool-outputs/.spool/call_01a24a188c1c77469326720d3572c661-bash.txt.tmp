@@ -1,0 +1,44 @@
+in=b'http { # open\n}\n' rc=0 out=b'http { # open\n}\n' err=b'' stable=True
+in=b'http { # open\n} # close\n' rc=0 out=b'http { # open\n} # close\n' err=b'' stable=True
+in=b'http {  } # after\n' rc=0 out=b'http {\n} # after\n' err=b'' stable=True
+in=b'http { } \n' rc=0 out=b'http {  }\n' err=b'' stable=True
+in=b'http {} # after\n' rc=0 out=b'http {\n} # after\n' err=b'' stable=True
+in=b'server {\ncontent_by_lua_block { ngx.say(1) } # c\n}\n' rc=0 out=b'server {\n  content_by_lua_block {\n    ngx.say(1)\n  } # c\n}\n' err=b'' stable=True
+in=b'server {\ncontent_by_lua_block { # open\nngx.say(1)\n}\n}\n' rc=0 out=b'server {\n  content_by_lua_block {\n     # open\n    ngx.say(1)\n  }\n}\n' err=b'' stable=True
+in=b'http {\nlisten 80;\n} # c1\n# standalone\nserver {\nlisten 1;\n}\n' rc=0 out=b'http {\n  listen 80;\n} # c1\n\n# standalone\nserver {\n  listen 1;\n}\n' err=b'' stable=True
+in=b'# lead\nhttp {\nlisten 80;\n}\n# trail\n' rc=0 out=b'# lead\nhttp {\n  listen 80;\n}\n\n# trail\n' err=b'' stable=True
+in=b'http {\nlisten 80;\n}\n# trail\n# trail2\n' rc=0 out=b'http {\n  listen 80;\n}\n\n# trail\n# trail2\n' err=b'' stable=True
+in=b'location ~ \\.php$ {\nreturn 200;\n}\n' rc=0 out=b'location ~ \\.php$ {\n  return 200;\n}\n' err=b'' stable=True
+in=b'location ~* \\.(jpg|png)$ {\nreturn 200;\n}\n' rc=0 out=b'location ~* \\.(jpg|png)$ {\n  return 200;\n}\n' err=b'' stable=True
+in=b'set $x a${b}c;\n' rc=0 out=b'set $x a${b}c;\n' err=b'' stable=True
+in=b'set $x "${b}c";\n' rc=0 out=b'set $x "${b}c";\n' err=b'' stable=True
+in=b'return 301 https://$host$request_uri;\n' rc=0 out=b'return 301 https://$host$request_uri;\n' err=b'' stable=True
+in=b'proxy_pass http://back$end;\n' rc=0 out=b'proxy_pass http://back$end;\n' err=b'' stable=True
+=== dir good+bad normal args=['format', '-i', 'd'] rc=1
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nNo output directory specified, will format the input directory in place: d\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf bad.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\nFormatter Nginx Conf good.conf Successed\n'
+  stderr=b'2026/12/06 06:44:15 1 of 2 file(s) could not be formatted: bad.conf\n'
+  files=[('d', 'dir'), ('d/bad.conf', b'listen "abc;\n'), ('d/good.conf', b'http {  }\n')]
+=== dir bad+good normal args=['format', '-i', 'd'] rc=1
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nNo output directory specified, will format the input directory in place: d\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf abad.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\nFormatter Nginx Conf zgood.conf Successed\n'
+  stderr=b'2026/12/06 06:44:15 1 of 2 file(s) could not be formatted: abad.conf\n'
+  files=[('d', 'dir'), ('d/abad.conf', b'listen "abc;\n'), ('d/zgood.conf', b'http {  }\n')]
+=== dir output is existing file args=['format', '-i', 'd', '-o', 'out'] rc=1
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nSpecify the output directory as: out\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf failed, can not prepare the save dir out: mkdir out: not a directory\n'
+  stderr=b'2026/12/06 06:44:15 mkdir out: not a directory\n'
+  files=[('d', 'dir'), ('d/a.conf', b'http{\n}\n'), ('out', b'x')]
+=== file -o existing file args=['format', '-i', 'a.conf', '-o', 'out.conf'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: out.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf out.conf Successed\n'
+  stderr=b''
+  files=[('a.conf', b'http{\n}\n'), ('out.conf', b'http {  }\n')]
+=== sites sub default args=['format', '-i', 'd'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nNo output directory specified, will format the input directory in place: d\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\n'
+  stderr=b''
+  files=[('d', 'dir'), ('d/a', 'dir'), ('d/a/sites-enabled', 'dir'), ('d/a/sites-enabled/sub', 'dir'), ('d/a/sites-enabled/sub/default', b'http{\n}\n')]
+=== top default file args=['format', '-i', 'd'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nNo output directory specified, will format the input directory in place: d\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\n'
+  stderr=b''
+  files=[('d', 'dir'), ('d/default', b'http{\n}\n')]
+=== broken symlink in dir args=['format', '-i', 'd'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nSpecify the working directory as: d\nNo output directory specified, will format the input directory in place: d\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nSkipping b.conf: symbolic link\nFormatter Nginx Conf a.conf Successed\n'
+  stderr=b''
+  files=[('d', 'dir'), ('d/a.conf', b'http {  }\n'), ('d/b.conf', 'link->nonexistent')]

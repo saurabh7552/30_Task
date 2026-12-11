@@ -1,0 +1,190 @@
+
+ARGS ['a.conf', 'b.conf', '-q']  rc 1
+STDERR b'2026/12/07 21:10:18 accepts at most 1 arg(s), received 2\n'
+  a.conf b'x;\n'
+  b.conf b'y;\n'
+
+ARGS ['-i', 'a.conf', 'b.conf', '-q']  rc 1
+STDERR b'2026/12/07 21:10:18 cannot use both --input "a.conf" and the positional path "b.conf"\n'
+  a.conf b'x;\n'
+  b.conf b'y;\n'
+
+ARGS ['-q', 'a.conf']  rc 0
+  a.conf b'x;\n'
+
+ARGS ['--check', '-q', 'a.conf']  rc 0
+  a.conf b'x;\n'
+
+ARGS ['a.conf', '--check', '-q']  rc 0
+  a.conf b'http {\n  listen 80;\n}\n'
+
+ARGS ['-n', '0', '-q', '-i', 'a.conf', '-o', 'b.conf']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-n', '-1', '-q', '-i', 'a.conf', '-o', 'b.conf']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-n', '1', '-q', '-i', 'a.conf', '-o', 'b.conf']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n x;\n}\n'
+
+ARGS ['-c', '', '-i', 'a.conf', '-o', 'b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-c', ' ', '-i', 'a.conf', '-o', 'b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-c', '\t', '-i', 'a.conf', '-o', 'b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n\t\tx;\n}\n'
+
+ARGS ['-c', '\\s', '-i', 'a.conf', '-o', 'b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-c', 's', '-i', 'a.conf', '-o', 'b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-c', 'SPACE', '-i', 'a.conf', '-o', 'b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-c', 'Tab', '-i', 'a.conf', '-o', 'b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-i', 'nope.conf', '-q']  rc 1
+STDERR b'2026/12/07 21:10:18 stat nope.conf: no such file or directory\n'
+
+ARGS ['-i', 'nope', '-q']  rc 1
+STDERR b'2026/12/07 21:10:18 stat nope: no such file or directory\n'
+
+ARGS ['-i', 'nodir', '-q']  rc 1
+STDERR b'2026/12/07 21:10:18 stat nodir: no such file or directory\n'
+
+ARGS ['--check', '-q', '-i', 'a.conf']  rc 1
+STDERR b'Formatter Nginx Conf a.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n2026/12/07 21:10:18 line 1: unterminated quoted string, missing closing "\n'
+  a.conf b'a "foo;\n'
+
+ARGS ['--check', '-q', '-i', 'a.conf']  rc 1
+STDERR b'Formatter Nginx Conf a.conf failed, can not format the file: offset 2: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n2026/12/07 21:10:18 offset 2: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n'
+  a.conf b'a \x00;\n'
+
+ARGS ['--check', '-q']  rc 1
+STDOUT b'sites-enabled/default\n'
+STDERR b'2026/12/07 21:10:18 some files are not formatted\n'
+  a.conf b'y;\n'
+  b.conf b'x;\n'
+  notes.txt b'no\n'
+  other/default b'server {\nlisten 1;\n}\n'
+  sites-available/default b'server {\n  listen 1;\n}\n'
+  sites-enabled/default b'server {\nlisten 1;\n}\n'
+  sub/a.conf b'http {\n  z;\n}\n'
+  sub/c.conf b'z;\n'
+
+ARGS ['-q']  rc 0
+  link.conf ('sym', 'real.conf')
+  real.conf b'a {\n  x;\n}\n'
+  sub/l.conf ('sym', '../real.conf')
+
+ARGS ['-q']  rc 0
+  d/a.conf b'a {\n  x;\n}\n'
+  link ('sym', 'd')
+
+ARGS ['-i', '.', '-o', 'out', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.txt b'keep\n'
+  out/a.conf b'a {\n  x;\n}\n'
+  out/sub/c.conf b'y;\n'
+  sub/c.conf b'y;\n'
+
+ARGS ['-i', '.', '-o', 'out.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  out.conf/a.conf b'a {\n  x;\n}\n'
+
+ARGS ['-i', 'a.conf', '-q']  rc 0
+  a.conf b'a {\n  x;\n}\n'
+
+ARGS ['-i', 'a.conf', '-o', 'out', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  out/a.conf b'a {\n  x;\n}\n'
+  out/keep b'k\n'
+
+ARGS ['-i', 'a.conf', '-o', 'out/nested/b.conf', '-q']  rc 0
+  a.conf b'a {\nx;\n}\n'
+  out/nested/b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-q']  rc 1
+STDERR b'2026/12/07 21:10:18 1 of 3 file(s) could not be formatted: b.conf\n'
+  a.conf b'a {\n  x;\n}\n'
+  b.conf b'bad "q;\n'
+  c.conf b'c {\n  y;\n}\n'
+
+ARGS ['-i', '-', '-q']  rc 0
+
+ARGS ['-i', '-', '-q']  rc 0
+
+ARGS ['-i', '-', '--check', '-q']  rc 0
+
+ARGS ['-i', '-', '--check', '-q']  rc 1
+STDOUT b'<stdin>\n'
+STDERR b'2026/12/07 21:10:18 some files are not formatted\n'
+
+ARGS ['-i', '-', '-q']  rc 0
+STDOUT b'a {\r\n  x;\r\n}\r\n'
+
+ARGS ['-q', '-input', 'a.conf', '-output', 'b.conf', '-indent', '4', '-char', 'tab'] ROOT rc 0
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n\t\t\t\tx;\n}\n'
+
+ARGS ['-input', 'a.conf', '-output', 'b.conf'] ROOT rc 0
+STDOUT b'Nginx Formatter Dev\n\nSpecify the working directory as: a.conf\nSpecify the output directory as: b.conf\nSpecify the indent size as: 2\nSpecify the indent char as: `[SPACE]`\n\nFormatter Nginx Conf b.conf Successed\n'
+  a.conf b'a {\nx;\n}\n'
+  b.conf b'a {\n  x;\n}\n'
+
+ARGS ['-i', '-', 'a.conf', '-q']  rc 1
+STDERR b'2026/12/07 21:10:18 cannot use both --input "-" and the positional path "a.conf"\n'
+  a.conf b'x;\n'
+
+ARGS ['-i', 'a.txt', '-q']  rc 0
+  a.txt b'a {\n  x;\n}\n'
+
+ARGS ['-i', 'a.txt', '-o', 'b.txt', '-q']  rc 0
+  a.txt b'a {\nx;\n}\n'
+  b.txt b'a {\n  x;\n}\n'
+
+ARGS ['-q', '-i', 'sites-enabled']  rc 0
+  sites-enabled/a.conf b'a {\n  x;\n}\n'
+  sites-enabled/default b'server {\nlisten 1;\n}\n'
+  sites-enabled/foo b'no\n'
+
+ARGS ['-q']  rc 0
+  etc/nginx/sites-available/default b'server {\n  listen 2;\n}\n'
+  etc/nginx/sites-enabled/default b'server {\n  listen 1;\n}\n'
+
+ARGS ['--check', '-q', '-i', 'a.conf']  rc 0
+  a.conf b'a {\n  x;\n}\n'
+
+ARGS ['--check', '-q']  rc 0
+  a.conf b'a {\n  x;\n}\n'
+  b.txt b'zzz\n'
+
+ARGS ['-i', 'a.conf', '-o', 'b.conf', '--check', '-q']  rc 1
+STDOUT b'a.conf\n'
+STDERR b'2026/12/07 21:10:18 some files are not formatted\n'
+  a.conf b'a {\nx;\n}\n'
+Traceback (most recent call last):
+  File "<stdin>", line 110, in <module>
+  File "<stdin>", line 17, in run
+  File "/usr/lib/python3.13/pathlib/_local.py", line 557, in write_text
+    return PathBase.write_text(self, data, encoding, errors, newline)
+           ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.13/pathlib/_abc.py", line 649, in write_text
+    raise TypeError('data must be str, not %s' %
+                    data.__class__.__name__)
+TypeError: data must be str, not NoneType

@@ -1,0 +1,55 @@
+=== stdin -n bad args=['format', '-i', '-', '-n', 'abc'] rc=1
+  stdout=b''
+  stderr=b'2026/12/06 06:43:58 invalid argument "abc" for "-n, --indent" flag: strconv.ParseInt: parsing "abc": invalid syntax\n'
+  files=[]
+=== stdin check+diff args=['format', '-i', '-', '--check', '--diff'] rc=1
+  stdout=b''
+  stderr=b'2026/12/06 06:43:58 --check and --diff cannot be combined; --diff already reports what would change\n'
+  files=[]
+=== file check+diff args=['format', '-i', 'a.conf', '--check', '--diff'] rc=1
+  stdout=b''
+  stderr=b'2026/12/06 06:43:58 --check and --diff cannot be combined; --diff already reports what would change\n'
+  files=[('a.conf', b'http{\n}\n')]
+=== stdin -o ignored check args=['format', '-i', '-', '-o', 'x', '--check'] rc=1
+  stdout=b'<stdin>\n'
+  stderr=b'2026/12/06 06:43:58 some files are not formatted\n'
+  files=[]
+=== stdin -n0 args=['format', '-i', '-', '-n', '0'] rc=0
+  stdout=b'http {\n  listen 80;\n}\n'
+  stderr=b''
+  files=[]
+in=b'set $x a${b}c;\n' rc=0 out=b'set $x a${b}c;\n' err=b''
+in=b'set $x a${b;\n' rc=1 out=b'' err=b"2026/12/06 06:43:58 line 1: unterminated variable reference, missing closing '}'\n"
+in=b'set $x ${;\n' rc=1 out=b'' err=b"2026/12/06 06:43:58 line 1: unterminated variable reference, missing closing '}'\n"
+in=b'set $x $;\n' rc=0 out=b'set $x $;\n' err=b''
+in=b'set $x ${a${b}};\n' rc=0 out=b'set $x ${a${b}};\n' err=b''
+in=b'set $x ${a${b};\n' rc=1 out=b'' err=b"2026/12/06 06:43:58 line 1: unterminated variable reference, missing closing '}'\n"
+in=b'directive abc\\\n' rc=0 out=b'directive abc\\\n;\n' err=b''
+in=b'directive abc\\ \n' rc=0 out=b'directive abc\\ ;\n' err=b''
+in=b'directive abc\\\nnext;\n' rc=0 out=b'directive abc\\\nnext;\n' err=b''
+in=b'listen \xef\xbb\xbfabc;\n' rc=0 out=b'listen \xef\xbb\xbfabc;\n' err=b''
+in=b'\xef\xbb\xbf' rc=0 out=b'' err=b''
+in=b'\xef\xbb\xbf\n' rc=0 out=b'' err=b''
+in=b'\xef\xbb\xbf# c\n' rc=0 out=b'# c\n' err=b''
+in=b'http {\nlisten 80;\n}\xef\xbb\xbf\n' rc=0 out=b'http {\n  listen 80;\n}\n\n\xef\xbb\xbf;\n' err=b''
+in=b'a{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\na{\nx;\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n}\n' rc=1 out=b'' err=b'2026/12/06 06:43:58 line 65: block nesting too deep (max 64)\n'
+in=b'directive \x00;\n' rc=1 out=b'' err=b'2026/12/06 06:43:58 offset 10: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n'
+in=b'directive a\x00b;\n' rc=1 out=b'' err=b'2026/12/06 06:43:58 offset 11: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n'
+in=b'\x00' rc=1 out=b'' err=b'2026/12/06 06:43:58 offset 0: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config\n'
+in=b'\xff\xfe' rc=1 out=b'' err=b'2026/12/06 06:43:58 input is not valid UTF-8; re-encode the file as UTF-8 before formatting\n'
+in=b'http {\rlisten 80;\r}\r' rc=0 out=b'http {\n  listen 80;\n}\n' err=b''
+in=b'\r\n' rc=0 out=b'' err=b''
+in=b'\r' rc=0 out=b'' err=b''
+in=b'\n' rc=0 out=b'' err=b''
+in=b'http {\nlisten 80;\n}\n\n\n' rc=0 out=b'http {\n  listen 80;\n}\n' err=b''
+in=b'http {\nlisten 80;\n}   \n' rc=0 out=b'http {\n  listen 80;\n}\n' err=b''
+in=b'http {\nlisten 80;\n}  # c\n' rc=0 out=b'http {\n  listen 80;\n} # c\n' err=b''
+in=b'http {\n} # after\n' rc=0 out=b'http {\n} # after\n' err=b''
+in=b'http # c\n{\n}\n' rc=1 out=b'' err=b'2026/12/06 06:43:58 line 1: missing \';\' after directive "http"\n'
+in=b'http {\n}\n' rc=0 out=b'http {  }\n' err=b''
+in=b'content_by_lua_block {\n}\n' rc=0 out=b'content_by_lua_block {  }\n' err=b''
+in=b'content_by_lua_block {\n\n}\n' rc=0 out=b'content_by_lua_block {  }\n' err=b''
+in=b'content_by_lua_block {\nngx.say(1)\n} # tail\n' rc=0 out=b'content_by_lua_block {\n  ngx.say(1)\n} # tail\n' err=b''
+in=b'server {\nif\t($a = b) { return 200; }\n}\n' rc=0 out=b'server {\n  if ($a = b) {\n    return 200;\n  }\n}\n' err=b''
+in=b'http\n# standalone\n{\nlisten 80;\n}\n' rc=1 out=b'' err=b'2026/12/06 06:43:58 line 2: missing \';\' after directive "http"\n'
+in=b'listen 80;#c1\n#c2\nlisten 81;\n' rc=0 out=b'listen 80; #c1\n#c2\nlisten 81;\n' err=b''

@@ -1,0 +1,327 @@
+IN 'if ( $a = "" ) { return 1; }'
+  -> b'if ( $a = "") {\n  return 1;\n}\n'
+
+IN 'if ( $a = ""  ) { return 1; }'
+  -> b'if ( $a = "") {\n  return 1;\n}\n'
+
+IN 'if (  $a = "" ) { return 1; }'
+  -> b'if ( $a = "") {\n  return 1;\n}\n'
+
+IN 'if ($a ) { return 1; }'
+  -> b'if ($a) {\n  return 1;\n}\n'
+
+IN 'if ($a) { return 1; }'
+  -> b'if ($a) {\n  return 1;\n}\n'
+
+IN 'if( $a ) { return 1; }'
+  -> b'if( $a ) {\n  return 1;\n}\n'
+
+IN 'if(foo) { return 1; }'
+  -> b'if(foo) {\n  return 1;\n}\n'
+
+IN 'if ($a = "" ){ return 1; }'
+  -> b'if ($a = "") {\n  return 1;\n}\n'
+
+IN 'set $x ( foo );'
+  -> b'set $x ( foo );\n'
+
+IN 'set $x (foo);'
+  -> b'set $x (foo);\n'
+
+IN 'return ( foo );'
+  -> b'return ( foo );\n'
+
+IN 'add_header X (a);'
+  -> b'add_header X (a);\n'
+
+IN 'if ( $a ~ " ) " ) { return 1; }'
+  -> b'if ( $a ~ " ) ") {\n  return 1;\n}\n'
+
+IN 'if ($a ~ " )") { return 1; }'
+  -> b'if ($a ~ " )") {\n  return 1;\n}\n'
+
+IN "add_header A 'b'c;"
+  -> b"add_header A 'b' c;\n"
+
+IN "add_header A b'c';"
+  -> b"add_header A b'c';\n"
+
+IN "add_header A 'b' c;"
+  -> b"add_header A 'b' c;\n"
+
+IN 'set $x "a"b"c";'
+  -> b'set $x "a" b"c";\n'
+
+IN 'set $x a"b"c;'
+  -> b'set $x a"b"c;\n'
+
+IN 'set $x "a"#b;'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: missing ';' after directive "set"
+
+IN 'set $x a#b;'
+  -> b'set $x a#b;\n'
+
+IN 'set $x "a" #b'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: missing ';' after directive "set"
+
+IN 'set $x foo\\{bar};'
+  -> b'set $x foo\\{bar};\n'
+
+IN 'set $x foo\\}bar;'
+  -> b'set $x foo\\}bar;\n'
+
+IN 'set $x a\\ b;'
+  -> b'set $x a\\ b;\n'
+
+IN 'set $x a\\;b;'
+  -> b'set $x a\\;b;\n'
+
+IN 'set $x a\\\\;'
+  -> b'set $x a\\\\;\n'
+
+IN 'set $x foo{bar}baz;'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: unexpected EOF, missing '}'
+
+IN 'set $x {bar};'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: unexpected EOF, missing '}'
+
+IN 'set $x a}b;'
+  -> b'set $x a}b;\n'
+
+IN 'set $x }a;'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: unexpected '}' without matching '{'
+
+IN 'location /foo{ { }'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: unexpected EOF, missing '}'
+
+IN 'location ~* \\.php$ { fastcgi_pass 1; }'
+  -> b'location ~* \\.php$ {\n  fastcgi_pass 1;\n}\n'
+
+IN 'set $x $;'
+  -> b'set $x $;\n'
+
+IN 'set $x $ ;'
+  -> b'set $x $;\n'
+
+IN 'set $x ${};'
+  -> b'set $x ${};\n'
+
+IN 'set $x ${ };'
+  -> b'set $x ${ };\n'
+
+IN 'set $x ${foo};'
+  -> b'set $x ${foo};\n'
+
+IN 'set $x ${foo bar};'
+  -> b'set $x ${foo bar};\n'
+
+IN 'set $x ${a${b}};'
+  -> b'set $x ${a${b}};\n'
+
+IN 'set $x ${a${b}c};'
+  -> b'set $x ${a${b}c};\n'
+
+IN 'set $x $foo$bar;'
+  -> b'set $x $foo$bar;\n'
+
+IN 'set $x ${a${b}${c}};'
+  -> b'set $x ${a${b}${c}};\n'
+
+IN 'set $x ${unterminated'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: unterminated variable reference, missing closing '}'
+
+IN 'set $x ${a${b};'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: unterminated variable reference, missing closing '}'
+
+IN 'set $x "$foo";'
+  -> b'set $x "$foo";\n'
+
+IN 'set $x foo\\\nbar;'
+  -> b'set $x foo\\\nbar;\n'
+
+IN 'set $x "foo\\\nbar";'
+  -> b'set $x "foo\\\nbar";\n'
+
+IN 'set $x foo\\\\\n;'
+  -> b'set $x foo\\\\;\n'
+
+IN 'listen 80;\r\nlisten 81;\r\n'
+  -> b'listen 80;\r\nlisten 81;\r\n'
+
+IN 'listen 80;\rlisten 81;\r'
+  -> b'listen 80;\nlisten 81;\n'
+
+IN 'listen 80;\n\rlisten 81;\n'
+  -> b'listen 80;\nlisten 81;\n'
+
+IN 'listen 80;\r\n\r\nlisten 81;\r\n'
+  -> b'listen 80;\r\n\r\nlisten 81;\r\n'
+
+IN 'http {\n\nlisten 80;\n\n}\n'
+  -> b'http {\n\n  listen 80;\n\n}\n'
+
+IN 'http {\n\n\nlisten 80;\n}\n'
+  -> b'http {\n\n  listen 80;\n}\n'
+
+IN 'listen 80;\n\n'
+  -> b'listen 80;\n'
+
+IN 'listen 80;\n\n# c\n\n'
+  -> b'listen 80;\n\n# c\n'
+
+IN '# c\n\n\nlisten 80;\n'
+  -> b'# c\n\nlisten 80;\n'
+
+IN '\n\nlisten 80;\n'
+  -> b'\nlisten 80;\n'
+
+IN 'http {\n# c\n\nlisten 80;\n}\n'
+  -> b'http {\n  # c\n\n  listen 80;\n}\n'
+
+IN 'events { # c\n}'
+  -> b'events { # c\n}\n'
+
+IN 'events {\n} # c'
+  -> b'events {\n} # c\n'
+
+IN 'events { # c\n} # d'
+  -> b'events { # c\n} # d\n'
+
+IN 'events { } # c'
+  -> b'events {\n} # c\n'
+
+IN 'events {  } # c'
+  -> b'events {\n} # c\n'
+
+IN 'events { #c }'
+  -> b'' ERR 2026/12/07 21:09:30 line 1: unexpected EOF, missing '}'
+
+IN 'http { } # c\nserver { }'
+  -> b'http {\n} # c\n\nserver {  }\n'
+
+IN ';'
+  -> b';\n'
+
+IN ';\n;'
+  -> b';\n;\n'
+
+IN 'listen 80;; ;'
+  -> b'listen 80;\n;\n;\n'
+
+IN '{\n}'
+  -> b'{  }\n'
+
+IN 'http {\n;\nlisten 80;\n}\n'
+  -> b'http {\n  ;\n  listen 80;\n}\n'
+
+IN 'http { # a\n  server { # b\n    listen 80; # c\n  } # d\n} # e\n'
+  -> b'http { # a\n  server { # b\n    listen 80; # c\n  } # d\n} # e\n'
+
+IN 'content_by_lua_block {\nlocal s = [[ }\n{ ]]\nngx.say(s)\n}'
+  -> b'content_by_lua_block {\n  local s = [[ }\n{ ]]\n  ngx.say(s)\n}\n'
+
+IN 'content_by_lua_block {\n  local s = [[ }\n{ ]]\n  ngx.say(s)\n}'
+  -> b'content_by_lua_block {\n  local s = [[ }\n{ ]]\n  ngx.say(s)\n}\n'
+
+IN 'content_by_lua_block {\nlocal s = [=[ ]=]\nngx.say(1)\n}'
+  -> b'content_by_lua_block {\n  local s = [=[ ]=]\n  ngx.say(1)\n}\n'
+
+IN 'content_by_lua_block {\n-- comment }\nngx.say(1)\n}'
+  -> b'content_by_lua_block {\n  -- comment }\n  ngx.say(1)\n}\n'
+
+IN 'content_by_lua_block {\n--[[\n}\n]]\nngx.say(1)\n}'
+  -> b'content_by_lua_block {\n  --[[\n}\n]]\n  ngx.say(1)\n}\n'
+
+IN 'content_by_lua_block { ngx.say(1) }'
+  -> b'content_by_lua_block {\n  ngx.say(1)\n}\n'
+
+IN 'content_by_lua_block {\n\t\tngx.say(1)\n\t\tngx.say(2)\n}'
+  -> b'content_by_lua_block {\n  ngx.say(1)\n  ngx.say(2)\n}\n'
+
+IN 'access_by_lua_block {\nngx.exit(1)\n}'
+  -> b'access_by_lua_block {\n  ngx.exit(1)\n}\n'
+
+IN 'balancer_by_lua_block {\nngx.say(1)\n}'
+  -> b'balancer_by_lua_block {\n  ngx.say(1)\n}\n'
+
+IN 'set_by_lua_block $res {\nreturn 1\n}'
+  -> b'set_by_lua_block $res {\n  return 1\n}\n'
+
+IN 'not_by_lua_block {\nlisten 80;\n}'
+  -> b'not_by_lua_block {\n  listen 80;\n}\n'
+
+IN 'content_by_lua_block { }'
+  -> b'content_by_lua_block {  }\n'
+
+IN 'content_by_lua_block {\n}'
+  -> b'content_by_lua_block {  }\n'
+
+IN 'content_by_lua_block {\n   \n}'
+  -> b'content_by_lua_block {  }\n'
+
+IN 'http {\nserver {\nreturn "ab\ncd";\n}\n}'
+  -> b'http {\n  server {\n    return "ab\ncd";\n  }\n}\n'
+
+IN "return 'ab\n';"
+  -> b"return 'ab\n';\n"
+
+IN 'listen\t# c\n80;'
+  -> b'' ERR 2026/12/07 21:09:31 line 1: missing ';' after directive "listen"
+
+IN 'set $x foo" bar";'
+  -> b'set $x foo" bar";\n'
+
+IN 'set $x foo "bar";'
+  -> b'set $x foo "bar";\n'
+
+IN 'set $x foo{ bar };'
+  -> b'set $x foo {\n  bar;\n}\n\n;\n'
+
+IN 'set $x foo {bar};'
+  -> b'' ERR 2026/12/07 21:09:31 line 1: unexpected EOF, missing '}'
+
+IN 'ï»¿listen 80;\r\n'
+  -> b'\xc3\xaf\xc2\xbb\xc2\xbflisten 80;\r\n'
+
+IN '# hi\r\n'
+  -> b'# hi\r\n'
+
+IN '# hi\r\n\r\n'
+  -> b'# hi\r\n'
+
+IN '   \r\n\r\n'
+  -> b''
+
+IN 'if $a { return 1; }'
+  -> b'if $a {\n  return 1;\n}\n'
+
+IN 'return 301 http://example.com$request_uri;'
+  -> b'return 301 http://example.com$request_uri;\n'
+
+IN 'return 200 "ok" "more";'
+  -> b'return 200 "ok" "more";\n'
+
+IN "return 200 'a b';"
+  -> b"return 200 'a b';\n"
+
+IN 'listen 80; # café\n'
+  -> b'listen 80; # caf\xc3\xa9\n'
+
+IN 'listen\x0c80;'
+  -> b'listen 80;\n'
+
+IN 'listen\x0b80;'
+  -> b'listen 80;\n'
+
+IN 'abc\x00def'
+  -> b'' ERR 2026/12/07 21:09:31 offset 3: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config
+
+IN '\x00'
+  -> b'' ERR 2026/12/07 21:09:31 offset 0: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config
+
+IN 'listen 80;\n\x00'
+  -> b'' ERR 2026/12/07 21:09:31 offset 11: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config
+
+DEPTH 63 rc=0 se= out_lines=0 changed=True
+DEPTH 64 rc=0 se= out_lines=0 changed=True
+DEPTH 65 rc=1 se=2026/12/07 21:09:31 line 65: block nesting too deep (max 64) out_lines=0 changed=True

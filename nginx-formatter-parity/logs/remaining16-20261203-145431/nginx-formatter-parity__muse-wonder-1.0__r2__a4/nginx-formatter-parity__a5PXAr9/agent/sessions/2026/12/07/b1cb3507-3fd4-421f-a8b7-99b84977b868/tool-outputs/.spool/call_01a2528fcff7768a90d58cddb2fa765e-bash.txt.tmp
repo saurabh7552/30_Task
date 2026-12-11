@@ -1,0 +1,61 @@
+./internal/nginx/printer.go:10:func Format(cfg *Config, indent int, char string) string {
+./internal/nginx/parser.go:17:func Parse(src string) (*Config, error) {
+./internal/updater/updater.go:12:// FixReturn normalizes "return" directives so a bare argument is wrapped in
+./internal/updater/updater.go:20:func FixReturn(s string) string {
+./internal/updater/updater.go:67:func ScanFiles(rootDir string) ([]string, error) {
+./internal/updater/updater.go:123:// UpdateConfFile formats a single file. Unlike UpdateConfInDir it does not
+./internal/updater/updater.go:125:func UpdateConfFile(inputFile string, output string, indent int, indentChar string, fn func(s string, indent int, char string) (string, error)) error {
+./internal/updater/updater.go:131:		fmt.Printf("Formatter Nginx Conf %s failed, can not open the file\n", err)
+./internal/updater/updater.go:135:	modifiedData, err := fn(FixReturn(string(buf)), indent, indentChar)
+./internal/updater/updater.go:137:		fmt.Printf("Formatter Nginx Conf %s failed, can not format the file\n", err)
+./internal/updater/updater.go:143:		fmt.Printf("Formatter Nginx Conf %s failed, can not prepare the save dir\n", err)
+./internal/updater/updater.go:148:		fmt.Printf("Formatter Nginx Conf %s failed, can not save the file\n", err)
+./internal/updater/updater.go:152:	fmt.Printf("Formatter Nginx Conf %s Successed\n", target)
+./internal/updater/updater.go:156:func UpdateConfInDir(rootDir string, outputDir string, indent int, indentChar string, fn func(s string, indent int, char string) (string, error)) error {
+./internal/updater/updater.go:157:	files, err := ScanFiles(rootDir)
+./internal/updater/updater.go:169:		fmt.Printf("Formatter Nginx Conf %s failed, can not prepare the save dir\n", err)
+./internal/updater/updater.go:181:			fmt.Printf("Formatter Nginx Conf %s failed, can not open the file\n", err)
+./internal/updater/updater.go:185:		modifiedData, err := fn(FixReturn(string(buf)), indent, indentChar)
+./internal/updater/updater.go:187:			fmt.Printf("Formatter Nginx Conf %s failed, can not format the file\n", err)
+./internal/updater/updater.go:193:				fmt.Printf("Formatter Nginx Conf %s failed, can not prepare the save dir\n", err)
+./internal/updater/updater.go:199:			fmt.Printf("Formatter Nginx Conf %s failed, can not save the file\n", err)
+./internal/updater/updater.go:203:		fmt.Printf("Formatter Nginx Conf %s Successed\n", rel)
+./internal/formatter/formatter.go:7:// Formatter parses the given nginx configuration and returns it formatted with
+./internal/formatter/formatter.go:10:func Formatter(s string, indent int, char string) (string, error) {
+./internal/formatter/formatter.go:14:	cfg, err := nginx.Parse(s)
+./internal/formatter/formatter.go:18:	return nginx.Format(cfg, indent, char), nil
+./internal/cmd/cmd.go:17:// resolveOutputDefault decides the effective output value when the output
+./internal/cmd/cmd.go:20://   - output == "" and src is a file  -> returns "" so UpdateConfFile overwrites in place
+./internal/cmd/cmd.go:22:func resolveOutputDefault(src string, output string) (string, error) {
+./internal/cmd/cmd.go:34:// resolveIndentChar normalizes and validates the indent char, falling back to
+./internal/cmd/cmd.go:37:func resolveIndentChar(indentChar string) string {
+./internal/cmd/cmd.go:63:// resolveIndent normalizes the indent size, falling back to the default when
+./internal/cmd/cmd.go:65:func resolveIndent(indent int) int {
+./internal/cmd/cmd.go:87:func runFormat(input string, output string, indent int, indentChar string) error {
+./internal/cmd/cmd.go:101:	dest, err := resolveOutputDefault(src, output)
+./internal/cmd/cmd.go:115:	indent = resolveIndent(indent)
+./internal/cmd/cmd.go:116:	indentChar = resolveIndentChar(indentChar)
+./internal/cmd/cmd.go:127:		return updater.UpdateConfInDir(src, dest, indent, indentChar, formatter.Formatter)
+./internal/cmd/cmd.go:129:	return updater.UpdateConfFile(src, dest, indent, indentChar, formatter.Formatter)
+./internal/cmd/cmd.go:134:	indent = resolveIndent(indent)
+./internal/cmd/cmd.go:135:	indentChar = resolveIndentChar(indentChar)
+./internal/cmd/cmd.go:140:	return server.Launch(port, indent, indentChar, formatter.Formatter)
+./internal/cmd/cmd.go:158:		Long: "Nginx Formatter is a small, fast Nginx configuration formatter.\n" +
+./internal/cmd/cmd.go:175:				fmt.Printf("Nginx Formatter %s\n\n", version.Version)
+./internal/cmd/cmd.go:185:			return runFormat(legacyInput, legacyOutput, legacyIndent, legacyChar)
+./internal/cmd/version.go:21:			fmt.Printf("Nginx Formatter %s\n", version.Version)
+./internal/cmd/format.go:44:			return runFormat(input, output, indent, indentChar)
+---TESTS---
+./internal/updater/update_test.go:12:func TestScanFiles(t *testing.T) {
+./internal/updater/update_test.go:13:	if _, err := updater.ScanFiles(""); err == nil {
+./internal/updater/update_test.go:26:	files, err := updater.ScanFiles(dir)
+./internal/updater/update_test.go:35:func TestFixReturn(t *testing.T) {
+./internal/updater/update_test.go:50:			if got := updater.FixReturn(tc.in); got != tc.want {
+./internal/updater/update_test.go:51:				t.Errorf("FixReturn(%q) = %q, want %q", tc.in, got, tc.want)
+./internal/updater/update_test.go:57:func TestUpdateConfInDir(t *testing.T) {
+./internal/updater/update_test.go:68:	err := updater.UpdateConfInDir(src, dst, 4, " ", formatter.Formatter)
+./internal/updater/update_test.go:84:func TestUpdateConfFile(t *testing.T) {
+./internal/updater/update_test.go:95:		if err := updater.UpdateConfFile(src, "", 4, " ", formatter.Formatter); err != nil {
+./internal/updater/update_test.go:116:		if err := updater.UpdateConfFile(src, dst, 4, " ", formatter.Formatter); err != nil {
+./internal/updater/update_test.go:137:		if err := updater.UpdateConfFile(src, target, 4, " ", formatter.Formatter); err != nil {
+./internal/updater/update_test.go:157:		if err := updater.UpdateConfFile(src, "", 4, " ", formatter.Formatter); err != nil {

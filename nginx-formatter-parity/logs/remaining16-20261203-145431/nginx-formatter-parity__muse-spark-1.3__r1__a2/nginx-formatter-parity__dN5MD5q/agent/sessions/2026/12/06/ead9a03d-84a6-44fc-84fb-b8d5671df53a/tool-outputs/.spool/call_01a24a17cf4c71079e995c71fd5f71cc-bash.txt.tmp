@@ -1,0 +1,60 @@
+=== pos dash check dirty args=['format', '-', '--check'] rc=1
+  stdout=b'<stdin>\n'
+  stderr=b'2026/12/06 06:43:26 some files are not formatted\n'
+  files=[]
+=== pos dash check clean args=['format', '-', '--check'] rc=0
+  stdout=b''
+  stderr=b''
+  files=[]
+=== pos dash quiet args=['format', '-q', '-'] rc=0
+  stdout=b'http {  }\n'
+  stderr=b''
+  files=[]
+=== pos dash malformed args=['format', '-'] rc=1
+  stdout=b'Nginx Formatter Dev\n\n'
+  stderr=b'2026/12/06 06:43:26 line 1: unterminated quoted string, missing closing "\n'
+  files=[]
+=== pos dash with -o args=['format', '-', '-o', 'out.conf'] rc=0
+  stdout=b'Nginx Formatter Dev\n\nhttp {  }\n'
+  stderr=b''
+  files=[]
+=== pos dash empty stdin args=['format', '-'] rc=0
+  stdout=b'Nginx Formatter Dev\n\n'
+  stderr=b''
+  files=[]
+=== explicit -i dash -o args=['format', '-i', '-', '-o', 'out.conf'] rc=0
+  stdout=b'http {  }\n'
+  stderr=b''
+  files=[]
+=== explicit -i dash -n4 args=['format', '-i', '-', '-n', '4'] rc=0
+  stdout=b'http {\n    listen 80;\n}\n'
+  stderr=b''
+  files=[]
+=== explicit -i dash -c tab args=['format', '-i', '-', '-c', 'tab'] rc=0
+  stdout=b'http {\n\t\tlisten 80;\n}\n'
+  stderr=b''
+  files=[]
+=== check dir dirty+malformed args=['format', '-i', 'd', '--check'] rc=1
+  stdout=b'ok.conf\n'
+  stderr=b'Formatter Nginx Conf bad.conf failed, can not format the file: line 1: unterminated quoted string, missing closing "\n2026/12/06 06:43:26 1 of 2 file(s) could not be formatted: bad.conf\n'
+  files=[('d', 'dir'), ('d/bad.conf', b'listen "abc;\n'), ('d/ok.conf', b'http{\n}\n')]
+=== check dir all clean args=['format', '-i', 'd', '--check'] rc=0
+  stdout=b''
+  stderr=b''
+  files=[('d', 'dir'), ('d/a.conf', b'http {  }\n')]
+=== check list order args=['format', '-i', 'd', '--check'] rc=1
+  stdout=b'a.conf\nb.conf\nsub/c.conf\n'
+  stderr=b'2026/12/06 06:43:26 some files are not formatted\n'
+  files=[('d', 'dir'), ('d/a.conf', b'http{\n}\n'), ('d/b.conf', b'http{\n}\n'), ('d/sub', 'dir'), ('d/sub/c.conf', b'http{\n}\n')]
+=== BOM check clean-ish args=['format', '-i', 'a.conf', '--check'] rc=1
+  stdout=b'a.conf\n'
+  stderr=b'2026/12/06 06:43:26 some files are not formatted\n'
+  files=[('a.conf', b'\xef\xbb\xbfhttp {  }\n')]
+=== CRLF check args=['format', '-i', 'a.conf', '--check'] rc=0
+  stdout=b''
+  stderr=b''
+  files=[('a.conf', b'http {\r\n  listen 80;\r\n}\r\n')]
+=== CRLF dirty LF args=['format', '-i', 'a.conf', '--check'] rc=0
+  stdout=b''
+  stderr=b''
+  files=[('a.conf', b'http {\n  listen 80;\n}\n')]

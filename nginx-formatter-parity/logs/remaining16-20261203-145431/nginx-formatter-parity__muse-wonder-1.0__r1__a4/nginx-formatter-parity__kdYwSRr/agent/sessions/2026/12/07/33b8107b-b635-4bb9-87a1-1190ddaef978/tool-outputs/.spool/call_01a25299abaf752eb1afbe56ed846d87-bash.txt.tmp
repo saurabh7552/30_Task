@@ -1,0 +1,145 @@
+total 24
+drwxrwxr-x 2 root root 4096 Dec  7 21:02 .
+drwxrwxr-x 3 root root 4096 Dec  7 21:02 ..
+-rw-rw-r-- 1 root root  841 Dec  1 13:50 codecov.yml
+-rw-rw-r-- 1 root root  469 Dec  1 13:50 goreportcard.yml
+-rw-rw-r-- 1 root root 1441 Dec  1 13:50 release.yaml
+-rw-rw-r-- 1 root root  983 Dec  1 13:50 scan.yml
+name: Codecov
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  CodeCov:
+    runs-on: ubuntu-latest
+
+    env:
+      GO111MODULE: on
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+
+      - name: Cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Run coverage
+        run: go test ./... -coverprofile=coverage.out -covermode=atomic
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}name: Go Report Card
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  report-card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: grc
+        uses: soulteary/goreportcard-action@v1.1.0
+        with:
+          directory: "."
+          output: ".github/goreportcard.svg"
+          commit: "true"
+      - run: echo "Grade ${{ steps.grc.outputs.grade }} (${{ steps.grc.outputs.score }}%)"
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'main'
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GO111MODULE: on
+      DOCKER_CLI_EXPERIMENTAL: "enabled"
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      -
+        name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      -
+        name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+      -
+        name: Cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+      -
+        name: Tests
+        run: |
+          go mod download
+          go test -v ./...
+      - name: Login to Docker Hub
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      -
+        name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+.
+..
+.git
+.github
+.gitignore
+.goreleaser.yaml
+CODE_OF_CONDUCT.md
+CONTRIBUTING.md
+CONTRIBUTING_CN.md
+LICENSE
+README.md
+README_CN.md
+SECURITY.md
+docker
+go.mod
+go.sum
+internal
+main.go

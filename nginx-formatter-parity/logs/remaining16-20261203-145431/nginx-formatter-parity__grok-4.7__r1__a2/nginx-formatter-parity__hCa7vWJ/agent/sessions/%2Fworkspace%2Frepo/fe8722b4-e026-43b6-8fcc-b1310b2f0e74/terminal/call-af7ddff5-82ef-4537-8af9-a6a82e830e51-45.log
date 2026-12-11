@@ -1,0 +1,104 @@
+IN  b'return "ab\ncd";\r\n'
+OUT b'return "ab\r\ncd";\r\n' RC 0 
+---
+IN  b'return "ab\r\ncd";\r\n'
+OUT b'return "ab\r\ncd";\r\n' RC 0 
+---
+IN  b'return "ab\r\ncd";\n'
+OUT b'return "ab\r\ncd";\r\n' RC 0 
+---
+IN  b'set $x "a\rb";\r\n'
+OUT b'set $x "a\rb";\r\n' RC 0 
+---
+IN  b'http {\r\nreturn "a\nb";\r\n}\r\n'
+OUT b'http {\r\n  return "a\r\nb";\r\n}\r\n' RC 0 
+---
+IN  b'# comment \r\nlisten 80;\r\n'
+OUT b'# comment \r\nlisten 80;\r\n' RC 0 
+---
+IN  b'listen 80;\r\n# comment \r\n'
+OUT b'listen 80;\r\n# comment \r\n' RC 0 
+---
+IN  b'events {\n}\nhttp {\n}\n'
+OUT b'events {  }\nhttp {  }\n' RC 0 
+---
+IN  b'events {  }\nhttp {  }\n'
+OUT b'events {  }\nhttp {  }\n' RC 0 
+---
+IN  b'events {\n}\n\nhttp {\n}\n'
+OUT b'events {  }\n\nhttp {  }\n' RC 0 
+---
+IN  b'http {\nserver { listen 80; }\nserver { listen 81; }\n}\n'
+OUT b'http {\n  server {\n    listen 80;\n  }\n\n  server {\n    listen 81;\n  }\n}\n' RC 0 
+---
+IN  b'http {\nserver {\nlisten 80;\n}\ninclude mime.types;\n}\n'
+OUT b'http {\n  server {\n    listen 80;\n  }\n\n  include mime.types;\n}\n' RC 0 
+---
+IN  b'http {\nserver { listen 80; }\n\n\ninclude mime.types;\n}\n'
+OUT b'http {\n  server {\n    listen 80;\n  }\n\n  include mime.types;\n}\n' RC 0 
+---
+IN  b'http {\nserver { listen 80; } # c\ninclude x;\n}\n'
+OUT b'http {\n  server {\n    listen 80;\n  } # c\n\n  include x;\n}\n' RC 0 
+---
+IN  b'events {  }\n\n# c\n\nhttp {  }\n'
+OUT b'events {  }\n\n# c\n\nhttp {  }\n' RC 0 
+---
+IN  b'# a\n\nevents {  }\n'
+OUT b'# a\n\nevents {  }\n' RC 0 
+---
+IN  b'events {  }\n\n'
+OUT b'events {  }\n' RC 0 
+---
+IN  b'http {\n# c\n}\n'
+OUT b'http {\n  # c\n}\n' RC 0 
+---
+IN  b'http {\n\n# c\n\n}\n'
+OUT b'http {\n\n  # c\n\n}\n' RC 0 
+---
+IN  b'http {\nserver {\nlisten 80;\n}\n}\n'
+OUT b'http {\n  server {\n    listen 80;\n  }\n}\n' RC 0 
+---
+IN  b'if ($a) # c\n{ return 1; }'
+OUT b'' RC 1 2026/12/07 21:11:57 line 1: missing ';' after directive "if"
+
+---
+IN  b'if ($a) { # c\nreturn 1;\n}'
+OUT b'if ($a) { # c\n  return 1;\n}\n' RC 0 
+---
+IN  b'set $x "a""b";'
+OUT b'set $x "a" "b";\n' RC 0 
+---
+IN  b"set $x 'a''b';"
+OUT b"set $x 'a' 'b';\n" RC 0 
+---
+IN  b'set $x ""bar;'
+OUT b'set $x "" bar;\n' RC 0 
+---
+IN  b'a {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\na {\r\nx;\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n}\r\n'
+OUT b'' RC 1 2026/12/07 21:11:57 line 65: block nesting too deep (max 64)
+
+---
+IN  b'\xef\xbb\xbf\x00'
+OUT b'' RC 1 2026/12/07 21:11:57 offset 0: input contains a NUL byte; this is binary or UTF-16 content, not an nginx config
+
+---
+IN  b'\xef\xbb\xbflisten \xff;\n'
+OUT b'' RC 1 2026/12/07 21:11:57 input is not valid UTF-8; re-encode the file as UTF-8 before formatting
+
+---
+IN  b'events {}#c\nhttp{}\n'
+OUT b'events {\n} #c\n\nhttp {  }\n' RC 0 
+---
+formfeed line?
+IN  b'listen 80;\n\n\n\nlisten 81;\n'
+OUT b'listen 80;\n\nlisten 81;\n' RC 0 
+---
+IN  b'http {\n\n\n}\n'
+OUT b'http {  }\n' RC 0 
+---
+IN  b'{\nlisten 80;\n}\n'
+OUT b'{\n  listen 80;\n}\n' RC 0 
+---
+IN  b'http {\nserver { listen 80; }\n;\nserver { listen 81; }\n}\n'
+OUT b'http {\n  server {\n    listen 80;\n  }\n\n  ;\n  server {\n    listen 81;\n  }\n}\n' RC 0 
+---
