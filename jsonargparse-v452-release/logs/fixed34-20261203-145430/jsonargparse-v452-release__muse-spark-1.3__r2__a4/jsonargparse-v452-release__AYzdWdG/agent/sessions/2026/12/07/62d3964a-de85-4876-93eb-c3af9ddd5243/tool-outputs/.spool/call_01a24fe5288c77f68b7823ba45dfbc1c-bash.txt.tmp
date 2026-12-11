@@ -1,0 +1,120 @@
+diff --git a/jsonargparse/_signatures.py b/jsonargparse/_signatures.py
+index 119bc72..9a5d24a 100755
+--- a/jsonargparse/_signatures.py
++++ b/jsonargparse/_signatures.py
+@@ -15,6 +15,7 @@ from ._common import (
+     get_parsing_setting,
+     get_unaliased_type,
+     is_final_class,
++    is_generic_class,
+     is_subclass,
+     is_subclasses_disabled,
+ )
+@@ -26,6 +27,7 @@ from ._parameter_resolvers import ParamData, get_parameter_origins, get_signatur
+ from ._required import set_required
+ from ._typehints import (
+     ActionTypeHint,
++    Untyped,
+     callable_instances,
+     get_subclass_names,
+     is_list_pathlike,
+@@ -36,6 +38,7 @@ from ._typehints import (
+     replace_unvalidatable_typehints,
+     sequence_origin_types,
+     strip_required_typehint,
++    type_to_str,
+ )
+ from ._util import NoneType, get_import_path, get_private_kwargs, get_typehint_origin, iter_to_set_str
+ from .typing import _LazyInitBaseClass, register_pydantic_types
+@@ -57,7 +60,7 @@ class SignatureArguments(LoggerProperty):
+         default: dict | Namespace | type | None = None,
+         skip: set[str | int] | None = None,
+         instantiate: bool = True,
+-        fail_untyped: bool = True,
++        fail_untyped: bool | str = True,
+         sub_configs: bool = False,
+         **kwargs,
+     ) -> list[str]:
+@@ -147,7 +150,7 @@ class SignatureArguments(LoggerProperty):
+         as_group: bool = True,
+         as_positional: bool = False,
+         skip: set[str | int] | None = None,
+-        fail_untyped: bool = True,
++        fail_untyped: bool | str = True,
+         sub_configs: bool = False,
+     ) -> list[str]:
+         """Adds arguments from a class based on its type hints and docstrings.
+@@ -195,7 +198,7 @@ class SignatureArguments(LoggerProperty):
+         as_group: bool = True,
+         as_positional: bool = False,
+         skip: set[str | int] | None = None,
+-        fail_untyped: bool = True,
++        fail_untyped: bool | str = True,
+         sub_configs: bool = False,
+     ) -> list[str]:
+         """Adds arguments from a function based on its type hints and docstrings.
+@@ -245,7 +248,7 @@ class SignatureArguments(LoggerProperty):
+         as_group: bool = True,
+         as_positional: bool = False,
+         skip: set[str | int] | None = None,
+-        fail_untyped: bool = True,
++        fail_untyped: bool | str = True,
+         sub_configs: bool = False,
+         instantiate: bool = True,
+         linked_targets: set[str] | None = None,
+@@ -270,6 +273,7 @@ class SignatureArguments(LoggerProperty):
+         Raises:
+             ValueError: When there are required parameters without at least one valid type.
+         """
++        validate_fail_untyped(fail_untyped)
+         params = get_signature_parameters(function_or_class, method_name, logger=self.logger)
+ 
+         skip_positionals = [s for s in (skip or []) if isinstance(s, int) and s != 0]
+@@ -331,7 +335,7 @@ class SignatureArguments(LoggerProperty):
+         param,
+         added_args: list[str],
+         skip: set[str] | None = None,
+-        fail_untyped: bool = True,
++        fail_untyped: bool | str = True,
+         as_positional: bool = False,
+         sub_configs: bool = False,
+         instantiate: bool = True,
+@@ -379,6 +383,7 @@ class SignatureArguments(LoggerProperty):
+                     default = unset_sentinel if unset_sentinel is not None else None
+                 elif get_typehint_origin(annotation) in not_required_types:
+                     default = SUPPRESS
++                    self.logger.debug(f'Parameter "{name}" from "{src}" is NotRequired and does not have a default')
+         # Determine argument characteristics based on parameter kind and default value
+         if kind == kinds.POSITIONAL_ONLY:
+             is_required = True  # Always required
+@@ -396,35 +401,52 @@ class SignatureArguments(LoggerProperty):
+             # Checked before linked_targets and fail_untyped adjust is_required, since the wrappers
+             # are meant to agree with the requiredness that the signature itself defines.
+             annotation = strip_required_typehint(annotation, is_required, f'parameter "{name}" from "{src}"')
+-        if not fail_untyped and annotation == inspect_empty:
++        if annotation == inspect_empty:
++            if fail_untyped == "all":
++                raise ValueError(
++                    "With fail_untyped='all', all parameters must have a supported type. "
++                    f"Parameter '{name}' from '{src}' does not specify a type."
++                )
++            if fail_untyped is True and is_required:
++                raise ValueError(
++                    "With fail_untyped=True, all mandatory parameters must have a supported"
++                    f" type. Parameter '{name}' from '{src}' does not specify a type."
++                )
+             if is_required and os.environ.get("JSONARGPARSE_DEPRECATION_WARNINGS", "").lower() == "all":
+                 deprecation_warning(
+                     "fail_untyped_false_required_parameter",
+                     "With fail_untyped=False, required parameters without a type annotation are currently "
+-                    "set to optional with default None. In v5 the type will be set to Any but the parameter "
++                    "set to optional with default None. In v5 the type will be set to Untyped but the parameter "
+                     "will remain required.",
+                     stacklevel=4,
+                 )
+-            annotation = Any
+-            default = None if is_required else default
+-            is_required = False
++            annotation = Untyped if is_required else Union[type(default), Untyped]
++            self.logger.debug(
++                f'Parameter "{name}" from "{src}" does not have a type annotation. '

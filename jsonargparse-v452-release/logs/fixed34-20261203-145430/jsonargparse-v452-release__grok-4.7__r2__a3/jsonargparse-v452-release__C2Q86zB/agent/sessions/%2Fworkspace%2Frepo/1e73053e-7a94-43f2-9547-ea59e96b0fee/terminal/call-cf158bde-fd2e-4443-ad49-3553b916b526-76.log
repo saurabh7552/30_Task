@@ -1,0 +1,35 @@
+  86         if is_required and linked_targets is not None and name in linked_targets:
+  87             default = None
+  88             is_required = False
+  89             is_required_link_target = True
+  90         if not is_required and name[0] == "_":
+  91             return
+  92         if is_factory_class(default):
+  93             default = param.parent.__dataclass_fields__[name].default_factory()
+  94         if annotation == inspect_empty and not is_required:
+  95             annotation = Union[type(default), Any]
+  96         if "help" not in kwargs:
+  97             kwargs["help"] = param.doc
+  98         if not is_required:
+  99             kwargs["default"] = default
+ 100             if default is None and not is_optional(annotation, object) and not is_required_link_target:
+ 101                 annotation = Optional[annotation]
+ 102         elif not as_positional or is_non_positional:
+ 103             kwargs["required"] = True
+ 104         is_subclass_typehint = False
+ 105         nested_skip: set[str] = set()
+ 106         subclasses_disabled = is_subclasses_disabled(annotation)
+ 107         dest = (nested_key + "." if nested_key else "") + name
+ 108         args = [dest if is_required and as_positional and not is_non_positional else "--" + dest]
+ 109         if param.aliases and args[0].startswith("--"):
+ 110             args += self._get_alias_args(param, nested_key, container, subclasses_disabled, src)
+ 111         if param.origin:
+ 112             parser = container
+ 113             if not isinstance(container, ArgumentParser):
+ 114                 parser = getattr(container, "parser")
+ 115             group_name = "; ".join(str(o) for o in param.origin)
+ 116             if group_name in parser.groups:
+ 117                 container = parser.groups[group_name]
+ 118             else:
+ 119                 container = parser.add_argument_group(
+ 120                     f"Conditional arguments [origins: {group_name}]",

@@ -1,0 +1,80 @@
+    def discard_init_args_on_class_path_change(parser_or_action, prev_cfg, cfg):
+        if isinstance(prev_cfg, dict):
+            return
+        keys = list(prev_cfg.keys(branches=True))
+        num = 0
+        while num < len(keys):
+            key = keys[num]
+            prev_val = prev_cfg.get(key)
+            val = cfg.get(key)
+            if is_subclass_spec(prev_val) and is_subclass_spec(val):
+                action = parser_or_action
+                if not isinstance(parser_or_action, ActionTypeHint):
+                    action = find_action(parser_or_action, key)
+                if isinstance(action, ActionTypeHint):
+                    discard_init_args_on_class_path_change(action, prev_val, val)
+                    prev_sub_cfg = prev_val.get("init_args")
+                    if prev_sub_cfg:
+                        sub_add_kwargs = getattr(action, "sub_add_kwargs", {})
+                        subparser = ActionTypeHint.get_class_parser(val["class_path"], sub_add_kwargs)
+                        sub_cfg = val.get("init_args", Namespace())
+                        ActionTypeHint.discard_init_args_on_class_path_change(subparser, prev_sub_cfg, sub_cfg)
+                    keys = keys[: num + 1] + [k for k in keys[num + 1 :] if not k.startswith(key + ".")]
+            num += 1
+
+    @staticmethod
+    @contextmanager
+    def subclass_arg_context(parser):
+        subclass_arg_parser.set(parser)
+        yield
+
+    @staticmethod
+    @contextmanager
+    def allow_default_instance_context():
+        token = allow_default_instance.set(True)
+        try:
+            yield
+        finally:
+            allow_default_instance.reset(token)
+
+    @staticmethod
+    @contextmanager
+    def sub_defaults_context():
+        t = sub_defaults.set(True)
+        try:
+            yield
+        finally:
+            sub_defaults.reset(t)
+
+    @staticmethod
+    def add_sub_defaults(parser, cfg):
+        def skip_sub_defaults_apply(v):
+            return not (
+                isinstance(v, (str, Namespace, dict))
+                or is_subclass_spec(v)
+                or (isinstance(v, list) and any(is_subclass_spec(e) for e in v))
+                or (isinstance(v, dict) and any(is_subclass_spec(e) for e in v.values()))
+            )
+
+        with ActionTypeHint.sub_defaults_context():
+            parser._apply_actions(cfg, skip_fn=skip_sub_defaults_apply, prev_cfg=cfg.clone())
+
+    @staticmethod
+    def supports_append(action):
+        typehint = typehint_from_action(action)
+        typehint_origin = get_typehint_origin(typehint)
+        return typehint and (
+            typehint_origin in sequence_origin_types
+            or (
+                typehint_origin == Union
+                and any(get_typehint_origin(x) in sequence_origin_types for x in typehint.__args__)
+            )
+        )
+
+    def serialize(self, value, dump_kwargs=None):
+        sub_add_kwargs = getattr(self, "sub_add_kwargs", {})
+        with dump_kwargs_context(dump_kwargs):
+            if _is_action_value_list(self):
+                return [
+                    adapt_typehints(
+                        v,

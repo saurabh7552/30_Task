@@ -1,0 +1,168 @@
+ jsonargparse/__init__.py               |   2 +-
+ jsonargparse/_actions.py               |  52 +++-
+ jsonargparse/_cli.py                   |   6 +-
+ jsonargparse/_common.py                | 259 ++++++++++++++++++
+ jsonargparse/_completions.py           | 194 +++++++++++++-
+ jsonargparse/_core.py                  |   2 +
+ jsonargparse/_formatters.py            |   6 +
+ jsonargparse/_namespace.py             |  23 +-
+ jsonargparse/_optionals.py             |   4 +
+ jsonargparse/_postponed_annotations.py |  11 +-
+ jsonargparse/_signatures.py            |  62 +++--
+ jsonargparse/_typehints.py             | 463 ++++++++++++++++++++++++++++++---
+ jsonargparse/_util.py                  |  50 +++-
+ jsonargparse/typing.py                 |  36 ++-
+ jsonargparse_tests/test_deprecated.py  |   4 +-
+ jsonargparse_tests/test_signatures.py  |   2 +-
+ jsonargparse_tests/test_typing.py      |   2 +-
+ 17 files changed, 1083 insertions(+), 95 deletions(-)
+diff --git a/jsonargparse/__init__.py b/jsonargparse/__init__.py
+index 56afdf4..b7c34bb 100755
+--- a/jsonargparse/__init__.py
++++ b/jsonargparse/__init__.py
+@@ -71,4 +71,4 @@ __all__ += _util.__all__
+ __all__ += _deprecated.__all__
+ 
+ 
+-__version__ = "4.51.0"
++__version__ = "4.52.0"
+diff --git a/jsonargparse/_cli.py b/jsonargparse/_cli.py
+index 7772f2b..e93b1d3 100755
+--- a/jsonargparse/_cli.py
++++ b/jsonargparse/_cli.py
+@@ -31,7 +31,7 @@ def auto_cli(
+     set_defaults: dict[str, Any] | None = None,
+     as_positional: bool = True,
+     return_instance: bool = False,
+-    fail_untyped: bool = True,
++    fail_untyped: bool | str = True,
+     parser_class: type[ArgumentParser] = ArgumentParser,
+     **kwargs,
+ ):
+@@ -142,7 +142,7 @@ def _add_subcommands(
+     config_help: str,
+     as_positional: bool,
+     return_instance: bool,
+-    fail_untyped: bool,
++    fail_untyped: bool | str,
+ ) -> None:
+     subcommands = parser.add_subcommands(required=True)
+     for name, component in components.items():
+@@ -172,7 +172,7 @@ def _add_component_to_parser(
+     parser: ArgumentParser,
+     as_positional: bool,
+     return_instance: bool,
+-    fail_untyped: bool,
++    fail_untyped: bool | str,
+     config_help: str,
+ ):
+     kwargs: dict = {"as_positional": as_positional, "fail_untyped": fail_untyped, "sub_configs": True}
+diff --git a/jsonargparse/_namespace.py b/jsonargparse/_namespace.py
+index 25e89ca..d8af44d 100755
+--- a/jsonargparse/_namespace.py
++++ b/jsonargparse/_namespace.py
+@@ -171,13 +171,7 @@ class Namespace(argparse.Namespace):
+         """Converts the nested namespaces into nested dictionaries."""
+         dic = {}
+         for key, val in vars(self).items():
+-            if isinstance(val, Namespace):
+-                val = val.as_dict()
+-            elif isinstance(val, dict) and val != {} and all(isinstance(v, Namespace) for v in val.values()):
+-                val = {k: v.as_dict() for k, v in val.items()}
+-            elif isinstance(val, list) and val != [] and all(isinstance(v, Namespace) for v in val):
+-                val = [v.as_dict() for v in val]
+-            dic[del_clash_mark(key)] = val
++            dic[del_clash_mark(key)] = namespace_as_dict_value(val)
+         return dic
+ 
+     def as_flat(self) -> argparse.Namespace:
+@@ -272,6 +266,21 @@ def del_clash_mark(key: str) -> str:
+     return key
+ 
+ 
++def namespace_as_dict_value(val):
++    """Converts namespaces nested in a value into dictionaries, keeping other values unchanged."""
++    if isinstance(val, Namespace):
++        return val.as_dict()
++    if isinstance(val, dict):
++        return {key: namespace_as_dict_value(item) for key, item in val.items()}
++    if isinstance(val, list):
++        return [namespace_as_dict_value(item) for item in val]
++    if isinstance(val, tuple):
++        if hasattr(val, "_fields"):
++            return val  # named tuples are values, so they are kept as is
++        return tuple(namespace_as_dict_value(item) for item in val)
++    return val
++
++
+ def expand_dict(data: dict) -> Namespace:
+     for k, v in data.items():
+         if isinstance(v, dict) and all(isinstance(k, str) for k in v):
+diff --git a/jsonargparse/_optionals.py b/jsonargparse/_optionals.py
+index 1328875..6623f3b 100755
+--- a/jsonargparse/_optionals.py
++++ b/jsonargparse/_optionals.py
+@@ -38,6 +38,10 @@ def typing_extensions_import(name):
+         return getattr(__import__("typing"), name, False)
+ 
+ 
++LiteralString = typing_extensions_import("LiteralString") or None
++ReadOnly = typing_extensions_import("ReadOnly") or None
++
++
+ def capture_typing_extension_shadows(typehint, name: str, *collections) -> None:
+     """
+     Ensure different origins for types in typing_extensions are captured.
+diff --git a/jsonargparse/_postponed_annotations.py b/jsonargparse/_postponed_annotations.py
+index 689c4f5..c8de3a2 100755
+--- a/jsonargparse/_postponed_annotations.py
++++ b/jsonargparse/_postponed_annotations.py
+@@ -126,7 +126,7 @@ def resolve_forward_refs(arg_type, aliases, logger):
+         if has_subtypes(typehint):
+             try:
+                 subtypes = []
+-                for arg in typehint.__args__:
++                for arg in getattr(typehint, "__args__", None) or ():
+                     if isinstance(arg, (ForwardRef, str)):
+                         forward_arg = arg.__forward_arg__ if isinstance(arg, ForwardRef) else arg
+                         forward_arg, *_ = forward_arg.split(".", 1)
+@@ -137,7 +137,7 @@ def resolve_forward_refs(arg_type, aliases, logger):
+                     else:
+                         arg = resolve_subtypes_forward_refs(arg)
+                     subtypes.append(arg)
+-                if subtypes != list(typehint.__args__):
++                if subtypes != list(getattr(typehint, "__args__", None) or ()):
+                     typehint_origin = get_typehint_origin(typehint)
+                     typehint = typehint_origin[tuple(subtypes)]
+             except Exception as ex:
+@@ -330,6 +330,13 @@ def get_types(obj: Any, logger: logging.Logger | None = None, parent: Any = None
+     aliases = __builtins__.copy()  # type: ignore[attr-defined]
+     aliases.update(global_vars)
+     aliases.update(local_vars or {})
++    # Names defined in the body of the class that are not types, e.g. constants
++    # used as arguments of a Literal, are only added when missing, so that they
++    # never shadow a module global.
++    owner = get_owner_class(obj) or parent
++    if inspect.isclass(owner):
++        for key, value in vars(owner).items():
++            aliases.setdefault(key, value)
+     ex = None
+     if isinstance(types, Exception):
+         ex = types
+diff --git a/jsonargparse/_util.py b/jsonargparse/_util.py
+index 18a4163..0e4b3ba 100755
+--- a/jsonargparse/_util.py
++++ b/jsonargparse/_util.py
+@@ -165,6 +165,7 @@ def parse_value_or_config(value: Any, enable_path: bool = True, simple_types: bo
+         nested_arg = value
+         value = nested_arg.val
+     cfg_path = None
++    loaded_config = False
+     if enable_path and type(value) is str and value != "-":
+         try:
+             cfg_path = Path(value, mode=_get_config_read_mode())
+@@ -173,10 +174,15 @@ def parse_value_or_config(value: Any, enable_path: bool = True, simple_types: bo
+         else:
+             with load_config_path_context(cfg_path), cfg_path.relative_path_context():
+                 value = load_value(cfg_path.read_text(), simple_types=simple_types)
++                loaded_config = True

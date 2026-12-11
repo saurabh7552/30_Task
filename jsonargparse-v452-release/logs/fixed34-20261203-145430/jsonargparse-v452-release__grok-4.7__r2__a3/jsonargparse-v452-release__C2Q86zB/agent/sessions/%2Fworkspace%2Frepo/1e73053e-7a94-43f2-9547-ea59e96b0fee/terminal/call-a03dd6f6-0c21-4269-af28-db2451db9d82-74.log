@@ -1,0 +1,23 @@
+   4         nested_key: str | None,
+   7         skip: set[str] | None = None,
+  12         linked_targets: set[str] | None = None,
+  18         annotation = param.annotation
+  28             annotation = replace_type_vars(annotation)  # before the check of what can be validated
+  40             annotation = unvalidatable_replaced
+  44                 if is_optional(annotation):
+  47                             "signature_optional_parameter_without_default",
+  48                             "Optional type parameters without a default are currently not required. "
+  53                     default = unset_sentinel if unset_sentinel is not None else None
+  63         elif kind in {kinds.POSITIONAL_OR_KEYWORD, None}:
+  72             annotation = strip_required_typehint(annotation, is_required, f'parameter "{name}" from "{src}"')
+  73         if not fail_untyped and annotation == inspect_empty:
+  78                     "set to optional with default None. In v5 the type will be set to Any but the parameter "
+  82             annotation = Any
+  83             default = None if is_required else default
+  86         if is_required and linked_targets is not None and name in linked_targets:
+  87             default = None
+  94         if annotation == inspect_empty and not is_required:
+  95             annotation = Union[type(default), Any]
+ 100             if default is None and not is_optional(annotation, object) and not is_required_link_target:
+ 101                 annotation = Optional[annotation]
+ 161             if action is not None:  # None when class without any parameters

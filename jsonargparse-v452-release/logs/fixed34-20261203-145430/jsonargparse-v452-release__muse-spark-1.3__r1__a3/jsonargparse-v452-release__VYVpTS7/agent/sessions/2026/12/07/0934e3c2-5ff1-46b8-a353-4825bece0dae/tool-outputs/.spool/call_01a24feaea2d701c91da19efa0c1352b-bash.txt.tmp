@@ -1,0 +1,23 @@
+                val = import_module(val)
+                check_import_path(val.__name__)
+
+    # UnionType and GenericAlias
+    elif typehint in type_expression_types:
+        if isinstance(val, typehint):
+            if serialize:
+                val = str(val)
+        else:
+            expected = f"Expected a string with a {type_expression_types[typehint]} type expression"
+            try:
+                type_expression = str_to_type_expression(val)
+            except Exception as ex:
+                raise_unexpected_value(expected, val, ex)
+            if not isinstance(type_expression, typehint):
+                raise_unexpected_value(expected, val)
+            if not serialize:
+                val = type_expression
+
+    # Union
+    elif typehint_origin == Union:
+        vals = []
+        sorted_subtypes = sort_subtypes_for_union(subtypehints, val, prev_val, append)

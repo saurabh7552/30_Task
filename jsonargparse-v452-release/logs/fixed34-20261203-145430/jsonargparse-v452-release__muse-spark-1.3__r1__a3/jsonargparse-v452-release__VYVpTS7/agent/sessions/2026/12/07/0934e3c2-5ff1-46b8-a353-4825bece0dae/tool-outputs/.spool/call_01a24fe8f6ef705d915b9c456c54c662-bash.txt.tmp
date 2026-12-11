@@ -1,0 +1,69 @@
+98:def get_class_parser(class_type, action: Action | None) -> "ArgumentParser | None":
+103:        return ActionTypeHint.get_class_parser(class_type, sub_add_kwargs=sub_add_kwargs)
+108:def get_closed_type_parser(typehint, action: Action | None) -> "ArgumentParser | None":
+112:        return get_class_parser(types[0], action)
+116:def get_mapping_value_typehint(typehint):
+218:        class_parser = get_closed_type_parser(typehint, action)
+219:        value_typehint = get_mapping_value_typehint(typehint)
+243:        class_parser = get_class_parser(cfg["class_path"], action)
+138:    def add_yaml_comments(self, cfg: str) -> str:
+139-        """Adds help text as yaml comments."""
+140-        from ._core import ArgumentParser
+141-
+142-        ruyaml = import_ruamel("add_yaml_comments")
+143-        yaml = ruyaml.YAML()
+144-        cfg = yaml.load(cfg)
+145-
+146-        parser = parent_parser.get()
+147-        assert isinstance(parser, ArgumentParser)
+148-        if isinstance(cfg, dict):
+149-            if parser.description is not None:
+150-                self.set_yaml_start_comment(parser.description, cfg)
+151-            self.set_comments(cfg, parser, get_group_titles(parser))
+152-        out = StringIO()
+153-        yaml.dump(cfg, out)
+154-        return out.getvalue()
+155-
+156-    def set_comments(
+157-        self,
+158-        cfg: ruamelCommentedMap,
+159-        parser: "ArgumentParser",
+160-        group_titles: dict,
+161-        prefix: str = "",
+162-        depth: int = 0,
+163-    ) -> None:
+164-        """Sets the comments for all the keys of a config object.
+165-
+166-        Args:
+167-            cfg: The ruamel.yaml object.
+168-            parser: The parser from which help content is obtained.
+169-            group_titles: Map of parser keys to the title of the group they belong to.
+170-            prefix: The parser key that corresponds to the given config object.
+171-            depth: The nested level of the keys of the config object.
+172-        """
+173-        for key in cfg.keys():
+174-            full_key = (prefix + "." if prefix else "") + key
+175-            action = find_action(parser, full_key)
+176-            value = cfg[key]
+177-            text = None
+178-            if full_key in group_titles and isinstance(value, dict):
+179-                text = group_titles[full_key]
+180-            elif action is not None and action.help != SUPPRESS:
+181-                text = self.help_formatter._expand_help(action)
+182-            if isinstance(value, dict):
+183-                if text:
+184-                    self.set_yaml_group_comment(text, cfg, key, depth)
+185-                self.set_dict_comments(value, action, depth + 1, parser, group_titles, full_key)
+186-            else:
+187-                if text:
+188-                    self.set_yaml_argument_comment(text, cfg, key, depth)
+189-                if isinstance(value, list):
+190-                    self.set_list_comments(value, action, depth + 1)
+191-
+192-    def set_dict_comments(
+193-        self,
+194-        cfg: ruamelCommentedMap,
+195-        action: Action | None,
+196-        depth: int,
+197-        parser: "ArgumentParser | None" = None,
+198-        group_titles: dict | None = None,

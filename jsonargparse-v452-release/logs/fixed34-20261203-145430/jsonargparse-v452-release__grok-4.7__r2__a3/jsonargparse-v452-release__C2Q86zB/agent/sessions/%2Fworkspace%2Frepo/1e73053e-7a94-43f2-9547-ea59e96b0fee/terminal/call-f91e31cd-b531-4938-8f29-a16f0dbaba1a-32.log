@@ -1,0 +1,110 @@
+                appended_subconfig = append and config_path is not None and not isinstance(val, list)
+
+                unset_sentinel = get_parsing_setting("unset_sentinel")
+                prev_val = cfg.get(self.dest) if cfg else unset_sentinel
+                if prev_val is unset_sentinel and not sub_defaults.get() and is_subclass_spec(self.default):
+                    prev_val = Namespace(class_path=self.default["class_path"])
+
+                kwargs = {
+                    "sub_add_kwargs": getattr(self, "sub_add_kwargs", {}),
+                    "prev_val": prev_val,
+                    "orig_val": orig_val,
+                    "append": append,
+                    "enable_path": enable_path,
+                    "logger": self.logger,
+                }
+                try:
+                    with load_config_path_context(config_path), change_to_path_dir(config_path):
+                        val = adapt_typehints(val, self._typehint, **kwargs)
+                except ValueError as ex:
+                    if orig_val == "-" and isinstance(getattr(ex, "parent", None), PathError):
+                        raise ex
+                    try:
+                        if isinstance(orig_val, str):
+                            with load_config_path_context(config_path), change_to_path_dir(config_path):
+                                val = adapt_typehints(orig_val, self._typehint, default=self.default, **kwargs)
+                            ex = None
+                    except ValueError:
+                        if (
+                            lenient_check.get()
+                            and mode == "omegaconf+"
+                            and isinstance(orig_val, str)
+                            and "${" in orig_val
+                        ):
+                            ex = None
+                        elif self._enable_path and config_path is None and isinstance(orig_val, str):
+                            msg = f"\n- Expected a path but {orig_val} either not accessible or invalid\n- "
+                            raise type(ex)(msg + str(ex)) from ex
+                    if ex:
+                        raise ex
+
+                if isinstance(val, (Namespace, dict)):
+                    if path_meta is not None:
+                        val["__path__"] = path_meta
+                    if config_path is not None:
+                        val["__path__"] = config_path
+                elif appended_subconfig and isinstance(val, list) and isinstance(val[-1], (Namespace, dict)):
+                    val[-1]["__path__"] = config_path
+                value[num] = val
+            except (TypeError, ValueError) as ex:
+                if self._is_valid_string(val):
+                    value[num] = val
+                else:
+                    elem = "" if not islist else f" element {num + 1}"
+                    error = indent_text(str(ex))
+                    raise TypeError(f'Parser key "{self.dest}"{elem}:\n{error}') from ex
+        return value if islist else value[0]
+
+    def _is_valid_string(self, value):
+        typehint = self._typehint
+        return isinstance(value, str) and (
+            typehint is str or (get_typehint_origin(typehint) == Union and str in typehint.__args__)
+        )
+
+    def instantiate_classes(self, value):
+        islist = _is_action_value_list(self)
+        if not islist:
+            value = [value]
+        sub_add_kwargs = getattr(self, "sub_add_kwargs", {})
+        for num, val in enumerate(value):
+            value[num] = adapt_typehints(
+                val,
+                self._typehint,
+                default=self.default,
+                instantiate_classes=True,
+                sub_add_kwargs=sub_add_kwargs,
+                logger=self.logger,
+            )
+        return value if islist else value[0]
+
+    @staticmethod
+    def get_class_parser(val_class, sub_add_kwargs=None, skip_args=None):
+----- UPDATE -----
+jsonargparse/_namespace.py:239:    def update(self, value: "Namespace | Any", key: str | None = None, only_unset: bool = False) -> "Namespace":
+"""Classes and functions related to namespace objects."""
+
+import argparse
+from collections import OrderedDict
+from collections.abc import Iterator
+    def update(self, value: "Namespace | Any", key: str | None = None, only_unset: bool = False) -> "Namespace":
+        """Sets or replaces all items from the given nested namespace.
+
+        Args:
+            value: A namespace to update multiple values or other type to set in a single key.
+            key: Branch key where to set the value. Required if value is not namespace.
+            only_unset: Whether to only set the value if not set in namespace.
+        """
+        if not isinstance(value, Namespace):
+            if not key:
+                raise NSKeyError("Key is required if value not a Namespace.")
+            if not only_unset or key not in self:
+                self[key] = value
+        else:
+            if key and not isinstance(self.get(key), Namespace):
+                self[key] = Namespace()
+            prefix = key + "." if key else ""
+            for subkey, subval in value.items():
+                if not only_unset or prefix + subkey not in self:
+                    self[prefix + subkey] = subval
+        return self
+

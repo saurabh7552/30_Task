@@ -1,0 +1,67 @@
+def discard_init_args_on_class_path_change(parser_or_action, prev_val, value):
+    if prev_val and "init_args" in prev_val and prev_val["class_path"] != value["class_path"]:
+        parser = parser_or_action
+        if isinstance(parser_or_action, ActionTypeHint):
+            sub_add_kwargs = getattr(parser_or_action, "sub_add_kwargs", {})
+            parser = ActionTypeHint.get_class_parser(value["class_path"], sub_add_kwargs)
+        del_args = {}
+        prev_val = subclass_spec_as_namespace(prev_val)
+        for key, val in list(prev_val.init_args.items(branches=True, nested=False)):
+            action = find_action(parser, key)
+            if action:
+                with parser_context(lenient_check=False, load_value_mode=parser.parser_mode):
+                    try:
+                        parser._check_value_key(action, val, key, Namespace())
+                    except Exception:
+                        action = None
+            if not action:
+                del_args[key] = prev_val.init_args.pop(key)
+        if del_args:
+            parser_or_action.logger.debug(
+                f"Due to class_path change from {prev_val['class_path']!r} to {value['class_path']!r}, "
+                f"discarding init_args: {del_args}."
+            )
+
+
+def adapt_class_type(
+    value,
+    serialize,
+    instantiate_classes,
+    sub_add_kwargs,
+    prev_val=None,
+    partial_skip_args=None,
+    typehint=None,
+):
+    prev_val = subclass_spec_as_namespace(prev_val)
+    value = subclass_spec_as_namespace(value)
+    if is_generic_class(typehint) and not is_protocol(typehint):
+        val_class = typehint
+    else:
+        val_class = import_object(value.class_path)
+    parser = ActionTypeHint.get_class_parser(val_class, sub_add_kwargs, skip_args=partial_skip_args)
+
+    # No need to re-create the linked arg but just "inform" the corresponding parser actions that it exists upstream.
+    for target in sub_add_kwargs.get("linked_targets", []):
+        split_index = target.find(".")
+        if split_index != -1:
+            split = ".init_args." if target[split_index:].startswith(".init_args.") else "."
+
+            parent_key, key = target.split(split, maxsplit=1)
+
+            try:
+                action = next(a for a in parser._actions if a.dest == parent_key)
+            except StopIteration:
+                continue
+
+            sub_add_kwargs = getattr(action, "sub_add_kwargs")
+            sub_add_kwargs.setdefault("linked_targets", set())
+            sub_add_kwargs["linked_targets"].add(key)
+
+    discard_init_args_on_class_path_change(parser, prev_val, value)
+
+    dict_kwargs = value.pop("dict_kwargs", {})
+    init_args = value.get("init_args", Namespace())
+
+    if instantiate_classes:
+        init_args = parser.instantiate(init_args)
+        if not sub_add_kwargs.get("instantiate", True):

@@ -1,0 +1,150 @@
+diff --git a/jsonargparse/_typehints.py b/jsonargparse/_typehints.py
+index b8b5cd7..4c3cd88 100755
+--- a/jsonargparse/_typehints.py
++++ b/jsonargparse/_typehints.py
+@@ -57,6 +57,8 @@ from ._actions import (
+     remove_actions,
+ )
+ from ._common import (
++    ImportDenied,
++    check_import_path,
+     get_generic_origin,
+     get_parsing_setting,
+     get_unaliased_type,
+@@ -80,6 +82,8 @@ from ._loaders_dumpers import (
+ )
+ from ._namespace import Namespace, subclasses_disabled_meta_key
+ from ._optionals import (
++    LiteralString,
++    ReadOnly,
+     capture_typing_extension_shadows,
+     get_alias_target,
+     is_alias_type,
+@@ -233,6 +237,124 @@ not_required_required_types = not_required_types.union(required_types)
+ typed_dict_types = {TypedDict}
+ _capture_typing_extension_shadows("TypedDict", typed_dict_types)
+ 
++literal_string_types = {t for t in {LiteralString, getattr(typing, "LiteralString", None)} if t is not None}
++read_only_types = {t for t in {ReadOnly, getattr(typing, "ReadOnly", None)} if t is not None}
++_capture_typing_extension_shadows("ReadOnly", root_types, read_only_types)
++root_types.update(literal_string_types)
++root_types.update(read_only_types)
++
++hashable_sized_types = {abc.Hashable, abc.Sized}
++if hasattr(typing, "Hashable"):
++    hashable_sized_types.add(typing.Hashable)
++if hasattr(typing, "Sized"):
++    hashable_sized_types.add(typing.Sized)
++for _te_name in ("Hashable", "Sized"):
++    _te_type = typing_extensions_import(_te_name)
++    if _te_type:
++        hashable_sized_types.add(_te_type)
++root_types.update(hashable_sized_types)
++
++
++class UntypedType:
++    """Type hint standing for a parameter without a type annotation, accepting any value.
++
++    Instances are singletons used as the type hint, keeping the help showing
++    it as ``Untyped``, such that it is evident that the value is not validated.
++    """
++
++    _instance = None
++
++    def __new__(cls):
++        if cls._instance is None:
++            cls._instance = super().__new__(cls)
++        return cls._instance
++
++    def __call__(self):
++        """Not called, only needed because python<3.11 requires the args of e.g. Optional to be callable."""
++
++    def __repr__(self):
++        return "Untyped"
++
++    def __eq__(self, other):
++        return isinstance(other, UntypedType)
++
++    def __hash__(self):
++        return hash(UntypedType)
++
++
++Untyped = UntypedType()
++
++
++def is_newtype(typehint) -> bool:
++    """Whether a type hint is a ``NewType``, i.e. has a supertype it stands for."""
++    return hasattr(typehint, "__supertype__")
++
++
++def is_namedtuple_type(typehint) -> bool:
++    """Whether a type hint is a ``NamedTuple``, including a subscripted generic one."""
++    origin = get_typehint_origin(typehint) or typehint
++    return inspect.isclass(origin) and issubclass(origin, tuple) and hasattr(origin, "_fields")
++
++
++def get_namedtuple_type(typehint):
++    """Returns the ``NamedTuple`` that a subscripted generic one stands for, or the type hint unchanged."""
++    origin = get_typehint_origin(typehint) or typehint
++    return origin if is_namedtuple_type(origin) else typehint
++
++
++def get_namedtuple_annotations(named_tuple, typehint=None, logger=None) -> dict:
++    """Returns the field annotations of a ``NamedTuple``, with TypeVars substituted when subscripted."""
++    named_tuple = get_namedtuple_type(named_tuple)
++    try:
++        hints = typing.get_type_hints(named_tuple, include_extras=True)
++    except Exception as ex:
++        if logger:
++            logger.debug(f"Failed to resolve the annotations of NamedTuple {named_tuple.__name__}", exc_info=ex)
++        hints = dict(getattr(named_tuple, "__annotations__", {}))
++    if typehint is not None and typehint is not named_tuple:
++        type_var_map = get_type_var_map(typehint, named_tuple)
++        hints = {key: substitute_type_vars(annotation, type_var_map) for key, annotation in hints.items()}
++    return {key: hints[key] for key in named_tuple._fields if key in hints}
++
++
++def get_registered_type_or_origin(typehint):
++    """Returns the registered type for a type hint, or for the origin it is subscripted with."""
++    registered_type = get_registered_type(typehint)
++    if registered_type is None:
++        origin = get_typehint_origin(typehint)
++        if origin is not None and origin is not typehint:
++            registered_type = get_registered_type(origin)
++    return registered_type
++
++
++def get_callable_function_return_type(func, logger=None):
++    """Returns the return type of a function, using the stubs resolver when there is no runtime annotation."""
++    from ._postponed_annotations import get_return_type
++
++    return_type = get_return_type(func, logger)
++    if return_type is None or return_type is inspect.Parameter.empty:
++        from . import _stubs_resolver
++
++        try:
++            module = getattr(func, "__module__", None)
++            qualname = getattr(func, "__qualname__", None)
++            if not module or not qualname:
++                return None
++            resolver = _stubs_resolver.get_stubs_resolver()
++            stub_import = resolver.get_imported_info(f"{module}.{qualname}", func)
++            aliases = resolver.get_aliases(stub_import)
++            returns = stub_import.info.ast.returns
++            if returns is None:
++                return None
++            return_type = _stubs_resolver.get_arg_type(returns, aliases)
++        except Exception as ex:
++            if logger:
++                logger.debug(
++                    f"Failed to parse type stub for '{getattr(func, '__qualname__', func)}' return type", exc_info=ex
++                )
++            return None
++    return return_type
++
+ typed_dict_meta_types = {_TypedDictMeta}
+ _capture_typing_extension_shadows("_TypedDictMeta", typed_dict_meta_types)
+ 
+@@ -389,14 +511,24 @@ class ActionTypeHint(Action):
+         elif is_module_type(self._typehint) and isinstance(default, ModuleType):
+             default = default.__name__

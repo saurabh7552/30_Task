@@ -1,0 +1,48 @@
+jsonargparse/_required.py:8:_suppressed_required_actions: ContextVar[tuple[Action, ...]] = ContextVar("_suppressed_required_actions", default=())
+jsonargparse/_required.py:64:    previously_suppressed = _suppressed_required_actions.get()
+jsonargparse/_required.py:80:    token = _suppressed_required_actions.set(previously_suppressed + tuple(suppressed))
+jsonargparse/_required.py:84:        _suppressed_required_actions.reset(token)
+jsonargparse/_required.py:90:def restore_suppressed_required():
+jsonargparse/_required.py:92:    suppressed = _suppressed_required_actions.get()
+jsonargparse/_core.py:80:    restore_suppressed_required,
+jsonargparse/_core.py:1335:        with restore_suppressed_required(), parser_context(parent_parser=self, defaults_cache=defaults):
+@contextmanager
+def suppress_required_actions(parser: ArgumentParser):
+    """Temporarily disables required enforcement on real argparse actions."""
+    suppressed = []
+    previously_suppressed = _suppressed_required_actions.get()
+    visited = set()
+
+    def visit(subparser):
+        if id(subparser) in visited:
+            return
+        visited.add(id(subparser))
+        for action in subparser._actions:
+            if action.required:
+                suppressed.append(action)
+                action.required = False
+            if isinstance(action, _SubParsersAction):
+                for choice_parser in action.choices.values():
+                    visit(choice_parser)
+
+    visit(parser)
+    token = _suppressed_required_actions.set(previously_suppressed + tuple(suppressed))
+    try:
+        yield
+    finally:
+        _suppressed_required_actions.reset(token)
+        for action in reversed(suppressed):
+            action.required = True
+
+
+@contextmanager
+def restore_suppressed_required():
+    """Temporarily restores required=True for actions suppressed by suppress_required_actions."""
+    suppressed = _suppressed_required_actions.get()
+    for action in suppressed:
+        action.required = True
+    try:
+        yield
+    finally:
+        for action in suppressed:
+            action.required = False

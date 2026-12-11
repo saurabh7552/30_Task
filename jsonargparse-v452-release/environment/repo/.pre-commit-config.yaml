@@ -1,0 +1,126 @@
+fail_fast: true
+default_install_hook_types: [pre-commit, pre-push]
+default_language_version:
+  python: python3.12
+
+ci:
+  skip:
+  - twine-check
+  - changelog-bump
+  autofix_prs: true
+  autoupdate_schedule: quarterly
+
+repos:
+
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+  hooks:
+  - id: check-added-large-files
+  - id: check-ast
+  - id: check-case-conflict
+  - id: check-docstring-first
+  - id: end-of-file-fixer
+  - id: mixed-line-ending
+  - id: trailing-whitespace
+    exclude: .bumpversion.cfg
+
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: 01a675ea018f2fb714478a5ffb83fcea8374bb06  # frozen: v0.15.21
+  hooks:
+  - id: ruff-check
+  - id: ruff-format
+
+- repo: https://github.com/crate-ci/typos
+  rev: bee27e3a4fd1ea2111cf90ab89cd076c870fce14  # frozen: v1.48.0
+  hooks:
+  - id: typos
+    args: []
+    verbose: true
+
+- repo: https://github.com/pre-commit/mirrors-mypy
+  rev: 41e691678310dfd3833f7ab4e180ddb014310356  # frozen: v2.3.0
+  hooks:
+  - id: mypy
+    files: jsonargparse.*/.*.py
+    stages: [pre-push]
+    additional_dependencies:
+      [
+        types-PyYAML,
+        types-requests,
+        types-toml,
+      ]
+    verbose: true
+
+- repo: local
+  hooks:
+
+  - id: twine-check
+    name: twine check [on bumpversion]
+    entry: bash -c '
+      set -e;
+      if [ "${BUMPVERSION_NEW_VERSION+x}" = "" ]; then
+        echo "$(tput setaf 6) Skipped, only runs when bumping version $(tput sgr0)";
+      else
+        python3 -m build --wheel;
+        twine check dist/*.whl;
+        cd jsonargparse_tests;
+        python3 -m build --wheel;
+        twine check dist/*.whl;
+      fi'
+    language: system
+    pass_filenames: false
+    verbose: true
+
+  - id: changelog-bump
+    name: changelog bump [on bumpversion]
+    entry: bash -c '
+      set -e;
+      if [ "${BUMPVERSION_NEW_VERSION+x}" = "" ]; then
+        echo "$(tput setaf 6) Skipped, only runs when bumping version $(tput sgr0)";
+      else
+        CHANGELOG=$(grep -E "^v.+\..+\..+ \(.*\)" CHANGELOG.rst | head -n 1);
+        EXPECTED="v$BUMPVERSION_NEW_VERSION ($(date -u +%Y-%m-%d))";
+        if [ "$CHANGELOG" != "$EXPECTED" ] && [ $(echo $BUMPVERSION_NEW_VERSION | grep -cE "[0-9.]+(\.dev|rc)[0-9]+") = 0 ]; then
+          if [ $(grep -c "^v$BUMPVERSION_NEW_VERSION " CHANGELOG.rst) = 1 ]; then
+            echo "Updating the date for v$BUMPVERSION_NEW_VERSION in CHANGELOG.rst";
+            sed -i -e "s|^v$BUMPVERSION_NEW_VERSION .*|$EXPECTED|" CHANGELOG.rst;
+            git add CHANGELOG.rst;
+          else
+            echo "Expected release in CHANGELOG.rst to be "$EXPECTED" or not have a definitive date.";
+            exit 1;
+          fi
+        fi
+      fi'
+    language: system
+    pass_filenames: false
+    verbose: true
+
+  - id: tox
+    name: tox --parallel --parallel-no-spinner
+    entry: tox --parallel --parallel-no-spinner
+    stages: [pre-push]
+    language: system
+    pass_filenames: false
+    verbose: true
+
+  - id: doctest
+    name: sphinx-build -M doctest sphinx sphinx/_build sphinx/index.rst
+    entry: bash -c '
+      set -e;
+      if [ "$(which sphinx-build)" = "" ]; then
+        echo "$(tput setaf 6) Skipped, sphinx-build command not found $(tput sgr0)";
+      else
+        sphinx-build -M doctest sphinx sphinx/_build sphinx/index.rst;
+      fi'
+    stages: [pre-push]
+    language: system
+    pass_filenames: false
+    verbose: true
+
+  - id: coverage
+    name: pytest -v -s --cov --cov-report=term --cov-report=html
+    entry: pytest -v -s --cov --cov-report=term --cov-report=html
+    stages: [pre-push]
+    language: system
+    pass_filenames: false
+    verbose: true

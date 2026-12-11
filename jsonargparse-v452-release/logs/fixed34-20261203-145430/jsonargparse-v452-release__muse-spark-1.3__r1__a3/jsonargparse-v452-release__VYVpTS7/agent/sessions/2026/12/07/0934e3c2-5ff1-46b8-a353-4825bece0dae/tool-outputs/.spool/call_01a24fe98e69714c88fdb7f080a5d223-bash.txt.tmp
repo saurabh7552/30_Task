@@ -1,0 +1,31 @@
+                import_path = get_import_path(default)
+                if import_object(import_path, check=False) is default:
+                    default = import_path
+                # else the default is kept as the object, since a non-importable
+                # path would silently dump as such; dumping the object gives the
+                # not serializable message and a warning
+            except Exception:
+                pass
+        elif ActionTypeHint.is_return_subclass_typehint(self._typehint) and inspect.isclass(default):
+            default = {"class_path": get_import_path(default)}
+        elif is_subclass_type and not allow_default_instance.get():
+            from ._parameter_resolvers import UnknownDefault
+
+            default_type = type(default)
+            if not is_subclass(default_type, UnknownDefault) and self.is_subclass_typehint(default_type):
+                raise ValueError("Subclass types require as default either a dict with class_path or a lazy instance.")
+        return default
+
+    @staticmethod
+    def prepare_add_argument(args, kwargs, enable_path, container, logger, sub_add_kwargs=None):
+        if kwargs.get("action") is not None:
+            return args
+        typehint = kwargs.pop("type")
+        if args[0].startswith("--") and ActionTypeHint.supports_append(typehint):
+            args = tuple(list(args) + [f"{a}+" for a in args if a.startswith("--")])
+        if get_registered_type(typehint) is None and get_help_types(typehint):
+            help_option = f"--{args[0]}.help" if args[0][0] != "-" else f"{args[0]}.help"
+            help_action = container.add_argument(help_option, action=_ActionHelpClassPath(typehint=typehint))
+            if sub_add_kwargs:
+                help_action.sub_add_kwargs = sub_add_kwargs
+        kwargs["action"] = ActionTypeHint(typehint=typehint, enable_path=enable_path, logger=logger)

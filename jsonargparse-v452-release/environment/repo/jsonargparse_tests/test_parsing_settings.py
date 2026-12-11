@@ -1,0 +1,754 @@
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
+from unittest.mock import patch
+from warnings import catch_warnings
+
+import pytest
+
+from jsonargparse import SUPPRESS, ActionYesNo, ArgumentError, Namespace, Unset, set_parsing_settings
+from jsonargparse._common import _UnsetType, get_parsing_setting
+from jsonargparse._typehints import UnvalidatedType
+from jsonargparse_tests.conftest import capture_logs, get_parse_args_stdout, get_parser_help, json_or_yaml_load
+from jsonargparse_tests.test_typehints import Optimizer
+
+
+@pytest.fixture(autouse=True)
+def auto_patch_parsing_settings():
+    with patch.dict("jsonargparse._common.parsing_settings"):
+        yield
+
+
+def test_get_parsing_setting_failure():
+    with pytest.raises(ValueError, match="Unknown parsing setting"):
+        get_parsing_setting("unknown_setting")
+
+
+# validate_defaults
+
+
+def test_set_validate_defaults_failure():
+    with pytest.raises(ValueError, match="validate_defaults must be a boolean"):
+        set_parsing_settings(validate_defaults="invalid")
+
+
+def test_validate_defaults_success(parser):
+    set_parsing_settings(validate_defaults=True)
+
+    parser.add_argument("--config", action="config")
+    parser.add_argument("--num", type=int, default=1)
+    parser.add_argument("--untyped", default=2)
+
+
+def test_validate_defaults_failure(parser):
+    set_parsing_settings(validate_defaults=True)
+
+    with pytest.raises(ValueError, match="Default value is not valid:"):
+        parser.add_argument("--num", type=int, default="x")
+
+
+@dataclass
+class DataWithDefault:
+    param: str = "foo"
+
+
+def test_validate_defaults_dataclass(parser):
+    set_parsing_settings(validate_defaults=True)
+
+    added_args = parser.add_class_arguments(DataWithDefault)
+    assert added_args == ["param"]
+
+
+# parse_optionals_as_positionals
+
+
+def test_set_parse_optionals_as_positionals_failure():
+    with pytest.raises(ValueError, match="parse_optionals_as_positionals must be a boolean"):
+        set_parsing_settings(parse_optionals_as_positionals="invalid")
+
+
+def test_parse_optionals_as_positionals_simple(parser, logger, subtests):
+    set_parsing_settings(parse_optionals_as_positionals=True)
+
+    parser.add_argument("p1", type=Optional[Literal["p1"]])
+    parser.add_argument("--o1", type=Optional[int])
+    parser.add_argument("--flag", default=False, nargs=0, action=ActionYesNo)
+    parser.add_argument("--o2", type=Optional[Literal["o2"]])
+    parser.add_argument("--o3")
+
+    with subtests.test("help"):
+        help_str = get_parser_help(parser)
+        assert " p1 [o1 [o2 [o3]]]" in help_str
+        assert "extra positionals are parsed as optionals in the order shown above" in help_str
+
+    with subtests.test("no extra positionals"):
+        cfg = parser.parse_args(["--o2=o2", "--o1=1", "p1"])
+        assert cfg == Namespace(p1="p1", o1=1, o2="o2", o3=None, flag=False)
+
+    with subtests.test("one extra positional"):
+        cfg = parser.parse_args(["--o2=o2", "p1", "2"])
+        assert cfg == Namespace(p1="p1", o1=2, o2="o2", o3=None, flag=False)
+
+    with subtests.test("two extra positionals"):
+        cfg = parser.parse_args(["p1", "3", "o2"])
+        assert cfg == Namespace(p1="p1", o1=3, o2="o2", o3=None, flag=False)
+
+    with subtests.test("three extra positionals"):
+        cfg = parser.parse_args(["p1", "3", "o2", "v3"])
+        assert cfg == Namespace(p1="p1", o1=3, o2="o2", o3="v3", flag=False)
+
+    with subtests.test("extra positional has precedence"):
+        cfg = parser.parse_args(["p1", "3", "o2", "--o1=4"])
+        assert cfg == Namespace(p1="p1", o1=3, o2="o2", o3=None, flag=False)
+
+    with subtests.test("extra positionals invalid values"):
+        with pytest.raises(ArgumentError) as ex:
+            parser.parse_args(["p1", "o2", "5"])
+        assert re.match('Parser key "o1".*Given value: o2', ex.value.message, re.DOTALL)
+
+        with pytest.raises(ArgumentError) as ex:
+            parser.parse_args(["p1", "6", "invalid"])
+        assert re.match('Parser key "o2".*Given value: invalid', ex.value.message, re.DOTALL)
+
+    parser.logger = logger
+    with subtests.test("unrecognized arguments"):
+        with capture_logs(logger) as logs:
+            with pytest.raises(ArgumentError, match="unrecognized arguments: --unk=x"):
+                parser.parse_args(["--unk=x"])
+        assert "Positional argument p1 missing, aborting _positional_optionals" in logs.getvalue()
+
+    with subtests.test("mixed unrecognized"):
+        with capture_logs(logger) as logs:
+            with pytest.raises(ArgumentError, match="unrecognized arguments: --unexpected arg xyz"):
+                parser.parse_args(["p1", "3", "--unexpected", "arg", "xyz"])
+        assert "unrecognized arguments: --unexpected arg xyz" in logs.getvalue()
+
+
+def test_parse_optionals_as_positionals_subcommands(parser, subparser, subtests):
+    set_parsing_settings(parse_optionals_as_positionals=True)
+
+    subparser.add_argument("p1", type=Optional[Literal["p1"]])
+    subparser.add_argument("--o1", type=Optional[int])
+    subparser.add_argument("--o2", type=Optional[Literal["o2"]])
+    parser.add_argument("--g1")
+    subcommands = parser.add_subcommands()
+    subcommands.add_subcommand("subcmd", subparser)
+
+    with subtests.test("help global"):
+        help_str = get_parser_help(parser)
+        assert " [g1]" not in help_str
+        assert "extra positionals are parsed as optionals in the order shown above" not in help_str
+
+    with subtests.test("help subcommand"):
+        help_str = get_parse_args_stdout(parser, ["subcmd", "-h"])
+        assert " p1 [o1 [o2]]" in help_str
+        assert "extra positionals are parsed as optionals in the order shown above" in help_str
+
+    with subtests.test("no extra positionals"):
+        cfg = parser.parse_args(["subcmd", "--o2=o2", "--o1=1", "p1"])
+        assert cfg.subcmd == Namespace(p1="p1", o1=1, o2="o2")
+
+    with subtests.test("one extra positional"):
+        cfg = parser.parse_args(["subcmd", "--o2=o2", "p1", "2"])
+        assert cfg.subcmd == Namespace(p1="p1", o1=2, o2="o2")
+
+    with subtests.test("two extra positionals"):
+        cfg = parser.parse_args(["subcmd", "p1", "3", "o2"])
+        assert cfg.subcmd == Namespace(p1="p1", o1=3, o2="o2")
+
+    with subtests.test("extra positionals invalid values"):
+        with pytest.raises(ArgumentError) as ex:
+            parser.parse_args(["subcmd", "p1", "o2", "5"])
+        assert re.match('Parser key "o1".*Given value: o2', ex.value.message, re.DOTALL)
+
+    with subtests.test("mixed unrecognized"):
+        with pytest.raises(ArgumentError, match="unrecognized arguments: --unexpected=arg"):
+            parser.parse_args(["subcmd", "p1", "3", "--unexpected=arg"])
+
+
+def test_optionals_as_positionals_usage_wrap(parser):
+    set_parsing_settings(parse_optionals_as_positionals=True)
+
+    parser.prog = "long_prog_name"
+    parser.add_argument("relatively_long_positional")
+    parser.add_argument("--first_long_optional")
+    parser.add_argument("--second_long_optional")
+
+    help_str = get_parser_help(parser, columns="80")
+    assert "usage: long_prog_name " in help_str
+    assert "                      relatively_long_positional" in help_str
+    assert "                      [first_long_optional [second_long_optional]]" in help_str
+
+
+@dataclass
+class DataOptions:
+    d1: int = 1
+
+
+def test_optionals_as_positionals_unsupported_arguments(parser):
+    set_parsing_settings(parse_optionals_as_positionals=True)
+
+    parser.add_argument("p1", type=Optional[Literal["p1"]])
+    parser.add_argument("--o1", type=Optimizer)
+    parser.add_argument("--o2", type=Optional[int])
+    parser.add_argument("--o3", type=DataOptions)
+    parser.add_argument("--o4.n1", type=float)
+
+    help_str = get_parser_help(parser)
+    assert " p1 [o2 [o3.d1 [o4.n1]]]" in help_str
+
+    help_str = get_parse_args_stdout(parser, ["--o1.help=Adam"])
+    assert "extra positionals are parsed as optionals in the order shown above" not in help_str
+
+
+# stubs_resolver_allow_py_files
+
+
+def test_set_print_completion_argument_failure():
+    with pytest.raises(ValueError, match="add_print_completion_argument must be a boolean"):
+        set_parsing_settings(add_print_completion_argument="invalid")
+
+
+def test_set_print_completion_argument_success():
+    set_parsing_settings(add_print_completion_argument=True)
+    assert get_parsing_setting("add_print_completion_argument")
+
+
+def test_set_stubs_resolver_allow_py_files_failure():
+    with pytest.raises(ValueError, match="stubs_resolver_allow_py_files must be a boolean"):
+        set_parsing_settings(stubs_resolver_allow_py_files="invalid")
+
+
+# omegaconf_absolute_to_relative_paths
+
+
+def test_set_omegaconf_absolute_to_relative_paths_failure():
+    with pytest.raises(ValueError, match="omegaconf_absolute_to_relative_paths must be a boolean"):
+        set_parsing_settings(omegaconf_absolute_to_relative_paths="invalid")
+
+
+# enable/disable-subclasses
+
+
+def test_default_subclass_disable_functions(subclass_behavior):
+    from jsonargparse._common import subclasses_disabled_selectors
+
+    set_parsing_settings(
+        subclasses_enabled=["is_pure_dataclass", "is_pydantic_model", "is_attrs_class", "is_final_class"]
+    )
+    assert not subclasses_disabled_selectors
+
+
+def test_unknown_subclass_disable_function():
+    with pytest.raises(ValueError, match="no function 'unknown_selector'"):
+        set_parsing_settings(subclasses_enabled=["unknown_selector"])
+
+
+def test_invalid_item_type_subclass_enable():
+    with pytest.raises(ValueError, match="Expected 'subclasses_enabled' list items to be types or strings"):
+        set_parsing_settings(subclasses_enabled=[123])
+
+
+def test_invalid_item_type_subclass_disable():
+    with pytest.raises(ValueError, match="Expected 'subclasses_disabled' list items to be types or functions"):
+        set_parsing_settings(subclasses_disabled=[123])
+
+
+# unset_sentinel
+
+
+def test_set_unset_sentinel_failure():
+    with pytest.raises(ValueError, match="unset_sentinel must be a boolean"):
+        set_parsing_settings(unset_sentinel="invalid")
+
+
+def test_unset_sentinel_default_is_none(parser):
+    assert get_parsing_setting("unset_sentinel") is None
+
+
+def test_unset_sentinel_get_defaults(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--num", type=int)
+    defaults = parser.get_defaults()
+    assert defaults.num is Unset
+
+
+def test_unset_sentinel_optional_int(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--num", type=Optional[int])
+
+    cfg = parser.parse_args([])
+    assert cfg.num is Unset
+
+    cfg = parser.parse_args(["--num=null"])
+    assert cfg.num is None
+
+    cfg = parser.parse_args(["--num=5"])
+    assert cfg.num == 5
+
+
+def test_unset_sentinel_explicit_none_default_stays_none(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--num", type=Optional[int], default=None)
+
+    cfg = parser.parse_args([])
+    assert cfg.num is None
+
+    defaults = parser.get_defaults()
+    assert defaults.num is None
+
+
+def test_unset_sentinel_dump_skip_unset(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--num", type=Optional[int])
+    parser.add_argument("--name", type=str, default="hello")
+
+    cfg = parser.parse_args([])
+    assert cfg.num is Unset
+    assert cfg.name == "hello"
+
+    dump_skip = parser.dump(cfg, skip_unset=True)
+    assert json_or_yaml_load(dump_skip) == {"name": "hello"}
+
+    dump_no_skip = parser.dump(cfg, skip_unset=False)
+    assert json_or_yaml_load(dump_no_skip) == {"num": "==UNSET==", "name": "hello"}
+
+
+@dataclass
+class UnsetListItem:
+    name: str
+    value: Optional[int]
+
+
+def test_unset_sentinel_dump_list_of_dataclasses(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--records", type=List[UnsetListItem])
+
+    cfg = parser.parse_args(['--records=[{"name":"a"},{"name":"b","value":2}]'])
+    assert cfg.records[0] == Namespace(name="a", value=Unset)
+    assert cfg.records[1] == Namespace(name="b", value=2)
+
+    dump_skip = parser.dump(cfg, skip_unset=True)
+    loaded_skip = json_or_yaml_load(dump_skip)
+    assert loaded_skip == {"records": [{"name": "a"}, {"name": "b", "value": 2}]}
+
+    dump_no_skip = parser.dump(cfg, skip_unset=False)
+    loaded_no_skip = json_or_yaml_load(dump_no_skip)
+    assert loaded_no_skip == {"records": [{"name": "a", "value": "==UNSET=="}, {"name": "b", "value": 2}]}
+
+
+def test_unset_sentinel_validate_skip_unset(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--num", type=int)
+    cfg = parser.parse_args([])
+    assert cfg.num is Unset
+
+    parser.validate(cfg, skip_unset=True)
+
+    with pytest.raises(TypeError, match="Expected a <class 'int'>"):
+        parser.validate(cfg, skip_unset=False)
+
+
+def test_unset_sentinel_required_arg(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--num", type=int, required=True)
+
+    with pytest.raises(ArgumentError, match="the following arguments are required: num"):
+        parser.parse_args([])
+
+
+def test_unset_repr():
+    assert repr(Unset) == "Unset"
+
+
+def test_unset_bool():
+    assert bool(Unset) is False
+    assert bool(not Unset) is True
+
+
+def test_unset_is_singleton():
+    assert _UnsetType() is Unset
+
+
+# add_function_arguments with unset_sentinel
+
+
+def test_unset_sentinel_function_arguments_no_default_is_unset(parser):
+    """Optional param with no default in function signature should be Unset when unset_sentinel=True."""
+    set_parsing_settings(unset_sentinel=True)
+
+    def my_func(num: Optional[int], name: str = "hello"):
+        pass  # pragma: no cover
+
+    parser.add_function_arguments(my_func)
+
+    cfg = parser.parse_args([])
+    assert cfg.num is Unset  # no default in signature → Unset
+    assert cfg.name == "hello"  # has default → kept
+
+    cfg = parser.parse_args(["--num=null"])
+    assert cfg.num is None  # explicitly set to null → None
+
+    cfg = parser.parse_args(["--num=5"])
+    assert cfg.num == 5
+
+
+def test_unset_sentinel_function_arguments_explicit_none_default_stays_none(parser):
+    """Optional param with explicit default=None in function signature stays None."""
+    set_parsing_settings(unset_sentinel=True)
+
+    def my_func(num: Optional[int] = None, flag: Optional[int] = 0):
+        pass  # pragma: no cover
+
+    parser.add_function_arguments(my_func)
+
+    cfg = parser.parse_args([])
+    assert cfg.num is None  # explicit default=None → None (not Unset)
+    assert cfg.flag == 0  # explicit default=0 → 0
+
+
+# Interaction between Unset and default SUPPRESS
+
+
+def test_unset_and_suppress_default_per_argument(parser):
+    """argument with default=SUPPRESS is absent from namespace even when unset_sentinel=True."""
+    set_parsing_settings(unset_sentinel=True)
+
+    # --opt has normal None default -> becomes Unset
+    parser.add_argument("--opt", type=Optional[int])
+    # --suppressed has default=SUPPRESS -> completely absent from namespace
+    parser.add_argument("--suppressed", type=int, default=SUPPRESS)
+
+    cfg = parser.parse_args([])
+    assert cfg.opt is Unset  # Unset sentinel for unprovided optional
+    assert not hasattr(cfg, "suppressed")  # SUPPRESS: key absent entirely
+
+    cfg = parser.parse_args(["--suppressed=42"])
+    assert cfg.suppressed == 42  # provided value is present normally
+    assert cfg.opt is Unset
+
+
+def test_unset_and_argument_default_suppress(parser):
+    """argument_default=SUPPRESS on the parser excludes all unprovided args; Unset is never assigned."""
+    set_parsing_settings(unset_sentinel=True)
+
+    # Use argument_default=SUPPRESS so all arguments start with SUPPRESS default
+    parser.argument_default = SUPPRESS
+    parser.add_argument("--num", type=int)
+    parser.add_argument("--name", type=str)
+
+    cfg = parser.parse_args([])
+    assert not hasattr(cfg, "num")  # completely absent, NOT Unset
+    assert not hasattr(cfg, "name")  # completely absent, NOT Unset
+
+    cfg = parser.parse_args(["--num=7"])
+    assert cfg.num == 7
+    assert not hasattr(cfg, "name")  # still absent
+
+
+def test_unset_parse_and_print_config(parser):
+    set_parsing_settings(unset_sentinel=True)
+
+    parser.add_argument("--num", type=int)
+    parser.add_argument("--name", type=str, default="a")
+    parser.add_argument("--cfg", action="config")
+
+    cfg = parser.parse_args(["--cfg={}"])
+    assert cfg == Namespace(num=Unset, name="a", cfg=[None])
+
+    out = get_parse_args_stdout(parser, ["--print_config"])
+    assert json_or_yaml_load(out) == {"num": "==UNSET==", "name": "a"}
+
+
+# validate_subclass_spec_in_any
+
+
+class AnySubclass:
+    def __init__(self, p: int = 0):
+        self.p = p
+
+
+def test_set_validate_subclass_spec_in_any_failure():
+    with pytest.raises(ValueError, match="validate_subclass_spec_in_any must be a boolean"):
+        set_parsing_settings(validate_subclass_spec_in_any="invalid")
+
+
+def test_validate_subclass_spec_in_any_default_is_false():
+    assert get_parsing_setting("validate_subclass_spec_in_any") is False
+
+
+def test_validate_subclass_spec_in_any_disabled_ignored_with_debug_log(parser, logger):
+    parser.logger = logger
+    parser.add_argument("--any", type=Any)
+
+    with capture_logs(logger) as logs:
+        cfg = parser.parse_args(['--any={"class_path": "nonexistent.Foo"}'])
+    assert cfg.any == {"class_path": "nonexistent.Foo"}
+    assert "Ignoring invalid subclass spec given as value for type Any" in logs.getvalue()
+
+
+def test_validate_subclass_spec_in_any_enabled_fails(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--any", type=Any)
+
+    with pytest.raises(ArgumentError, match="Invalid subclass spec given as value for type Any"):
+        parser.parse_args(['--any={"class_path": "nonexistent.Foo"}'])
+
+
+def test_validate_subclass_spec_in_any_enabled_valid_still_works(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--any", type=Any)
+
+    cfg = parser.parse_args([f'--any={{"class_path": "{__name__}.AnySubclass", "init_args": {{"p": 3}}}}'])
+    assert cfg.any == Namespace(class_path=f"{__name__}.AnySubclass", init_args=Namespace(p=3))
+
+
+def test_validate_subclass_spec_in_any_enabled_non_subclass_dict_kept(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--any", type=Any)
+
+    cfg = parser.parse_args(['--any={"a": 0, "b": 1}'])
+    assert cfg.any == {"a": 0, "b": 1}
+
+
+# validate_subclass_spec_in_any for object, which like Any accepts any value
+
+
+def test_validate_subclass_spec_in_any_object_disabled_kept(parser):
+    parser.add_argument("--obj", type=object)
+
+    cfg = parser.parse_args(['--obj={"class_path": "nonexistent.Foo"}'])
+    assert cfg.obj == {"class_path": "nonexistent.Foo"}
+
+
+def test_validate_subclass_spec_in_any_object_enabled_fails(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--obj", type=object)
+
+    with pytest.raises(ArgumentError, match="Invalid subclass spec given as value for type object"):
+        parser.parse_args(['--obj={"class_path": "nonexistent.Foo"}'])
+
+
+def test_validate_subclass_spec_in_any_enabled_union_object_fails(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--union", type=Optional[Union[AnySubclass, object]])
+
+    with pytest.raises(ArgumentError) as ctx:
+        parser.parse_args([f'--union={{"class_path": "{__name__}.AnySubclass", "init_args": {{"nope": 1}}}}'])
+    ctx.match("Does not validate against any of the Union subtypes")
+    ctx.match("Invalid subclass spec given as value for type object")
+
+
+# validate_subclass_spec_in_any for dict types that accept any value
+
+unvalidated_dict_type = Dict[str, UnvalidatedType("some.SomeType")]  # type: ignore[misc,valid-type]
+any_dict_types = [dict, Dict, Dict[str, Any], Dict[str, object], unvalidated_dict_type]
+
+
+@pytest.mark.parametrize("dict_type", any_dict_types)
+def test_validate_subclass_spec_in_any_dict_disabled_kept(parser, dict_type):
+    parser.add_argument("--dict", type=dict_type)
+
+    cfg = parser.parse_args(['--dict={"class_path": "nonexistent.Foo"}'])
+    assert cfg.dict == {"class_path": "nonexistent.Foo"}
+
+
+@pytest.mark.parametrize("dict_type", any_dict_types)
+def test_validate_subclass_spec_in_any_dict_enabled_fails(parser, dict_type):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--dict", type=dict_type)
+
+    with pytest.raises(ArgumentError, match="Invalid subclass spec given as value for type"):
+        parser.parse_args(['--dict={"class_path": "nonexistent.Foo"}'])
+
+
+@pytest.mark.parametrize("dict_type", any_dict_types)
+def test_validate_subclass_spec_in_any_dict_enabled_valid_kept_as_dict(parser, dict_type):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--dict", type=dict_type)
+    spec = {"class_path": f"{__name__}.AnySubclass", "init_args": {"p": 3}}
+
+    cfg = parser.parse_args([f"--dict={json.dumps(spec)}"])
+    assert cfg.dict == spec
+
+    assert json_or_yaml_load(parser.dump(cfg)) == {"dict": spec}
+    assert parser.instantiate(cfg).dict == spec
+
+
+@pytest.mark.parametrize("dict_type", any_dict_types)
+def test_validate_subclass_spec_in_any_dict_enabled_non_subclass_dict_kept(parser, dict_type):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--dict", type=dict_type)
+
+    cfg = parser.parse_args(['--dict={"a": 0, "b": 1}'])
+    assert cfg.dict == {"a": 0, "b": 1}
+
+
+def function_unresolvable_dict_subtype(d: Dict[str, "MisspelledType"] = {}):  # type: ignore[name-defined]  # noqa: F821
+    return d  # pragma: no cover
+
+
+def test_validate_subclass_spec_in_any_enabled_unresolvable_dict_subtype_fails(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_function_arguments(function_unresolvable_dict_subtype, "fn")
+
+    with pytest.raises(ArgumentError, match=r"Invalid subclass spec given as value for type Dict\[str, Unvalidated<"):
+        parser.parse_args(['--fn.d={"class_path": "nonexistent.Foo"}'])
+
+
+def test_validate_subclass_spec_in_any_enabled_validated_dict_unaffected(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--dict", type=Dict[str, str])
+
+    cfg = parser.parse_args(['--dict={"class_path": "nonexistent.Foo"}'])
+    assert cfg.dict == {"class_path": "nonexistent.Foo"}
+
+
+class SpecTypedDict(TypedDict):
+    class_path: str
+
+
+def test_validate_subclass_spec_in_any_enabled_typed_dict_unaffected(parser):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--dict", type=SpecTypedDict)
+
+    cfg = parser.parse_args(['--dict={"class_path": "nonexistent.Foo"}'])
+    assert cfg.dict == {"class_path": "nonexistent.Foo"}
+
+
+@pytest.mark.parametrize("dict_type", [Dict[str, Any], Dict[str, object]])
+def test_validate_subclass_spec_in_any_disabled_union_dict_swallows(parser, dict_type):
+    parser.add_argument("--union", type=Optional[Union[AnySubclass, dict_type]])
+
+    cfg = parser.parse_args([f'--union={{"class_path": "{__name__}.AnySubclass", "init_args": {{"nope": 1}}}}'])
+    assert cfg.union == {"class_path": f"{__name__}.AnySubclass", "init_args": {"nope": 1}}
+
+
+@pytest.mark.parametrize("dict_type", [Dict[str, Any], Dict[str, object]])
+def test_validate_subclass_spec_in_any_enabled_union_dict_fails(parser, dict_type):
+    set_parsing_settings(validate_subclass_spec_in_any=True)
+    parser.add_argument("--union", type=Optional[Union[AnySubclass, dict_type]])
+
+    with pytest.raises(ArgumentError) as ctx:
+        parser.parse_args([f'--union={{"class_path": "{__name__}.AnySubclass", "init_args": {{"nope": 1}}}}'])
+    ctx.match("Does not validate against any of the Union subtypes")
+    ctx.match("Invalid subclass spec given as value for type Dict")
+
+
+# instantiate_subclass_spec_in_any
+
+
+any_subclass_spec = {"class_path": f"{__name__}.AnySubclass", "init_args": {"p": 3}}
+any_subclass_namespace = Namespace(class_path=f"{__name__}.AnySubclass", init_args=Namespace(p=3))
+
+
+def test_set_instantiate_subclass_spec_in_any_failure():
+    with pytest.raises(ValueError, match="instantiate_subclass_spec_in_any must be a boolean"):
+        set_parsing_settings(instantiate_subclass_spec_in_any="invalid")
+
+
+def test_instantiate_subclass_spec_in_any_default_is_none():
+    assert get_parsing_setting("instantiate_subclass_spec_in_any") is None
+
+
+def test_instantiate_subclass_spec_in_any_enabled(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=True)
+    parser.add_argument("--any", type=Any)
+
+    cfg = parser.parse_args([f"--any={json.dumps(any_subclass_spec)}"])
+    assert cfg.any == any_subclass_namespace
+
+    with catch_warnings(record=True) as warns:
+        init = parser.instantiate(cfg)
+    assert warns == []
+    assert isinstance(init.any, AnySubclass)
+    assert init.any.p == 3
+
+
+def test_instantiate_subclass_spec_in_any_disabled(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=False)
+    parser.add_argument("--any", type=Any)
+
+    cfg = parser.parse_args([f"--any={json.dumps(any_subclass_spec)}"])
+    assert cfg.any == any_subclass_namespace
+
+    with catch_warnings(record=True) as warns:
+        init = parser.instantiate(cfg)
+    assert warns == []
+    assert init.any == any_subclass_namespace
+
+    assert json_or_yaml_load(parser.dump(cfg)) == {"any": any_subclass_spec}
+
+
+def test_instantiate_subclass_spec_in_any_object(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=True)
+    parser.add_argument("--obj", type=object)
+
+    cfg = parser.parse_args([f"--obj={json.dumps(any_subclass_spec)}"])
+    assert cfg.obj == any_subclass_namespace
+    init = parser.instantiate(cfg)
+    assert isinstance(init.obj, AnySubclass)
+    assert init.obj.p == 3
+
+
+def test_instantiate_subclass_spec_in_any_object_disabled(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=False)
+    parser.add_argument("--obj", type=object)
+
+    cfg = parser.parse_args([f"--obj={json.dumps(any_subclass_spec)}"])
+    init = parser.instantiate(cfg)
+    assert init.obj == any_subclass_namespace
+    assert json_or_yaml_load(parser.dump(cfg)) == {"obj": any_subclass_spec}
+
+
+class AnyInitArg:
+    def __init__(self, a: Any = None):
+        self.a = a
+
+
+def test_instantiate_subclass_spec_in_any_disabled_as_init_arg(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=False)
+    parser.add_subclass_arguments(AnyInitArg, "cls")
+
+    spec = {"class_path": f"{__name__}.AnyInitArg", "init_args": {"a": any_subclass_spec}}
+    cfg = parser.parse_args([f"--cls={json.dumps(spec)}"])
+    assert cfg.cls.init_args.a == any_subclass_namespace
+
+    init = parser.instantiate(cfg)
+    assert isinstance(init.cls, AnyInitArg)
+    assert init.cls.a == any_subclass_namespace
+
+
+def test_instantiate_subclass_spec_in_any_disabled_nested_in_list_and_dict(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=False)
+    parser.add_argument("--any", type=Any)
+
+    cfg = parser.parse_args([f"--any={json.dumps({'k': [any_subclass_spec]})}"])
+    init = parser.instantiate(cfg)
+    assert init.any == {"k": [any_subclass_namespace]}
+
+
+def test_instantiate_subclass_spec_in_any_disabled_unvalidated_type(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=False)
+    parser.add_argument("--unvalidated", type=UnvalidatedType("some.SomeType"))
+
+    cfg = parser.parse_args([f"--unvalidated={json.dumps(any_subclass_spec)}"])
+    init = parser.instantiate(cfg)
+    assert init.unvalidated == any_subclass_namespace
+
+
+def test_instantiate_subclass_spec_in_any_disabled_invalid_spec_kept(parser):
+    set_parsing_settings(instantiate_subclass_spec_in_any=False)
+    parser.add_argument("--any", type=Any)
+
+    cfg = parser.parse_args(['--any={"class_path": "nonexistent.Foo"}'])
+    init = parser.instantiate(cfg)
+    assert init.any == {"class_path": "nonexistent.Foo"}

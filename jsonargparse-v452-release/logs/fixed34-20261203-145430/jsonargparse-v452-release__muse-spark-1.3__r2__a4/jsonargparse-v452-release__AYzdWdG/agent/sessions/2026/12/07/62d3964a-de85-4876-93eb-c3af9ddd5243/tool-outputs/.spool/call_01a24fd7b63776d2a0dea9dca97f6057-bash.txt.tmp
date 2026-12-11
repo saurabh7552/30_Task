@@ -1,0 +1,31 @@
+        self._print_config = print_config
+        if version is not None:
+            self.add_argument(
+                "--version", action="version", version="%(prog)s " + version, help="Print version and exit."
+            )
+
+    ## Parsing methods ##
+
+    def _parse_known_args_internal(self, args=None, namespace=None, *, argcomplete: bool = False):
+        if argcomplete:
+            namespace = get_argcomplete_namespace(self, namespace)
+        try:
+            with (
+                parser_context(parent_parser=self, lenient_check=True),
+                ActionTypeHint.subclass_arg_context(self),
+                suppress_required_actions(self),
+            ):
+                kwargs = {}
+                if _parse_known_has_intermixed:
+                    kwargs["intermixed"] = False
+                namespace, args = self._parse_known_args(args, namespace, **kwargs)
+        except argparse.ArgumentError as ex:
+            self.error(str(ex), ex)
+
+        return namespace, args
+
+    def _positional_optionals(self, cfg, unk):
+        if len(unk) == 0 or not supports_optionals_as_positionals(self):
+            return cfg, unk
+
+        for action in get_optionals_as_positionals_actions(self, include_positionals=True):

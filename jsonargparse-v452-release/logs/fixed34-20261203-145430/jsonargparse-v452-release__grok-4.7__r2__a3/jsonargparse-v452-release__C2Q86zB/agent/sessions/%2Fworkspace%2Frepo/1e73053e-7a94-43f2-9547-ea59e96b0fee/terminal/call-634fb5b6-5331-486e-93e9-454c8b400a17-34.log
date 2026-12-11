@@ -1,0 +1,160 @@
+                isinstance(v, (str, Namespace, dict))
+                or is_subclass_spec(v)
+                or (isinstance(v, list) and any(is_subclass_spec(e) for e in v))
+                or (isinstance(v, dict) and any(is_subclass_spec(e) for e in v.values()))
+            )
+
+        with ActionTypeHint.sub_defaults_context():
+            parser._apply_actions(cfg, skip_fn=skip_sub_defaults_apply, prev_cfg=cfg.clone())
+
+    @staticmethod
+    def supports_append(action):
+        typehint = typehint_from_action(action)
+        typehint_origin = get_typehint_origin(typehint)
+        return typehint and (
+            typehint_origin in sequence_origin_types
+            or (
+                typehint_origin == Union
+                and any(get_typehint_origin(x) in sequence_origin_types for x in typehint.__args__)
+            )
+        )
+
+    def serialize(self, value, dump_kwargs=None):
+        sub_add_kwargs = getattr(self, "sub_add_kwargs", {})
+        with dump_kwargs_context(dump_kwargs):
+            if _is_action_value_list(self):
+                return [
+                    adapt_typehints(
+                        v,
+                        self._typehint,
+                        default=self.default,
+                        serialize=True,
+                        sub_add_kwargs=sub_add_kwargs,
+                        logger=self.logger,
+                    )
+                    for v in value
+                ]
+            return adapt_typehints(
+                value,
+                self._typehint,
+                default=self.default,
+                serialize=True,
+                sub_add_kwargs=sub_add_kwargs,
+                logger=self.logger,
+            )
+
+    def __call__(self, *args, **kwargs):
+        """Parses an argument validating against the corresponding type hint.
+
+        Raises:
+            TypeError: If the argument is not valid.
+        """
+        if len(args) == 0:
+            kwargs["_typehint"] = self._typehint
+            kwargs["_enable_path"] = self._enable_path
+            if "nargs" in kwargs and kwargs["nargs"] == 0:
+                raise ValueError("ActionTypeHint does not allow nargs=0.")
+            return ActionTypeHint(**kwargs)
+        parser, cfg, val, opt_str = args
+        if not (self.nargs == "?" and val is None):
+            # the option string can be an alias of the dest, i.e. another accepted name for it
+            option = self.get_option_string_base(opt_str)
+            if option:
+                if opt_str.startswith(f"{option}.init_args."):
+                    sub_opt = opt_str[len(f"{option}.init_args.") :]
+                else:
+                    sub_opt = opt_str[len(f"{option}.") :]
+                val = NestedArg(key=sub_opt, val=val)
+            append = isinstance(opt_str, str) and opt_str.endswith("+") and opt_str[:-1] in self.option_strings
+            val = self._check_type_(val, append=append, cfg=cfg, mode=parser.parser_mode)
+            if is_subclass_spec(val):
+                prev_val = cfg.get(self.dest)
+                if is_subclass_spec(prev_val) and "init_args" in prev_val:
+                    ActionTypeHint.discard_init_args_on_class_path_change(
+                        self,
+                        prev_val.init_args,
+                        val.get("init_args"),
+                    )
+        cfg.update(val, self.dest)
+        return None
+
+    def get_option_string_base(self, opt_str) -> str | None:
+        """Returns the option string of which opt_str is a sub-option, e.g. '--x' for '--x.y'."""
+        if not isinstance(opt_str, str):
+            return None
+        return next((o for o in self.option_strings if opt_str.startswith(f"{o}.")), None)
+
+    def _check_type(self, value, append=False, cfg=None, mode=None):
+        islist = _is_action_value_list(self)
+        if not islist:
+            value = [value]
+        for num, val in enumerate(value):
+            try:
+                orig_val = val
+                enable_path = self._enable_path and not isinstance(val, NestedArg)
+                try:
+                    val, config_path = parse_value_or_config(val, enable_path=enable_path)
+                except get_loader_exceptions():
+                    config_path = None
+                path_meta = val.pop("__path__", None) if isinstance(val, dict) else None
+                # a single sub-config appended to a list becomes one more list item
+                appended_subconfig = append and config_path is not None and not isinstance(val, list)
+
+                unset_sentinel = get_parsing_setting("unset_sentinel")
+                prev_val = cfg.get(self.dest) if cfg else unset_sentinel
+                if prev_val is unset_sentinel and not sub_defaults.get() and is_subclass_spec(self.default):
+                    prev_val = Namespace(class_path=self.default["class_path"])
+
+                kwargs = {
+                    "sub_add_kwargs": getattr(self, "sub_add_kwargs", {}),
+                    "prev_val": prev_val,
+                    "orig_val": orig_val,
+                    "append": append,
+                    "enable_path": enable_path,
+                    "logger": self.logger,
+                }
+                try:
+                    with load_config_path_context(config_path), change_to_path_dir(config_path):
+                        val = adapt_typehints(val, self._typehint, **kwargs)
+                except ValueError as ex:
+                    if orig_val == "-" and isinstance(getattr(ex, "parent", None), PathError):
+                        raise ex
+                    try:
+                        if isinstance(orig_val, str):
+                            with load_config_path_context(config_path), change_to_path_dir(config_path):
+                                val = adapt_typehints(orig_val, self._typehint, default=self.default, **kwargs)
+                            ex = None
+                    except ValueError:
+                        if (
+                            lenient_check.get()
+                            and mode == "omegaconf+"
+                            and isinstance(orig_val, str)
+                            and "${" in orig_val
+                        ):
+                            ex = None
+                        elif self._enable_path and config_path is None and isinstance(orig_val, str):
+                            msg = f"\n- Expected a path but {orig_val} either not accessible or invalid\n- "
+                            raise type(ex)(msg + str(ex)) from ex
+                    if ex:
+                        raise ex
+
+                if isinstance(val, (Namespace, dict)):
+                    if path_meta is not None:
+                        val["__path__"] = path_meta
+                    if config_path is not None:
+                        val["__path__"] = config_path
+                elif appended_subconfig and isinstance(val, list) and isinstance(val[-1], (Namespace, dict)):
+                    val[-1]["__path__"] = config_path
+                value[num] = val
+            except (TypeError, ValueError) as ex:
+                if self._is_valid_string(val):
+                    value[num] = val
+                else:
+                    elem = "" if not islist else f" element {num + 1}"
+                    error = indent_text(str(ex))
+                    raise TypeError(f'Parser key "{self.dest}"{elem}:\n{error}') from ex
+        return value if islist else value[0]
+
+    def _is_valid_string(self, value):
+        typehint = self._typehint
+        return isinstance(value, str) and (

@@ -1,0 +1,86 @@
+        sys.stderr.write(f"error: {message}\n")
+        self.exit(2)
+
+    @renamed_parameter_warning({"cfg": "namespace"}, stacklevel=2)
+    def validate(
+        self,
+        namespace: Namespace,
+        skip_unset: bool = True,
+        skip_required: bool = False,
+        branch: str | None = None,
+        **kwargs,
+    ) -> None:
+        """Checks that the content of a given configuration object conforms with the parser.
+
+        Args:
+            namespace: The configuration object to check.
+            skip_unset: Whether to skip checking of values that are the configured None/Unset value.
+            skip_required: Whether to skip checking required arguments.
+            branch: Base key in case cfg corresponds only to a branch.
+
+        Raises:
+
+        Args:
+            namespace: The configuration object to strip.
+
+        Returns:
+            The stripped configuration object.
+        """
+        cfg = namespace.clone()
+
+        del_keys = []
+        for key in cfg.keys():
+            if find_action(self, key) is None and not is_meta_key(key):
+                del_keys.append(key)
+
+        for key in del_keys:
+            del cfg[key]
+
+        return cfg
+
+    @renamed_parameter_warning({"cfg": "namespace"}, stacklevel=2)
+    def get_config_files(self, namespace: Namespace) -> list[str]:
+        """Returns a list of loaded config file paths.
+
+        Args:
+            namespace: The configuration object.
+
+        Returns:
+            Paths to loaded config files.
+        """
+        cfg_files = []
+        if "__default_config__" in namespace:
+            cfg_files.append(namespace["__default_config__"])
+        unset_sentinel = get_parsing_setting("unset_sentinel")
+        for action in filter_non_parsing_actions(self._actions):
+            if (
+                isinstance(action, ActionConfigFile)
+                and action.dest in namespace
+                and namespace[action.dest] is not unset_sentinel
+            ):
+                cfg_files.extend(p for p in namespace[action.dest] if p is not None)
+        return cfg_files
+
+    def format_help(self) -> str:
+        defaults = None
+        if len(self._default_config_files) > 0:
+            note = "no existing default config file found."
+            try:
+                defaults = self.get_defaults()
+                if "__default_config__" in defaults:
+                    config_files = defaults["__default_config__"]
+                    if isinstance(config_files, list):
+                        config_files = [str(x) for x in config_files]
+                    note = f"default values below are the ones overridden by the contents of: {config_files}"
+            except argparse.ArgumentError as ex:
+                note = f"tried getting defaults considering default_config_files but failed due to: {ex}"
+            group = self._default_config_files_group
+            group.description = f"{self._default_config_files}, Note: {note}"
+        with restore_suppressed_required(), parser_context(parent_parser=self, defaults_cache=defaults):
+            help_str = super().format_help()
+        return help_str
+
+    def print_usage(self, *args, **kwargs) -> None:
+        with parser_context(parent_parser=self):
+            return super().print_usage(*args, **kwargs)
+

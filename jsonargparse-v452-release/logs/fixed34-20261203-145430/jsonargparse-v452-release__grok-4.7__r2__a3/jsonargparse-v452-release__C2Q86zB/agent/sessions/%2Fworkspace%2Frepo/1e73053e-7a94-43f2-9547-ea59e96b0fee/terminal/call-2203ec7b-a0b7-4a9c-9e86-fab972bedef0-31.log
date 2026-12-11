@@ -1,0 +1,42 @@
+diff --git a/jsonargparse/_namespace.py b/jsonargparse/_namespace.py
+index 25e89ca..45a478e 100755
+--- a/jsonargparse/_namespace.py
++++ b/jsonargparse/_namespace.py
+@@ -169,14 +169,31 @@ class Namespace(argparse.Namespace):
+ 
+     def as_dict(self) -> dict[str, Any]:
+         """Converts the nested namespaces into nested dictionaries."""
++
++        def contains_namespace(value) -> bool:
++            if isinstance(value, Namespace):
++                return True
++            if isinstance(value, dict):
++                return any(contains_namespace(v) for v in value.values())
++            if isinstance(value, list):
++                return any(contains_namespace(v) for v in value)
++            return False
++
++        def convert(value):
++            if isinstance(value, Namespace):
++                return value.as_dict()
++            if isinstance(value, dict):
++                return {k: convert(v) for k, v in value.items()}
++            if isinstance(value, list):
++                return [convert(v) for v in value]
++            return value
++
+         dic = {}
+         for key, val in vars(self).items():
+             if isinstance(val, Namespace):
+                 val = val.as_dict()
+-            elif isinstance(val, dict) and val != {} and all(isinstance(v, Namespace) for v in val.values()):
+-                val = {k: v.as_dict() for k, v in val.items()}
+-            elif isinstance(val, list) and val != [] and all(isinstance(v, Namespace) for v in val):
+-                val = [v.as_dict() for v in val]
++            elif isinstance(val, (dict, list)) and contains_namespace(val):
++                val = convert(val)
+             dic[del_clash_mark(key)] = val
+         return dic
+ 
+======= TYPEHINTS CALL =======
+--: line 1: rg: command not found

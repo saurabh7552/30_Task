@@ -1,0 +1,20 @@
+    from ._typehints import mapping_origin_types, sequence_origin_types, tuple_set_origin_types
+
+    choices = []
+    typehint_origin = get_typehint_origin(typehint)
+    if typehint_origin == Union:
+        for subtype in typehint.__args__:
+            if subtype is NoneType:
+                continue
+            choices.extend(get_help_class_choices(subtype))
+    elif is_typed_dict(typehint):
+        choices = [typehint.__name__]  # typed dicts don't accept a class path, only their name
+    elif typehint_origin in sequence_origin_types.union(tuple_set_origin_types):
+        for subtype in getattr(typehint, "__args__", None) or ():
+            choices.extend(get_help_class_choices(subtype))
+    elif typehint_origin in mapping_origin_types:
+        for subtype in (getattr(typehint, "__args__", None) or ())[1:]:
+            choices.extend(get_help_class_choices(subtype))
+    else:
+        choices = get_all_subclass_paths(typehint)
+    return choices
