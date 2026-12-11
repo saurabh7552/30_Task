@@ -1,0 +1,165 @@
+crdt/abstract_type.go:73:	// tombstones on every call (deleteRange when many head-deletes accumulate,
+crdt/abstract_type.go:189:		// move-aware Get/Slice/deleteRange: when an element is moved TO the end,
+crdt/cache_invalidation_test.go:14:// never fires. deleteRange then walks from a stale firstLiveFromStart and
+crdt/coverage_test.go:326:// ── YArray.deleteRange via Move (covers deleteRange path) ────────────────────
+crdt/coverage_test.go:1299:// ── YArray.deleteRange: all uncovered branches ───────────────────────────────
+crdt/item.go:190:		// re-walks; otherwise deleteRange would start from a stale head and
+crdt/item.go:391:// caller (deleteRange) performs the precise updateMarkerChanges(index, -len)
+crdt/item.go:492:	// deleteRange updateMarkerChanges below operates on an empty set whenever a
+crdt/search_marker_test.go:631:	// deleteRange positions its start via findMarkerMut (now move-aware) and
+crdt/search_marker_test.go:680:// TestSearchMarker_DeleteRange_MatchesCold_Random exercises deleteRange's
+crdt/search_marker_test.go:710:// TestSearchMarker_DeleteRange_MatchesCold_Tail exercises the deleteRange
+crdt/search_marker_test.go:715:// yarray.go's deleteRange). Content is cyclicText (not a uniform character)
+crdt/search_marker_test.go:727:	// deleteRange's "counted < index: split at the start of the deletion"
+crdt/search_marker_test.go:799:// YText.currentAttributesAt's !hasFormatting short-circuit (returns empty
+crdt/search_marker_test.go:818:			// currentAttributesAt is consulted here (it flips true only once
+crdt/search_marker_test.go:1068:	// gcTxnDeleteSet's content-swap or deleteRange's accounting), because it
+crdt/search_marker_test.go:1142:// deleteRange's index<=0 branch (yarray.go) ALWAYS resolves the head item via
+crdt/search_marker_test.go:1167:			want = want[1:] // head delete, mirrors deleteRange's index<=0 path
+crdt/undo.go:426:		// The item.delete calls above bypass deleteRange's marker shift, so
+crdt/undo_move_test.go:19:// Undo's direct item.delete bypasses deleteRange's marker shift; a marker past
+crdt/yarray.go:400:		// no tombstone reaches the wire. Boundary rules match deleteRange on
+crdt/yarray.go:420:	deleteRange(&a.abstractType, txn, index, length)
+crdt/yarray.go:810:// deleteRange is shared by YArray and YText to delete a logical range.
+crdt/yarray.go:811:func deleteRange(t *abstractType, txn *Transaction, index, length int) {
+crdt/yarray.go:836:		// handled by the existing skip branch below. Closes the deleteRange
+crdt/yarray.go:859:		// the SAME one Get/Slice/ForEach use to resolve values — so deleteRange's
+crdt/yarray_move_delete_test.go:3:// Move-aware deleteRange tests (#181): on an array with an active ContentMove,
+crdt/yarray_move_delete_test.go:212:// defensive guard in deleteRange's renderAt branch (#181 follow-up). Under
+crdt/yarray_move_insert_test.go:6:// move-aware Get/Slice/deleteRange would place rendered index i.
+crdt/ytext.go:308://     (computed via currentAttributesAt). Typing at the end of bold
+diff --git a/crdt/doc.go b/crdt/doc.go
+index f025a2f..9159cc3 100644
+--- a/crdt/doc.go
++++ b/crdt/doc.go
+@@ -634,9 +634,17 @@ func (d *Doc) transactInternal(ctx context.Context, fn func(*Transaction) error,
+ 		// Yjs handles this with a per-item keep flag; we take the conservative
+ 		// position of disabling auto-GC entirely while any UndoManager is
+ 		// registered. RunGC remains available as the explicit manual entry point.
++		// Yjs cleanupYTextAfterTransaction: after a remote transaction,
++		// tidy formatting its deletions left empty. Runs before GC so the
++		// markers it tombstones are GC'd and merged with this commit.
++		if !txn.Local {
++			cleanupYTextAfterTransaction(txn)
++		}
++
+ 		if d.gc && d.undoManagerCount == 0 {
+ 			gcTxnDeleteSet(d, txn)
+ 		}
++		mergeTransactionStructs(txn)
+ 
+ 		// Mark the transaction committed BEFORE releasing the lock so the
+ 		// txn-scoped accessors fail loudly from observers (which receive the
+diff --git a/crdt/transaction.go b/crdt/transaction.go
+index 7f31ef1..5acdb6c 100644
+--- a/crdt/transaction.go
++++ b/crdt/transaction.go
+@@ -347,6 +347,108 @@ func tryMergeWithLefts(txn *Transaction) {
+ 	}
+ }
+ 
++// findIndexSSGo returns the index of the last struct whose clock is <=
++// clock (the struct that contains clock when clock is inside a struct).
++func findIndexSSGo(items []*Item, clock uint64) int {
++	idx := sort.Search(len(items), func(i int) bool { return items[i].ID.Clock > clock }) - 1
++	if idx < 0 {
++		return 0
++	}
++	return idx
++}
++
++// tryMergeWithLeftsAt merges structs[pos] leftwards as far as Yjs
++// tryToMergeWithLefts does, returning how many structs were absorbed.
++func tryMergeWithLeftsAt(store *StructStore, client ClientID, pos int) int {
++	merged := 0
++	for pos > 0 {
++		items := store.clients[client]
++		if pos >= len(items) {
++			break
++		}
++		right := items[pos]
++		left := items[pos-1]
++		if left.Deleted != right.Deleted {
++			break
++		}
++		// The sweep is YText's: Yjs merges structs of every type at
++		// transaction cleanup, but ygo's other types rely on their current
++		// item splits (moves, map entries), so only text-parented items
++		// are merged here.
++		if right.Parent == nil {
++			break
++		}
++		switch right.Parent.owner.(type) {
++		case *YText, *YXmlText:
++		default:
++			return merged
++		}
++		if !tryMergeWithLeft(right, store) {
++			break
++		}
++		merged++
++		pos--
++	}
++	return merged
++}
++
++// mergeTransactionStructs mirrors the merge passes at the end of Yjs
++// cleanupTransactions: tryMergeDeleteSet over this transaction's delete
++// set, then a right-to-left merge sweep over every client whose state
++// advanced, then the split halves recorded in mergeStructs. Without it a
++// peer that built a run item by item (or deleted it item by item) keeps a
++// different item split from a peer that received the same history merged,
++// so their encoded states diverge.
++func mergeTransactionStructs(txn *Transaction) {
++	if txn.afterState == nil {
++		return
++	}
++	store := txn.doc.store
++	// tryMergeDeleteSet
++	for client, ranges := range txn.deleteSet.clients {
++		for di := len(ranges) - 1; di >= 0; di-- {
++			r := ranges[di]
++			items := store.clients[client]
++			if len(items) == 0 || r.Len == 0 {
++				continue
++			}
++			mostRight := 1 + findIndexSSGo(items, r.Clock+r.Len-1)
++			if mostRight > len(items)-1 {
++				mostRight = len(items) - 1
++			}
++			for si := mostRight; si > 0; {
++				items = store.clients[client]
++				if si >= len(items) || items[si].ID.Clock < r.Clock {
++					break
++				}
++				si -= 1 + tryMergeWithLeftsAt(store, client, si)
++			}
++		}
++	}
++	// Merge sweep over clients whose clock advanced in this transaction.
++	for client, afterClock := range txn.afterState {
++		beforeClock := txn.beforeState.Clock(client)
++		if beforeClock == afterClock {
++			continue
++		}
++		items := store.clients[client]
++		if len(items) == 0 {
++			continue
++		}
++		firstChangePos := findIndexSSGo(items, beforeClock)
++		if firstChangePos < 1 {
++			firstChangePos = 1
++		}
++		for i := len(items) - 1; i >= firstChangePos; {
++			i -= 1 + tryMergeWithLeftsAt(store, client, i)
++			if i >= len(store.clients[client]) {
++				i = len(store.clients[client]) - 1
++			}
++		}
++	}
++	tryMergeWithLefts(txn)
++}
++
+ // tryMergeWithLeft attempts to absorb item into item.Left. Returns true when
+ // the merge succeeded. Conditions, all required:
+ //   - both items share the same client, parent, ParentSub, MovedBy, and Deleted state

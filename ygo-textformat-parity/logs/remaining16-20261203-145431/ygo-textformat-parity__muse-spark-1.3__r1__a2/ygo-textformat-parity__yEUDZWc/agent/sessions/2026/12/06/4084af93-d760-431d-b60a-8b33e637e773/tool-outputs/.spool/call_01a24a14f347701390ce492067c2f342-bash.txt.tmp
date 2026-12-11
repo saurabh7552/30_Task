@@ -1,0 +1,21 @@
+		}
+
+		// Step 2: restore items that were deleted by the captured transaction by
+		// RE-INSERTING a copy of their content as new items (redoItem). Flipping
+		// Deleted=false in place produced no wire record, so the restoration never
+		// propagated and a back-sync from a peer (which still had the tombstone)
+		// re-deleted it locally. Re-inserting makes undo a real, convergent insert.
+		// Collect targets first, then redo (integrate appends new items to the
+		// store, which we must not visit as restore targets). Items inserted in
+		// the same stack item were created and deleted within it, so they stay
+		// deleted (Yjs popStackItem).
+		var toRedo []*Item
+		pass := &redoPass{set: make(map[*Item]struct{}), insertions: item.insertions, others: others}
+		u.iterateItems(txn, item.deletions, func(it *Item) {
+			if !it.Deleted || !u.itemInScope(it) || item.insertions.IsDeleted(it.ID) {
+				return
+			}
+			// Content freed by GC cannot be restored.
+			if _, isGC := it.Content.(*ContentDeleted); isGC {
+				return
+			}

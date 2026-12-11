@@ -1,0 +1,21 @@
+	case map[string]any:
+		e.WriteUint8(118)
+		e.WriteVarUint(uint64(len(val)))
+		// Sort keys for deterministic encoding; Go map iteration is random (N-M3).
+		keys := make([]string, 0, len(val))
+		for k := range val {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			e.WriteVarString(k)
+			e.WriteAny(val[k])
+		}
+	default:
+		// Silently encoding unsupported types as null causes data loss. Panic
+		// loudly so programming errors (channels, funcs, etc.) are caught
+		// immediately rather than silently corrupting documents (N-M2).
+		panic(fmt.Sprintf("encoding: unsupported type %T passed to WriteAny", v))
+	}
+}
+

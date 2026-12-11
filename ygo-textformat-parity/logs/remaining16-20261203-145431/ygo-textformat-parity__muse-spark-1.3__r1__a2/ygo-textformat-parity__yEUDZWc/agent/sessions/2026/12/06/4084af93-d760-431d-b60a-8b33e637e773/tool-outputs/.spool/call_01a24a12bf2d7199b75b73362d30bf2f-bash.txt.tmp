@@ -1,0 +1,76 @@
+		}
+		p.moves[parent] = idx
+	}
+	return idx[target]
+}
+
+// redoMove gives target, the restored copy of mv's deleted target, a new move
+// right after mv. Callers pass the original's live moves in rising priority,
+// so the copies rank as the originals did. mv is tombstoned and redone as the
+// new move, so undoing mv's insertion deletes that and a redone link never
+// sits on a live item.
+func (u *UndoManager) redoMove(txn *Transaction, mv, target *Item) {
+	origin, originRight := neighbourOrigins(mv, mv.Right)
+	m := &Item{
+		ID:          ID{Client: txn.doc.clientID, Clock: txn.doc.store.NextClock(txn.doc.clientID)},
+		Origin:      origin,
+		OriginRight: originRight,
+		Left:        mv,
+		Parent:      mv.Parent,
+		Content:     NewContentMove(&target.ID, mv.Content.(*ContentMove).TargetLen),
+	}
+	mid := m.ID
+	mv.redone = &mid
+	m.integrate(txn, 0)
+	mv.delete(txn)
+}
+
+// yjsMergeable reports whether Yjs would hold left and right as one struct
+// (Item.mergeWith): adjacent, clock-contiguous, same origins and state, and
+// content that merges. Map entries and moved items are never grouped.
+func yjsMergeable(left, right *Item) bool {
+	n := left.Content.Len()
+	if left.Right != right || left.ID.Client != right.ID.Client || n == 0 ||
+		left.ID.Clock+uint64(n) != right.ID.Clock || left.Deleted != right.Deleted ||
+		left.redone != nil || right.redone != nil || left.MovedBy != nil || right.MovedBy != nil ||
+		left.ParentSub != nil || right.ParentSub != nil ||
+		!originIDEquals(right.Origin, &ID{Client: left.ID.Client, Clock: left.ID.Clock + uint64(n) - 1}) ||
+		!originIDEquals(left.OriginRight, right.OriginRight) {
+		return false
+	}
+	switch left.Content.(type) {
+	case *ContentAny:
+		_, ok := right.Content.(*ContentAny)
+		return ok
+	case *ContentString:
+		_, ok := right.Content.(*ContentString)
+		return ok
+	case *ContentJSON:
+		_, ok := right.Content.(*ContentJSON)
+		return ok
+	}
+	return false
+}
+
+// appendContents returns dst, an item's content copy, extended by the content
+// of rest, all of dst's mergeable kind (yjsMergeable). Linear in the run.
+func appendContents(dst Content, rest []*Item) Content {
+	if len(rest) == 0 {
+		return dst
+	}
+	switch d := dst.(type) {
+	case *ContentAny:
+		for _, r := range rest {
+			d.Vals = append(d.Vals, r.Content.(*ContentAny).Vals...)
+		}
+	case *ContentString:
+		var b strings.Builder
+		n := len(d.Str)
+		for _, r := range rest {
+			n += len(r.Content.(*ContentString).Str)
+		}
+		b.Grow(n)
+		b.WriteString(d.Str)
+		for _, r := range rest {
+			b.WriteString(r.Content.(*ContentString).Str)
+		}

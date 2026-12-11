@@ -1,0 +1,34 @@
+diff --git a/crdt/yarray.go b/crdt/yarray.go
+index b3a9ce9..4d7e491 100644
+--- a/crdt/yarray.go
++++ b/crdt/yarray.go
+@@ -3,6 +3,7 @@ package crdt
+ import (
+ 	"encoding/json"
+ 	"fmt"
++	"os"
+ )
+ 
+ // arraySub pairs a unique subscription ID with a YArrayEvent callback.
+@@ -446,11 +447,21 @@ func (a *YArray) toSliceLocked() []any {
+ 		return out
+ 	}
+ 	t := &a.abstractType
++	if os.Getenv("TMP_DBG_SLICE") != "" {
++		fmt.Printf("DBG toSlice start=%d:%d\n", t.start.ID.Client, t.start.ID.Clock)
++	}
+ 	result := make([]any, 0, t.length)
+ 	for item := t.start; item != nil; item = item.Right {
+ 		// renderedStep (shared with Get) also expands a winning move to its
+ 		// target, whatever the target's content kind.
+ 		countable, _, renderAt := t.renderedStep(item)
++		if os.Getenv("TMP_DBG_SLICE") != "" {
++			ra := "-"
++			if renderAt != nil {
++				ra = fmt.Sprintf("%d:%d", renderAt.ID.Client, renderAt.ID.Clock)
++			}
++			fmt.Printf("DBG toSlice item=%d:%d countable=%v ra=%s movedBy=%v\n", item.ID.Client, item.ID.Clock, countable, ra, item.MovedBy != nil)
+crdt/attribution_js_compat_test.go
+crdt/go_js_compat_test.go
+testutil/gen_fixtures_attribution.js
+testutil/verify_go_fixtures.js

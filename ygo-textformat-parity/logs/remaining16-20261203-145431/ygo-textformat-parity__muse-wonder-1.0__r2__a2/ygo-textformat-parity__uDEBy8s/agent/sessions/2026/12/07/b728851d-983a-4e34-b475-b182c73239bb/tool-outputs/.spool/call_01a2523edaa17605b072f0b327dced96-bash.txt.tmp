@@ -1,0 +1,22 @@
+crdt/merge_test.go:64:	// clock 5 ("F"), clocks 1-5 absent → encodeStructStoreV1 emits a skip.
+crdt/merge_test.go:70:	gappy := encodeStructStoreV1(map[ClientID][]*Item{1: items}, newDeleteSet(), StateVector{},
+crdt/merge.go:130:// encodeStructStoreV1 encodes per-client struct slices (clock-ordered,
+crdt/merge.go:135:func encodeStructStoreV1(perClient map[ClientID][]*Item, ds DeleteSet, sv StateVector, store *StructStore) []byte {
+crdt/merge.go:281:	return encodeStructStoreV1(perClient, ds, StateVector{}, store), nil
+crdt/merge.go:294:	return encodeStructStoreV1(perClient, ds, sv, store), nil
+135:func encodeStructStoreV1(perClient map[ClientID][]*Item, ds DeleteSet, sv StateVector, store *StructStore) []byte {
+136-	clients := make([]ClientID, 0, len(perClient))
+137-	for c, items := range perClient {
+138-		if len(items) > 0 {
+139-			clients = append(clients, c)
+140-		}
+141-	}
+142-	sort.Slice(clients, func(i, j int) bool { return clients[i] < clients[j] })
+143-
+144-	return encoding.EncodeBytes(func(enc *encoding.Encoder) {
+145-		// First pass per client: build the emit sequence (skips for gaps +
+146-		// items above sv) so we can write the exact struct count up front.
+147-		type entry struct {
+148-			item   *Item // nil => skip struct
+149-			offset int
+150-			skip   uint64

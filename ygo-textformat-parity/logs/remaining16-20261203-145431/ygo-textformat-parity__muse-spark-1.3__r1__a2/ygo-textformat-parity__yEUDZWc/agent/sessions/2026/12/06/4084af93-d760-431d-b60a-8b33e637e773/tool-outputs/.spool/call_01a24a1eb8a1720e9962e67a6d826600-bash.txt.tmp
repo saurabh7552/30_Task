@@ -1,0 +1,301 @@
+@@ -532,9 +480,10 @@ func (txt *YText) currentAttributesAt(anchor *Item) Attributes {
+ // embed counts as one UTF-16 code unit in the document's length, matching
+ // Yjs JS's `YText.insertEmbed` semantics.
+ //
+-// attrs may carry inline attributes that apply ONLY to this embed item.
+-// They are emitted as opening + closing ContentFormat markers around the
+-// embed so subsequent inserts are unaffected. Pass nil for an unstyled embed.
++// The embed carries exactly attrs: ambient formatting the call does not name
++// is stripped for the embed and restored afterwards (Yjs insertText fill
++// semantics), so a bare InsertEmbed in formatted text yields an unformatted
++// embed. Pass nil or an empty map for an unstyled embed.
+ // Like attribute values, embed is stored in the form V1 and V2 both encode
+ // (see Attributes) and InsertEmbed panics on a value with none, such as a
+ // shared type (YMap, YText, ...).
+@@ -548,232 +497,312 @@ func (txt *YText) InsertEmbed(txn *Transaction, index int, embed any, attrs Attr
+ 	attrs = checkTextAttrs("YText.InsertEmbed", attrs)
+ 	checkAttrsUTF8("YText.InsertEmbed", attrs)
+ 	if txt.detached() {
+-		attrs := cloneAttributes(attrs)
++		attrs := copyAttrs(attrs)
+ 		txt.buffer(func(txn *Transaction) { txt.InsertEmbed(txn, index, embed, attrs) })
+ 		return
+ 	}
+ 	t := &txt.abstractType
+-	left, offset := t.leftNeighbourAt(index)
+-	if offset > 0 {
+-		splitItem(txn, left, offset)
++	pos := t.findTextPos(txn, index)
++	// Yjs insertEmbed passes (attributes || {}) — nil and empty both strip.
++	// A string embed is inserted as text (Yjs insertText maps strings to
++	// ContentString even on the insertEmbed path, including the empty string
++	// which materialises as a zero-length struct).
++	if s, ok := embed.(string); ok {
++		t.insertTextAt(txn, pos, NewContentString(s), copyAttrs(attrs))
++		return
+ 	}
+-	// Anchor after any adjacent tombstones (Yjs text-insert parity, #160).
+-	left = t.skipDeletedForTextAnchor(left)
++	t.insertTextAt(txn, pos, NewContentEmbed(embed), copyAttrs(attrs))
++}
+ 
+-	var origin *ID
+-	var originRight *ID
+-	if left != nil {
+-		end := left.ID.Clock + uint64(left.Content.Len()) - 1
+-		origin = &ID{Client: left.ID.Client, Clock: end}
+-		if left.Right != nil {
+-			id := left.Right.ID
+-			originRight = &id
+-		}
+-	} else if t.start != nil {
+-		id := t.start.ID
+-		originRight = &id
++// Delete removes length characters starting at logical position index.
++//
++// The deletion walk and the inline format-marker tidy mirror Yjs deleteText
++// exactly: countable runs in range are tombstoned (splitting at a partial
++// boundary), then cleanupFormattingGap removes markers left redundant by the
++// deletion. Broader tidying that Yjs defers to its post-transaction pass
++// (cleanupYTextAfterTransaction) runs at commit, shared by local and remote
++// edits alike — see yTextPostCleanup.
++func (txt *YText) Delete(txn *Transaction, index, length int) {
++	if txt.detached() {
++		txt.buffer(func(txn *Transaction) { txt.Delete(txn, index, length) })
++		return
+ 	}
++	if length <= 0 {
++		return
++	}
++	t := &txt.abstractType
++	t.deleteTextFromPos(txn, t.findTextPos(txn, index), length)
++}
+ 
+-	clock := txn.doc.store.NextClock(txn.doc.clientID)
+-
+-	// Opening attr markers — same pattern as Insert with attrs.
+-	if len(attrs) > 0 {
+-		for k, v := range attrs {
+-			fmtItem := &Item{
+-				ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-				Origin:      origin,
+-				OriginRight: originRight,
+-				Left:        left,
+-				Parent:      t,
+-				Content:     NewContentFormat(k, v),
++// deleteTextFromPos tombstones length countable units starting at the cursor,
++// then tidies format markers left redundant by the deletion. Faithful port of
++// Yjs deleteText: only ContentString, ContentEmbed and ContentType items are
++// tombstoned (a partial-boundary item is split first); ContentFormat markers
++// are walked over so the cursor state stays accurate; cleanupFormattingGap
++// runs inline in the same transaction.
++func (t *abstractType) deleteTextFromPos(txn *Transaction, pos *itemTextPos, length int) {
++	if length <= 0 {
++		return
++	}
++	startLength := length
++	startAttrs := copyAttrs(pos.cur)
++	if startAttrs == nil {
++		startAttrs = make(Attributes)
++	}
++	start := pos.right
++	for length > 0 && pos.right != nil {
++		if !pos.right.Deleted {
++			switch pos.right.Content.(type) {
++			case *ContentString, *ContentEmbed, *ContentType:
++				if length < pos.right.Content.Len() {
++					// Split for a clean boundary, mirroring
++					// getItemCleanStart in Yjs deleteText.
++					splitItem(txn, pos.right, length)
++				}
++				length -= pos.right.Content.Len()
++				pos.right.delete(txn)
+ 			}
+-			fmtItem.integrate(txn, 0)
+-			left = fmtItem
+-			origin = &ID{Client: fmtItem.ID.Client, Clock: fmtItem.ID.Clock}
+-			originRight = nil
+-			clock = txn.doc.store.NextClock(txn.doc.clientID)
+ 		}
++		pos.forward()
+ 	}
+-
+-	// The embed item itself.
+-	item := &Item{
+-		ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-		Origin:      origin,
+-		OriginRight: originRight,
+-		Left:        left,
+-		Parent:      t,
+-		Content:     NewContentEmbed(embed),
++	if start != nil {
++		cleanupFormattingGap(txn, start, pos.right, startAttrs, pos.cur)
+ 	}
+-	if index > 0 {
+-		t.insertHint = index
++	if deleted := startLength - length; deleted > 0 {
++		t.updateMarkerChanges(pos.index, -deleted)
+ 	}
+-	item.integrate(txn, 0)
++}
+ 
+-	// Closing (negating) attr markers — without these the attrs would bleed
+-	// into subsequent content. Unlike Insert (which currently doesn't emit
+-	// negated attrs — that's the deferred A3 work), InsertEmbed scopes attrs
+-	// to the embed exactly, so we always close here.
+-	if len(attrs) > 0 {
+-		left = item
+-		origin = &ID{Client: item.ID.Client, Clock: item.ID.Clock}
+-		if left.Right != nil {
+-			rid := left.Right.ID
+-			originRight = &rid
+-		} else {
+-			originRight = nil
++// cleanupFormattingGap removes ContentFormat markers in [start, curr) left
++// redundant by a deletion, where curr is exclusive. Faithful port of Yjs
++// cleanupFormattingGap: end scans forward past non-countable and deleted items
++// collecting the closest live same-key format per key; each live marker in
++// [start, end) that is shadowed by a same-key marker at/after it, or whose
++// value already held at the range start, is tombstoned. currAttributes tracks
++// the attribute state at curr for the caller's continued walk.
++func cleanupFormattingGap(txn *Transaction, start, curr *Item, startAttributes, currAttributes Attributes) {
++	end := start
++	endFormats := make(map[string]*ContentFormat)
++	for end != nil && (!end.Content.IsCountable() || end.Deleted) {
++		if !end.Deleted {
++			if cf, ok := end.Content.(*ContentFormat); ok {
++				endFormats[cf.Key] = cf
++			}
++		}
++		end = end.Right
++	}
++	reachedCurr := false
++	for start != end {
++		if curr == start {
++			reachedCurr = true
+ 		}
+-		clock = txn.doc.store.NextClock(txn.doc.clientID)
+-
+-		for k := range attrs {
+-			closeItem := &Item{
+-				ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-				Origin:      origin,
+-				OriginRight: originRight,
+-				Left:        left,
+-				Parent:      t,
+-				Content:     NewContentFormat(k, nil),
++		if !start.Deleted {
++			if cf, ok := start.Content.(*ContentFormat); ok {
++				startAttrValue, _ := startAttributes[cf.Key]
++				// Yjs compares with strict === here (not the shallow
++				// equalAttrs used on the insert/format paths): two
++				// distinct-but-equal arrays are NOT identical.
++				if endFormats[cf.Key] != cf || attrValueIdentical(startAttrValue, cf.Val) {
++					// Either this format is overwritten by a same-key marker
++					// at/after it, or it is unnecessary because the attribute
++					// already held at the range start.
++					start.delete(txn)
++					if !reachedCurr {
++						if currVal, _ := currAttributes[cf.Key]; attrValueIdentical(currVal, cf.Val) && !attrValueIdentical(startAttrValue, cf.Val) {
++							if startAttrValue == nil {
++								delete(currAttributes, cf.Key)
++							} else {
++								currAttributes[cf.Key] = startAttrValue
++							}
++						}
++					}
++				}
++				if !reachedCurr && !start.Deleted {
++					updateAttr(currAttributes, cf)
++				}
+ 			}
+-			closeItem.integrate(txn, 0)
+-			left = closeItem
+-			origin = &ID{Client: closeItem.ID.Client, Clock: closeItem.ID.Clock}
+-			originRight = nil
+-			clock = txn.doc.store.NextClock(txn.doc.clientID)
+ 		}
++		start = start.Right
+ 	}
+ }
+ 
+-// Delete removes length characters starting at logical position index.
+-//
+-// After the range is tombstoned, Delete examines ContentFormat markers in
+-// the local deletion region and tombstones any that no longer wrap live
+-// content — matching Yjs JS's cleanupFormattingGap. Without this, repeated
+-// edits leave orphan markers that bloat the store and inflate the encoded
+-// delete-set. See #71 vector A4.
+-//
+-// The scan is gated on txt.hasFormatting: YText that has never had a
+-// ContentFormat integrated (the common plain-text case) skips the walk
+-// entirely. This mirrors Yjs's `_hasFormatting` flag gating and is the
+-// dominant perf win on head-delete workloads in plain-text documents (#86).
+-//
+-// When the scan does run it is scoped to the region between the item just
+-// before the deletion and the first live countable item after it, so the
+-// per-Delete cost is O(region size + scope size of any markers found)
+-// rather than O(document).
+-func (txt *YText) Delete(txn *Transaction, index, length int) {
+-	if txt.detached() {
+-		txt.buffer(func(txn *Transaction) { txt.Delete(txn, index, length) })
+-		return
+-	}
+-	// Capture the anchor immediately before the deletion start so we can
+-	// walk forward from there post-deletion. nil means "start of document."
+-	var startAnchor *Item
+-	if index > 0 {
+-		startAnchor, _ = txt.leftNeighbourAt(index)
++// cleanupContextlessFormattingGap removes duplicate ContentFormat markers
++// adjacent to a deleted item without computing attribute context: scanning
++// left from the first live-or-countable item at/after the deletion, the
++// second live marker for the same key is tombstoned. Faithful port of Yjs
++// cleanupContextlessFormattingGap, run after transactions that delete text
++// without touching formatting.
++func cleanupContextlessFormattingGap(txn *Transaction, item *Item) {
++	// Iterate right past tombstones and non-countable items to the first
++	// item that renders.
++	for item != nil && item.Right != nil && (item.Right.Deleted || !item.Right.Content.IsCountable()) {
++		item = item.Right
++	}
++	seen := make(map[string]struct{})
++	for item != nil && (item.Deleted || !item.Content.IsCountable()) {
++		if !item.Deleted {
++			if cf, ok := item.Content.(*ContentFormat); ok {
++				if _, dup := seen[cf.Key]; dup {
++					item.delete(txn)
++				} else {
++					seen[cf.Key] = struct{}{}
++				}
++			}
++		}
++		item = item.Left
+ 	}
++}
+ 
+-	deleteRange(&txt.abstractType, txn, index, length)
++// cleanupYTextFormatting removes redundant formatting markers across the
++// whole type: between live countable boundaries, markers shadowed by a later
++// same-key marker (or unneeded given the range-start state) are tombstoned.
++// Faithful port of Yjs cleanupYTextFormatting; runs once per type per commit
++// that integrated or tombstoned a format marker (see yTextPostCleanup).
++func cleanupYTextFormatting(txn *Transaction, t *abstractType) {
++	start := t.start
++	end := t.start
++	startAttributes := make(Attributes)
++	currentAttributes := copyAttrs(startAttributes)
++	if currentAttributes == nil {
++		currentAttributes = make(Attributes)
++	}
++	for end != nil {
++		if !end.Deleted {
++			if cf, ok := end.Content.(*ContentFormat); ok {
++				updateAttr(currentAttributes, cf)
++			} else {
++				cleanupFormattingGap(txn, start, end, startAttributes, currentAttributes)
++				startAttributes = copyAttrs(currentAttributes)
++				if startAttributes == nil {
++					startAttributes = make(Attributes)
++				}
++				start = end
++			}

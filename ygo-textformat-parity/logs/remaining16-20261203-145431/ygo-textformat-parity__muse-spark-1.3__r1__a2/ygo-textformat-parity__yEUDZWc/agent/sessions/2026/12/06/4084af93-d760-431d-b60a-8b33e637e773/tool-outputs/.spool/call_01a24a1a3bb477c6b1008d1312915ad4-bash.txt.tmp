@@ -1,0 +1,21 @@
+crdt/conformance_gate_test.go:53:func requireConformance(t *testing.T, pkg string) (nodePath, testutilDir string) {
+crdt/conformance_gate_test.go-54-	t.Helper()
+crdt/conformance_gate_test.go-55-	requireEnv := os.Getenv("YGO_REQUIRE_NODE") == "1"
+crdt/conformance_gate_test.go-56-	node, lookErr := exec.LookPath("node")
+crdt/conformance_gate_test.go-57-	testutilDir, _ = filepath.Abs(filepath.Join("..", "testutil"))
+crdt/conformance_gate_test.go-58-	nodeOK := lookErr == nil
+crdt/conformance_gate_test.go-59-	depOK := false
+crdt/conformance_gate_test.go-60-	if nodeOK {
+crdt/conformance_gate_test.go-61-		probe := exec.Command(node, "-e", "require('"+pkg+"')")
+crdt/conformance_gate_test.go-62-		probe.Dir = testutilDir
+crdt/conformance_gate_test.go-63-		depOK = probe.Run() == nil
+crdt/conformance_gate_test.go-64-	}
+crdt/conformance_gate_test.go-65-	skip, fatal := decideConformance(nodeOK, depOK, requireEnv)
+crdt/conformance_gate_test.go-66-	if fatal {
+crdt/conformance_gate_test.go-67-		t.Fatalf("YGO_REQUIRE_NODE=1 but cross-impl env unavailable (node=%v, %s loadable=%v)", nodeOK, pkg, depOK)
+crdt/conformance_gate_test.go-68-	}
+crdt/conformance_gate_test.go-69-	if skip {
+crdt/conformance_gate_test.go-70-		t.Skipf("node/%s unavailable — skipping cross-impl test", pkg)
+crdt/conformance_gate_test.go-71-	}
+crdt/conformance_gate_test.go-72-	return node, testutilDir
+crdt/conformance_gate_test.go-73-}

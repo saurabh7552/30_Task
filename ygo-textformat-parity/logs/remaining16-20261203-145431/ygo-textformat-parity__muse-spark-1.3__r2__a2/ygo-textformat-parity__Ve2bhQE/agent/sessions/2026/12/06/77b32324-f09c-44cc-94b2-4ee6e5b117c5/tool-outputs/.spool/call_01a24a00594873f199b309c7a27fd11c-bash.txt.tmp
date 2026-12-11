@@ -1,0 +1,151 @@
++			OriginRight: nil,
++			Left:        pos.left,
++			Parent:      t,
++			Content:     NewContentString(newlinePad(remaining)),
++		}
++		origin, originRight := itemOrigins(pos.left, t)
++		nl.Origin, nl.OriginRight = origin, originRight
++		nl.integrate(txn, 0)
++		pos.right = nl
++		pos.forward()
++	}
++	t.insertNegatedAttributes(txn, pos, negated, negOrder)
++}
++
++// newlinePad returns a string of n newline characters for formatText's
++// past-the-end padding.
++func newlinePad(n int) string {
++	out := make([]byte, n)
++	for i := range out {
++		out[i] = '\n'
++	}
++	return string(out)
+ }
+ 
+ // isContentFormat reports whether item carries a ContentFormat marker.
+@@ -897,12 +891,61 @@ func attrEqual(a, b any) bool {
+ 
+ // itemTextPos is a cursor into a YText's item list, mirroring Yjs JS's
+ // ItemTextListPosition. cur holds the formatting state in effect at the cursor
+-// (i.e. just before right). It backs the Yjs-faithful formatText algorithm.
++// (i.e. just before right), and curOrder tracks its JS-Map insertion order:
++// existing keys keep their position on re-set, new keys append, deletes drop.
++// The order matters because Yjs builds its insert attribute object as
++// "caller keys, then null for every in-effect key the caller did not name in
++// effect order", and emits markers in that order — which is observable on the
++// wire (marker ids, origins). It backs the Yjs-faithful formatText algorithm.
+ type itemTextPos struct {
+-	left  *Item
+-	right *Item
+-	index int
+-	cur   Attributes
++	left     *Item
++	right    *Item
++	index    int
++	cur      Attributes
++	curOrder []string
++}
++
++// curVal reports the formatting value in effect at the cursor for key.
++func (p *itemTextPos) curVal(key string) (any, bool) {
++	v, ok := p.cur[key]
++	return v, ok
++}
++
++// setCur records key=val in the cursor state with JS Map.set order semantics:
++// an existing key keeps its position, a new key appends.
++func (p *itemTextPos) setCur(key string, val any) {
++	if p.cur == nil {
++		p.cur = make(Attributes)
++	}
++	if _, ok := p.cur[key]; !ok {
++		p.curOrder = append(p.curOrder, key)
++	}
++	p.cur[key] = val
++}
++
++// delCur drops key from the cursor state, preserving the order of the rest.
++func (p *itemTextPos) delCur(key string) {
++	if _, ok := p.cur[key]; !ok {
++		return
++	}
++	delete(p.cur, key)
++	for i, k := range p.curOrder {
++		if k == key {
++			p.curOrder = append(p.curOrder[:i], p.curOrder[i+1:]...)
++			break
++		}
++	}
++}
++
++// applyFormatMark folds a live ContentFormat marker into the cursor state: a
++// nil value clears the key, a non-nil value sets it. Mirrors Yjs
++// updateCurrentAttributes, plus the insertion-order bookkeeping above.
++func (p *itemTextPos) applyFormatMark(cf *ContentFormat) {
++	if cf.Val == nil {
++		p.delCur(cf.Key)
++	} else {
++		p.setCur(cf.Key, cf.Val)
++	}
+ }
+ 
+ // forward advances the cursor one item rightward, updating cur when passing a
+@@ -913,7 +956,7 @@ func (p *itemTextPos) forward() {
+ 	}
+ 	if cf, ok := p.right.Content.(*ContentFormat); ok {
+ 		if !p.right.Deleted {
+-			updateAttr(p.cur, cf)
++			p.applyFormatMark(cf)
+ 		}
+ 	} else if !p.right.Deleted {
+ 		p.index += p.right.Content.Len()
+@@ -935,7 +978,7 @@ func (p *itemTextPos) advance(txn *Transaction, n int) {
+ 	for p.right != nil && count > 0 {
+ 		if cf, ok := p.right.Content.(*ContentFormat); ok {
+ 			if !p.right.Deleted {
+-				updateAttr(p.cur, cf)
++				p.applyFormatMark(cf)
+ 			}
+ 		} else if !p.right.Deleted {
+ 			itemLen := p.right.Content.Len()
+@@ -961,33 +1004,6 @@ func updateAttr(attrs Attributes, cf *ContentFormat) {
+ 	}
+ }
+ 
+-// skipDeletedForTextAnchor advances a text/embed insert's left anchor past any
+-// adjacent deleted items, so the new run is placed AFTER tombstoned content —
+-// matching Yjs, whose text insert advances its cursor past deleted items before
+-// anchoring (minimizeAttributeChanges). Without this, originRight would point at
+-// a tombstone and a run inserted next to it would anchor BEFORE it; two peers
+-// inserting next to the same tombstone would then order their runs differently
+-// (a convergence divergence, the text-path mirror of the array Push fix). left
+-// is the live neighbour from leftNeighbourAt (nil = document head); the returned
+-// anchor is the last adjacent tombstone (or the original left when none).
+-//
+-// Only deleted items are skipped — not live ContentFormat markers. Yjs's full
+-// minimizeAttributeChanges also skips redundant matching markers, but that
+-// affects only concurrent *formatted*-text edits (not exercised here) and would
+-// entangle the attribute-diff logic; the tombstone skip alone is what the
+-// convergence bug requires.
+-func (t *abstractType) skipDeletedForTextAnchor(left *Item) *Item {
+-	next := t.start
+-	if left != nil {
+-		next = left.Right
+-	}
+-	for next != nil && next.Deleted {
+-		left = next
+-		next = next.Right
+-	}
+-	return left
+-}
+-
+ // findTextPos returns a cursor at logical position index, splitting the
+ // boundary item when index falls inside it, with cur reflecting the format
+ // state at index. Mirrors Yjs findPosition/findNextPosition.
+@@ -1017,6 +1033,25 @@ func (t *abstractType) findTextPos(txn *Transaction, index int) *itemTextPos {
+ 			pidx = t.length
+ 		}
+ 		pos := &itemTextPos{left: left, index: pidx, cur: make(Attributes)}
++		if index > t.length {
++			// Past the end: Yjs findNextPosition walks the remaining count
++			// off the end (including past trailing tombstones), so its right

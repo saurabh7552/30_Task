@@ -1,0 +1,61 @@
+	if len(u.undoStack) > 0 && !u.lastTxnTime.IsZero() && now.Sub(u.lastTxnTime) <= u.captureTimeout {
+		// Copy-on-write: a concurrent Undo may be reading a snapshot of
+		// top.deletions.
+		top := u.undoStack[len(u.undoStack)-1]
+		top.insertions.Merge(item.insertions)
+		merged := cloneDeleteSet(top.deletions)
+		merged.Merge(item.deletions)
+		top.deletions = merged
+	} else {
+		u.undoStack = append(u.undoStack, item)
+		u.fireOnStackItemAdded(item, false)
+	}
+	u.lastTxnTime = now
+	u.captures++
+
+	// Any new local edit invalidates the redo stack.
+	u.redoStack = u.redoStack[:0]
+}
+
+// applyStackItem executes the inverse of item as a new local transaction and
+// returns a new StackItem representing what that inversion did (for the
+// opposite stack). Returns nil if it changed nothing (e.g. every referenced
+// item was already deleted or GC'd). others are the remaining stack items'
+// deletions, consulted by the map-key conflict check.
+func (u *UndoManager) applyStackItem(item *StackItem, others []DeleteSet) *StackItem {
+	var resultItem *StackItem
+
+	u.doc.Transact(func(txn *Transaction) {
+		// Step 1: delete items that were inserted by the captured transaction(s).
+		// An inserted item whose deletion was later undone lives on as its redone
+		// copy, which is what must be deleted (Yjs followRedone).
+		var toDelete []*Item
+		u.iterateItems(txn, item.insertions, func(it *Item) { toDelete = append(toDelete, it) })
+		performed := false
+		for _, it := range toDelete {
+			it = u.followRedone(txn, it)
+			if it != nil && !it.Deleted && u.itemInScope(it) {
+				it.delete(txn)
+				performed = true
+			}
+		}
+
+		// Step 2: restore items that were deleted by the captured transaction by
+		// RE-INSERTING a copy of their content as new items (redoItem). Flipping
+		// Deleted=false in place produced no wire record, so the restoration never
+		// propagated and a back-sync from a peer (which still had the tombstone)
+		// re-deleted it locally. Re-inserting makes undo a real, convergent insert.
+		// Collect targets first, then redo (integrate appends new items to the
+		// store, which we must not visit as restore targets). Items inserted in
+		// the same stack item were created and deleted within it, so they stay
+		// deleted (Yjs popStackItem).
+		var toRedo []*Item
+		pass := &redoPass{set: make(map[*Item]struct{}), insertions: item.insertions, others: others}
+		u.iterateItems(txn, item.deletions, func(it *Item) {
+			if !it.Deleted || !u.itemInScope(it) || item.insertions.IsDeleted(it.ID) {
+				return
+			}
+			// Content freed by GC cannot be restored.
+			if _, isGC := it.Content.(*ContentDeleted); isGC {
+				return
+			}

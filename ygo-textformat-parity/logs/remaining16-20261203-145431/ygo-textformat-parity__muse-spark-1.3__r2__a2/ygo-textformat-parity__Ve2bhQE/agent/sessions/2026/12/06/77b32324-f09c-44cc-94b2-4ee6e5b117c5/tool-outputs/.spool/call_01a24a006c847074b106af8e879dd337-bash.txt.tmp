@@ -1,0 +1,55 @@
+crdt/ytext.go
+func (txt *YText) Format(txn *Transaction, index, length int, attrs Attributes) {
+	attrs = checkTextAttrs("YText.Format", attrs)
+	checkAttrsUTF8("YText.Format", attrs)
+	if len(attrs) == 0 || length <= 0 {
+		return
+	}
+	if txt.detached() {
+		attrs := cloneAttributes(attrs)
+		txt.buffer(func(txn *Transaction) { txt.Format(txn, index, length, attrs) })
+		return
+	}
+	t := &txt.abstractType
+
+	// Faithful port of Yjs JS YText.formatText (yjs@13.6.30), built on an
+	// ItemTextListPosition-equivalent cursor (itemTextPos). The previous ygo
+	// implementation deleted ALL same-key markers in the range, which
+	// over-deleted the closing marker bounding content after index+length and
+	// stripped formatting from the surrounding run (#123). This version inserts
+	// opening markers only where the value changes, records the value to restore
+	// after the range (the "negated" map), deletes only in-range overlapping
+	// markers, and restores the post-range state — matching Yjs across fresh and
+	// applyUpdate-loaded docs (the un-split-run case, yjs#606).
+	//
+	// findTextPos resolves the cursor (marker-accelerated for the common
+	// never-formatted-before-this-call case, #181); the rest of the algorithm
+	// lives in applyFormatAtPos, shared with ApplyDelta's single-threaded
+	// cursor so a Retain-with-attributes delta op doesn't re-resolve position
+	// from scratch (#181 single-cursor requirement).
+	pos := t.findTextPos(txn, index)
+	if pos.right == nil {
+		// Formatting past the end is a no-op (Yjs format returns early when
+		// the cursor is past the last item; only ApplyDelta retains pad the
+		// document with newlines, handled in applyFormatAtPos).
+		return
+	}
+	t.applyFormatAtPos(txn, pos, length, attrs)
+}
+
+// applyFormatAtPos is Format's core algorithm, parameterised over an
+// already-resolved cursor so callers that already hold a live itemTextPos
+// (ApplyDelta's single threaded cursor) don't pay for a fresh findTextPos
+// walk per op. Format itself is just findTextPos + this call. Mirrors Yjs JS
+// YText.formatText's body (see Format's doc comment for the full rationale).
+func (t *abstractType) applyFormatAtPos(txn *Transaction, pos *itemTextPos, length int, attrs Attributes) {
+	// No early return: Yjs formatText runs even with empty attributes or zero
+	// length (a zero-length retain with attributes still opens and closes
+15:}
+29:}
+39:}
+55:}
+72:}
+82:}
+102:}
+267:}

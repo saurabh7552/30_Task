@@ -1,0 +1,179 @@
+diff --git a/crdt/doc.go b/crdt/doc.go
+index f025a2f..33a1f36 100644
+--- a/crdt/doc.go
++++ b/crdt/doc.go
+@@ -634,8 +634,31 @@ func (d *Doc) transactInternal(ctx context.Context, fn func(*Transaction) error,
+ 		// Yjs handles this with a per-item keep flag; we take the conservative
+ 		// position of disabling auto-GC entirely while any UndoManager is
+ 		// registered. RunGC remains available as the explicit manual entry point.
++		var cleanupTxn *Transaction
++		if r == nil && !txn.Local && txnNeedsFormattingCleanup(txn) {
++			cleanupTxn = &Transaction{
++				doc:         d,
++				Local:       true,
++				deleteSet:   newOrderedDeleteSet(),
++				beforeState: d.store.StateVector(),
++				changed:     make(map[*abstractType]map[string]struct{}, 4),
++				ctx:         txn.ctx,
++			}
++			cleanupYTextAfterTransaction(txn, cleanupTxn)
++			cleanupTxn.afterState = d.store.StateVector()
++		}
++
+ 		if d.gc && d.undoManagerCount == 0 {
+ 			gcTxnDeleteSet(d, txn)
++			if cleanupTxn != nil {
++				gcTxnDeleteSet(d, cleanupTxn)
++			}
++		}
++		if r == nil {
++			mergeTransactionStructs(txn)
++			if cleanupTxn != nil {
++				mergeTransactionStructs(cleanupTxn)
++			}
+ 		}
+ 
+ 		// Mark the transaction committed BEFORE releasing the lock so the
+diff --git a/crdt/transaction.go b/crdt/transaction.go
+index 7f31ef1..29e0457 100644
+--- a/crdt/transaction.go
++++ b/crdt/transaction.go
+@@ -325,6 +325,108 @@ func (t *Transaction) addSubdocRemoved(d *Doc) {
+ 	t.subdocsRemoved[d] = struct{}{}
+ }
+ 
++func mergeStructWithLefts(store *StructStore, client ClientID, pos int) int {
++	merged := 0
++	for pos > 0 {
++		structs := store.clients[client]
++		if pos >= len(structs) {
++			break
++		}
++		if structs[pos].Parent == nil || !isTextParent(structs[pos].Parent) {
++			break
++		}
++		if _, isRaw := structs[pos].Parent.owner.(*rawType); isRaw {
++			switch structs[pos].Content.(type) {
++			case *ContentString, *ContentDeleted, *ContentFormat:
++			default:
++				return merged
++			}
++		}
++		if !tryMergeWithLeftAt(structs[pos], store, pos) {
++			break
++		}
++		merged++
++		pos--
++	}
++	return merged
++}
++
++func findStructIndex(structs []*Item, clock uint64) int {
++	// First struct whose range contains clock, or first after it.
++	lo := 0
++	hi := len(structs)
++	for lo < hi {
++		mid := (lo + hi) / 2
++		it := structs[mid]
++		if it.ID.Clock+uint64(it.Content.Len()) <= clock {
++			lo = mid + 1
++		} else {
++			hi = mid
++		}
++	}
++	return lo
++}
++
++// mergeTransactionStructs mirrors Yjs transaction cleanup: merge deleted
++// structs in the delete set, then merge structs added in this transaction
++// with their left neighbours.
++func mergeTransactionStructs(txn *Transaction) {
++	store := txn.doc.store
++	// tryMergeDeleteSet
++	for client, ranges := range txn.deleteSet.clients {
++		for di := len(ranges) - 1; di >= 0; di-- {
++			r := ranges[di]
++			if r.Len == 0 {
++				continue
++			}
++			structs := store.clients[client]
++			if len(structs) == 0 {
++				continue
++			}
++			mostRight := findStructIndex(structs, r.Clock+r.Len-1) + 1
++			if mostRight > len(structs)-1 {
++				mostRight = len(structs) - 1
++			}
++			for si := mostRight; si > 0; {
++				structs = store.clients[client]
++				if si >= len(structs) {
++					si = len(structs) - 1
++					if si <= 0 {
++						break
++					}
++				}
++				if structs[si].ID.Clock < r.Clock {
++					break
++				}
++				si -= 1 + mergeStructWithLefts(store, client, si)
++			}
++		}
++	}
++	// merge changed clients
++	for client, after := range txn.afterState {
++		before := txn.beforeState.Clock(client)
++		if after == before {
++			continue
++		}
++		structs := store.clients[client]
++		if len(structs) == 0 {
++			continue
++		}
++		firstChange := findStructIndex(structs, before)
++		if firstChange < 1 {
++			firstChange = 1
++		}
++		for si := len(structs) - 1; si >= firstChange; {
++			merged := mergeStructWithLefts(store, client, si)
++			si -= 1 + merged
++			structs = store.clients[client]
++			if si >= len(structs) {
++				si = len(structs) - 1
++			}
++		}
++	}
++}
++
+ // tryMergeWithLefts walks every right-half produced by splitItem during this
+ // transaction and re-merges it with its left neighbour when the split turned
+ // out to be unnecessary (#78 H2). A split is unnecessary when, by the time the
+@@ -360,6 +462,10 @@ func tryMergeWithLefts(txn *Transaction) {
+ // On success: left's content is extended in place, the linked list is spliced
+ // past item, and item is removed from the store.
+ func tryMergeWithLeft(item *Item, store *StructStore) bool {
++	return tryMergeWithLeftAt(item, store, -1)
++}
++
++func tryMergeWithLeftAt(item *Item, store *StructStore, posHint int) bool {
+ 	left := item.Left
+ 	if left == nil {
+ 		return false
+@@ -458,10 +564,14 @@ func tryMergeWithLeft(item *Item, store *StructStore) bool {
+ 
+ 	// Remove item from the store's per-client slice.
+ 	storeItems := store.clients[item.ID.Client]
+-	for i, it := range storeItems {
+-		if it == item {
+-			store.clients[item.ID.Client] = append(storeItems[:i], storeItems[i+1:]...)
+-			break
++	if posHint >= 0 && posHint < len(storeItems) && storeItems[posHint] == item {
++		store.clients[item.ID.Client] = append(storeItems[:posHint], storeItems[posHint+1:]...)
++	} else {
++		for i, it := range storeItems {
++			if it == item {
++				store.clients[item.ID.Client] = append(storeItems[:i], storeItems[i+1:]...)
++				break
++			}
+ 		}
+ 	}
+ 	return true

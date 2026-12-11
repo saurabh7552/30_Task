@@ -1,0 +1,32 @@
+ crdt/doc.go                     |   17 +
+ crdt/ytext.go                   | 1155 ++++++++++++++++++---------------------
+ crdt/ytext_insert_attrs_test.go |   21 +-
+ 3 files changed, 553 insertions(+), 640 deletions(-)
+diff --git a/crdt/doc.go b/crdt/doc.go
+index f025a2f..f2d57dc 100644
+--- a/crdt/doc.go
++++ b/crdt/doc.go
+@@ -649,6 +649,23 @@ func (d *Doc) transactInternal(ctx context.Context, fn func(*Transaction) error,
+ 			phase2()
+ 		}
+ 
++		// Yjs parity: a remote transaction that touched YText with formatting
++		// state leaves orphan format markers behind (its deletions bypass the
++		// inline deleteText cleanup). Yjs tidies them in a follow-up local
++		// transaction once observers have fired (cleanupYTextAfterTransaction)
++		// — do the same here so the next step observes the tidied state.
++		// Local transactions need no follow-up: their deletions tidy inline.
++		if r == nil && !txn.Local && ytextNeedsFormattingCleanup(txn) {
++			ctx := txn.ctx
++			if ctx == nil {
++				ctx = context.Background()
++			}
++			d.transactInternal(ctx, func(ctxtn *Transaction) error {
++				runYTextFormattingCleanup(ctxtn, txn)
++				return nil
++			})
++		}
++
+ 		if r != nil {
+ 			panic(r)
+ 		}

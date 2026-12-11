@@ -1,0 +1,63 @@
+/opt/ygo-node/node_modules/yjs/src/utils/Transaction.js
+/opt/ygo-node/node_modules/yjs/src/utils/encoding.js
+/opt/ygo-node/node_modules/yjs/src/utils/updates.js
+57:const writeStructs = (encoder, structs, client, clock) => {
+58-  // write first id
+59-  clock = math.max(clock, structs[0].id.clock) // make sure the first id exists
+60-  const startNewStructs = findIndexSS(structs, clock)
+61-  // write # encoded structs
+62-  encoding.writeVarUint(encoder.restEncoder, structs.length - startNewStructs)
+63-  encoder.writeClient(client)
+64-  encoding.writeVarUint(encoder.restEncoder, clock)
+65-  const firstStruct = structs[startNewStructs]
+66-  // write first struct with an offset
+67-  firstStruct.write(encoder, clock - firstStruct.id.clock)
+68-  for (let i = startNewStructs + 1; i < structs.length; i++) {
+69-    structs[i].write(encoder, 0)
+70-  }
+71-}
+72-
+73-/**
+74- * @param {UpdateEncoderV1 | UpdateEncoderV2} encoder
+75- * @param {StructStore} store
+76- * @param {Map<number,number>} _sm
+77- *
+78- * @private
+79- * @function
+80- */
+81-export const writeClientsStructs = (encoder, store, _sm) => {
+82-  // we filter all valid _sm entries into sm
+83-  const sm = new Map()
+84-  _sm.forEach((clock, client) => {
+85-    // only write if new structs are available
+86-    if (getState(store, client) > clock) {
+87-      sm.set(client, clock)
+88-    }
+89-  })
+90-  getStateVector(store).forEach((_clock, client) => {
+91-    if (!_sm.has(client)) {
+92-      sm.set(client, 0)
+93-    }
+94-  })
+95-  // write # states that were updated
+96-  encoding.writeVarUint(encoder.restEncoder, sm.size)
+97-  // Write items with higher client ids first
+98-  // This heavily improves the conflict algorithm.
+99-  array.from(sm.entries()).sort((a, b) => b[0] - a[0]).forEach(([client, clock]) => {
+100-    writeStructs(encoder, /** @type {Array<GC|Item>} */ (store.clients.get(client)), client, clock)
+101-  })
+102-}
+--
+368:export const writeStructsFromTransaction = (encoder, transaction) => writeClientsStructs(encoder, transaction.doc.store, transaction.beforeState)
+369-
+370-/**
+371- * Read and apply a document update.
+372- *
+373- * This function has the same effect as `applyUpdate` but accepts a decoder.
+374- *
+375- * @param {decoding.Decoder} decoder
+376- * @param {Doc} ydoc
+377- * @param {any} [transactionOrigin] This will be stored on `transaction.origin` and `.on('update', (update, origin))`
+378- * @param {UpdateDecoderV1 | UpdateDecoderV2} [structDecoder]
+379- *
+380- * @function

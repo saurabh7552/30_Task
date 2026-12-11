@@ -1,0 +1,31 @@
+745:func (u *UndoManager) iterateItems(txn *Transaction, ds DeleteSet, fn func(*Item)) {
+746-	store := u.doc.store
+747-	for _, client := range ds.orderedClients() {
+748-		for _, r := range ds.clients[client] {
+749-			if r.Len == 0 || store.Find(ID{Client: client, Clock: r.Clock}) == nil {
+750-				continue
+751-			}
+752-			end := r.Clock + r.Len
+753-			store.getItemCleanStart(txn, ID{Client: client, Clock: r.Clock})
+754-			store.getItemCleanEnd(txn, client, end-1)
+755-			items := store.clients[client]
+756-			i := sort.Search(len(items), func(i int) bool { return items[i].ID.Clock >= r.Clock })
+757-			// Collect first: fn may append to the store.
+758-			var span []*Item
+759-			for ; i < len(items) && items[i].ID.Clock < end; i++ {
+760-				span = append(span, items[i])
+761-			}
+762-			for _, it := range span {
+763-				fn(it)
+764-			}
+765-		}
+766-	}
+767-}
+768-
+769-// insertedRanges returns the clocks inserted between before and after.
+770-func insertedRanges(before, after StateVector) DeleteSet {
+771-	ds := newDeleteSet()
+772-	for client, end := range after {
+773-		if start := before.Clock(client); end > start {
+774-			ds.add(ID{Client: client, Clock: start}, int(end-start))
+775-		}

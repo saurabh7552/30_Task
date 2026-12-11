@@ -1,0 +1,34 @@
+572:			u.redoMove(txn, mv, ni)
+611:// redoMove gives target, the restored copy of mv's deleted target, a new move
+616:func (u *UndoManager) redoMove(txn *Transaction, mv, target *Item) {
+		// before any redo splices between them. A restored move redoes its
+		// target first; that target ends its run.
+		merged := make([]bool, len(toRedo))
+		for i := 1; i < len(toRedo); i++ {
+			merged[i] = yjsMergeable(toRedo[i-1], toRedo[i])
+		}
+		for i := 0; i < len(toRedo); {
+			j := i + 1
+			for toRedo[i].redone == nil && j < len(toRedo) && merged[j] && toRedo[j].redone == nil {
+				j++
+			}
+			if u.redoItem(txn, toRedo[i], toRedo[i+1:j], pass) != nil {
+				performed = true
+			}
+			i = j
+		}
+		if !performed {
+			return
+		}
+
+		// The item.delete calls above bypass deleteRange's marker shift, so
+		// cached positions after a deleted item would overshoot (Yjs
+		// popStackItem clears _searchMarker the same way).
+		for t := range txn.changed {
+			t.clearMarkers()
+		}
+
+		// txn.afterState is only set at commit, so read the live store to
+		// record what this inversion re-inserted (redoItem).
+		resultItem = &StackItem{
+			insertions: insertedRanges(txn.beforeState, u.doc.store.StateVector()),

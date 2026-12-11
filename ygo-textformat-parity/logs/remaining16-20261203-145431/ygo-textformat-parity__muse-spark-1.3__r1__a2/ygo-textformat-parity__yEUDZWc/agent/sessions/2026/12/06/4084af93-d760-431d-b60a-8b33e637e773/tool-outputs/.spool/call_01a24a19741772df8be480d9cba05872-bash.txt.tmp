@@ -1,0 +1,31 @@
+crdt/move_cascade_test.go:81:func TestPerf_DeletingWinningMovesIsLinear(t *testing.T) {
+crdt/move_cascade_test.go-82-	// Instrumented builds distort the ratio and run for minutes; the
+crdt/move_cascade_test.go-83-	// benchmark below tracks this in CI.
+crdt/move_cascade_test.go-84-	if testing.Short() || raceEnabled || testing.CoverMode() != "" {
+crdt/move_cascade_test.go-85-		t.Skip("timing test")
+crdt/move_cascade_test.go-86-	}
+crdt/move_cascade_test.go-87-	// Summed over runs: the remote apply's client order is randomised.
+crdt/move_cascade_test.go-88-	total := func(n int) (l, r, u time.Duration) {
+crdt/move_cascade_test.go-89-		for i := 0; i < 4; i++ {
+crdt/move_cascade_test.go-90-			a, b, c := moveDeleteTimes(t, n)
+crdt/move_cascade_test.go-91-			l, r, u = l+a, r+b, u+c
+crdt/move_cascade_test.go-92-		}
+crdt/move_cascade_test.go-93-		return
+crdt/move_cascade_test.go-94-	}
+crdt/move_cascade_test.go-95-	const small, large = 500, 4000 // 8×: linear ≈ 8×, quadratic ≈ 64×
+crdt/move_cascade_test.go-96-	sl, sr, su := total(small)
+crdt/move_cascade_test.go-97-	ll, lr, lu := total(large)
+crdt/move_cascade_test.go-98-	t.Logf("local %v → %v, remote %v → %v, undo %v → %v", sl, ll, sr, lr, su, lu)
+crdt/move_cascade_test.go-99-	slack := 20 * time.Millisecond
+crdt/move_cascade_test.go-100-	require.Less(t, ll, 24*sl+slack, "local cascade delete grows superlinearly")
+crdt/move_cascade_test.go-101-	require.Less(t, lr, 24*sr+slack, "remote cascade delete grows superlinearly")
+crdt/move_cascade_test.go-102-	require.Less(t, lu, 24*su+slack, "undoing moves grows superlinearly")
+crdt/move_cascade_test.go-103-}
+crdt/move_cascade_test.go-104-
+crdt/move_cascade_test.go-105-func BenchmarkYArray_DeleteWinningMoves(b *testing.B) {
+crdt/move_cascade_test.go-106-	for _, n := range []int{1000, 8000} {
+crdt/move_cascade_test.go-107-		b.Run(fmt.Sprint(n), func(b *testing.B) {
+crdt/move_cascade_test.go-108-			var l, r, u time.Duration
+crdt/move_cascade_test.go-109-			for i := 0; i < b.N; i++ {
+crdt/move_cascade_test.go-110-				a, c, d := moveDeleteTimes(b, n)
+crdt/move_cascade_test.go-111-				l, r, u = l+a, r+c, u+d

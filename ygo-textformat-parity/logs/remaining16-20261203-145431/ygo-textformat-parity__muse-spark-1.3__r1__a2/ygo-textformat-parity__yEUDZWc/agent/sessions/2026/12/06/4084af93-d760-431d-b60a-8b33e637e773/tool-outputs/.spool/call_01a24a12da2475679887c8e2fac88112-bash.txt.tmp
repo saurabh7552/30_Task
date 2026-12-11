@@ -1,0 +1,61 @@
+		}
+		// The walk ran in the deleted container; chain after the key's entry in
+		// its redone copy, since peers derive the parent from the origin.
+		if left.Parent != parent {
+			left = parent.itemMap[*item.ParentSub]
+		}
+	} else if existing, ok := parent.itemMap[*item.ParentSub]; ok {
+		// Map entry: chain after the key's current entry. right stays nil.
+		left = existing
+	}
+
+	origin, originRight := neighbourOrigins(left, right)
+	content = appendContents(content, rest)
+	ni := &Item{
+		ID:          ID{Client: txn.doc.clientID, Clock: txn.doc.store.NextClock(txn.doc.clientID)},
+		Origin:      origin,
+		OriginRight: originRight,
+		Left:        left,
+		Parent:      parent,
+		ParentSub:   item.ParentSub,
+		Content:     content,
+	}
+	nid := ni.ID
+	item.redone = &nid
+	off := uint64(item.Content.Len())
+	for _, r := range rest {
+		r.redone = &ID{Client: nid.Client, Clock: nid.Clock + off}
+		off += uint64(r.Content.Len())
+	}
+	ni.integrate(txn, 0)
+	if item.MovedBy != nil && item.Parent == parent {
+		for _, mv := range p.movesOf(u.doc.store, item) {
+			u.redoMove(txn, mv, ni)
+		}
+	}
+	return ni
+}
+
+// redoPass is the state one applyStackItem shares across its redoItem calls.
+type redoPass struct {
+	set        map[*Item]struct{} // items this undo restores
+	insertions DeleteSet          // the stack item's insertions
+	others     []DeleteSet        // the other stack items' deletions
+	moves      map[*abstractType]map[*Item][]*Item
+}
+
+// movesOf returns the live moves of target in its parent, lowest priority
+// (moveBeats) first. Each parent is indexed once per pass.
+func (p *redoPass) movesOf(store *StructStore, target *Item) []*Item {
+	parent := target.Parent
+	idx, ok := p.moves[parent]
+	if !ok {
+		idx = make(map[*Item][]*Item)
+		for it := parent.start; it != nil; it = it.Right {
+			if cm, ok := it.Content.(*ContentMove); ok && !it.Deleted && cm.Target != nil {
+				if t := store.Find(*cm.Target); t != nil {
+					idx[t] = append(idx[t], it)
+				}
+			}
+		}
+		for _, ms := range idx {

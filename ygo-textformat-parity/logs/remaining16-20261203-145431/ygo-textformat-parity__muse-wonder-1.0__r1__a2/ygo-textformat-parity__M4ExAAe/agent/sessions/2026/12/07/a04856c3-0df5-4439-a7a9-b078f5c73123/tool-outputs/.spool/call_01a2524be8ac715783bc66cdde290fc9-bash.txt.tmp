@@ -1,0 +1,250 @@
+diff --git a/crdt/ytext.go b/crdt/ytext.go
+index 4e889a9..449e4a0 100644
+--- a/crdt/ytext.go
++++ b/crdt/ytext.go
+@@ -44,9 +44,12 @@ func (txt *YText) buffer(op func(txn *Transaction)) {
+ // which consumes attrs DURING the call — so a later caller mutation of the same
+ // map is invisible on both paths. (#170, Copilot review)
+ func cloneAttributes(attrs Attributes) Attributes {
+-	if len(attrs) == 0 {
++	if attrs == nil {
+ 		return nil
+ 	}
++	if len(attrs) == 0 {
++		return Attributes{}
++	}
+ 	cp := make(Attributes, len(attrs))
+ 	for k, v := range attrs {
+ 		cp[k] = v
+@@ -328,151 +331,19 @@ func (txt *YText) Insert(txn *Transaction, index int, text string, attrs Attribu
+ 		return
+ 	}
+ 	t := &txt.abstractType
+-	left, offset := t.leftNeighbourAt(index)
+-	if offset > 0 {
+-		splitItem(txn, left, offset)
+-		// left is now the left half; left.Right is the right half.
+-	}
+-	// Anchor after any adjacent tombstones (Yjs text-insert parity, #160).
+-	left = t.skipDeletedForTextAnchor(left)
+-
+-	// Fast path: when caller passed nil/empty attrs, there's nothing to diff,
+-	// no markers to emit, and the new text inherits surrounding formatting
+-	// via the existing markers in the linked list — ToDelta walks them as it
+-	// emits the new text. Skipping currentAttributesAt here is what keeps
+-	// sequential typing in a long doc at near-O(1) per Insert instead of
+-	// degrading to O(n²) — currentAttributesAt itself is O(n) (walks from
+-	// txt.start to the anchor).
+-	type diffEntry struct {
+-		key    string
+-		newVal any
+-		oldVal any // currentAttrs[key], or nil if absent
+-		hadKey bool
+-	}
+-	var diff []diffEntry
+-	if len(attrs) > 0 {
+-		// Caller passed explicit attrs — we need currentAttributes to compute
+-		// which keys actually need an open/close pair around the insert.
+-		currentAttrs := txt.currentAttributesAt(left)
+-
+-		// Deterministic emission order — Go map iteration is randomized, but
+-		// linked-list order is observable, so sort keys.
+-		keys := make([]string, 0, len(attrs))
+-		for k := range attrs {
+-			keys = append(keys, k)
+-		}
+-		sort.Strings(keys)
+-		for _, k := range keys {
+-			newVal := attrs[k]
+-			oldVal, hadKey := currentAttrs[k]
+-			// Treat (absent in current) and (newVal == nil) as the same state
+-			// — both mean "no formatting for this key." No marker needed.
+-			if !hadKey && newVal == nil {
+-				continue
+-			}
+-			// reflect.DeepEqual safely compares any JSON-decoded value
+-			// (including []any / map[string]any), where `==` would panic.
+-			same := hadKey && reflect.DeepEqual(oldVal, newVal)
+-			if same {
+-				continue
+-			}
+-			diff = append(diff, diffEntry{key: k, newVal: newVal, oldVal: oldVal, hadKey: hadKey})
+-		}
+-	}
+-
+-	var origin *ID
+-	var originRight *ID
+-	if left != nil {
+-		end := left.ID.Clock + uint64(left.Content.Len()) - 1
+-		origin = &ID{Client: left.ID.Client, Clock: end}
+-		if left.Right != nil {
+-			id := left.Right.ID
+-			originRight = &id
+-		}
+-	} else if t.start != nil {
+-		id := t.start.ID
+-		originRight = &id
+-	}
+-
+-	clock := txn.doc.store.NextClock(txn.doc.clientID)
+-
+-	// Opening markers — one per key whose value needs to change.
+-	for _, d := range diff {
+-		fmtItem := &Item{
+-			ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-			Origin:      origin,
+-			OriginRight: originRight,
+-			Left:        left,
+-			Parent:      t,
+-			Content:     NewContentFormat(d.key, d.newVal),
+-		}
+-		fmtItem.integrate(txn, 0)
+-		left = fmtItem
+-		origin = &ID{Client: fmtItem.ID.Client, Clock: fmtItem.ID.Clock}
+-		originRight = nil
+-		clock = txn.doc.store.NextClock(txn.doc.clientID)
+-	}
+-
+-	// The text item itself.
+-	item := &Item{
+-		ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-		Origin:      origin,
+-		OriginRight: originRight,
+-		Left:        left,
+-		Parent:      t,
+-		Content:     NewContentString(text),
+-	}
+-	// Signal to integrate that this is a local insert at a known position so
+-	// it can do a partial cache invalidation instead of a full clear.
+-	if index > 0 {
+-		t.insertHint = index
+-	}
+-	item.integrate(txn, 0)
+-
+-	// Negating (closing) markers — for each diff key, revert to the pre-insert
+-	// state. If the key was absent in currentAttrs, emit a nil-value marker
+-	// (which deletes the key from currentAttributes going forward). If the key
+-	// had a prior value, emit a marker carrying that value (restoring it).
+-	//
+-	// Without this loop, the opened attributes would bleed past the inserted
+-	// text into subsequent retained content — the A3 gap.
+-	if len(diff) > 0 {
+-		left = item
+-		// Origin must be the LAST clock of the text item (item.ID.Clock + Len - 1),
+-		// not the first — otherwise YATA places the closer mid-text rather than
+-		// immediately after.
+-		origin = &ID{
+-			Client: item.ID.Client,
+-			Clock:  item.ID.Clock + uint64(item.Content.Len()) - 1,
+-		}
+-		if left.Right != nil {
+-			rid := left.Right.ID
+-			originRight = &rid
+-		} else {
+-			originRight = nil
+-		}
+-		clock = txn.doc.store.NextClock(txn.doc.clientID)
+-
+-		for _, d := range diff {
+-			var revertVal any
+-			if d.hadKey {
+-				revertVal = d.oldVal
+-			}
+-			closeItem := &Item{
+-				ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-				Origin:      origin,
+-				OriginRight: originRight,
+-				Left:        left,
+-				Parent:      t,
+-				Content:     NewContentFormat(d.key, revertVal),
+-			}
+-			closeItem.integrate(txn, 0)
+-			left = closeItem
+-			origin = &ID{Client: closeItem.ID.Client, Clock: closeItem.ID.Clock}
+-			originRight = nil
+-			clock = txn.doc.store.NextClock(txn.doc.clientID)
++	pos := t.findTextPos(txn, index)
++	var kvs []attrKV
++	if attrs == nil {
++		// No attributes argument: inherit the state in effect at the cursor
++		// (Yjs copies currentAttributes into the attributes object).
++		for _, k := range pos.cur.order {
++			v, _ := pos.cur.get(k)
++			kvs = append(kvs, attrKV{k, v})
+ 		}
++	} else {
++		kvs = sortedKVs(attrs)
+ 	}
++	t.insertTextAt(txn, pos, NewContentString(text), kvs)
+ }
+ 
+ // currentAttributesAt computes the format state in effect at the cursor
+@@ -553,93 +424,10 @@ func (txt *YText) InsertEmbed(txn *Transaction, index int, embed any, attrs Attr
+ 		return
+ 	}
+ 	t := &txt.abstractType
+-	left, offset := t.leftNeighbourAt(index)
+-	if offset > 0 {
+-		splitItem(txn, left, offset)
+-	}
+-	// Anchor after any adjacent tombstones (Yjs text-insert parity, #160).
+-	left = t.skipDeletedForTextAnchor(left)
+-
+-	var origin *ID
+-	var originRight *ID
+-	if left != nil {
+-		end := left.ID.Clock + uint64(left.Content.Len()) - 1
+-		origin = &ID{Client: left.ID.Client, Clock: end}
+-		if left.Right != nil {
+-			id := left.Right.ID
+-			originRight = &id
+-		}
+-	} else if t.start != nil {
+-		id := t.start.ID
+-		originRight = &id
+-	}
+-
+-	clock := txn.doc.store.NextClock(txn.doc.clientID)
+-
+-	// Opening attr markers — same pattern as Insert with attrs.
+-	if len(attrs) > 0 {
+-		for k, v := range attrs {
+-			fmtItem := &Item{
+-				ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-				Origin:      origin,
+-				OriginRight: originRight,
+-				Left:        left,
+-				Parent:      t,
+-				Content:     NewContentFormat(k, v),
+-			}
+-			fmtItem.integrate(txn, 0)
+-			left = fmtItem
+-			origin = &ID{Client: fmtItem.ID.Client, Clock: fmtItem.ID.Clock}
+-			originRight = nil
+-			clock = txn.doc.store.NextClock(txn.doc.clientID)
+-		}
+-	}
+-
+-	// The embed item itself.
+-	item := &Item{
+-		ID:          ID{Client: txn.doc.clientID, Clock: clock},
+-		Origin:      origin,
+-		OriginRight: originRight,
+-		Left:        left,
+-		Parent:      t,
+-		Content:     NewContentEmbed(embed),
+-	}
+-	if index > 0 {
+-		t.insertHint = index
+-	}
+-	item.integrate(txn, 0)
+-
+-	// Closing (negating) attr markers — without these the attrs would bleed
+-	// into subsequent content. Unlike Insert (which currently doesn't emit
+-	// negated attrs — that's the deferred A3 work), InsertEmbed scopes attrs
+-	// to the embed exactly, so we always close here.
+-	if len(attrs) > 0 {
+-		left = item
+-		origin = &ID{Client: item.ID.Client, Clock: item.ID.Clock}
+-		if left.Right != nil {
+-			rid := left.Right.ID

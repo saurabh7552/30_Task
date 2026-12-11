@@ -1,0 +1,31 @@
+func rearbitrateMoves(txn *Transaction) {
+	for parent, targets := range txn.rearbitrate {
+		if pi := parent.item; pi != nil && pi.Deleted {
+			continue
+		}
+		for target := range targets {
+			txn.setMovedBy(target, nil)
+		}
+		for it := parent.start; it != nil; it = it.Right {
+			c, ok := it.Content.(*ContentMove)
+			if !ok || it.Deleted || c.Target == nil {
+				continue
+			}
+			target := txn.doc.store.Find(*c.Target)
+			if _, queued := targets[target]; !queued {
+				continue
+			}
+			if moveBeats(it, target.MovedBy) {
+				txn.setMovedBy(target, it)
+			}
+		}
+		parent.clearMarkers()
+	}
+}
+
+// resolveMovedItem finds the item at targetID and ensures it covers exactly
+// targetLen clock units starting at targetID.Clock. When the item is part of
+// a larger multi-value ContentAny (common when a delta update arrives without
+// the local splits a sender performed during Move()), splitItem is called to
+// carve out the exact boundary. Returns nil when no item contains targetID.
+func resolveMovedItem(txn *Transaction, targetID *ID, targetLen int) *Item {

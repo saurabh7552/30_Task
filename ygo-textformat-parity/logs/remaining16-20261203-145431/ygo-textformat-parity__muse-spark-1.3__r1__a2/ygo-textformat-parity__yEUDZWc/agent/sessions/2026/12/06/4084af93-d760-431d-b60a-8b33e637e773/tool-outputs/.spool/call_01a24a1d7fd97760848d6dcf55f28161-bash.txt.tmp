@@ -1,0 +1,50 @@
+	reencode := func(label, yjsV1Hex string) {
+		raw, herr := hex.DecodeString(yjsV1Hex)
+		require.NoError(t, herr)
+		d := crdt.New(crdt.WithClientID(1))
+		require.NoError(t, crdt.ApplyUpdateV1(d, raw, nil))
+		write(label+"_v1", crdt.EncodeStateAsUpdateV1(d, nil))
+		write(label+"_v2", crdt.EncodeStateAsUpdateV2(d, nil))
+	}
+	// dup-key {k:2} and an embed — genuine yjs@13.6.30 V1 bytes.
+	reencode("ymap_dupkey_reencode", "0102a0dcabf704002101016d016b01a8a0dcabf70400017d0201a0dcabf704010001")
+	reencode("embed_reencode", "0103bbab84b70d0004010174016184bbab84b70d000162c5bbab84b70d00bbab84b70d01207b22696d616765223a22687474703a2f2f782f792e706e67222c2277223a337d00")
+
+	// ── Concurrent merge (two Go clients) ────────────────────────────────────
+	{
+		docA := crdt.New(crdt.WithClientID(10))
+		docB := crdt.New(crdt.WithClientID(20))
+		txtA := docA.GetText("t")
+		txtB := docB.GetText("t")
+		docA.Transact(func(txn *crdt.Transaction) { txtA.Insert(txn, 0, "Alice", nil) })
+		docB.Transact(func(txn *crdt.Transaction) { txtB.Insert(txn, 0, "Bob", nil) })
+		uA := crdt.EncodeStateAsUpdateV1(docA, nil)
+		uB := crdt.EncodeStateAsUpdateV1(docB, nil)
+		merged, err := crdt.MergeUpdatesV1(uA, uB)
+		require.NoError(t, err)
+		write("concurrent_merge_v1", merged)
+	}
+
+	// ── Run-length squash: 5 individual inserts → 1 item ─────────────────────
+	{
+		doc := crdt.New(crdt.WithClientID(1))
+		txt := doc.GetText("content")
+		// Insert each character in the same transaction → squashed into 1 item.
+		doc.Transact(func(txn *crdt.Transaction) {
+			txt.Insert(txn, 0, "h", nil)
+			txt.Insert(txn, 1, "e", nil)
+			txt.Insert(txn, 2, "l", nil)
+			txt.Insert(txn, 3, "l", nil)
+			txt.Insert(txn, 4, "o", nil)
+		})
+		write("squashed_v1", crdt.EncodeStateAsUpdateV1(doc, nil))
+	}
+
+	// ── Run Node.js verifier ─────────────────────────────────────────────────
+	script := filepath.Join("..", "testutil", "verify_go_fixtures.js")
+	cmd := exec.Command(nodePath, script)
+	cmd.Dir = filepath.Join("..", "testutil")
+	out, err := cmd.CombinedOutput()
+	t.Logf("node output:\n%s", out)
+	require.NoError(t, err, "Go→JS interop verification failed")
+}

@@ -1,0 +1,70 @@
+crdt/contentjson_legacy_test.go:121:func plainJSONVals(d *Doc) [][]any {
+crdt/contentjson_legacy_test.go-122-	var out [][]any
+crdt/contentjson_legacy_test.go-123-	for _, items := range d.store.clients {
+crdt/contentjson_legacy_test.go-124-		for _, it := range items {
+crdt/contentjson_legacy_test.go-125-			if c, ok := it.Content.(*ContentJSON); ok {
+crdt/contentjson_legacy_test.go-126-				out = append(out, c.Vals)
+crdt/contentjson_legacy_test.go-127-			}
+crdt/contentjson_legacy_test.go-128-		}
+crdt/contentjson_legacy_test.go-129-	}
+crdt/contentjson_legacy_test.go-130-	return out
+crdt/contentjson_legacy_test.go-131-}
+crdt/contentjson_legacy_test.go-132-
+crdt/contentjson_legacy_test.go-133-// jsonOfLen returns a JSON string literal of exactly n bytes.
+crdt/contentjson_legacy_test.go-134-func jsonOfLen(n int) string { return `"` + strings.Repeat("a", n-2) + `"` }
+crdt/contentjson_legacy_test.go-135-
+crdt/contentjson_legacy_test.go-136-// A JSON text of 116–127 bytes has a length byte equal to an Any tag; both
+crdt/contentjson_legacy_test.go-137-// encoders' output of such values must decode to what was written.
+crdt/contentjson_legacy_test.go-138-func TestUnit_ContentJSON_AmbiguousLengthBothForms(t *testing.T) {
+crdt/contentjson_legacy_test.go-139-	for n := 116; n <= 127; n++ {
+crdt/contentjson_legacy_test.go-140-		val := strings.Repeat("a", n-2)
+crdt/contentjson_legacy_test.go-141-		yjs := encoding.NewEncoder()
+crdt/contentjson_legacy_test.go-142-		encodeContent(yjs, NewContentJSON(val, val), 0)
+crdt/contentjson_legacy_test.go-143-		if b := yjs.Bytes(); b[1] != byte(n) {
+crdt/contentjson_legacy_test.go-144-			t.Fatalf("n=%d: length byte %d", n, b[1])
+crdt/contentjson_legacy_test.go-145-		}
+crdt/contentjson_legacy_test.go-146-		for name, b := range map[string][]byte{"yjs": yjs.Bytes(), "legacy": legacyContentJSONV1(val, val)} {
+--
+crdt/contentjson_conformance_test.go:34:func loadContentJSONFixtures(t *testing.T) []contentJSONFixture {
+crdt/contentjson_conformance_test.go-35-	t.Helper()
+crdt/contentjson_conformance_test.go-36-	raw, err := os.ReadFile(filepath.Join("testdata", "contentjson_yjs_fixtures.json"))
+crdt/contentjson_conformance_test.go-37-	if err != nil {
+crdt/contentjson_conformance_test.go-38-		t.Fatalf("read: %v", err)
+crdt/contentjson_conformance_test.go-39-	}
+crdt/contentjson_conformance_test.go-40-	var fx []contentJSONFixture
+crdt/contentjson_conformance_test.go-41-	if err := json.Unmarshal(raw, &fx); err != nil {
+crdt/contentjson_conformance_test.go-42-		t.Fatalf("parse: %v", err)
+crdt/contentjson_conformance_test.go-43-	}
+crdt/contentjson_conformance_test.go-44-	if len(fx) == 0 {
+crdt/contentjson_conformance_test.go-45-		t.Fatal("contentjson_yjs_fixtures.json: no fixtures")
+crdt/contentjson_conformance_test.go-46-	}
+crdt/contentjson_conformance_test.go-47-	return fx
+crdt/contentjson_conformance_test.go-48-}
+crdt/contentjson_conformance_test.go-49-
+crdt/contentjson_conformance_test.go-50-// contentJSONFuzzSeeds returns the fixtures' full updates for the decode fuzzers.
+crdt/contentjson_conformance_test.go-51-func contentJSONFuzzSeeds(v2 bool) [][]byte {
+crdt/contentjson_conformance_test.go-52-	raw, err := os.ReadFile(filepath.Join("testdata", "contentjson_yjs_fixtures.json"))
+crdt/contentjson_conformance_test.go-53-	if err != nil {
+crdt/contentjson_conformance_test.go-54-		return nil
+crdt/contentjson_conformance_test.go-55-	}
+crdt/contentjson_conformance_test.go-56-	var fx []contentJSONFixture
+crdt/contentjson_conformance_test.go-57-	if json.Unmarshal(raw, &fx) != nil {
+crdt/contentjson_conformance_test.go-58-		return nil
+crdt/contentjson_conformance_test.go-59-	}
+--
+crdt/contentjson_conformance_test.go:118:func applyBoth(t *testing.T, fx contentJSONFixture) map[string]*Doc {
+crdt/contentjson_conformance_test.go-119-	t.Helper()
+crdt/contentjson_conformance_test.go-120-	out := map[string]*Doc{}
+crdt/contentjson_conformance_test.go-121-	for tag, apply := range map[string]func(*Doc, []byte, any) error{"v1": ApplyUpdateV1, "v2": ApplyUpdateV2} {
+crdt/contentjson_conformance_test.go-122-		hexed := fx.V1
+crdt/contentjson_conformance_test.go-123-		if tag == "v2" {
+crdt/contentjson_conformance_test.go-124-			hexed = fx.V2
+crdt/contentjson_conformance_test.go-125-		}
+crdt/contentjson_conformance_test.go-126-		d := New()
+crdt/contentjson_conformance_test.go-127-		if err := apply(d, mustHex(t, hexed), nil); err != nil {
+crdt/contentjson_conformance_test.go-128-			t.Fatalf("%s decode: %v", tag, err)
+crdt/contentjson_conformance_test.go-129-		}
+crdt/contentjson_conformance_test.go-130-		if ps := d.PendingStats(); ps.Items > 0 {
+crdt/contentjson_conformance_test.go-131-			t.Fatalf("%s: %d items left pending", tag, ps.Items)
+crdt/contentjson_conformance_test.go-132-		}
+crdt/contentjson_conformance_test.go-133-		out[tag] = d

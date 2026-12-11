@@ -1,0 +1,24 @@
+80:	// hasFormatting becomes true the first time a ContentFormat item is
+82:	// an update). Mirrors Yjs's _hasFormatting flag. YText.Delete uses this
+86:	hasFormatting bool
+	// item.integrate when a new head replaces t.start. Because tombstoning
+	// is monotonic, advancing the cache forward from its current value is
+	// always safe — once we walk past a deleted item we never need to revisit.
+	firstLiveCache *Item
+
+	// hasFormatting becomes true the first time a ContentFormat item is
+	// integrated into this type (locally via YText.Format or remotely via
+	// an update). Mirrors Yjs's _hasFormatting flag. YText.Delete uses this
+	// to skip the (expensive) per-deleted-item cleanup walk on types that
+	// have never had formatting applied — the dominant cost on head-delete
+	// workloads in plain-text documents. Once true, stays true.
+	hasFormatting bool
+
+	// markers is a small cache of (rendered index → *Item) search markers,
+	// modelled on Yjs's ArraySearchMarker, replacing the old posCache. Capped
+	// at maxSearchMarker entries. The write path (findMarkerMut, called from
+	// leftNeighbourAt) is the only place that installs/refreshes/evicts
+	// markers; the read-only findMarkerRO merely consults them. Because
+	// mutation happens exclusively under the document write lock, findMarkerRO
+	// stays safe to call under an RLock.
+	markers []searchMarker

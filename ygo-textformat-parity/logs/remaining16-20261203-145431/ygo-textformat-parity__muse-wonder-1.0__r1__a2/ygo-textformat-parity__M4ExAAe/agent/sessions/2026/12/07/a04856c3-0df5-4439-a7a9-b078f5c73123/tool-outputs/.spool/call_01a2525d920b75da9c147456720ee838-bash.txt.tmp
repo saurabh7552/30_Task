@@ -1,0 +1,50 @@
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js:99:    rightItem.markDeleted()
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-100-  }
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-101-  if (leftItem.keep) {
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-102-    rightItem.keep = true
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-103-  }
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-104-  if (leftItem.redone !== null) {
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-105-    rightItem.redone = createID(leftItem.redone.client, leftItem.redone.clock + diff)
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-106-  }
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-107-  // update left (do not set leftItem.rightOrigin as it will lead to problems when syncing)
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-108-  leftItem.right = rightItem
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-109-  // update right
+--
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js:357:  markDeleted () {
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-358-    this.info |= binary.BIT3
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-359-  }
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-360-
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-361-  /**
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-362-   * Return the creator clientID of the missing op or define missing items and return null.
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-363-   *
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-364-   * @param {Transaction} transaction
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-365-   * @param {StructStore} store
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-366-   * @return {null | number}
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-367-   */
+--
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js:619:      this.markDeleted()
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-620-      addToDeleteSet(transaction.deleteSet, this.id.client, this.id.clock, this.length)
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-621-      addChangedTypeToTransaction(transaction, parent, this.parentSub)
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-622-      this.content.delete(transaction)
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-623-    }
+/opt/ygo-node/node_modules/yjs/src/structs/Item.js-624-  }
+488:	case *ContentDeleted:
+515:	case *ContentDeleted:
+682:					Content: NewContentDeleted(int(length)),
+1078:		return NewContentDeleted(l), nil
+82:func (item *Item) integrate(txn *Transaction, offset int) {
+83-	if offset > 0 {
+84-		item.ID.Clock += uint64(offset)
+85-		item.Left = txn.doc.store.getItemCleanEnd(txn, item.ID.Client, item.ID.Clock-1)
+86-		if item.Left != nil {
+87-			last := item.Left.ID.Clock + uint64(item.Left.Content.Len()) - 1
+88-			item.Origin = &ID{Client: item.Left.ID.Client, Clock: last}
+89-		}
+90-		item.Content = item.Content.Splice(offset)
+91-	}
+92-
+93-	if item.Parent == nil {
+94-		return
+95-	}
+96-
+97-	// Resolve the right boundary from OriginRight (Yjs/yrs parity). The

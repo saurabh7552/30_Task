@@ -1,0 +1,52 @@
+    // only write if new structs are available
+    if (getState(store, client) > clock) {
+      sm.set(client, clock)
+    }
+  })
+  getStateVector(store).forEach((_clock, client) => {
+    if (!_sm.has(client)) {
+      sm.set(client, 0)
+    }
+  })
+  // write # states that were updated
+  encoding.writeVarUint(encoder.restEncoder, sm.size)
+  // Write items with higher client ids first
+  // This heavily improves the conflict algorithm.
+  array.from(sm.entries()).sort((a, b) => b[0] - a[0]).forEach(([client, clock]) => {
+    writeStructs(encoder, /** @type {Array<GC|Item>} */ (store.clients.get(client)), client, clock)
+  })
+}
+
+/**
+ * @param {UpdateDecoderV1 | UpdateDecoderV2} decoder The decoder object to read data from.
+ * @param {Doc} doc
+ * @return {Map<number, { i: number, refs: Array<Item | GC> }>}
+ *
+ * @private
+ * @function
+188:export const createDeleteSetFromStructStore = ss => {
+189-  const ds = createDeleteSet()
+190-  ss.clients.forEach((structs, client) => {
+191-    /**
+192-     * @type {Array<DeleteItem>}
+193-     */
+194-    const dsitems = []
+195-    for (let i = 0; i < structs.length; i++) {
+196-      const struct = structs[i]
+197-      if (struct.deleted) {
+198-        const clock = struct.id.clock
+199-        let len = struct.length
+200-        if (i + 1 < structs.length) {
+201-          for (let next = structs[i + 1]; i + 1 < structs.length && next.deleted; next = structs[++i + 1]) {
+202-            len += next.length
+203-          }
+204-        }
+205-        dsitems.push(new DeleteItem(clock, len))
+206-      }
+207-    }
+208-    if (dsitems.length > 0) {
+209-      ds.clients.set(client, dsitems)
+210-    }
+211-  })
+212-  return ds
+213-}

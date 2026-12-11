@@ -1,0 +1,41 @@
+115:func TestInteg_Webhook_DebounceCoalesces(t *testing.T) {
+116-	var (
+117-		mu    sync.Mutex
+118-		posts []webhook.Event
+119-	)
+120-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+121-		body, _ := io.ReadAll(r.Body)
+122-		var e webhook.Event
+123-		_ = json.Unmarshal(body, &e)
+124-		mu.Lock()
+125-		posts = append(posts, e)
+126-		mu.Unlock()
+127-		w.WriteHeader(http.StatusOK)
+128-	}))
+129-	defer ts.Close()
+130-
+131-	wh, err := webhook.New(webhook.Config{
+132-		URL:      ts.URL,
+133-		Debounce: 100 * time.Millisecond,
+134-	})
+135-	require.NoError(t, err)
+136-	defer func() { _ = wh.Close(context.Background()) }()
+137-
+138-	// Fire ten Update events for the same room in rapid succession.
+139-	for i := 0; i < 10; i++ {
+140-		wh.Enqueue(webhook.Event{
+141-			Type:   webhook.EventUpdate,
+142-			Room:   "debounceroom",
+143-			Update: []byte{byte(i)},
+144-		})
+145-		time.Sleep(5 * time.Millisecond)
+146-	}
+147-
+148-	// Wait for the debounce window to expire and the single POST to land.
+149-	require.Eventually(t, func() bool {
+150-		mu.Lock()
+151-		defer mu.Unlock()
+152-		return len(posts) == 1
+153-	}, 2*time.Second, 10*time.Millisecond,
+154-		"10 rapid Update events must coalesce into 1 POST")
+155-

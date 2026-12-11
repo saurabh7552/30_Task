@@ -1,0 +1,81 @@
+786:func drainPending(txn *Transaction) {
+787-	// pendingDs may be drainable even if pending items aren't — integrated
+788-	// items from this update might be targets of previously-parked deletes.
+789-	if len(txn.doc.store.pendingDs.clients) > 0 {
+790-		pending := txn.doc.store.pendingDs
+791-		txn.doc.store.pendingDs = newDeleteSet()
+792-		stillUnresolvable := pending.applyToPartial(txn)
+793-		txn.doc.store.pendingDs = stillUnresolvable
+794-	}
+795-
+796-	// Drain pending items whose dependencies have been satisfied by
+797-	// this update. Inline rather than recursive (Go's sync.Mutex is not
+798-	// reentrant; ApplyUpdateV1 is already under d.mu via doc.Transact).
+799-	//
+800-	// Loop until no progress to handle chained dependencies:
+801-	//   A arriving satisfies B; B (now integrated) satisfies C; etc.
+802-	//
+803-	// Matches yrs' apply_update retry gate and Yjs JS's readUpdateV2
+804-	// recursion, but executed inline so everything integrated during
+805-	// this call surfaces in a single OnUpdate notification.
+806-	for txn.doc.store.pending != nil && txn.doc.store.retryable(txn.doc.store.pending.missing) {
+807-		items := txn.doc.store.pending.items
+808-		txn.doc.store.pending = nil
+809-
+810-		var stillPending []*Item
+811-		stillMissing := make(StateVector)
+812-		progressed := false
+813-
+814-		// Process items with panic-safety: if tryIntegrate panics, re-park
+815-		// unprocessed items and stillPending back into store.pending so a
+816-		// subsequent ApplyUpdate can retry them. The outer applyV1Txn recover
+817-		// (v1.1.1) then converts the panic to an error for the caller.
+818-		idx := 0
+819-		func() {
+820-			defer func() {
+821-				if r := recover(); r != nil {
+822-					// Restore: anything already re-parked + the unprocessed tail.
+823-					restore := append(stillPending, items[idx:]...)
+824-					if len(restore) > 0 {
+825-						txn.doc.store.pending = &pendingUpdate{items: restore, missing: stillMissing}
+826-					}
+827-					panic(r) // re-raise for outer recover
+828-				}
+829-			}()
+830-			for idx = 0; idx < len(items); idx++ {
+831-				item := items[idx]
+832-				if tryIntegrate(txn, item) {
+833-					progressed = true
+834-				} else {
+835-					stillPending = append(stillPending, item)
+836-					if client, parkedAt, isFuture := itemFutureDep(item, txn.doc.store); isFuture {
+837-						mergePendingMissing(stillMissing, client, parkedAt)
+838-					} else if item.ID.Clock > txn.doc.store.NextClock(item.ID.Client) {
+839-						// Same-client gap still blocks it.
+840-						mergePendingMissing(stillMissing, item.ID.Client, txn.doc.store.NextClock(item.ID.Client))
+841-					}
+842-				}
+843-			}
+844-		}()
+845-
+846-		if len(stillPending) > 0 {
+847-			txn.doc.store.pending = &pendingUpdate{items: stillPending, missing: stillMissing}
+848-		}
+849-		// Retry pendingDs — freshly-integrated items may now be targets
+850-		// of previously-parked delete entries.
+851-		if progressed && len(txn.doc.store.pendingDs.clients) > 0 {
+852-			pending := txn.doc.store.pendingDs
+853-			txn.doc.store.pendingDs = newDeleteSet()
+854-			stillUnresolvable := pending.applyToPartial(txn)
+855-			txn.doc.store.pendingDs = stillUnresolvable
+856-		}
+857-		if !progressed {
+858-			// No progress this pass — infinite-loop guard. Items remain parked.
+859-			break
+860-		}
+861-	}
+862-}
+863-
+864-func decodeItem(dec *encoding.Decoder, doc *Doc, client ClientID, clock uint64) (*Item, error) {
+865-	info, err := dec.ReadUint8()
+866-	if err != nil {
