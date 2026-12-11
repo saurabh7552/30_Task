@@ -1,0 +1,25 @@
+"Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ──────────────────────────────────────────────────────────────────────╮\n│ Invalid value for '--path': Directory '/tmp/somefile_typer_test2' is a file. │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+---file error---
+(monkeypatch, tmp_path: Path) -> None:
+    file_path = tmp_path / "cannot-open.txt"
+
+    def fake_open(path, *args, **kwargs):
+        if Path(path) == file_path:
+            raise OSError()
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    result = runner.invoke(app, ["write-text", f"--file-out={file_path}"])
+    assert result.exit_code == 1
+    assert "Could not open file" in result.output
+    assert "cannot-open.txt" in result.output
+    assert "unknown error" in result.output
+
+
+@needs_windows
+def test_app_dir_windows_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.setattr("os.path.expanduser", lambda _path: r"C:\Users\Tester")
+
+    assert typer.get_app_dir("My App", roaming=True) == r"C:\Users\Tester\My A

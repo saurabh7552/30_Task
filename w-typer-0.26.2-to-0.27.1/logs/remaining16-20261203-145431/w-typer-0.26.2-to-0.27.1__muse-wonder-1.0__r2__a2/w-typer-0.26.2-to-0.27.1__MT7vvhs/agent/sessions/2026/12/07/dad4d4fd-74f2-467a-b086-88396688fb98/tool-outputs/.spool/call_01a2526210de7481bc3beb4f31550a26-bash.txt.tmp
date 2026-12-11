@@ -1,0 +1,61 @@
+290:def test_path_convert_failures(
+291-    monkeypatch: pytest.MonkeyPatch,
+292-    tmp_path: Path,
+293-    create_file: bool,
+294-    option_kwargs: dict[str, bool],
+295-    deny_mode: int | None,
+296-    expected_error: str,
+297-) -> None:
+298-    app = typer.Typer()
+299-
+300-    @app.command()
+301-    def show(path: Path = typer.Option(..., **option_kwargs)):
+302-        print(path)  # pragma: no cover
+303-
+304-    if deny_mode is not None:
+305-        original_access = os.access
+306-
+307-        def fake_access(path: str, mode: int) -> bool:
+308-            if mode == deny_mode:
+309-                return False
+310-            return original_access(path, mode)  # pragma: no cover
+311-
+312-        monkeypatch.setattr(models.os, "access", fake_access)
+313-
+314-    path = tmp_path / "some_path"
+315-    if create_file:
+316-        path.write_text("hello")
+317-    else:
+318-        path.mkdir()
+319-    result = runner.invoke(app, ["--path", str(path)])
+320-
+321-    assert result.exit_code != 0
+322-    assert expected_error in result.output
+323-
+324-
+325-def test_convert_type():
+326-    from typer._click.types import convert_type
+327-
+328-    # str
+329-    assert convert_type(str) is _click.types.STRING
+330-    assert convert_type(None) is _click.types.STRING
+331-    assert convert_type(None, default=["a"]) is _click.types.STRING
+332-
+333-    # tuples
+334-    tuple_type = convert_type((str, int))
+335-    assert isinstance(tuple_type, _click.types.Tuple)
+336-    assert [type(item) for item in tuple_type.types] == [
+337-        type(_click.types.STRING),
+338-        type(_click.types.INT),
+339-    ]
+340-
+341-    guessed_tuple = convert_type(None, default=[(1, "x")])
+342-    assert isinstance(guessed_tuple, _click.types.Tuple)
+343-    assert [type(item) for item in guessed_tuple.types] == [
+344-        type(_click.types.INT),
+345-        type(_click.types.STRING),
+346-    ]
+347-
+348-    # numbers
+349-    assert convert_type(int) is _click.types.INT
+350-    assert convert_type(float) is _click.types.FLOAT

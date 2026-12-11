@@ -1,0 +1,93 @@
+F...............................ss..s...FFF...                           [100%]
+=================================== FAILURES ===================================
+___________________________ test_human_readable_name ___________________________
+
+    def test_human_readable_name() -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def main(
+            my_arg_1: Annotated[str, typer.Argument()],
+            my_arg_2: Annotated[str, typer.Argument(metavar="META_ARG")],
+            my_opt: Annotated[str, typer.Option()],
+        ):
+            pass  # pragma: no cover
+    
+        command = typer.main.get_command(app)
+        params = {param.name: param for param in command.params}
+    
+>       assert params["my_arg_1"].human_readable_name == "MY_ARG_1"
+E       AssertionError: assert 'my_arg_1' == 'MY_ARG_1'
+E         
+E         - MY_ARG_1
+E         + my_arg_1
+
+tests/test_core.py:28: AssertionError
+______________________ test_rich_markup_import_regression ______________________
+
+    def test_rich_markup_import_regression():
+        # Remove rich.markup if it was imported by other tests
+        if "rich" in sys.modules:
+            rich_module = sys.modules["rich"]
+            if hasattr(rich_module, "markup"):
+                delattr(rich_module, "markup")
+    
+        app = typer.Typer(rich_markup_mode=None)
+    
+        @app.command()
+        def main(bar: str):
+            pass  # pragma: no cover
+    
+        result = runner.invoke(app, ["--help"])
+        assert "Usage" in result.stdout
+>       assert "BAR" in result.stdout
+E       AssertionError: assert 'BAR' in 'Usage: main [OPTIONS] {bar}\n\nArguments:\n  bar  [required]\n\nOptions:\n  --install-completion  Install completion ...copy it or\n                        customize the installation.\n  --help                Show this message and exit.\n'
+E        +  where 'Usage: main [OPTIONS] {bar}\n\nArguments:\n  bar  [required]\n\nOptions:\n  --install-completion  Install completion ...copy it or\n                        customize the installation.\n  --help                Show this message and exit.\n' = <Result okay>.stdout
+
+tests/test_rich_utils.py:104: AssertionError
+_______________________ test_metavar_highlighter[[ARGS]] _______________________
+
+input_text = '[ARGS]'
+
+    @needs_rich
+    @pytest.mark.parametrize("input_text", ["[ARGS]", "[ARGS]..."])
+    def test_metavar_highlighter(input_text: str):
+        """
+        Test that the MetavarHighlighter works correctly.
+        cf PR 1508
+        """
+>       from typer.rich_utils import (
+            STYLE_METAVAR_SEPARATOR,
+            Text,
+            _get_rich_console,
+            metavar_highlighter,
+        )
+E       ImportError: cannot import name 'STYLE_METAVAR_SEPARATOR' from 'typer.rich_utils' (/workspace/repo/typer/rich_utils.py)
+
+tests/test_rich_utils.py:114: ImportError
+_____________________ test_metavar_highlighter[[ARGS]...] ______________________
+
+input_text = '[ARGS]...'
+
+    @needs_rich
+    @pytest.mark.parametrize("input_text", ["[ARGS]", "[ARGS]..."])
+    def test_metavar_highlighter(input_text: str):
+        """
+        Test that the MetavarHighlighter works correctly.
+        cf PR 1508
+        """
+>       from typer.rich_utils import (
+            STYLE_METAVAR_SEPARATOR,
+            Text,
+            _get_rich_console,
+            metavar_highlighter,
+        )
+E       ImportError: cannot import name 'STYLE_METAVAR_SEPARATOR' from 'typer.rich_utils' (/workspace/repo/typer/rich_utils.py)
+
+tests/test_rich_utils.py:114: ImportError
+=========================== short test summary info ============================
+FAILED tests/test_core.py::test_human_readable_name - AssertionError: assert ...
+FAILED tests/test_rich_utils.py::test_rich_markup_import_regression - Asserti...
+FAILED tests/test_rich_utils.py::test_metavar_highlighter[[ARGS]] - ImportErr...
+FAILED tests/test_rich_utils.py::test_metavar_highlighter[[ARGS]...] - Import...
+4 failed, 39 passed, 3 skipped in 1.13s

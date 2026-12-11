@@ -1,0 +1,180 @@
+    ) -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def show(path: Path = typer.Option(..., **option_kwargs)):
+            print(path)  # pragma: no cover
+    
+        if deny_mode is not None:
+            original_access = os.access
+    
+            def fake_access(path: str, mode: int) -> bool:
+                if mode == deny_mode:
+                    return False
+                return original_access(path, mode)  # pragma: no cover
+    
+            monkeypatch.setattr(models.os, "access", fake_access)
+    
+        path = tmp_path / "some_path"
+        if create_file:
+            path.write_text("hello")
+        else:
+            path.mkdir()
+        result = runner.invoke(app, ["--path", str(path)])
+    
+        assert result.exit_code != 0
+>       assert expected_error in result.output
+E       assert 'is not writable' in "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_type_conversion.py:322: AssertionError
+_______________________________ test_file_error ________________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7e01b7795670>
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-2/test_file_error0')
+
+    def test_file_error(monkeypatch, tmp_path: Path) -> None:
+        file_path = tmp_path / "cannot-open.txt"
+    
+        def fake_open(path, *args, **kwargs):
+            if Path(path) == file_path:
+                raise OSError()
+    
+        monkeypatch.setattr("builtins.open", fake_open)
+        result = runner.invoke(app, ["write-text", f"--file-out={file_path}"])
+        assert result.exit_code == 1
+        assert "Could not open file" in result.output
+        assert "cannot-open.txt" in result.output
+>       assert "unknown error" in result.output
+E       AssertionError: assert 'unknown error' in '╭─ Error ──────────────────────────────────────────────────────────────────────╮\n│ Could not open file              ...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n'
+E        +  where '╭─ Error ──────────────────────────────────────────────────────────────────────╮\n│ Could not open file              ...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n' = <Result SystemExit(1)>.output
+
+tests/test_types_file.py:294: AssertionError
+____________________________ test_enum_choice_help _____________________________
+
+    def test_enum_choice_help() -> None:
+        result = runner.invoke(app, ["hello-argument", "--help"])
+        assert result.exit_code == 0
+>       assert "{rick|morty}" in result.output
+E       AssertionError: assert '{rick|morty}' in '                                                                                \n Usage: root hello-argument [OPTION...                               │\n╰──────────────────────────────────────────────────────────────────────────────╯\n\n'
+E        +  where '                                                                                \n Usage: root hello-argument [OPTION...                               │\n╰──────────────────────────────────────────────────────────────────────────────╯\n\n' = <Result okay>.output
+
+tests/test_types.py:82: AssertionError
+___________________________ test_human_readable_name ___________________________
+
+    def test_human_readable_name() -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def main(
+            my_arg_1: Annotated[str, typer.Argument()],
+            my_arg_2: Annotated[str, typer.Argument(metavar="META_ARG")],
+            my_opt: Annotated[str, typer.Option()],
+        ):
+            pass  # pragma: no cover
+    
+        command = typer.main.get_command(app)
+        params = {param.name: param for param in command.params}
+    
+>       assert params["my_arg_1"].human_readable_name == "MY_ARG_1"
+E       AssertionError: assert 'my_arg_1' == 'MY_ARG_1'
+E         
+E         - MY_ARG_1
+E         + my_arg_1
+
+tests/test_core.py:28: AssertionError
+___________________________ test_forward_references ____________________________
+
+    def test_forward_references():
+        app = typer.Typer()
+    
+        @app.command()
+        def main(arg1, arg2: int, arg3: "int", arg4: bool = False, arg5: "bool" = False):
+            print(f"arg1: {type(arg1)} {arg1}")
+            print(f"arg2: {type(arg2)} {arg2}")
+            print(f"arg3: {type(arg3)} {arg3}")
+            print(f"arg4: {type(arg4)} {arg4}")
+            print(f"arg5: {type(arg5)} {arg5}")
+    
+        result = runner.invoke(app, ["Hello", "2", "invalid"])
+    
+>       assert "Invalid value for 'ARG3': 'invalid' is not a valid integer" in result.output
+E       assert "Invalid value for 'ARG3': 'invalid' is not a valid integer" in "Usage: main [OPTIONS] {arg1} {arg2} {arg3}\nTry 'main --help' for help.\n╭─ Error ───────────────────────────────────... valid int.                      │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: main [OPTIONS] {arg1} {arg2} {arg3}\nTry 'main --help' for help.\n╭─ Error ───────────────────────────────────... valid int.                      │\n╰──────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_others.py:453: AssertionError
+____________________________ test_custom_prog_name _____________________________
+
+    def test_custom_prog_name():
+        file_path = Path(__file__).parent / "assets/prog_name.py"
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", str(file_path), "--help"],
+            capture_output=True,
+            encoding="utf-8",
+        )
+>       assert "Usage: custom-name [OPTIONS] I" in result.stdout
+E       AssertionError: assert 'Usage: custom-name [OPTIONS] I' in '                                                                                \n Usage: custom-name [OPTIONS] {i}  ...e and exit.                    │\n╰──────────────────────────────────────────────────────────────────────────────╯\n\n'
+E        +  where '                                                                                \n Usage: custom-name [OPTIONS] {i}  ...e and exit.                    │\n╰──────────────────────────────────────────────────────────────────────────────╯\n\n' = CompletedProcess(args=['/usr/local/bin/python3', '-m', 'coverage', 'run', '/workspace/repo/tests/assets/prog_name.py',...                   │\n╰──────────────────────────────────────────────────────────────────────────────╯\n\n', stderr='').stdout
+
+tests/test_prog_name.py:13: AssertionError
+__________ test_completion_complete_subcommand_zsh[tutorial001_py310] __________
+
+mod = <module 'docs_src.commands.help.tutorial001_py310' from '/workspace/repo/docs_src/commands/help/tutorial001_py310.py'>
+
+    def test_completion_complete_subcommand_zsh(mod: ModuleType):
+        file_name = Path(mod.__file__).name
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", mod.__file__, " "],
+            capture_output=True,
+            encoding="utf-8",
+            env={
+                **os.environ,
+                f"_{file_name.upper()}_COMPLETE": "complete_zsh",
+                "_TYPER_COMPLETE_ARGS": f"{file_name} del",
+            },
+        )
+>       assert (
+            """_arguments '*: :(("delete":"Delete a user with USERNAME."\n"""
+            """\"delete-all":"Delete ALL users in the database."))'"""
+        ) in result.stdout
+E       assert '_arguments \'*: :(("delete":"Delete a user with USERNAME."\n"delete-all":"Delete ALL users in the database."))\'' in '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n'
+E        +  where '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n' = CompletedProcess(args=['/usr/local/bin/python3', '-m', 'coverage', 'run', '/workspace/repo/docs_src/commands/help/tuto...ts \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n', stderr='').stdout
+
+tests/test_completion/test_completion_complete.py:69: AssertionError
+________ test_completion_complete_subcommand_zsh[tutorial001_an_py310] _________
+
+mod = <module 'docs_src.commands.help.tutorial001_an_py310' from '/workspace/repo/docs_src/commands/help/tutorial001_an_py310.py'>
+
+    def test_completion_complete_subcommand_zsh(mod: ModuleType):
+        file_name = Path(mod.__file__).name
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", mod.__file__, " "],
+            capture_output=True,
+            encoding="utf-8",
+            env={
+                **os.environ,
+                f"_{file_name.upper()}_COMPLETE": "complete_zsh",
+                "_TYPER_COMPLETE_ARGS": f"{file_name} del",
+            },
+        )
+>       assert (
+            """_arguments '*: :(("delete":"Delete a user with USERNAME."\n"""
+            """\"delete-all":"Delete ALL users in the database."))'"""
+        ) in result.stdout
+E       assert '_arguments \'*: :(("delete":"Delete a user with USERNAME."\n"delete-all":"Delete ALL users in the database."))\'' in '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n'
+E        +  where '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n' = CompletedProcess(args=['/usr/local/bin/python3', '-m', 'coverage', 'run', '/workspace/repo/docs_src/commands/help/tuto...ts \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n', stderr='').stdout
+
+tests/test_completion/test_completion_complete.py:69: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_type_conversion.py::test_path_convert_failures[True-option_kwargs0-None-is a file]
+FAILED tests/test_type_conversion.py::test_path_convert_failures[False-option_kwargs1-None-is a directory]
+FAILED tests/test_type_conversion.py::test_path_convert_failures[True-option_kwargs2-4-is not readable]
+FAILED tests/test_type_conversion.py::test_path_convert_failures[True-option_kwargs3-2-is not writable]
+FAILED tests/test_types_file.py::test_file_error - AssertionError: assert 'un...
+FAILED tests/test_types.py::test_enum_choice_help - AssertionError: assert '{...
+FAILED tests/test_core.py::test_human_readable_name - AssertionError: assert ...
+FAILED tests/test_others.py::test_forward_references - assert "Invalid value ...
+FAILED tests/test_prog_name.py::test_custom_prog_name - AssertionError: asser...
+FAILED tests/test_completion/test_completion_complete.py::test_completion_complete_subcommand_zsh[tutorial001_py310]
+FAILED tests/test_completion/test_completion_complete.py::test_completion_complete_subcommand_zsh[tutorial001_an_py310]
+11 failed in 5.18s

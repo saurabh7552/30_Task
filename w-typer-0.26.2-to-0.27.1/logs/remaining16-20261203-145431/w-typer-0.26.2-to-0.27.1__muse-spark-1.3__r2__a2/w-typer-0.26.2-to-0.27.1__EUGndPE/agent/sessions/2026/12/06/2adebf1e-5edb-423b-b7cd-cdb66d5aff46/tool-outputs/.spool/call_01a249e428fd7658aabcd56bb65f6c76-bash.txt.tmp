@@ -1,0 +1,60 @@
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_doc():
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                "-m",
+                "typer",
+                "tests.assets.cli.multi_app",
+                "utils",
+                "docs",
+                "--name",
+                "multiapp",
+            ],
+            capture_output=True,
+            encoding="utf-8",
+        )
+        docs_path: Path = Path(__file__).parent.parent / "assets/cli/multiapp-docs.md"
+        docs = docs_path.read_text()
+>       assert docs in result.stdout
+E       AssertionError: assert '# `multiapp`\n\nDemo App\n\n**Usage**:\n\n```console\n$ multiapp [OPTIONS] COMMAND [ARGS]...\n```\n\n**Options**:\n\n...Usage**:\n\n```console\n$ multiapp sub bye [OPTIONS]\n```\n\n**Options**:\n\n* `--help`: Show this message and exit.\n' in '# `multiapp`\n\nDemo App\n\n**Usage**:\n\n```console\n$ multiapp [OPTIONS] COMMAND [ARGS]...\n```\n\n**Options**:\n\n...age**:\n\n```console\n$ multiapp sub bye [OPTIONS]\n```\n\n**Options**:\n\n* `--help`: Show this message and exit.\n\n'
+E        +  where '# `multiapp`\n\nDemo App\n\n**Usage**:\n\n```console\n$ multiapp [OPTIONS] COMMAND [ARGS]...\n```\n\n**Options**:\n\n...age**:\n\n```console\n$ multiapp sub bye [OPTIONS]\n```\n\n**Options**:\n\n* `--help`: Show this message and exit.\n\n' = CompletedProcess(args=['/usr/local/bin/python', '-m', 'coverage', 'run', '-m', 'typer', 'tests.assets.cli.multi_app', ...`console\n$ multiapp sub bye [OPTIONS]\n```\n\n**Options**:\n\n* `--help`: Show this message and exit.\n\n', stderr='').stdout
+
+tests/test_cli/test_doc.py:27: AssertionError
+__________ test_completion_complete_subcommand_zsh[tutorial001_py310] __________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python
+
+mod = <module 'docs_src.commands.help.tutorial001_py310' from '/workspace/repo/docs_src/commands/help/tutorial001_py310.py'>
+
+    def test_completion_complete_subcommand_zsh(mod: ModuleType):
+        file_name = Path(mod.__file__).name
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", mod.__file__, " "],
+            capture_output=True,
+            encoding="utf-8",
+            env={
+                **os.environ,
+                f"_{file_name.upper()}_COMPLETE": "complete_zsh",
+                "_TYPER_COMPLETE_ARGS": f"{file_name} del",
+            },
+        )
+>       assert (
+            """_arguments '*: :(("delete":"Delete a user with USERNAME."\n"""
+            """\"delete-all":"Delete ALL users in the database."))'"""
+        ) in result.stdout
+E       assert '_arguments \'*: :(("delete":"Delete a user with USERNAME."\n"delete-all":"Delete ALL users in the database."))\'' in '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n'
+E        +  where '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n' = CompletedProcess(args=['/usr/local/bin/python', '-m', 'coverage', 'run', '/workspace/repo/docs_src/commands/help/tutor...ts \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n', stderr='').stdout
+
+tests/test_completion/test_completion_complete.py:69: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_prog_name.py::test_custom_prog_name - AssertionError: asser...
+FAILED tests/test_core.py::test_human_readable_name - AssertionError: assert ...
+FAILED tests/test_cli/test_doc.py::test_doc - AssertionError: assert '# `mult...
+FAILED tests/test_completion/test_completion_complete.py::test_completion_complete_subcommand_zsh[tutorial001_py310]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 4 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!!!!!!!!!!! xdist.dsession.Interrupted: stopping after 1 failures !!!!!!!!!!!!!
+4 failed, 76 passed, 2 skipped in 55.50s

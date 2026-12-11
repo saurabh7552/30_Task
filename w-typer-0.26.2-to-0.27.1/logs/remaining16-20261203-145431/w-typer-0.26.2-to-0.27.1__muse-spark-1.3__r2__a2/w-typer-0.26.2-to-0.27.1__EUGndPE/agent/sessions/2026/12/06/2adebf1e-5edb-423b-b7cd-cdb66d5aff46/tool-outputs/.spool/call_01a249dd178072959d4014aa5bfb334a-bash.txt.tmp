@@ -1,0 +1,65 @@
+===
+26:HAS_RICH = parse_boolean_env_var(os.getenv("TYPER_USE_RICH"), default=True)
+84:def _get_default_string(
+88:    show_default_is_str: bool,
+89:    default_value: list[Any] | tuple[Any, ...] | str | Callable[..., Any] | Any,
+93:    if show_default_is_str:
+94:        default_string = f"({obj.show_default})"
+95:    elif isinstance(default_value, (list, tuple)):
+96:        default_string = ", ".join(
+97:            _get_default_string(
+98:                obj, ctx=ctx, show_default_is_str=show_default_is_str, default_value=d
+100:            for d in default_value
+102:    elif isinstance(default_value, Enum):
+103:        default_string = str(default_value.value)
+104:    elif inspect.isfunction(default_value):
+105:        default_string = _("(dynamic)")
+110:        # default_string = _click.parser.split_opt(
+111:        #     (self.opts if self.default else self.secondary_opts)[0]
+113:        if obj.default:
+115:                default_string = _split_opt(obj.opts[0])[1]
+117:                default_string = str(default_value)
+119:            default_string = _split_opt(obj.secondary_opts[0])[1]
+125:        and not default_value
+127:        default_string = ""
+129:        default_string = str(default_value)
+130:    return default_string
+133:def _extract_default_help_str(
+139:    # failing for the default. Might be possible to extend this to
+145:        default_value = obj.get_default(ctx, call=False)
+148:    return default_value
+255:        default: Any | None = None,
+===
+import typer
+
+app = typer.Typer()
+
+
+@app.command()
+def main(
+    names: tuple[str, str, str] = typer.Argument(
+        ("Harry", "Hermione", "Ron"), help="Select 3 characters to play with"
+    ),
+):
+    for name in names:
+        print(f"Hello {name}")
+
+
+if __name__ == "__main__":
+    app()
+import typer
+
+app = typer.Typer()
+
+
+@app.command()
+def main(user: list[str] | None = typer.Option(None)):
+    if not user:
+        print(f"No provided users (raw input = {user})")
+        raise typer.Abort()
+    for u in user:
+        print(f"Processing user: {u}")
+
+
+if __name__ == "__main__":
+    app()

@@ -1,0 +1,419 @@
+diff --git a/typer/_click/core.py b/typer/_click/core.py
+index 580b558..cf9fdda 100644
+--- a/typer/_click/core.py
++++ b/typer/_click/core.py
+@@ -885,7 +885,11 @@ class Parameter(ABC):
+         metavar = self.type.get_metavar(param=self, ctx=ctx)
+ 
+         if metavar is None:
+-            metavar = self.type.name.upper()
++            name = self.type.name
++            if name.startswith("<") and name.endswith(">"):
++                metavar = name
++            else:
++                metavar = f"<{name}>"
+ 
+         if self.nargs != 1:
+             metavar += "..."
+diff --git a/typer/_click/exceptions.py b/typer/_click/exceptions.py
+index af2af26..75ba229 100644
+--- a/typer/_click/exceptions.py
++++ b/typer/_click/exceptions.py
+@@ -197,7 +197,7 @@ class NoSuchOption(UsageError):
+             return self.message
+ 
+         possibility_str = ", ".join(sorted(self.possibilities))
+-        suggest = (f"(Possible options: {possibility_str})",)
++        suggest = f"(Possible options: {possibility_str})"
+         return f"{self.message} {suggest}"
+ 
+ 
+diff --git a/typer/_click/parser.py b/typer/_click/parser.py
+index 71eb300..9c5efde 100644
+--- a/typer/_click/parser.py
++++ b/typer/_click/parser.py
+@@ -187,9 +187,9 @@ class _Argument:
+                     f"Argument {self.dest!r} takes {self.nargs} values."
+                 )
+ 
+-        if self.nargs == -1 and self.obj.envvar is not None and value == ():
++        if self.nargs == -1 and value == ():
+             # Replace empty tuple with None so that a value from the
+-            # environment may be tried.
++            # environment, default map, or parameter default may be tried.
+             value = None
+ 
+         state.opts[self.dest] = value  # type: ignore
+diff --git a/typer/_click/types.py b/typer/_click/types.py
+index 5ccf15f..f49244c 100644
+--- a/typer/_click/types.py
++++ b/typer/_click/types.py
+@@ -142,7 +142,7 @@ class FuncParamType(ParamType):
+ 
+ 
+ class StringParamType(ParamType):
+-    name = "text"
++    name = "str"
+ 
+     def convert(
+         self, value: Any, param: Union["Parameter", None], ctx: Union["Context", None]
+@@ -193,7 +193,7 @@ class DateTime(ParamType):
+         ]
+ 
+     def get_metavar(self, param: "Parameter", ctx: "Context") -> str | None:
+-        return f"[{'|'.join(self.formats)}]"
++        return f"<{'|'.join(self.formats)}>"
+ 
+     def _try_to_convert_date(self, value: Any, format: str) -> datetime | None:
+         try:
+@@ -310,7 +310,7 @@ class _NumberRangeBase(_NumberParamTypeBase):
+ 
+ 
+ class IntParamType(_NumberParamTypeBase):
+-    name = "integer"
++    name = "int"
+     _number_class = int
+ 
+     def __repr__(self) -> str:
+@@ -328,7 +328,7 @@ class IntRange(_NumberRangeBase, IntParamType):
+     boundary instead of failing.
+     """
+ 
+-    name = "integer range"
++    name = "int range"
+ 
+     def _clamp(  # type: ignore
+         self, bound: int, dir: Literal[1, -1], open: bool
+diff --git a/typer/_types.py b/typer/_types.py
+index 09b38af..1f3767a 100644
+--- a/typer/_types.py
++++ b/typer/_types.py
+@@ -50,7 +50,7 @@ class TyperChoice(types.ParamType, Generic[ParamTypeValue]):
+     def get_metavar(self, param: _click.Parameter, ctx: _click.Context) -> str | None:
+         if param.param_type_name == "option" and not param.show_choices:  # type: ignore
+             choice_metavars = [
+-                types.convert_type(type(choice)).name.upper() for choice in self.choices
++                types.convert_type(type(choice)).name for choice in self.choices
+             ]
+             choices_str = "|".join([*dict.fromkeys(choice_metavars)])
+         else:
+@@ -58,12 +58,7 @@ class TyperChoice(types.ParamType, Generic[ParamTypeValue]):
+                 [str(i) for i in self._normalized_mapping(ctx=ctx).values()]
+             )
+ 
+-        # Use curly braces to indicate a required argument.
+-        if param.required and param.param_type_name == "argument":
+-            return f"{{{choices_str}}}"
+-
+-        # Use square braces to indicate an option or optional argument.
+-        return f"[{choices_str}]"
++        return f"<{choices_str}>"
+ 
+     def get_missing_message(
+         self, param: _click.Parameter, ctx: _click.Context | None
+diff --git a/typer/cli.py b/typer/cli.py
+index 665bcf5..98f9f4e 100644
+--- a/typer/cli.py
++++ b/typer/cli.py
+@@ -161,7 +161,7 @@ def print_version(ctx: _click.Context, param: TyperOption, value: bool) -> None:
+ def callback(
+     ctx: typer.Context,
+     *,
+-    path_or_module: str = typer.Argument(None),
++    path_or_module: str = typer.Argument(None, metavar="PATH_OR_MODULE"),
+     app: str = typer.Option(None, help="The typer app object/variable to use."),
+     func: str = typer.Option(None, help="The function to convert to Typer."),
+     version: bool = typer.Option(
+diff --git a/typer/core.py b/typer/core.py
+index c7320c4..0639117 100644
+--- a/typer/core.py
++++ b/typer/core.py
+@@ -92,13 +92,19 @@ def _get_default_string(
+     # rich_utils avoiding RegEx hacks
+     if show_default_is_str:
+         default_string = f"({obj.show_default})"
++    elif default_value is None:
++        default_string = ""
+     elif isinstance(default_value, (list, tuple)):
+-        default_string = ", ".join(
++        parts = [
+             _get_default_string(
+                 obj, ctx=ctx, show_default_is_str=show_default_is_str, default_value=d
+             )
+             for d in default_value
+-        )
++        ]
++        if all(not part for part in parts):
++            default_string = ""
++        else:
++            default_string = ", ".join(parts)
+     elif isinstance(default_value, Enum):
+         default_string = str(default_value.value)
+     elif inspect.isfunction(default_value):
+@@ -303,7 +309,7 @@ class TyperArgument(_click.core.Parameter):
+         if self.metavar is not None:
+             return self.metavar
+         assert self.name is not None, "self.name or self.metavar should be set"
+-        return self.name.upper()
++        return self.name
+ 
+     def _get_default_string(
+         self,
+@@ -380,17 +386,25 @@ class TyperArgument(_click.core.Parameter):
+             help = f"{help}  {extra_str}" if help else f"{extra_str}"
+         return name, help
+ 
+-    def make_metavar(self, ctx: _click.Context) -> str:
+-        # Modified version of _click.core.Argument.make_metavar()
+-        # to include Argument name
+-        if self.metavar is not None:
+-            var = self.metavar
+-            if not self.required and not var.startswith("["):
++    def make_metavar(self, ctx: _click.Context, *, usage: bool = False) -> str:
++        if usage:
++            if self.metavar is not None:
++                var = self.metavar
++                if var.startswith("["):
++                    return var
++            else:
++                var = self.name or ""
++            if self.required:
++                var = f"{{{var}}}"
++            else:
+                 var = f"[{var}]"
++            if self.nargs != 1:
++                var += "..."
+             return var
+-        var = (self.name or "").upper()
+-        if not self.required:
+-            var = f"[{var}]"
++        if self.metavar is not None:
++            var = self.metavar
++        else:
++            var = self.name or ""
+         type_var = self.type.get_metavar(self, ctx=ctx)
+         if type_var:
+             var += f":{type_var}"
+@@ -410,7 +424,7 @@ class TyperArgument(_click.core.Parameter):
+             raise TypeError("Argument is marked as exposed, but does not have a name.")
+         if len(decls) == 1:
+             name = arg = decls[0]
+-            name = name.replace("-", "_").lower()
++            name = name.replace("-", "_")
+         else:
+             raise TypeError(
+                 "Arguments take exactly one parameter declaration, got"
+@@ -419,10 +433,10 @@ class TyperArgument(_click.core.Parameter):
+         return name, [arg], []
+ 
+     def get_usage_pieces(self, ctx: _click.Context) -> list[str]:
+-        return [self.make_metavar(ctx)]
++        return [self.make_metavar(ctx, usage=True)]
+ 
+     def get_error_hint(self, ctx: _click.Context) -> str:
+-        return f"'{self.make_metavar(ctx)}'"
++        return f"'{self.human_readable_name}'"
+ 
+     def add_to_parser(self, parser: _OptionParser, ctx: _click.Context) -> None:
+         parser.add_argument(dest=self.name, nargs=self.nargs, obj=self)
+@@ -575,7 +589,7 @@ class TyperOption(_click.Parameter):
+ 
+         if name is None and possible_names:
+             possible_names.sort(key=lambda x: -len(x[0]))  # group long options first
+-            name = possible_names[0][1].replace("-", "_").lower()
++            name = possible_names[0][1].replace("-", "_")
+             if not name.isidentifier():
+                 name = None
+ 
+@@ -1051,6 +1065,8 @@ class TyperGroup(_click.Command):
+         commands = []
+         for subcommand in self.list_commands(ctx):
+             cmd = self.get_command(ctx, subcommand)
++            if cmd is not None and cmd.hidden:
++                continue
+ 
+             commands.append((subcommand, cmd))
+ 
+diff --git a/typer/main.py b/typer/main.py
+index 43c7a92..8fd0c60 100644
+--- a/typer/main.py
++++ b/typer/main.py
+@@ -1361,6 +1361,15 @@ def get_command_name(name: str) -> str:
+     return name.lower().replace("_", "-")
+ 
+ 
++def get_default_option_flag_name(name: str, metavar: str | None) -> str:
++    default_name = name.replace("_", "-")
++    if metavar is not None:
++        metavar_name = metavar.replace("_", "-")
++        if metavar_name.lower() == default_name.lower():
++            return metavar_name
++    return default_name
++
++
+ def get_params_convertors_ctx_param_name_from_function(
+     callback: Callable[..., Any] | None,
+ ) -> tuple[list[TyperArgument | TyperOption], dict[str, Any], str | None]:
+@@ -1699,7 +1708,9 @@ def get_click_param(
+             # Click doesn't accept a flag of type bool, only None, and then it sets it
+             # to bool internally
+             parameter_type = None
+-        default_option_name = get_command_name(param.name)
++        default_option_name = get_default_option_flag_name(
++            param.name, parameter_info.metavar
++        )
+         if is_flag:
+             default_option_declaration = (
+                 f"--{default_option_name}/--no-{default_option_name}"
+@@ -1995,9 +2006,12 @@ def launch(
+         has_xdg_open = _is_linux_or_bsd() and shutil.which("xdg-open") is not None
+ 
+         if has_xdg_open:
+-            return subprocess.Popen(
++            process = subprocess.Popen(
+                 ["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT
+-            ).wait()
++            )
++            if wait:
++                return process.wait()
++            return 0
+ 
+         import webbrowser
+ 
+diff --git a/typer/rich_utils.py b/typer/rich_utils.py
+index e5b1061..7b4ca6d 100644
+--- a/typer/rich_utils.py
++++ b/typer/rich_utils.py
+@@ -33,8 +33,8 @@ STYLE_OPTION = "bold cyan"
+ STYLE_SWITCH = "bold green"
+ STYLE_NEGATIVE_OPTION = "bold magenta"
+ STYLE_NEGATIVE_SWITCH = "bold red"
+-STYLE_METAVAR = "bold yellow"
+-STYLE_METAVAR_SEPARATOR = "dim"
++STYLE_TYPES = "bold yellow"
++STYLE_TYPES_SEPARATOR = "dim"
+ STYLE_USAGE = "yellow"
+ STYLE_USAGE_COMMAND = "bold"
+ STYLE_DEPRECATED = "red"
+@@ -112,7 +112,7 @@ class OptionHighlighter(RegexHighlighter):
+     highlights = [
+         r"(^|\W)(?P<switch>\-\w+)(?![a-zA-Z0-9])",
+         r"(^|\W)(?P<option>\-\-[\w\-]+)(?![a-zA-Z0-9])",
+-        r"(?P<metavar>\<[^\>]+\>)",
++        r"(?P<types>\<[^\>]+\>)",
+         r"(?P<usage>Usage: )",
+     ]
+ 
+@@ -125,17 +125,17 @@ class NegativeOptionHighlighter(RegexHighlighter):
+ 
+ 
+ # Highlighter to make [ | ] and <> dim
+-class MetavarHighlighter(RegexHighlighter):
++class TypesHighlighter(RegexHighlighter):
+     highlights = [
+-        r"^(?P<metavar_sep>(\[|<))",
+-        r"(?P<metavar_sep>\|)",
+-        r"(?P<metavar_sep>(\]|>))(\.\.\.)?$",
++        r"^(?P<types_sep>(\[|<))",
++        r"(?P<types_sep>\|)",
++        r"(?P<types_sep>(\]|>))(\.\.\.)?$",
+     ]
+ 
+ 
+ highlighter = OptionHighlighter()
+ negative_highlighter = NegativeOptionHighlighter()
+-metavar_highlighter = MetavarHighlighter()
++types_highlighter = TypesHighlighter()
+ 
+ 
+ def _has_ansi_character(text: str) -> bool:
+@@ -150,8 +150,8 @@ def _get_rich_console(stderr: bool = False) -> Console:
+                 "switch": STYLE_SWITCH,
+                 "negative_option": STYLE_NEGATIVE_OPTION,
+                 "negative_switch": STYLE_NEGATIVE_SWITCH,
+-                "metavar": STYLE_METAVAR,
+-                "metavar_sep": STYLE_METAVAR_SEPARATOR,
++                "types": STYLE_TYPES,
++                "types_sep": STYLE_TYPES_SEPARATOR,
+                 "usage": STYLE_USAGE,
+             },
+         ),
+@@ -375,19 +375,29 @@ def _print_options_panel(
+             else:
+                 secondary_opt_short_strs.append(opt_str)
+ 
+-        # Column for a metavar, if we have one
+-        metavar = Text(style=STYLE_METAVAR, overflow="fold")
+-        metavar_str = param.make_metavar(ctx=ctx)
+-        # Do it ourselves if this is a positional argument
+-        if (
+-            isinstance(param, TyperArgument)
+-            and param.name
+-            and metavar_str == param.name.upper()
+-        ):
+-            metavar_str = param.type.name.upper()
++        # For arguments, the first column shows the name (or custom metavar)
++        if isinstance(param, TyperArgument):
++            opt_long_strs = []
++            opt_short_strs = [param.human_readable_name]
++
++        # Column for a type metavar, if we have one
++        metavar = Text(style=STYLE_TYPES, overflow="fold")
++        if isinstance(param, TyperArgument):
++            type_var = param.type.get_metavar(param, ctx)
++            if type_var is None:
++                type_name = param.type.name
++                if type_name.startswith("<") and type_name.endswith(">"):
++                    type_var = type_name
++                else:
++                    type_var = f"<{type_name}>"
++            if param.nargs != 1:
++                type_var += "..."
++            metavar_str = type_var
++        else:
++            metavar_str = param.make_metavar(ctx=ctx)
+ 
+-        # Skip booleans and choices (handled above)
+-        if metavar_str != "BOOLEAN":
++        # Skip booleans
++        if not isinstance(param.type, types.BoolParamType):
+             metavar.append(metavar_str)
+ 
+         # Range - from
+@@ -414,7 +424,7 @@ def _print_options_panel(
+                 highlighter(",".join(opt_short_strs)),
+                 negative_highlighter(",".join(secondary_opt_long_strs)),
+                 negative_highlighter(",".join(secondary_opt_short_strs)),
+-                metavar_highlighter(metavar),
++                types_highlighter(metavar),
+                 _get_parameter_help(
+                     param=param,
+                     ctx=ctx,
+@@ -670,9 +680,8 @@ def rich_format_help(
+ 
+     # Epilogue if we have it
+     if obj.epilog:
+-        # Remove single linebreaks, replace double with single
+-        lines = obj.epilog.split("\n\n")
+-        epilogue = "\n".join([x.replace("\n", " ").strip() for x in lines])
++        paragraphs = obj.epilog.split("\n\n")
++        epilogue = "\n\n".join(paragraphs)
+         epilogue_text = _make_rich_text(text=epilogue, markup_mode=markup_mode)
+         console.print(Padding(Align(epilogue_text, pad=False), 1))
+ 
+@@ -690,12 +699,13 @@ def rich_format_error(self: _click.ClickException) -> None:
+     console = _get_rich_console(stderr=True)
+     ctx: _click.Context | None = getattr(self, "ctx", None)
+     if ctx is not None:
+-        console.print(ctx.get_usage())
++        console.print(highlighter(ctx.get_usage()), style=STYLE_USAGE_COMMAND)
+ 
+     if ctx is not None and ctx.command.get_help_option(ctx) is not None:
+         console.print(
+             RICH_HELP.format(
+-                command_path=ctx.command_path, help_option=ctx.help_option_names[0]
++                command_path=escape(ctx.command_path),
++                help_option=ctx.help_option_names[0],
+             ),
+             style=STYLE_ERRORS_SUGGESTION,
+         )

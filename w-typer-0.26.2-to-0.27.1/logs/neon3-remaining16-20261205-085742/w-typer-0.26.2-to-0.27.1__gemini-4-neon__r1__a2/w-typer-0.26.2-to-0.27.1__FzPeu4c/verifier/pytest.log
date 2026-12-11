@@ -1,0 +1,257 @@
+........................................................................ [  5%]
+............................s........................................... [ 10%]
+...sssss................................................................ [ 15%]
+.............ss..s................s..................................... [ 20%]
+.........................................x..x........................... [ 25%]
+..ss..........s......................................................... [ 30%]
+........................................................................ [ 35%]
+........................................................................ [ 40%]
+........................................................................ [ 45%]
+........................................................................ [ 50%]
+........................................................................ [ 55%]
+........................................................................ [ 61%]
+........................................................................ [ 66%]
+........................................................................ [ 71%]
+........................................................................ [ 76%]
+........................................................................ [ 81%]
+........................................................................ [ 86%]
+........................................................................ [ 91%]
+.................................................FFFF.s................. [ 96%]
+..........................Fs......sssssssssssss                          [100%]
+=================================== FAILURES ===================================
+________ test_path_convert_failures[True-option_kwargs0-None-is a file] ________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x726b61a07320>
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_path_convert_failures_Tru0')
+create_file = True, option_kwargs = {'file_okay': False, 'dir_okay': True}
+deny_mode = None, expected_error = 'is a file'
+
+    @pytest.mark.parametrize(
+        ("create_file", "option_kwargs", "deny_mode", "expected_error"),
+        [
+            (True, {"file_okay": False, "dir_okay": True}, None, "is a file"),
+            (False, {"file_okay": True, "dir_okay": False}, None, "is a directory"),
+            (True, {"readable": True}, os.R_OK, "is not readable"),
+            (True, {"readable": False, "writable": True}, os.W_OK, "is not writable"),
+        ],
+    )
+    def test_path_convert_failures(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        create_file: bool,
+        option_kwargs: dict[str, bool],
+        deny_mode: int | None,
+        expected_error: str,
+    ) -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def show(path: Path = typer.Option(..., **option_kwargs)):
+            print(path)  # pragma: no cover
+    
+        if deny_mode is not None:
+            original_access = os.access
+    
+            def fake_access(path: str, mode: int) -> bool:
+                if mode == deny_mode:
+                    return False
+                return original_access(path, mode)  # pragma: no cover
+    
+            monkeypatch.setattr(models.os, "access", fake_access)
+    
+        path = tmp_path / "some_path"
+        if create_file:
+            path.write_text("hello")
+        else:
+            path.mkdir()
+        result = runner.invoke(app, ["--path", str(path)])
+    
+        assert result.exit_code != 0
+>       assert expected_error in result.output
+E       assert 'is a file' in "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_type_conversion.py:323: AssertionError
+_____ test_path_convert_failures[False-option_kwargs1-None-is a directory] _____
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x726b6218c0e0>
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_path_convert_failures_Fal0')
+create_file = False, option_kwargs = {'file_okay': True, 'dir_okay': False}
+deny_mode = None, expected_error = 'is a directory'
+
+    @pytest.mark.parametrize(
+        ("create_file", "option_kwargs", "deny_mode", "expected_error"),
+        [
+            (True, {"file_okay": False, "dir_okay": True}, None, "is a file"),
+            (False, {"file_okay": True, "dir_okay": False}, None, "is a directory"),
+            (True, {"readable": True}, os.R_OK, "is not readable"),
+            (True, {"readable": False, "writable": True}, os.W_OK, "is not writable"),
+        ],
+    )
+    def test_path_convert_failures(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        create_file: bool,
+        option_kwargs: dict[str, bool],
+        deny_mode: int | None,
+        expected_error: str,
+    ) -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def show(path: Path = typer.Option(..., **option_kwargs)):
+            print(path)  # pragma: no cover
+    
+        if deny_mode is not None:
+            original_access = os.access
+    
+            def fake_access(path: str, mode: int) -> bool:
+                if mode == deny_mode:
+                    return False
+                return original_access(path, mode)  # pragma: no cover
+    
+            monkeypatch.setattr(models.os, "access", fake_access)
+    
+        path = tmp_path / "some_path"
+        if create_file:
+            path.write_text("hello")
+        else:
+            path.mkdir()
+        result = runner.invoke(app, ["--path", str(path)])
+    
+        assert result.exit_code != 0
+>       assert expected_error in result.output
+E       assert 'is a directory' in "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_type_conversion.py:323: AssertionError
+______ test_path_convert_failures[True-option_kwargs2-4-is not readable] _______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x726b60890fe0>
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_path_convert_failures_Tru1')
+create_file = True, option_kwargs = {'readable': True}, deny_mode = 4
+expected_error = 'is not readable'
+
+    @pytest.mark.parametrize(
+        ("create_file", "option_kwargs", "deny_mode", "expected_error"),
+        [
+            (True, {"file_okay": False, "dir_okay": True}, None, "is a file"),
+            (False, {"file_okay": True, "dir_okay": False}, None, "is a directory"),
+            (True, {"readable": True}, os.R_OK, "is not readable"),
+            (True, {"readable": False, "writable": True}, os.W_OK, "is not writable"),
+        ],
+    )
+    def test_path_convert_failures(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        create_file: bool,
+        option_kwargs: dict[str, bool],
+        deny_mode: int | None,
+        expected_error: str,
+    ) -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def show(path: Path = typer.Option(..., **option_kwargs)):
+            print(path)  # pragma: no cover
+    
+        if deny_mode is not None:
+            original_access = os.access
+    
+            def fake_access(path: str, mode: int) -> bool:
+                if mode == deny_mode:
+                    return False
+                return original_access(path, mode)  # pragma: no cover
+    
+            monkeypatch.setattr(models.os, "access", fake_access)
+    
+        path = tmp_path / "some_path"
+        if create_file:
+            path.write_text("hello")
+        else:
+            path.mkdir()
+        result = runner.invoke(app, ["--path", str(path)])
+    
+        assert result.exit_code != 0
+>       assert expected_error in result.output
+E       assert 'is not readable' in "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_type_conversion.py:323: AssertionError
+______ test_path_convert_failures[True-option_kwargs3-2-is not writable] _______
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x726b60892420>
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_path_convert_failures_Tru2')
+create_file = True, option_kwargs = {'readable': False, 'writable': True}
+deny_mode = 2, expected_error = 'is not writable'
+
+    @pytest.mark.parametrize(
+        ("create_file", "option_kwargs", "deny_mode", "expected_error"),
+        [
+            (True, {"file_okay": False, "dir_okay": True}, None, "is a file"),
+            (False, {"file_okay": True, "dir_okay": False}, None, "is a directory"),
+            (True, {"readable": True}, os.R_OK, "is not readable"),
+            (True, {"readable": False, "writable": True}, os.W_OK, "is not writable"),
+        ],
+    )
+    def test_path_convert_failures(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        create_file: bool,
+        option_kwargs: dict[str, bool],
+        deny_mode: int | None,
+        expected_error: str,
+    ) -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def show(path: Path = typer.Option(..., **option_kwargs)):
+            print(path)  # pragma: no cover
+    
+        if deny_mode is not None:
+            original_access = os.access
+    
+            def fake_access(path: str, mode: int) -> bool:
+                if mode == deny_mode:
+                    return False
+                return original_access(path, mode)  # pragma: no cover
+    
+            monkeypatch.setattr(models.os, "access", fake_access)
+    
+        path = tmp_path / "some_path"
+        if create_file:
+            path.write_text("hello")
+        else:
+            path.mkdir()
+        result = runner.invoke(app, ["--path", str(path)])
+    
+        assert result.exit_code != 0
+>       assert expected_error in result.output
+E       assert 'is not writable' in "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_type_conversion.py:323: AssertionError
+_______________________________ test_file_error ________________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x726b6224d5e0>
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_file_error0')
+
+    def test_file_error(monkeypatch, tmp_path: Path) -> None:
+        file_path = tmp_path / "cannot-open.txt"
+    
+        def fake_open(path, *args, **kwargs):
+            if Path(path) == file_path:
+                raise OSError()
+    
+        monkeypatch.setattr("builtins.open", fake_open)
+        result = runner.invoke(app, ["write-text", f"--file-out={file_path}"])
+        assert result.exit_code == 1
+        assert "Could not open file" in result.output
+        assert "cannot-open.txt" in result.output
+>       assert "unknown error" in result.output
+E       AssertionError: assert 'unknown error' in '╭─ Error ──────────────────────────────────────────────────────────────────────╮\n│ Could not open file              ...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n'
+E        +  where '╭─ Error ──────────────────────────────────────────────────────────────────────╮\n│ Could not open file              ...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n' = <Result SystemExit(1)>.output
+
+tests/test_types_file.py:285: AssertionError
+5 failed, 1380 passed, 28 skipped, 2 xfailed in 465.29s (0:07:45)
+

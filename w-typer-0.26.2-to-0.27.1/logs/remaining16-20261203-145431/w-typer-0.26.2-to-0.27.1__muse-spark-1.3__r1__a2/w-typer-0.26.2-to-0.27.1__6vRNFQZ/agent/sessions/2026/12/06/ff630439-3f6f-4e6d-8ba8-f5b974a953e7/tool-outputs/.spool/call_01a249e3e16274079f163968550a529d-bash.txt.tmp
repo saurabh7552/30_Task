@@ -1,0 +1,40 @@
+    def test_path_convert_failures(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        create_file: bool,
+        option_kwargs: dict[str, bool],
+        deny_mode: int | None,
+        expected_error: str,
+    ) -> None:
+        app = typer.Typer()
+    
+        @app.command()
+        def show(path: Path = typer.Option(..., **option_kwargs)):
+            print(path)  # pragma: no cover
+    
+        if deny_mode is not None:
+            original_access = os.access
+    
+            def fake_access(path: str, mode: int) -> bool:
+                if mode == deny_mode:
+                    return False
+                return original_access(path, mode)  # pragma: no cover
+    
+            monkeypatch.setattr(models.os, "access", fake_access)
+    
+        path = tmp_path / "some_path"
+        if create_file:
+            path.write_text("hello")
+        else:
+            path.mkdir()
+        result = runner.invoke(app, ["--path", str(path)])
+    
+        assert result.exit_code != 0
+>       assert expected_error in result.output
+E       assert 'is a file' in "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: show [OPTIONS]\nTry 'show --help' for help.\n╭─ Error ────────────────────────────────────────────────────────...                                 │\n╰──────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_type_conversion.py:322: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_type_conversion.py::test_path_convert_failures[True-option_kwargs0-None-is a file]
+1 failed in 1.20s

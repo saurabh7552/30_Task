@@ -1,0 +1,140 @@
+FFFFFF                                                                   [100%]
+=================================== FAILURES ===================================
+__________________________ test_rich_markup_mode_none __________________________
+
+    def test_rich_markup_mode_none():
+        app = typer.Typer(rich_markup_mode=None)
+    
+        @app.command()
+        def main(arg: str):
+            """Main function"""
+            print(f"Hello {arg}")
+    
+        assert app.rich_markup_mode is None
+    
+        result = runner.invoke(app, ["World"])
+        assert "Hello World" in result.stdout
+    
+        result = runner.invoke(app, ["--help"])
+>       assert "ARG  [required]" in result.stdout
+E       AssertionError: assert 'ARG  [required]' in 'Usage: main [OPTIONS] {arg}\n\n  Main function\n\nArguments:\n  arg  [required]\n\nOptions:\n  --install-completion  ...copy it or\n                        customize the installation.\n  --help                Show this message and exit.\n'
+E        +  where 'Usage: main [OPTIONS] {arg}\n\n  Main function\n\nArguments:\n  arg  [required]\n\nOptions:\n  --install-completion  ...copy it or\n                        customize the installation.\n  --help                Show this message and exit.\n' = <Result okay>.stdout
+
+tests/test_rich_markup_mode.py:28: AssertionError
+_________________________ test_help_wrapping_long_name _________________________
+
+    def test_help_wrapping_long_name() -> None:
+        app = typer.Typer(rich_markup_mode=None)
+    
+        @app.command()
+        def cmd(value: str) -> None:
+            pass  # pragma: no cover
+    
+        result = runner.invoke(
+            app,
+            ["cmd", "--help"],
+            terminal_width=40,
+            prog_name="very-long-program-name-that-forces-wrap",
+        )
+        assert result.exit_code == 0
+    
+        output_lines = result.output.splitlines()
+        usage_idx = output_lines.index("Usage: very-long-program-name-that-forces-wrap ")
+        args_line = output_lines[usage_idx + 1]
+>       assert args_line.lstrip() == "[OPTIONS] VALUE"
+E       AssertionError: assert '[OPTIONS] {value}' == '[OPTIONS] VALUE'
+E         
+E         - [OPTIONS] VALUE
+E         + [OPTIONS] {value}
+
+tests/test_cli/test_help.py:124: AssertionError
+____________________________ test_custom_prog_name _____________________________
+
+    def test_custom_prog_name():
+        file_path = Path(__file__).parent / "assets/prog_name.py"
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", str(file_path), "--help"],
+            capture_output=True,
+            encoding="utf-8",
+        )
+>       assert "Usage: custom-name [OPTIONS] I" in result.stdout
+E       AssertionError: assert 'Usage: custom-name [OPTIONS] I' in '                                                                                                                     ...─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n\n'
+E        +  where '                                                                                                                     ...─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n\n' = CompletedProcess(args=['/usr/local/bin/python', '-m', 'coverage', 'run', '/workspace/repo/tests/assets/prog_name.py', ...─────────────────────────────────────────────────────────────────────────────────────────────────────╯\n\n', stderr='').stdout
+
+tests/test_prog_name.py:13: AssertionError
+___________________________ test_forward_references ____________________________
+
+    def test_forward_references():
+        app = typer.Typer()
+    
+        @app.command()
+        def main(arg1, arg2: int, arg3: "int", arg4: bool = False, arg5: "bool" = False):
+            print(f"arg1: {type(arg1)} {arg1}")
+            print(f"arg2: {type(arg2)} {arg2}")
+            print(f"arg3: {type(arg3)} {arg3}")
+            print(f"arg4: {type(arg4)} {arg4}")
+            print(f"arg5: {type(arg5)} {arg5}")
+    
+        result = runner.invoke(app, ["Hello", "2", "invalid"])
+    
+>       assert "Invalid value for 'ARG3': 'invalid' is not a valid integer" in result.output
+E       assert "Invalid value for 'ARG3': 'invalid' is not a valid integer" in "Usage: main [OPTIONS] {arg1} {arg2} {arg3}\nTry 'main --help' for help.\n╭─ Error ───────────────────────────────────...───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n"
+E        +  where "Usage: main [OPTIONS] {arg1} {arg2} {arg3}\nTry 'main --help' for help.\n╭─ Error ───────────────────────────────────...───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n" = <Result SystemExit(2)>.output
+
+tests/test_others.py:453: AssertionError
+__________ test_completion_complete_subcommand_zsh[tutorial001_py310] __________
+
+mod = <module 'docs_src.commands.help.tutorial001_py310' from '/workspace/repo/docs_src/commands/help/tutorial001_py310.py'>
+
+    def test_completion_complete_subcommand_zsh(mod: ModuleType):
+        file_name = Path(mod.__file__).name
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", mod.__file__, " "],
+            capture_output=True,
+            encoding="utf-8",
+            env={
+                **os.environ,
+                f"_{file_name.upper()}_COMPLETE": "complete_zsh",
+                "_TYPER_COMPLETE_ARGS": f"{file_name} del",
+            },
+        )
+>       assert (
+            """_arguments '*: :(("delete":"Delete a user with USERNAME."\n"""
+            """\"delete-all":"Delete ALL users in the database."))'"""
+        ) in result.stdout
+E       assert '_arguments \'*: :(("delete":"Delete a user with USERNAME."\n"delete-all":"Delete ALL users in the database."))\'' in '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n'
+E        +  where '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n' = CompletedProcess(args=['/usr/local/bin/python', '-m', 'coverage', 'run', '/workspace/repo/docs_src/commands/help/tutor...ts \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n', stderr='').stdout
+
+tests/test_completion/test_completion_complete.py:69: AssertionError
+________ test_completion_complete_subcommand_zsh[tutorial001_an_py310] _________
+
+mod = <module 'docs_src.commands.help.tutorial001_an_py310' from '/workspace/repo/docs_src/commands/help/tutorial001_an_py310.py'>
+
+    def test_completion_complete_subcommand_zsh(mod: ModuleType):
+        file_name = Path(mod.__file__).name
+        result = subprocess.run(
+            [sys.executable, "-m", "coverage", "run", mod.__file__, " "],
+            capture_output=True,
+            encoding="utf-8",
+            env={
+                **os.environ,
+                f"_{file_name.upper()}_COMPLETE": "complete_zsh",
+                "_TYPER_COMPLETE_ARGS": f"{file_name} del",
+            },
+        )
+>       assert (
+            """_arguments '*: :(("delete":"Delete a user with USERNAME."\n"""
+            """\"delete-all":"Delete ALL users in the database."))'"""
+        ) in result.stdout
+E       assert '_arguments \'*: :(("delete":"Delete a user with USERNAME."\n"delete-all":"Delete ALL users in the database."))\'' in '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n'
+E        +  where '_arguments \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n' = CompletedProcess(args=['/usr/local/bin/python', '-m', 'coverage', 'run', '/workspace/repo/docs_src/commands/help/tutor...ts \'*: :(("delete":"Delete a user with username."\n"delete-all":"Delete ALL users in the database."))\'\n', stderr='').stdout
+
+tests/test_completion/test_completion_complete.py:69: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_rich_markup_mode.py::test_rich_markup_mode_none - Assertion...
+FAILED tests/test_cli/test_help.py::test_help_wrapping_long_name - AssertionE...
+FAILED tests/test_prog_name.py::test_custom_prog_name - AssertionError: asser...
+FAILED tests/test_others.py::test_forward_references - assert "Invalid value ...
+FAILED tests/test_completion/test_completion_complete.py::test_completion_complete_subcommand_zsh[tutorial001_py310]
+FAILED tests/test_completion/test_completion_complete.py::test_completion_complete_subcommand_zsh[tutorial001_an_py310]
+6 failed in 10.51s
