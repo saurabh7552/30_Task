@@ -1,0 +1,657 @@
+diff --git a/callbacks.go b/callbacks.go
+index 1148e85..3067ba8 100644
+--- a/callbacks.go
++++ b/callbacks.go
+@@ -15,12 +15,13 @@ import (
+ func initializeCallbacks(db *Engine) *callbacks {
+ 	return &callbacks{
+ 		processors: map[string]*processor{
+-			"create": {db: db},
+-			"query":  {db: db},
+-			"update": {db: db},
+-			"delete": {db: db},
+-			"row":    {db: db},
+-			"raw":    {db: db},
++			"create":  {db: db},
++			"query":   {db: db},
++			"update":  {db: db},
++			"delete":  {db: db},
++			"restore": {db: db},
++			"row":     {db: db},
++			"raw":     {db: db},
+ 		},
+ 	}
+ }
+@@ -64,6 +65,10 @@ func (cs *callbacks) Erase() *processor {
+ 	return cs.processors["delete"]
+ }
+ 
++func (cs *callbacks) Restore() *processor {
++	return cs.processors["restore"]
++}
++
+ func (cs *callbacks) Row() *processor {
+ 	return cs.processors["row"]
+ }
+diff --git a/errors.go b/errors.go
+index 139ce5f..be37941 100644
+--- a/errors.go
++++ b/errors.go
+@@ -13,6 +13,8 @@ var (
+ 	ErrInvalidTransaction = errors.New("invalid transaction")
+ 	// ErrNotImplemented not implemented
+ 	ErrNotImplemented = errors.New("not implemented")
++	// ErrNotSoftDeletable indicates a model has no Tombstone field.
++	ErrNotSoftDeletable = errors.New("model is not soft deletable")
+ 	// ErrMissingWhereClause missing where clause
+ 	ErrMissingWhereClause = errors.New("WHERE conditions required")
+ 	// ErrUnsupportedRelation unsupported relations
+diff --git a/finisher_api.go b/finisher_api.go
+index 518c5a2..2ff6425 100644
+--- a/finisher_api.go
++++ b/finisher_api.go
+@@ -451,6 +451,19 @@ func (db *Engine) Erase(value interface{}, conds ...interface{}) (tx *Engine) {
+ 	return tx.callbacks.Erase().Execute(tx)
+ }
+ 
++// Restore restores soft-deleted values matching their primary keys and the given
++// conditions. Selected has-one and has-many associations are restored as well.
++func (db *Engine) Restore(value interface{}, conds ...interface{}) (tx *Engine) {
++	tx = db.getInstance()
++	if len(conds) > 0 {
++		if exprs := tx.Plan.BuildCondition(conds[0], conds[1:]...); len(exprs) > 0 {
++			tx.Plan.AddClause(sqlexpr.Filter{Exprs: exprs})
++		}
++	}
++	tx.Plan.Dest = value
++	return tx.callbacks.Restore().Execute(tx)
++}
++
+ func (db *Engine) Count(count *int64) (tx *Engine) {
+ 	tx = db.getInstance()
+ 	if tx.Plan.Entity == nil {
+diff --git a/go.sum b/go.sum
+new file mode 100644
+index 0000000..7f3c939
+--- /dev/null
++++ b/go.sum
+@@ -0,0 +1,8 @@
++github.com/jinzhu/inflection v1.0.0 h1:K317FqzuhWc8YvSVlFMCCUb36O/S9MCKRDI7QkRKD/E=
++github.com/jinzhu/inflection v1.0.0/go.mod h1:h+uFLlag+Qp1Va5pdKtLDYj+kHp5pxUVkryuEj+Srlc=
++github.com/jinzhu/now v1.1.5 h1:/o9tlHleP7gOFmsnYNz3RGnqzefHA47wQpKrrdTIwXQ=
++github.com/jinzhu/now v1.1.5/go.mod h1:d3SSVoowX0Lcu0IBviAWJpolVfI5UJVZZ7cO71lE/z8=
++github.com/mattn/go-sqlite3 v1.14.22 h1:2gZY6PC6kBnID23Tichd1K+Z0oS6nE/XwU+Vz/5o4kU=
++github.com/mattn/go-sqlite3 v1.14.22/go.mod h1:Uh1q+B4BYcTPb+yiD3kU8Ct7aC0hY9fxUwlHK0RXw+Y=
++golang.org/x/text v0.20.0 h1:gK/Kv2otX8gz+wn7Rmb3vT96ZwuoxnQlY+HlJVj7Qug=
++golang.org/x/text v0.20.0/go.mod h1:D4IsuqiFMhST5bX19pQ9ikHC2GsaKyk/oF+pn3ducp4=
+diff --git a/meta/schema.go b/meta/schema.go
+index 1b570c5..7b273db 100644
+--- a/meta/schema.go
++++ b/meta/schema.go
+@@ -18,47 +18,50 @@ import (
+ type callbackType string
+ 
+ const (
+-	callbackTypeBeforeCreate callbackType = "BeforeCreate"
+-	callbackTypeBeforeUpdate callbackType = "BeforeUpdate"
+-	callbackTypeAfterCreate  callbackType = "AfterCreate"
+-	callbackTypeAfterUpdate  callbackType = "AfterUpdate"
+-	callbackTypeBeforeSave   callbackType = "BeforeSave"
+-	callbackTypeAfterSave    callbackType = "AfterSave"
+-	callbackTypeBeforeDelete callbackType = "BeforeDelete"
+-	callbackTypeAfterDelete  callbackType = "AfterDelete"
+-	callbackTypeAfterFind    callbackType = "AfterFind"
++	callbackTypeBeforeCreate  callbackType = "BeforeCreate"
++	callbackTypeBeforeUpdate  callbackType = "BeforeUpdate"
++	callbackTypeAfterCreate   callbackType = "AfterCreate"
++	callbackTypeAfterUpdate   callbackType = "AfterUpdate"
++	callbackTypeBeforeSave    callbackType = "BeforeSave"
++	callbackTypeAfterSave     callbackType = "AfterSave"
++	callbackTypeBeforeDelete  callbackType = "BeforeDelete"
++	callbackTypeAfterDelete   callbackType = "AfterDelete"
++	callbackTypeBeforeRestore callbackType = "BeforeRestore"
++	callbackTypeAfterRestore  callbackType = "AfterRestore"
++	callbackTypeAfterFind     callbackType = "AfterFind"
+ )
+ 
+ // ErrUnsupportedDataType unsupported data type
+ var ErrUnsupportedDataType = errors.New("unsupported data type")
+ 
+ type Schema struct {
+-	Name                      string
+-	ModelType                 reflect.Type
+-	Table                     string
+-	PrioritizedPrimaryField   *Field
+-	DBNames                   []string
+-	PrimaryFields             []*Field
+-	PrimaryFieldDBNames       []string
+-	Fields                    []*Field
+-	FieldsByName              map[string]*Field
+-	FieldsByBindName          map[string]*Field // embedded fields is 'Embed.Field'
+-	FieldsByDBName            map[string]*Field
+-	FieldsWithDefaultDBValue  []*Field // fields with default value assigned by database
+-	Relationships             Relationships
+-	CreateClauses             []sqlexpr.Interface
+-	QueryClauses              []sqlexpr.Interface
+-	UpdateClauses             []sqlexpr.Interface
+-	DeleteClauses             []sqlexpr.Interface
+-	BeforeCreate, AfterCreate bool
+-	BeforeUpdate, AfterUpdate bool
+-	BeforeDelete, AfterDelete bool
+-	BeforeSave, AfterSave     bool
+-	AfterFind                 bool
+-	err                       error
+-	initialized               chan struct{}
+-	namer                     Namer
+-	cacheStore                *sync.Map
++	Name                        string
++	ModelType                   reflect.Type
++	Table                       string
++	PrioritizedPrimaryField     *Field
++	DBNames                     []string
++	PrimaryFields               []*Field
++	PrimaryFieldDBNames         []string
++	Fields                      []*Field
++	FieldsByName                map[string]*Field
++	FieldsByBindName            map[string]*Field // embedded fields is 'Embed.Field'
++	FieldsByDBName              map[string]*Field
++	FieldsWithDefaultDBValue    []*Field // fields with default value assigned by database
++	Relationships               Relationships
++	CreateClauses               []sqlexpr.Interface
++	QueryClauses                []sqlexpr.Interface
++	UpdateClauses               []sqlexpr.Interface
++	DeleteClauses               []sqlexpr.Interface
++	BeforeCreate, AfterCreate   bool
++	BeforeUpdate, AfterUpdate   bool
++	BeforeDelete, AfterDelete   bool
++	BeforeRestore, AfterRestore bool
++	BeforeSave, AfterSave       bool
++	AfterFind                   bool
++	err                         error
++	initialized                 chan struct{}
++	namer                       Namer
++	cacheStore                  *sync.Map
+ }
+ 
+ func (schema *Schema) String() string {
+@@ -127,6 +130,7 @@ var callbackTypes = []callbackType{
+ 	callbackTypeBeforeUpdate, callbackTypeAfterUpdate,
+ 	callbackTypeBeforeSave, callbackTypeAfterSave,
+ 	callbackTypeBeforeDelete, callbackTypeAfterDelete,
++	callbackTypeBeforeRestore, callbackTypeAfterRestore,
+ 	callbackTypeAfterFind,
+ }
+ 
+diff --git a/pipeline/callbacks.go b/pipeline/callbacks.go
+index f08f128..65273d8 100644
+--- a/pipeline/callbacks.go
++++ b/pipeline/callbacks.go
+@@ -63,6 +63,16 @@ func RegisterDefaultCallbacks(db *strata.Engine, config *Config) {
+ 	deleteCallback.Match(enableTransaction).Register("strata:commit_or_rollback_transaction", CommitOrRollbackTransaction)
+ 	deleteCallback.Clauses = config.DeleteClauses
+ 
++	restoreCallback := db.Callback().Restore()
++	restoreCallback.Register("strata:validate_restore", ValidateRestore)
++	restoreCallback.Register("strata:begin_transaction", BeginRestoreTransaction)
++	restoreCallback.Register("strata:before_restore", BeforeRestore)
++	restoreCallback.Register("strata:restore", Restore(config))
++	restoreCallback.Register("strata:restore_associations", RestoreAssociations)
++	restoreCallback.Register("strata:after_restore", AfterRestore)
++	restoreCallback.Register("strata:commit_or_rollback_transaction", FinishRestoreTransaction)
++	restoreCallback.Clauses = config.UpdateClauses
++
+ 	updateCallback := db.Callback().Update()
+ 	updateCallback.Match(enableTransaction).Register("strata:begin_transaction", BeginTransaction)
+ 	updateCallback.Register("strata:setup_reflect_value", SetupUpdateReflectValue)
+diff --git a/pipeline/interfaces.go b/pipeline/interfaces.go
+index 94f374b..861ed3f 100644
+--- a/pipeline/interfaces.go
++++ b/pipeline/interfaces.go
+@@ -37,3 +37,13 @@ type AfterDeleteInterface interface {
+ type AfterFindInterface interface {
+ 	AfterFind(*strata.Engine) error
+ }
++
++// BeforeRestoreInterface is implemented by models with a before-restore hook.
++type BeforeRestoreInterface interface {
++	BeforeRestore(*strata.Engine) error
++}
++
++// AfterRestoreInterface is implemented by models with an after-restore hook.
++type AfterRestoreInterface interface {
++	AfterRestore(*strata.Engine) error
++}
+diff --git a/pipeline/restore.go b/pipeline/restore.go
+new file mode 100644
+index 0000000..5ab1019
+--- /dev/null
++++ b/pipeline/restore.go
+@@ -0,0 +1,235 @@
++package pipeline
++
++import (
++	"fmt"
++	"reflect"
++	"strings"
++	"sync/atomic"
++
++	"github.com/dataorigin/strata"
++	"github.com/dataorigin/strata/meta"
++	"github.com/dataorigin/strata/sqlexpr"
++)
++
++var restoreSavepointID uint64
++
++type restoreTransaction struct {
++	pool      strata.ConnPool
++	savepoint string
++	started   bool
++}
++
++// Restore always keeps its hooks and associations atomic, even in sessions
++// that disable default transactions for other write operations.
++func BeginRestoreTransaction(db *strata.Engine) {
++	if db.Error != nil || db.DryRun {
++		return
++	}
++	state := restoreTransaction{pool: db.Plan.ConnPool}
++	if _, nested := state.pool.(strata.TxCommitter); nested {
++		if !db.DisableNestedTransaction {
++			state.savepoint = fmt.Sprintf("strata_restore_%d", atomic.AddUint64(&restoreSavepointID, 1))
++			if db.AddError(db.Scope(&strata.Scope{NewDB: true}).SavePoint(state.savepoint).Error) != nil {
++				return
++			}
++		}
++	} else {
++		tx := db.Begin()
++		if db.AddError(tx.Error) != nil {
++			return
++		}
++		db.Plan.ConnPool = tx.Plan.ConnPool
++		state.started = true
++	}
++	db.InstanceSet("strata:restore_transaction", state)
++}
++
++func FinishRestoreTransaction(db *strata.Engine) {
++	value, ok := db.InstanceGet("strata:restore_transaction")
++	if !ok {
++		return
++	}
++	state := value.(restoreTransaction)
++	if state.savepoint != "" {
++		if db.Error != nil {
++			tx := db.Scope(&strata.Scope{NewDB: true})
++			tx.Error = nil
++			db.AddError(tx.RollbackTo(state.savepoint).Error)
++		}
++	} else if state.started {
++		if db.Error != nil {
++			db.Rollback()
++		} else {
++			db.Commit()
++		}
++	}
++	db.Plan.ConnPool = state.pool
++}
++
++func restoreField(schema *meta.Schema) *meta.Field {
++	if schema != nil {
++		for _, c := range schema.DeleteClauses {
++			if sd, ok := c.(strata.SoftDeleteDeleteClause); ok {
++				return sd.Field
++			}
++		}
++	}
++	return nil
++}
++
++// ValidateRestore checks the model and user-supplied conditions before starting
++// a transaction or calling hooks. The archived predicate is not a user condition.
++func ValidateRestore(db *strata.Engine) {
++	if db.Error != nil {
++		return
++	}
++	field := restoreField(db.Plan.Schema)
++	if field == nil {
++		db.AddError(strata.ErrNotSoftDeletable)
++		return
++	}
++	addKeys := func(value reflect.Value) {
++		_, keys := meta.GetIdentityFieldValuesMap(db.Plan.Context, value, db.Plan.Schema.PrimaryFields)
++		column, values := meta.ToQueryValues(db.Plan.Table, db.Plan.Schema.PrimaryFieldDBNames, keys)
++		if len(values) > 0 {
++			db.Plan.AddClause(sqlexpr.Filter{Exprs: []sqlexpr.Expression{sqlexpr.IN{Column: column, Values: values}}})
++		}
++	}
++	addKeys(db.Plan.ReflectValue)
++	if db.Plan.Dest != db.Plan.Entity && db.Plan.Entity != nil {
++		addKeys(reflect.ValueOf(db.Plan.Entity))
++	}
++	checkMissingWhereConditions(db)
++	if db.Error != nil {
++		return
++	}
++	// Group OR conditions before adding the mandatory archived predicate.
++	if c, ok := db.Plan.Clauses["WHERE"]; ok {
++		if where, ok := c.Expression.(sqlexpr.Filter); ok && len(where.Exprs) > 0 {
++			c.Expression = sqlexpr.Filter{Exprs: []sqlexpr.Expression{sqlexpr.And(where.Exprs...)}}
++			db.Plan.Clauses["WHERE"] = c
++		}
++	}
++	db.Plan.AddClause(sqlexpr.Filter{Exprs: []sqlexpr.Expression{
++		sqlexpr.Neq{Column: sqlexpr.Column{Table: sqlexpr.CurrentTable, Name: field.DBName}, Value: nil},
++	}})
++}
++
++func BeforeRestore(db *strata.Engine) {
++	if db.Error == nil && !db.Plan.SkipHooks && db.Plan.Schema.BeforeRestore {
++		callMethod(db, func(value interface{}, tx *strata.Engine) bool {
++			if hook, ok := value.(BeforeRestoreInterface); ok {
++				db.AddError(hook.BeforeRestore(tx))
++				return true
++			}
++			return false
++		})
++	}
++}
++
++func AfterRestore(db *strata.Engine) {
++	if db.Error == nil && !db.Plan.SkipHooks && db.Plan.Schema.AfterRestore {
++		callMethod(db, func(value interface{}, tx *strata.Engine) bool {
++			if hook, ok := value.(AfterRestoreInterface); ok {
++				db.AddError(hook.AfterRestore(tx))
++				return true
++			}
++			return false
++		})
++	}
++}
++
++func selectedRestoreRelations(db *strata.Engine) []*meta.Relationship {
++	columns, restricted := db.Plan.SelectAndOmitColumns(true, false)
++	var relations []*meta.Relationship
++	if restricted {
++		for name, selected := range columns {
++			if rel := db.Plan.Schema.Relationships.Relations[name]; selected && rel != nil &&
++				(rel.Type == meta.HasOne || rel.Type == meta.HasMany) && restoreField(rel.FieldSchema) != nil {
++				relations = append(relations, rel)
++			}
++		}
++	}
++	return relations
++}
++
++// Restore builds assignments independently of Select/Omit and update hooks.
++func Restore(config *Config) func(*strata.Engine) {
++	update := Update(config)
++	return func(db *strata.Engine) {
++		if db.Error != nil {
++			return
++		}
++		// Use the parents actually matching the restore, including inline and
++		// chained conditions, rather than potentially empty or stale input keys.
++		if !db.DryRun && len(selectedRestoreRelations(db)) > 0 {
++			parents := db.Plan.Schema.MakeSlice()
++			query := db.Scope(&strata.Scope{NewDB: true, SkipHooks: true}).WithArchived().Table(db.Plan.Table)
++			if err := query.Clauses(db.Plan.Clauses["WHERE"].Expression).Fetch(parents.Interface()).Error; db.AddError(err) != nil {
++				return
++			}
++			db.InstanceSet("strata:restore_parents", parents.Elem())
++		}
++
++		field := restoreField(db.Plan.Schema)
++		set := sqlexpr.Set{{Column: sqlexpr.Column{Name: field.DBName}, Value: nil}}
++		now := db.NowFunc()
++		for _, name := range db.Plan.Schema.DBNames {
++			f := db.Plan.Schema.LookUpField(name)
++			if f.AutoUpdateTime > 0 {
++				var value interface{} = now
++				switch f.AutoUpdateTime {
++				case meta.UnixNanosecond:
++					value = now.UnixNano()
++				case meta.UnixMillisecond:
++					value = now.UnixMilli()
++				case meta.UnixSecond:
++					value = now.Unix()
++				}
++				set = append(set, sqlexpr.Assignment{Column: sqlexpr.Column{Name: f.DBName}, Value: value})
++			}
++		}
++		db.Plan.AddClause(set)
++		// Reuse SQL execution (including RETURNING) without update callbacks or
++		// the normal soft-delete scope, which would exclude archived rows.
++		archived := db.Plan.WithArchived
++		db.Plan.WithArchived = true
++		update(db)
++		db.Plan.WithArchived = archived
++		if db.Error == nil && !db.DryRun && db.RowsAffected > 0 {
++			db.Plan.SetColumn(field.DBName, strata.Tombstone{}, true)
++			for _, assignment := range set[1:] {
++				db.Plan.SetColumn(assignment.Column.Name, assignment.Value, true)
++			}
++		}
++	}
++}
++
++func RestoreAssociations(db *strata.Engine) {
++	if db.Error != nil || db.DryRun || db.RowsAffected == 0 {
++		return
++	}
++	parents, ok := db.InstanceGet("strata:restore_parents")
++	if !ok {
++		return
++	}
++	for _, rel := range selectedRestoreRelations(db) {
++		conditions := rel.ToQueryConditions(db.Plan.Context, parents.(reflect.Value))
++		value := reflect.New(rel.FieldSchema.ModelType).Interface()
++		tx := db.Scope(&strata.Scope{NewDB: true}).Entity(value)
++		var selects []string
++		for _, selection := range db.Plan.Selects {
++			if selection == sqlexpr.Associations {
++				selects = append(selects, selection)
++			} else if prefix := rel.Name + "."; strings.HasPrefix(selection, prefix) {
++				selects = append(selects, strings.TrimPrefix(selection, prefix))
++			}
++		}
++		if len(selects) > 0 {
++			tx = tx.Select(selects)
++		}
++		if db.AddError(tx.Clauses(sqlexpr.Filter{Exprs: conditions}).Restore(value).Error) != nil {
++			return
++		}
++	}
++}
+diff --git a/restore_test.go b/restore_test.go
+new file mode 100644
+index 0000000..3a651fd
+--- /dev/null
++++ b/restore_test.go
+@@ -0,0 +1,165 @@
++package strata_test
++
++import (
++	"errors"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/dataorigin/strata"
++	"github.com/dataorigin/strata/driver/sqlite"
++	"github.com/dataorigin/strata/sqlexpr"
++)
++
++type restoreOwner struct {
++	ID         uint
++	Name       string
++	UpdatedAt  time.Time
++	Archived   strata.Tombstone
++	Pets       []restorePet `strata:"foreignKey:OwnerID"`
++	FailBefore bool         `strata:"-"`
++	FailAfter  bool         `strata:"-"`
++	Before     int          `strata:"-"`
++	After      int          `strata:"-"`
++}
++type restorePet struct {
++	ID       uint
++	OwnerID  uint
++	Archived strata.Tombstone
++}
++
++var restoreHookError = errors.New("restore hook failed")
++
++func (u *restoreOwner) BeforeRestore(tx *strata.Engine) error {
++	u.Before++
++	if u.FailBefore {
++		return restoreHookError
++	}
++	return nil
++}
++func (u *restoreOwner) AfterRestore(tx *strata.Engine) error {
++	u.After++
++	if u.FailAfter {
++		return restoreHookError
++	}
++	return nil
++}
++func (*restoreOwner) BeforeUpdate(*strata.Engine) error { return errors.New("unexpected update hook") }
++func (*restoreOwner) AfterUpdate(*strata.Engine) error  { return errors.New("unexpected update hook") }
++
++func TestRestoreFeature(t *testing.T) {
++	db, err := strata.Open(sqlite.Open(":memory:"), &strata.Config{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = db.SyncSchema(&restoreOwner{}, &restorePet{}); err != nil {
++		t.Fatal(err)
++	}
++	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
++	session := db.Scope(&strata.Scope{NowFunc: func() time.Time { return now }})
++	u := restoreOwner{Name: "restore", Pets: []restorePet{{}}}
++	if err = db.Put(&u).Error; err != nil {
++		t.Fatal(err)
++	}
++	if err = db.Select("Pets").Erase(&u).Error; err != nil {
++		t.Fatal(err)
++	}
++	tx := session.Select("Pets").Restore(&u)
++	if tx.Error != nil || tx.RowsAffected != 1 || u.Archived.Valid || !u.UpdatedAt.Equal(now) || u.Before != 1 || u.After != 1 {
++		t.Fatalf("restore: %+v %+v", tx, u)
++	}
++	var pet restorePet
++	if err = db.FetchOne(&pet, u.Pets[0].ID).Error; err != nil {
++		t.Fatal("pet", err)
++	}
++	later := session.Scope(&strata.Scope{NowFunc: func() time.Time { return now.Add(time.Hour) }}).Restore(&u)
++	if later.Error != nil || later.RowsAffected != 0 {
++		t.Fatalf("no-op: %+v", later)
++	}
++	var got restoreOwner
++	if err = db.FetchOne(&got, u.ID).Error; err != nil || !got.UpdatedAt.Equal(now) {
++		t.Fatalf("timestamp %+v %v", got, err)
++	}
++	if err = db.Erase(&u).Error; err != nil {
++		t.Fatal(err)
++	}
++	u.FailAfter = true
++	if err = db.Restore(&u).Error; !errors.Is(err, restoreHookError) {
++		t.Fatal(err)
++	}
++	if err = db.FetchOne(&got, u.ID).Error; !errors.Is(err, strata.ErrRecordNotFound) {
++		t.Fatal("not rolled back", err)
++	}
++	u.FailAfter = false
++	if err = db.Scope(&strata.Scope{SkipHooks: true}).Restore(&u).Error; err != nil {
++		t.Fatal(err)
++	}
++	if tx = db.Restore(&restoreOwner{}); !errors.Is(tx.Error, strata.ErrMissingWhereClause) {
++		t.Fatal(tx.Error)
++	}
++	if tx = db.Scope(&strata.Scope{DryRun: true}).Restore(&withResultUser{ID: 1}); !errors.Is(tx.Error, strata.ErrNotSoftDeletable) || tx.Plan.SQL.Len() != 0 {
++		t.Fatal(tx.Error, tx.Plan.SQL.String())
++	}
++	if tx = db.Scope(&strata.Scope{DryRun: true}).Restore(&restoreOwner{ID: u.ID}); tx.Error != nil || !strings.Contains(tx.Plan.SQL.String(), "IS NOT NULL") || !strings.HasPrefix(tx.Plan.SQL.String(), "UPDATE") {
++		t.Fatal(tx.Error, tx.Plan.SQL.String())
++	}
++	// Restore by conditions must also find parent keys for selected associations.
++	if err = db.Select("Pets").Erase(&u).Error; err != nil {
++		t.Fatal(err)
++	}
++	if tx = db.Select(sqlexpr.Associations).Filter("name = ?", u.Name).Restore(&restoreOwner{}); tx.Error != nil || tx.RowsAffected != 1 {
++		t.Fatal(tx.Error, tx.RowsAffected)
++	}
++	pet = restorePet{}
++	if err = db.FetchOne(&pet, u.Pets[0].ID).Error; err != nil {
++		t.Fatal("conditional pet", err)
++	}
++}
++
++func TestRestoreBatchesAndTransactions(t *testing.T) {
++	db, err := strata.Open(sqlite.Open(":memory:"), &strata.Config{SkipDefaultTransaction: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err = db.SyncSchema(&restoreOwner{}, &restorePet{}); err != nil {
++		t.Fatal(err)
++	}
++	users := []restoreOwner{{Name: "a"}, {Name: "b"}, {Name: "c"}}
++	if err = db.Put(&users).Error; err != nil {
++		t.Fatal(err)
++	}
++	deleted := users[:2]
++	if err = db.Erase(&deleted).Error; err != nil {
++		t.Fatal(err)
++	}
++	if tx := db.Restore(&users); tx.Error != nil || tx.RowsAffected != 2 || users[0].Archived.Valid || users[1].Archived.Valid {
++		t.Fatal(tx.Error, tx.RowsAffected)
++	}
++	if err = db.Erase(&users[0]).Error; err != nil {
++		t.Fatal(err)
++	}
++	users[0].FailAfter = true
++	if err = db.Restore(&users[0]).Error; !errors.Is(err, restoreHookError) {
++		t.Fatal(err)
++	}
++	var got restoreOwner
++	if err = db.FetchOne(&got, users[0].ID).Error; !errors.Is(err, strata.ErrRecordNotFound) {
++		t.Fatal("skip default did not roll back", err)
++	}
++	users[0].FailAfter = false
++	tx := db.Begin()
++	users[0].FailAfter = true
++	if err = tx.Restore(&users[0]).Error; !errors.Is(err, restoreHookError) {
++		t.Fatal(err)
++	}
++	if err = tx.Commit().Error; err != nil {
++		t.Fatal(err)
++	}
++	got = restoreOwner{}
++	if err = db.FetchOne(&got, users[0].ID).Error; !errors.Is(err, strata.ErrRecordNotFound) {
++		t.Fatal("nested did not roll back", err)
++	}
++	if tx := db.Scope(&strata.Scope{AllowGlobalUpdate: true}).Restore(&restoreOwner{}); tx.Error != nil || tx.RowsAffected != 1 {
++		t.Fatal(tx.Error, tx.RowsAffected)
++	}
++}
+diff --git a/tests/go.mod b/tests/go.mod
+index 477dcce..e73add0 100644
+--- a/tests/go.mod
++++ b/tests/go.mod
+@@ -6,7 +6,17 @@ require (
+ 	github.com/dataorigin/strata v0.0.0
+ 	github.com/google/uuid v1.6.0
+ 	github.com/jinzhu/now v1.1.5
++	github.com/lib/pq v1.12.3
+ 	github.com/stretchr/testify v1.11.1
+ )
+ 
++require (
++	github.com/davecgh/go-spew v1.1.1 // indirect
++	github.com/jinzhu/inflection v1.0.0 // indirect
++	github.com/mattn/go-sqlite3 v1.14.22 // indirect
++	github.com/pmezard/go-difflib v1.0.0 // indirect
++	golang.org/x/text v0.20.0 // indirect
++	gopkg.in/yaml.v3 v3.0.1 // indirect
++)
++
+ replace github.com/dataorigin/strata => ../

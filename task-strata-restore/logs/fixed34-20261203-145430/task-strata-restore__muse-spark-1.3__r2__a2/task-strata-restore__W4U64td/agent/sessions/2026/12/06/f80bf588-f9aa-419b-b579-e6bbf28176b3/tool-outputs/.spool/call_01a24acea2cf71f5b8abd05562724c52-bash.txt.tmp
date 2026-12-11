@@ -1,0 +1,281 @@
+			// Optimal value type acquisition for v
+			reflectValType := reflectV.Type()
+
+			if reflectValType.AssignableTo(field.FieldType) {
+				if reflectV.Kind() == reflect.Ptr && reflectV.Elem().Kind() == reflect.Ptr {
+					reflectV = reflect.Indirect(reflectV)
+				}
+				field.ReflectValueOf(ctx, value).Set(reflectV)
+				return
+			} else if reflectValType.ConvertibleTo(field.FieldType) {
+				field.ReflectValueOf(ctx, value).Set(reflectV.Convert(field.FieldType))
+				return
+			} else if field.FieldType.Kind() == reflect.Ptr {
+				fieldValue := field.ReflectValueOf(ctx, value)
+				fieldType := field.FieldType.Elem()
+
+				if reflectValType.AssignableTo(fieldType) {
+					if !fieldValue.IsValid() {
+						fieldValue = reflect.New(fieldType)
+					} else if fieldValue.IsNil() {
+						fieldValue.Set(reflect.New(fieldType))
+					}
+					fieldValue.Elem().Set(reflectV)
+					return
+				} else if reflectValType.ConvertibleTo(fieldType) {
+					if fieldValue.IsNil() {
+						fieldValue.Set(reflect.New(fieldType))
+					}
+
+					fieldValue.Elem().Set(reflectV.Convert(fieldType))
+					return
+				}
+			}
+
+			if reflectV.Kind() == reflect.Ptr {
+				if reflectV.IsNil() {
+					field.ReflectValueOf(ctx, value).Set(reflect.New(field.FieldType).Elem())
+				} else if reflectV.Type().Elem().AssignableTo(field.FieldType) {
+					field.ReflectValueOf(ctx, value).Set(reflectV.Elem())
+					return
+				} else {
+					err = setter(ctx, value, reflectV.Elem().Interface())
+				}
+			} else if valuer, ok := v.(driver.Valuer); ok {
+				if v, err = valuer.Value(); err == nil {
+					err = setter(ctx, value, v)
+				}
+			} else if _, ok := v.(sqlexpr.Expr); !ok {
+				return fmt.Errorf("failed to set value %#v to field %s", v, field.Name)
+			}
+		}
+
+		return
+	}
+
+	// Set
+	switch field.FieldType.Kind() {
+	case reflect.Bool:
+		field.Set = func(ctx context.Context, value reflect.Value, v interface{}) error {
+			switch data := v.(type) {
+			case **bool:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetBool(**data)
+				}
+			case bool:
+				field.ReflectValueOf(ctx, value).SetBool(data)
+			case int64:
+				field.ReflectValueOf(ctx, value).SetBool(data > 0)
+			case string:
+				b, _ := strconv.ParseBool(data)
+				field.ReflectValueOf(ctx, value).SetBool(b)
+			default:
+				return fallbackSetter(ctx, value, v, field.Set)
+			}
+			return nil
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		field.Set = func(ctx context.Context, value reflect.Value, v interface{}) (err error) {
+			switch data := v.(type) {
+			case **int64:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetInt(**data)
+				}
+			case **int:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetInt(int64(**data))
+				}
+			case **int8:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetInt(int64(**data))
+				}
+			case **int16:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetInt(int64(**data))
+				}
+			case **int32:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetInt(int64(**data))
+				}
+			case int64:
+				field.ReflectValueOf(ctx, value).SetInt(data)
+			case int:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case int8:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case int16:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case int32:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case uint:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case uint8:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case uint16:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case uint32:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case uint64:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case float32:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case float64:
+				field.ReflectValueOf(ctx, value).SetInt(int64(data))
+			case []byte:
+				return field.Set(ctx, value, string(data))
+			case string:
+				if i, err := strconv.ParseInt(data, 0, 64); err == nil {
+					field.ReflectValueOf(ctx, value).SetInt(i)
+				} else {
+					return err
+				}
+			case time.Time:
+				if field.AutoCreateTime == UnixNanosecond || field.AutoUpdateTime == UnixNanosecond {
+					field.ReflectValueOf(ctx, value).SetInt(data.UnixNano())
+				} else if field.AutoCreateTime == UnixMillisecond || field.AutoUpdateTime == UnixMillisecond {
+					field.ReflectValueOf(ctx, value).SetInt(data.UnixMilli())
+				} else {
+					field.ReflectValueOf(ctx, value).SetInt(data.Unix())
+				}
+			case *time.Time:
+				if data != nil {
+					if field.AutoCreateTime == UnixNanosecond || field.AutoUpdateTime == UnixNanosecond {
+						field.ReflectValueOf(ctx, value).SetInt(data.UnixNano())
+					} else if field.AutoCreateTime == UnixMillisecond || field.AutoUpdateTime == UnixMillisecond {
+						field.ReflectValueOf(ctx, value).SetInt(data.UnixMilli())
+					} else {
+						field.ReflectValueOf(ctx, value).SetInt(data.Unix())
+					}
+				} else {
+					field.ReflectValueOf(ctx, value).SetInt(0)
+				}
+			default:
+				return fallbackSetter(ctx, value, v, field.Set)
+			}
+			return err
+		}
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		field.Set = func(ctx context.Context, value reflect.Value, v interface{}) (err error) {
+			switch data := v.(type) {
+			case **uint64:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetUint(**data)
+				}
+			case **uint:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetUint(uint64(**data))
+				}
+			case **uint8:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetUint(uint64(**data))
+				}
+			case **uint16:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetUint(uint64(**data))
+				}
+			case **uint32:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetUint(uint64(**data))
+				}
+			case uint64:
+				field.ReflectValueOf(ctx, value).SetUint(data)
+			case uint:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case uint8:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case uint16:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case uint32:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case int64:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case int:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case int8:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case int16:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case int32:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case float32:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case float64:
+				field.ReflectValueOf(ctx, value).SetUint(uint64(data))
+			case []byte:
+				return field.Set(ctx, value, string(data))
+			case time.Time:
+				if field.AutoCreateTime == UnixNanosecond || field.AutoUpdateTime == UnixNanosecond {
+					field.ReflectValueOf(ctx, value).SetUint(uint64(data.UnixNano()))
+				} else if field.AutoCreateTime == UnixMillisecond || field.AutoUpdateTime == UnixMillisecond {
+					field.ReflectValueOf(ctx, value).SetUint(uint64(data.UnixMilli()))
+				} else {
+					field.ReflectValueOf(ctx, value).SetUint(uint64(data.Unix()))
+				}
+			case string:
+				if i, err := strconv.ParseUint(data, 0, 64); err == nil {
+					field.ReflectValueOf(ctx, value).SetUint(i)
+				} else {
+					return err
+				}
+			default:
+				return fallbackSetter(ctx, value, v, field.Set)
+			}
+			return err
+		}
+	case reflect.Float32, reflect.Float64:
+		field.Set = func(ctx context.Context, value reflect.Value, v interface{}) (err error) {
+			switch data := v.(type) {
+			case **float64:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetFloat(**data)
+				}
+			case **float32:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetFloat(float64(**data))
+				}
+			case float64:
+				field.ReflectValueOf(ctx, value).SetFloat(data)
+			case float32:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case int64:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case int:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case int8:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case int16:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case int32:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case uint:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case uint8:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case uint16:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case uint32:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case uint64:
+				field.ReflectValueOf(ctx, value).SetFloat(float64(data))
+			case []byte:
+				return field.Set(ctx, value, string(data))
+			case string:
+				if i, err := strconv.ParseFloat(data, 64); err == nil {
+					field.ReflectValueOf(ctx, value).SetFloat(i)
+				} else {
+					return err
+				}
+			default:
+				return fallbackSetter(ctx, value, v, field.Set)
+			}
+			return err
+		}
+	case reflect.String:
+		field.Set = func(ctx context.Context, value reflect.Value, v interface{}) (err error) {
+			switch data := v.(type) {
+			case **string:
+				if data != nil && *data != nil {
+					field.ReflectValueOf(ctx, value).SetString(**data)
+				}
+			case string:
+				field.ReflectValueOf(ctx, value).SetString(data)

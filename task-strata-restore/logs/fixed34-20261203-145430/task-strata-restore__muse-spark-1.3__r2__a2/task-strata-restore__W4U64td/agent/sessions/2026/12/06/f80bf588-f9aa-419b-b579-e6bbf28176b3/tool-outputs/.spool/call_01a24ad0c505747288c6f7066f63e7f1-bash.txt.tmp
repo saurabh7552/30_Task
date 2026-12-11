@@ -1,0 +1,142 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"strconv"
+
+	"github.com/dataorigin/strata/pipeline"
+
+	"github.com/dataorigin/strata"
+	"github.com/dataorigin/strata/evolve"
+	"github.com/dataorigin/strata/logbook"
+	"github.com/dataorigin/strata/meta"
+	"github.com/dataorigin/strata/sqlexpr"
+	_ "github.com/mattn/go-sqlite3"
+)
+
+// DriverName is the default driver name for SQLite.
+const DriverName = "sqlite3"
+
+type Dialector struct {
+	DriverName string
+	DSN        string
+	Conn       strata.ConnPool
+}
+
+type Config struct {
+	DriverName string
+	DSN        string
+	Conn       strata.ConnPool
+}
+
+func Open(dsn string) strata.Dialector {
+	return &Dialector{DSN: dsn}
+}
+
+func New(config Config) strata.Dialector {
+	return &Dialector{DSN: config.DSN, DriverName: config.DriverName, Conn: config.Conn}
+}
+
+func (dialector Dialector) Name() string {
+	return "sqlite"
+}
+
+func (dialector Dialector) Initialize(db *strata.Engine) (err error) {
+	if dialector.DriverName == "" {
+		dialector.DriverName = DriverName
+	}
+
+	if dialector.Conn != nil {
+		db.ConnPool = dialector.Conn
+	} else {
+		conn, err := sql.Open(dialector.DriverName, dialector.DSN)
+		if err != nil {
+			return err
+		}
+		db.ConnPool = conn
+	}
+
+	var version string
+	if err := db.ConnPool.QueryRowContext(context.Background(), "select sqlite_version()").Scan(&version); err != nil {
+		return err
+	}
+	// https://www.sqlite.org/releaselog/3_35_0.html
+	if compareVersion(version, "3.35.0") >= 0 {
+		pipeline.RegisterDefaultCallbacks(db, &pipeline.Config{
+			CreateClauses:        []string{"INSERT", "VALUES", "ON CONFLICT", "RETURNING"},
+			UpdateClauses:        []string{"UPDATE", "SET", "FROM", "WHERE", "RETURNING"},
+			DeleteClauses:        []string{"DELETE", "FROM", "WHERE", "RETURNING"},
+			LastInsertIDReversed: true,
+		})
+	} else {
+		pipeline.RegisterDefaultCallbacks(db, &pipeline.Config{
+			LastInsertIDReversed: true,
+		})
+	}
+
+	for k, v := range dialector.ClauseBuilders() {
+		if _, ok := db.ClauseBuilders[k]; !ok {
+			db.ClauseBuilders[k] = v
+===
+			defer func() {
+				tx.Plan.Clauses["ORDER BY"] = orderByClause
+			}()
+		}
+	}
+
+	tx.Plan.Dest = count
+	tx = tx.callbacks.Query().Execute(tx)
+
+	if _, ok := db.Plan.Clauses["GROUP BY"]; ok || tx.RowsAffected != 1 {
+		*count = tx.RowsAffected
+	}
+
+	return
+}
+
+func (db *Engine) Row() *sql.Row {
+	tx := db.getInstance().Set("rows", false)
+	tx = tx.callbacks.Row().Execute(tx)
+	row, ok := tx.Plan.Dest.(*sql.Row)
+	if !ok && tx.DryRun {
+		db.Logger.Error(tx.Plan.Context, ErrDryRunModeUnsupported.Error())
+	}
+	return row
+}
+
+func (db *Engine) Rows() (*sql.Rows, error) {
+	tx := db.getInstance().Set("rows", true)
+	tx = tx.callbacks.Row().Execute(tx)
+	rows, ok := tx.Plan.Dest.(*sql.Rows)
+	if !ok && tx.DryRun && tx.Error == nil {
+		tx.Error = ErrDryRunModeUnsupported
+	}
+	return rows, tx.Error
+}
+
+// Scan scans selected value to the struct dest
+func (db *Engine) Scan(dest interface{}) (tx *Engine) {
+	config := *db.Config
+	currentLogger, newLogger := config.Logger, logbook.Recorder.New()
+	config.Logger = newLogger
+
+	tx = db.getInstance()
+	tx.Config = &config
+
+	if rows, err := tx.Rows(); err == nil {
+		defer func() {
+			if err := rows.Close(); err != nil {
+				_ = tx.AddError(err)
+			}
+		}()
+
+		if rows.Next() {
+			tx.ScanRows(rows, dest)
+		} else {
+			tx.RowsAffected = 0
+			tx.AddError(rows.Err())
+		}
+	}
+
+	currentLogger.Trace(tx.Plan.Context, newLogger.BeginAt, func() (string, int64) {

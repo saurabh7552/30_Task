@@ -1,0 +1,81 @@
+Skipping image OS validation for hb__4eddd8510107d99d0677e0fb315de993: docker inspect returned 1
+Running command: curl -fsSL https://antigravity.google/cli/install.sh | bash
+Command outputs captured
+Running command: $HOME/.local/bin/agy --version
+Command outputs captured
+Running command: printf "\nLOGIN_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/login-antigravity-oauth-token && chown 0:0 /installed-agent/login-antigravity-oauth-token && chmod 700 /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Running command: chown 0:0 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token && chmod 600 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token
+Command outputs captured
+Running command: mkdir -p "$HOME"/.gemini/antigravity-cli && mv /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && chmod 600 "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && rmdir /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Agent 'antigravity-cli' exposes no native web search or fetch tools for Harbor to disable; continuing. Sandbox network policy still applies.
+antigravity-cli auth: Gemini API key mode
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json && mkdir -p ~/.gemini/config && printf %s '{
+  "mcpServers": {}
+}' > ~/.gemini/config/mcp_config.json
+Command outputs captured
+Running command: $HOME/.local/bin/agy models </dev/null
+Command outputs captured
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json
+Command outputs captured
+Running command: touch /tmp/.antigravity-run-start
+Command outputs captured
+Running command: $HOME/.local/bin/agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json --add-dir "$PWD" --model gemini-4-neon --effort medium --prompt='The Strata repository is checked out at `/workspace/strata`.
+
+## Feature request: restore soft-deleted records
+
+Strata supports soft delete (models with a `strata.Tombstone` field), but there is no supported way to undo it. Users currently write `db.WithArchived().Entity(&u).Update("deleted_at", nil)`, which also rewrites rows that were never deleted, runs the update/save hooks, ignores associations and silently "works" on models that have no soft-delete column.
+
+Add a first-class `Restore` API.
+
+### API
+
+```go
+func (db *Engine) Restore(value interface{}, conds ...interface{}) (tx *Engine)
+var ErrNotSoftDeletable error // exported from package strata
+```
+
+Optional hooks a model can implement (same style as the existing BeforeDelete / AfterDelete hooks):
+
+```go
+BeforeRestore(tx *strata.Engine) error
+AfterRestore(tx *strata.Engine) error
+```
+
+### Required behaviour
+
+1. `db.Restore(&user)` restores the record(s) identified by the primary key(s) of `value`, which may be a pointer to a struct or to a slice of structs. Inline `conds` and chained `Filter(...)` work the same way they do for `Erase`.
+2. Only rows that are currently soft deleted are changed. `RowsAffected` is the number of rows actually restored. Restoring a record that is not deleted is a no-op: no error, `RowsAffected == 0`, and nothing about the row changes.
+3. After a successful restore, the soft-delete field of the passed-in value(s) is cleared in memory.
+4. A model'"'"'s auto-update timestamp (e.g. `UpdatedAt`) is refreshed on restored rows, using the session'"'"'s `NowFunc`.
+5. Like `Erase` / `Update`, `Restore` must refuse to touch the whole table: with no primary key and no conditions it returns `strata.ErrMissingWhereClause` and changes nothing, unless the session has `AllowGlobalUpdate`.
+6. Calling `Restore` on a model without a `strata.Tombstone` field returns `strata.ErrNotSoftDeletable` and does not build or run any SQL.
+7. `BeforeRestore` runs before the change and `AfterRestore` after it. The update/save hooks (`BeforeSave`, `BeforeUpdate`, `AfterUpdate`, `AfterSave`) must **not** run for a restore. An error from either restore hook is returned and the restore is rolled back. `Scope(&strata.Scope{SkipHooks: true})` skips the restore hooks.
+8. `db.Select("Pets").Restore(&user)` also restores the user'"'"'s soft-deleted has-one / has-many associations named in `Select`; `Select(clause.Associations)` restores all of them. Without `Select`, associations are left as they are.
+9. In `DryRun` mode, `Restore` builds an `UPDATE` that sets the soft-delete column back to NULL and only matches rows whose soft-delete column `IS NOT NULL`.
+
+Keep existing behaviour unchanged: all current tests must still pass. Do not modify existing test files.
+
+### Ground rules
+
+- Work in `/workspace/strata`. Use only the Go modules already present; do not add new dependencies or change `go.mod`.
+- You may add your own tests while working, but existing test files, `tests/`, `utils/tests/` and `go.mod` are restored to their original state before grading, and any test files you added are removed. Grading uses hidden tests.
+- When you are finished, simply stop. Your working tree is graded as you leave it.
+' 2>/logs/agent/antigravity-cli.err </dev/null | tee /logs/agent/antigravity-stream.jsonl; rc=$?; if [ $rc -ne 0 ]; then tail -c 262144 /logs/agent/antigravity-cli.err >&2; fi; exit $rc
+Command outputs captured
+Running command: src=$(find "$HOME/.gemini/antigravity-cli/brain" -type f -name 'transcript_full.jsonl' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" /logs/agent/antigravity-cli.trajectory.jsonl; else src=$(find "$HOME/.agy/antigravity-cli/tmp" -type f \( -name 'session-*.jsonl' -o -name 'session-*.json' \) -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" "/logs/agent/antigravity-cli.trajectory.${src##*.}"; fi; fi; db=$(find "$HOME/.gemini/antigravity-cli/conversations" -type f -name '*.db' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$db" ]; then cp -- "$db" /logs/agent/antigravity-conversation.db; for ext in -wal -shm; do [ -f "${db}${ext}" ] && cp -- "${db}${ext}" "/logs/agent/antigravity-conversation.db${ext}"; done; fi; true
+Command outputs captured
+Collecting main service artifacts

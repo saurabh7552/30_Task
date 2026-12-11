@@ -1,0 +1,51 @@
+package meta_test
+
+import (
+	"reflect"
+	"sync"
+	"testing"
+
+	"github.com/dataorigin/strata"
+	"github.com/dataorigin/strata/meta"
+)
+
+type UserWithCallback struct{}
+
+func (UserWithCallback) BeforeSave(*strata.Engine) error {
+	return nil
+}
+
+func (UserWithCallback) AfterCreate(*strata.Engine) error {
+	return nil
+}
+
+func TestCallback(t *testing.T) {
+	user, err := meta.Parse(&UserWithCallback{}, &sync.Map{}, meta.NamingStrategy{})
+	if err != nil {
+		t.Fatalf("failed to parse user with callback, got error %v", err)
+	}
+
+	for _, str := range []string{"BeforeSave", "AfterCreate"} {
+		if !reflect.Indirect(reflect.ValueOf(user)).FieldByName(str).Interface().(bool) {
+			t.Errorf("%v should be true", str)
+		}
+	}
+
+	for _, str := range []string{"BeforeCreate", "BeforeUpdate", "AfterUpdate", "AfterSave", "BeforeDelete", "AfterDelete", "AfterFind"} {
+		if reflect.Indirect(reflect.ValueOf(user)).FieldByName(str).Interface().(bool) {
+			t.Errorf("%v should be false", str)
+		}
+	}
+}
+===
+===
+/workspace/strata/finisher_api.go:657:		tx := db.Begin(opts...)
+/workspace/strata/finisher_api.go:679:// Begin begins a transaction with any transaction options opts
+/workspace/strata/finisher_api.go:680:func (db *Engine) Begin(opts ...*sql.TxOptions) *Engine {
+/workspace/strata/finisher_api.go:716:func (db *Engine) Commit() *Engine {
+/workspace/strata/finisher_api.go:726:func (db *Engine) Rollback() *Engine {
+/workspace/strata/finisher_api.go:760:func (db *Engine) RollbackTo(name string) *Engine {
+/workspace/strata/finisher_api.go:657:		tx := db.Begin(opts...)
+/workspace/strata/finisher_api.go:679:// Begin begins a transaction with any transaction options opts
+/workspace/strata/finisher_api.go:680:func (db *Engine) Begin(opts ...*sql.TxOptions) *Engine {
+/workspace/strata/finisher_api.go:716:func (db *Engine) Commit() *Engine {

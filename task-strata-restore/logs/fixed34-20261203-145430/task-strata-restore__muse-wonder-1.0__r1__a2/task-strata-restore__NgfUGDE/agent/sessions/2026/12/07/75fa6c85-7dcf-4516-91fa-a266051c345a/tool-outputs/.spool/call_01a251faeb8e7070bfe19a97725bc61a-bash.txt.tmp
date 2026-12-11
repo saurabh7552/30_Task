@@ -1,0 +1,104 @@
+diff --git a/errors.go b/errors.go
+index 139ce5f..835c353 100644
+--- a/errors.go
++++ b/errors.go
+@@ -37,6 +37,8 @@ var (
+ 	ErrEmptySlice = errors.New("empty slice found")
+ 	// ErrDryRunModeUnsupported dry run mode unsupported
+ 	ErrDryRunModeUnsupported = errors.New("dry run mode unsupported")
++	// ErrNotSoftDeletable model is not soft deletable
++	ErrNotSoftDeletable = errors.New("model is not soft deletable")
+ 	// ErrInvalidDB invalid db
+ 	ErrInvalidDB = errors.New("invalid db")
+ 	// ErrInvalidValue invalid value
+diff --git a/finisher_api.go b/finisher_api.go
+index 518c5a2..c726fff 100644
+--- a/finisher_api.go
++++ b/finisher_api.go
+@@ -451,6 +451,24 @@ func (db *Engine) Erase(value interface{}, conds ...interface{}) (tx *Engine) {
+ 	return tx.callbacks.Erase().Execute(tx)
+ }
+ 
++// Restore restores soft-deleted record(s) identified by value and conditions.
++func (db *Engine) Restore(value interface{}, conds ...interface{}) (tx *Engine) {
++	tx = db.getInstance()
++	if len(conds) > 0 {
++		if exprs := tx.Plan.BuildCondition(conds[0], conds[1:]...); len(exprs) > 0 {
++			tx.Plan.AddClause(sqlexpr.Filter{Exprs: exprs})
++		}
++	}
++	tx.Plan.Dest = value
++	if value != nil {
++		if err := tx.Plan.Parse(value); err == nil && tx.Plan.Schema != nil && softDeleteField(tx.Plan.Schema) == nil {
++			tx.AddError(ErrNotSoftDeletable)
++			return tx
++		}
++	}
++	return tx.callbacks.Restore().Execute(tx)
++}
++
+ func (db *Engine) Count(count *int64) (tx *Engine) {
+ 	tx = db.getInstance()
+ 	if tx.Plan.Entity == nil {
+diff --git a/pipeline/callbacks.go b/pipeline/callbacks.go
+index f08f128..7851a63 100644
+--- a/pipeline/callbacks.go
++++ b/pipeline/callbacks.go
+@@ -74,6 +74,15 @@ func RegisterDefaultCallbacks(db *strata.Engine, config *Config) {
+ 	updateCallback.Match(enableTransaction).Register("strata:commit_or_rollback_transaction", CommitOrRollbackTransaction)
+ 	updateCallback.Clauses = config.UpdateClauses
+ 
++	restoreCallback := db.Callback().Restore()
++	restoreCallback.Match(enableTransaction).Register("strata:begin_transaction", BeginTransaction)
++	restoreCallback.Register("strata:before_restore", BeforeRestore)
++	restoreCallback.Register("strata:restore", Restore(config))
++	restoreCallback.Register("strata:restore_associations", RestoreAssociations)
++	restoreCallback.Register("strata:after_restore", AfterRestore)
++	restoreCallback.Match(enableTransaction).Register("strata:commit_or_rollback_transaction", CommitOrRollbackTransaction)
++	restoreCallback.Clauses = config.UpdateClauses
++
+ 	rowCallback := db.Callback().Row()
+ 	rowCallback.Register("strata:row", RowQuery)
+ 	rowCallback.Clauses = config.QueryClauses
+diff --git a/pipeline/interfaces.go b/pipeline/interfaces.go
+index 94f374b..c56e9b4 100644
+--- a/pipeline/interfaces.go
++++ b/pipeline/interfaces.go
+@@ -34,6 +34,14 @@ type AfterDeleteInterface interface {
+ 	AfterDelete(*strata.Engine) error
+ }
+ 
++type BeforeRestoreInterface interface {
++	BeforeRestore(*strata.Engine) error
++}
++
++type AfterRestoreInterface interface {
++	AfterRestore(*strata.Engine) error
++}
++
+ type AfterFindInterface interface {
+ 	AfterFind(*strata.Engine) error
+ }
+diff --git a/soft_delete.go b/soft_delete.go
+index 987ef77..63df9ee 100644
+--- a/soft_delete.go
++++ b/soft_delete.go
+@@ -45,6 +45,18 @@ func (n *Tombstone) UnmarshalJSON(b []byte) error {
+ 	return err
+ }
+ 
++func softDeleteField(schema *meta.Schema) *meta.Field {
++	if schema == nil {
++		return nil
++	}
++	for _, f := range schema.Fields {
++		if f.IndirectFieldType == reflect.TypeOf(Tombstone{}) {
++			return f
++		}
++	}
++	return nil
++}
++
+ func (Tombstone) QueryClauses(f *meta.Field) []sqlexpr.Interface {
+ 	return []sqlexpr.Interface{SoftDeleteQueryClause{Field: f, ZeroValue: parseZeroValueTag(f)}}
+ }

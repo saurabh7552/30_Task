@@ -1,0 +1,151 @@
+/workspace/strata/meta/schema.go:51:	UpdateClauses             []sqlexpr.Interface
+/workspace/strata/meta/schema.go:327:			if fc, ok := fieldValue.(UpdateClausesInterface); ok {
+/workspace/strata/meta/schema.go:328:				field.Schema.UpdateClauses = append(field.Schema.UpdateClauses, fc.UpdateClauses(field)...)
+/workspace/strata/meta/field.go:69:	AutoUpdateTime         TimeType
+/workspace/strata/meta/field.go:306:			field.AutoUpdateTime = UnixTime
+/workspace/strata/meta/field.go:308:			field.AutoUpdateTime = UnixNanosecond
+/workspace/strata/meta/field.go:310:			field.AutoUpdateTime = UnixMillisecond
+/workspace/strata/meta/field.go:312:			field.AutoUpdateTime = UnixSecond
+/workspace/strata/meta/field.go:672:				if field.AutoCreateTime == UnixNanosecond || field.AutoUpdateTime == UnixNanosecond {
+/workspace/strata/meta/field.go:674:				} else if field.AutoCreateTime == UnixMillisecond || field.AutoUpdateTime == UnixMillisecond {
+/workspace/strata/meta/field.go:681:					if field.AutoCreateTime == UnixNanosecond || field.AutoUpdateTime == UnixNanosecond {
+/workspace/strata/meta/field.go:683:					} else if field.AutoCreateTime == UnixMillisecond || field.AutoUpdateTime == UnixMillisecond {
+/workspace/strata/meta/field.go:746:				if field.AutoCreateTime == UnixNanosecond || field.AutoUpdateTime == UnixNanosecond {
+/workspace/strata/meta/field.go:748:				} else if field.AutoCreateTime == UnixMillisecond || field.AutoUpdateTime == UnixMillisecond {
+/workspace/strata/meta/interfaces.go:34:// UpdateClausesInterface update clauses interface
+/workspace/strata/meta/interfaces.go:35:type UpdateClausesInterface interface {
+/workspace/strata/meta/interfaces.go:36:	UpdateClauses(*Field) []sqlexpr.Interface
+/workspace/strata/soft_delete.go:14:type Tombstone sql.NullTime
+/workspace/strata/soft_delete.go:17:func (n *Tombstone) Scan(value interface{}) error {
+/workspace/strata/soft_delete.go:22:func (n Tombstone) Value() (driver.Value, error) {
+/workspace/strata/soft_delete.go:29:func (n Tombstone) MarshalJSON() ([]byte, error) {
+/workspace/strata/soft_delete.go:36:func (n *Tombstone) UnmarshalJSON(b []byte) error {
+/workspace/strata/soft_delete.go:48:func (Tombstone) QueryClauses(f *meta.Field) []sqlexpr.Interface {
+/workspace/strata/soft_delete.go:98:func (Tombstone) UpdateClauses(f *meta.Field) []sqlexpr.Interface {
+/workspace/strata/soft_delete.go:123:func (Tombstone) DeleteClauses(f *meta.Field) []sqlexpr.Interface {
+/workspace/strata/model.go:5:// Entity a basic GoLang struct which includes the following fields: ID, CreatedAt, UpdatedAt, DeletedAt
+/workspace/strata/model.go:15:	DeletedAt Tombstone `strata:"index"`
+/workspace/strata/utils/tests/dummy_dialecter.go:22:		UpdateClauses:        []string{"UPDATE", "SET", "WHERE", "RETURNING"},
+/workspace/strata/pipeline/create.go:269:				if v, ok := selectColumns[db]; (ok && v) || (!ok && (!restricted || field.AutoCreateTime > 0 || field.AutoUpdateTime > 0)) {
+/workspace/strata/pipeline/create.go:302:						} else if field.AutoCreateTime > 0 || field.AutoUpdateTime > 0 {
+/workspace/strata/pipeline/create.go:306:					} else if field.AutoUpdateTime > 0 && updateTrackTime {
+/workspace/strata/pipeline/create.go:344:					} else if field.AutoCreateTime > 0 || field.AutoUpdateTime > 0 {
+/workspace/strata/pipeline/create.go:348:				} else if field.AutoUpdateTime > 0 && updateTrackTime {
+/workspace/strata/pipeline/create.go:378:								if field.AutoUpdateTime > 0 {
+/workspace/strata/pipeline/create.go:380:									switch field.AutoUpdateTime {
+/workspace/strata/pipeline/callbacks.go:19:	UpdateClauses        []string
+/workspace/strata/pipeline/callbacks.go:37:	if len(config.UpdateClauses) == 0 {
+/workspace/strata/pipeline/callbacks.go:38:		config.UpdateClauses = updateClauses
+/workspace/strata/pipeline/callbacks.go:75:	updateCallback.Clauses = config.UpdateClauses
+/workspace/strata/pipeline/update.go:57:	supportReturning := utils.Contains(config.UpdateClauses, "RETURNING")
+===
+package sqlexpr
+
+type Update struct {
+	Modifier string
+	Table    Table
+}
+
+// Name update clause name
+func (update Update) Name() string {
+	return "UPDATE"
+}
+
+// Build build update clause
+func (update Update) Build(builder Builder) {
+	if update.Modifier != "" {
+		builder.WriteString(update.Modifier)
+		builder.WriteByte(' ')
+	}
+
+	if update.Table.Name == "" {
+		builder.WriteQuoted(currentTable)
+	} else {
+		builder.WriteQuoted(update.Table)
+	}
+}
+
+// MergeClause merge update clause
+func (update Update) MergeClause(clause *Clause) {
+	if v, ok := clause.Expression.(Update); ok {
+		if update.Modifier == "" {
+			update.Modifier = v.Modifier
+		}
+		if update.Table.Name == "" {
+			update.Table = v.Table
+		}
+	}
+	clause.Expression = update
+}
+===
+package sqlexpr
+
+import "sort"
+
+type Set []Assignment
+
+type Assignment struct {
+	Column Column
+	Value  interface{}
+}
+
+// Assigner assignments provider interface
+type Assigner interface {
+	Assignments() []Assignment
+}
+
+func (set Set) Name() string {
+	return "SET"
+}
+
+func (set Set) Build(builder Builder) {
+	if len(set) > 0 {
+		for idx, assignment := range set {
+			if idx > 0 {
+				builder.WriteByte(',')
+			}
+			builder.WriteQuoted(assignment.Column)
+			builder.WriteByte('=')
+			builder.AddVar(builder, assignment.Value)
+		}
+	} else {
+		builder.WriteQuoted(Column{Name: PrimaryKey})
+		builder.WriteByte('=')
+		builder.WriteQuoted(Column{Name: PrimaryKey})
+	}
+}
+
+// MergeClause merge assignments clauses
+func (set Set) MergeClause(clause *Clause) {
+	copiedAssignments := make([]Assignment, len(set))
+	copy(copiedAssignments, set)
+	clause.Expression = Set(copiedAssignments)
+}
+
+// Assignments implements Assigner for Set.
+func (set Set) Assignments() []Assignment { return []Assignment(set) }
+
+func Assignments(values map[string]interface{}) Set {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	assignments := make([]Assignment, len(keys))
+	for idx, key := range keys {
+		assignments[idx] = Assignment{Column: Column{Name: key}, Value: values[key]}
+	}
+	return assignments
+}
+
+func AssignmentColumns(values []string) Set {
+	assignments := make([]Assignment, len(values))
+	for idx, value := range values {
+		assignments[idx] = Assignment{Column: Column{Name: value}, Value: Column{Table: "excluded", Name: value}}
+	}
+	return assignments
+}
+
+// Assignments implements Assigner for a single Assignment.
+func (a Assignment) Assignments() []Assignment { return []Assignment{a} }

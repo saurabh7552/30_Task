@@ -1,0 +1,168 @@
+Skipping image OS validation for hb__4eddd8510107d99d0677e0fb315de993: docker inspect returned 1
+Running command: apt-get update && apt-get install -y ca-certificates
+Command outputs captured
+Running command: set -euo pipefail; curl -fsSL https://x.ai/cli/install.sh | bash && export PATH="$HOME/.grok/bin:$PATH" && grok --version
+Command outputs captured
+Running command: printf "\nGROK_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/grok-login && chown 0:0 /installed-agent/grok-login && chmod 700 /installed-agent/grok-login
+Command outputs captured
+Running command: chown 0:0 /installed-agent/grok-login/auth.json && chmod 600 /installed-agent/grok-login/auth.json
+Command outputs captured
+Running command: mkdir -p ~/.grok && mv /installed-agent/grok-login/auth.json ~/.grok/auth.json && chmod 600 ~/.grok/auth.json && rmdir /installed-agent/grok-login || true
+Command outputs captured
+Running command: mkdir -p ~/.grok && printf '%s' 'disable_web_search = true
+
+[cli]
+auto_update = false
+
+[features]
+telemetry = false
+
+[harness]
+disable_codebase_upload = true
+' > ~/.grok/config.toml
+Command outputs captured
+Running command: unset XAI_API_KEY XAI_BASE_URL
+export PATH="$HOME/.grok/bin:$PATH"
+rm -f /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.pid /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.children
+
+{
+  grok --no-auto-update --single 'The Strata repository is checked out at `/workspace/strata`.
+
+## Feature request: restore soft-deleted records
+
+Strata supports soft delete (models with a `strata.Tombstone` field), but there is no supported way to undo it. Users currently write `db.WithArchived().Entity(&u).Update("deleted_at", nil)`, which also rewrites rows that were never deleted, runs the update/save hooks, ignores associations and silently "works" on models that have no soft-delete column.
+
+Add a first-class `Restore` API.
+
+### API
+
+```go
+func (db *Engine) Restore(value interface{}, conds ...interface{}) (tx *Engine)
+var ErrNotSoftDeletable error // exported from package strata
+```
+
+Optional hooks a model can implement (same style as the existing BeforeDelete / AfterDelete hooks):
+
+```go
+BeforeRestore(tx *strata.Engine) error
+AfterRestore(tx *strata.Engine) error
+```
+
+### Required behaviour
+
+1. `db.Restore(&user)` restores the record(s) identified by the primary key(s) of `value`, which may be a pointer to a struct or to a slice of structs. Inline `conds` and chained `Filter(...)` work the same way they do for `Erase`.
+2. Only rows that are currently soft deleted are changed. `RowsAffected` is the number of rows actually restored. Restoring a record that is not deleted is a no-op: no error, `RowsAffected == 0`, and nothing about the row changes.
+3. After a successful restore, the soft-delete field of the passed-in value(s) is cleared in memory.
+4. A model'"'"'s auto-update timestamp (e.g. `UpdatedAt`) is refreshed on restored rows, using the session'"'"'s `NowFunc`.
+5. Like `Erase` / `Update`, `Restore` must refuse to touch the whole table: with no primary key and no conditions it returns `strata.ErrMissingWhereClause` and changes nothing, unless the session has `AllowGlobalUpdate`.
+6. Calling `Restore` on a model without a `strata.Tombstone` field returns `strata.ErrNotSoftDeletable` and does not build or run any SQL.
+7. `BeforeRestore` runs before the change and `AfterRestore` after it. The update/save hooks (`BeforeSave`, `BeforeUpdate`, `AfterUpdate`, `AfterSave`) must **not** run for a restore. An error from either restore hook is returned and the restore is rolled back. `Scope(&strata.Scope{SkipHooks: true})` skips the restore hooks.
+8. `db.Select("Pets").Restore(&user)` also restores the user'"'"'s soft-deleted has-one / has-many associations named in `Select`; `Select(clause.Associations)` restores all of them. Without `Select`, associations are left as they are.
+9. In `DryRun` mode, `Restore` builds an `UPDATE` that sets the soft-delete column back to NULL and only matches rows whose soft-delete column `IS NOT NULL`.
+
+Keep existing behaviour unchanged: all current tests must still pass. Do not modify existing test files.
+
+### Ground rules
+
+- Work in `/workspace/strata`. Use only the Go modules already present; do not add new dependencies or change `go.mod`.
+- You may add your own tests while working, but existing test files, `tests/`, `utils/tests/` and `go.mod` are restored to their original state before grading, and any test files you added are removed. Grading uses hidden tests.
+- When you are finished, simply stop. Your working tree is graded as you leave it.
+' --always-approve --output-format streaming-json --session-id aa34c0ea-44e3-4999-8b6c-c3f7409451e7 --model grok-4.7 --background-wait-timeout 600 --reasoning-effort medium </dev/null &
+  GROK_PID=$!
+  echo "$GROK_PID" > /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.pid
+  wait "$GROK_PID"
+  echo $? > /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit
+} 2>&1 | stdbuf -oL tee /logs/agent/grok-build.txt >/dev/null &
+
+{
+  # Grok spawns background tool tasks as setsid'd session leaders, so killing
+  # each child's process group also reaps grandchildren (npm -> node etc.).
+  # Children sharing the script's own group (never grok's task style) get a
+  # plain kill so grok and this script are never signalled.
+  OWN_PGID=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
+  kill_pids() {
+    SIG=$1; shift
+    for PID in "$@"; do
+      PGID=$(ps -o pgid= -p "$PID" 2>/dev/null | tr -d ' ')
+      if [ -n "$PGID" ] && [ "$PGID" != "$OWN_PGID" ]; then
+        kill -"$SIG" -- "-$PGID" 2>/dev/null || kill -"$SIG" "$PID" 2>/dev/null
+      else
+        kill -"$SIG" "$PID" 2>/dev/null
+      fi
+    done
+  }
+  # Sleep in poll-sized slices so we react promptly once grok exits.
+  wait_for_exit() {
+    REMAIN=$1
+    while [ "$REMAIN" -gt 0 ]; do
+      [ -f /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit ] && return 0
+      sleep 5
+      REMAIN=$((REMAIN - 5))
+    done
+    [ -f /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit ]
+  }
+  while [ ! -f /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit ]; do
+    GROK_PID=$(cat /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.pid 2>/dev/null)
+    # Snapshot live children so orphans can be swept after grok exits.
+    [ -n "$GROK_PID" ] && ps -o pid= --ppid "$GROK_PID" 2>/dev/null > /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.children
+    sleep 5
+    grep -qs '"type":"turn_ended"' "$HOME"/.grok/sessions/*/aa34c0ea-44e3-4999-8b6c-c3f7409451e7/events.jsonl || continue
+    wait_for_exit 660 && break
+    [ -n "$GROK_PID" ] || continue
+    CHILDREN=$(ps -o pid= --ppid "$GROK_PID" 2>/dev/null)
+    [ -n "$CHILDREN" ] || continue
+    echo "$(date -u +%FT%TZ) grok-build watchdog: grok still running 660s after turn end; terminating leftover child process groups: $CHILDREN" | tee -a /logs/agent/grok-build-watchdog.log >&2
+    kill_pids TERM $CHILDREN
+    wait_for_exit 10 && break
+    CHILDREN=$(ps -o pid= --ppid "$GROK_PID" 2>/dev/null)
+    [ -n "$CHILDREN" ] && kill_pids KILL $CHILDREN
+  done
+} &
+
+# Key on grok's own exit signal, not pipeline completion: an orphan holding
+# the stdout pipe would otherwise stall tee (and this script) until it dies.
+while [ ! -f /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit ]; do
+  sleep 5
+done
+
+# Pre-reap grok versions exit their background wait leaving tasks orphaned
+# (reparented to init); sweep the last child snapshot so nothing outlives the
+# agent phase or holds ports during verification.
+if [ -s /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.children ]; then
+  SWEPT=""
+  for PID in $(cat /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.children); do
+    kill -0 "$PID" 2>/dev/null && SWEPT="$SWEPT $PID"
+  done
+  if [ -n "$SWEPT" ]; then
+    echo "$(date -u +%FT%TZ) grok-build watchdog: sweeping orphaned processes:$SWEPT" | tee -a /logs/agent/grok-build-watchdog.log >&2
+    OWN_PGID=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
+    for PID in $SWEPT; do
+      PGID=$(ps -o pgid= -p "$PID" 2>/dev/null | tr -d ' ')
+      if [ -n "$PGID" ] && [ "$PGID" != "$OWN_PGID" ]; then
+        kill -TERM -- "-$PGID" 2>/dev/null || kill -TERM "$PID" 2>/dev/null
+      else
+        kill -TERM "$PID" 2>/dev/null
+      fi
+    done
+  fi
+fi
+
+# Orphans are gone, so tee gets EOF promptly and the watchdog sees the exit
+# file; both finish here.
+wait
+STATUS=$(cat /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit 2>/dev/null)
+rm -f /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.pid /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.exit /tmp/.grok-build-aa34c0ea-44e3-4999-8b6c-c3f7409451e7.children
+tail -c 65536 /logs/agent/grok-build.txt 2>/dev/null
+exit "${STATUS:-1}"
+
+Command outputs captured
+Running command: mkdir -p /logs/agent
+if [ -d "$HOME/.grok/sessions" ]; then
+  rm -rf /logs/agent/sessions
+  cp -R "$HOME/.grok/sessions" /logs/agent/sessions
+fi
+Command outputs captured
+Wrote grok-build trajectory to /opt/evalforge/jobs/fixed34-20261203-145430/task-strata-restore__grok-4.7__r1__a2/task-strata-restore__nLouWGc/agent/trajectory.json
+Collecting main service artifacts

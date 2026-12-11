@@ -1,0 +1,90 @@
+meta/utils.go:108:func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, fields []*Field) (map[string][]reflect.Value, [][]interface{}) {
+meta/utils.go-109-	var (
+meta/utils.go-110-		results       = [][]interface{}{}
+meta/utils.go-111-		dataResults   = map[string][]reflect.Value{}
+meta/utils.go-112-		loaded        = map[interface{}]bool{}
+meta/utils.go-113-		notZero, zero bool
+meta/utils.go-114-	)
+meta/utils.go-115-
+meta/utils.go-116-	if reflectValue.Kind() == reflect.Ptr ||
+meta/utils.go-117-		reflectValue.Kind() == reflect.Interface {
+meta/utils.go-118-		reflectValue = reflectValue.Elem()
+meta/utils.go-119-	}
+meta/utils.go-120-
+meta/utils.go-121-	switch reflectValue.Kind() {
+meta/utils.go-122-	case reflect.Map:
+meta/utils.go-123-		results = [][]interface{}{make([]interface{}, len(fields))}
+meta/utils.go-124-		for idx, field := range fields {
+meta/utils.go-125-			mapValue := reflectValue.MapIndex(reflect.ValueOf(field.DBName))
+meta/utils.go-126-			if mapValue.IsZero() {
+meta/utils.go-127-				mapValue = reflectValue.MapIndex(reflect.ValueOf(field.Name))
+meta/utils.go-128-			}
+meta/utils.go-129-			results[0][idx] = mapValue.Interface()
+meta/utils.go-130-		}
+meta/utils.go-131-
+meta/utils.go-132-		dataResults[utils.ToStringKey(results[0]...)] = []reflect.Value{reflectValue}
+meta/utils.go-133-	case reflect.Struct:
+meta/utils.go-134-		results = [][]interface{}{make([]interface{}, len(fields))}
+meta/utils.go-135-
+meta/utils.go-136-		for idx, field := range fields {
+meta/utils.go-137-			results[0][idx], zero = field.ValueOf(ctx, reflectValue)
+meta/utils.go-138-			notZero = notZero || !zero
+meta/utils.go-139-		}
+meta/utils.go-140-
+meta/utils.go-141-		if !notZero {
+meta/utils.go-142-			return nil, nil
+meta/utils.go-143-		}
+meta/utils.go-144-
+meta/utils.go-145-		dataResults[utils.ToStringKey(results[0]...)] = []reflect.Value{reflectValue}
+meta/utils.go-146-	case reflect.Slice, reflect.Array:
+meta/utils.go-147-		for i := 0; i < reflectValue.Len(); i++ {
+meta/utils.go-148-			elem := reflectValue.Index(i)
+--
+meta/utils.go:182:func GetIdentityFieldValuesMapFromValues(ctx context.Context, values []interface{}, fields []*Field) (map[string][]reflect.Value, [][]interface{}) {
+meta/utils.go-183-	resultsMap := map[string][]reflect.Value{}
+meta/utils.go-184-	results := [][]interface{}{}
+meta/utils.go-185-
+meta/utils.go-186-	for _, v := range values {
+meta/utils.go-187-		rm, rs := GetIdentityFieldValuesMap(ctx, reflect.Indirect(reflect.ValueOf(v)), fields)
+meta/utils.go-188-		for k, v := range rm {
+meta/utils.go-189-			resultsMap[k] = append(resultsMap[k], v...)
+meta/utils.go-190-		}
+meta/utils.go-191-		results = append(results, rs...)
+meta/utils.go-192-	}
+meta/utils.go-193-	return resultsMap, results
+meta/utils.go-194-}
+meta/utils.go-195-
+meta/utils.go-196-// ToQueryValues to query values
+meta/utils.go:197:func ToQueryValues(table string, foreignKeys []string, foreignValues [][]interface{}) (interface{}, []interface{}) {
+meta/utils.go-198-	queryValues := make([]interface{}, len(foreignValues))
+meta/utils.go-199-	if len(foreignKeys) == 1 {
+meta/utils.go-200-		for idx, r := range foreignValues {
+meta/utils.go-201-			queryValues[idx] = r[0]
+meta/utils.go-202-		}
+meta/utils.go-203-
+meta/utils.go-204-		return sqlexpr.Column{Table: table, Name: foreignKeys[0]}, queryValues
+meta/utils.go-205-	}
+meta/utils.go-206-
+meta/utils.go-207-	columns := make([]sqlexpr.Column, len(foreignKeys))
+meta/utils.go-208-	for idx, key := range foreignKeys {
+meta/utils.go-209-		columns[idx] = sqlexpr.Column{Table: table, Name: key}
+meta/utils.go-210-	}
+meta/utils.go-211-
+meta/utils.go-212-	for idx, r := range foreignValues {
+meta/utils.go-213-		queryValues[idx] = r
+meta/utils.go-214-	}
+meta/utils.go-215-
+meta/utils.go-216-	return columns, queryValues
+meta/utils.go-217-}
+meta/utils.go-218-
+meta/utils.go-219-type embeddedNamer struct {
+meta/utils.go-220-	Table string
+meta/utils.go-221-	Namer
+meta/utils.go-222-}
+--
+meta/utils.go:108:func GetIdentityFieldValuesMap(ctx context.Context, reflectValue reflect.Value, fields []*Field) (map[string][]reflect.Value, [][]interface{}) {
+meta/utils.go-109-	var (
+meta/utils.go-110-		results       = [][]interface{}{}
+meta/utils.go-111-		dataResults   = map[string][]reflect.Value{}
+meta/utils.go-112-		loaded        = map[interface{}]bool{}
+meta/utils.go-113-		notZero, zero bool

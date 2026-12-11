@@ -1,0 +1,254 @@
+			break
+		}
+
+		fallthrough
+	default:
+		builder.WriteString(" IN (")
+		builder.AddVar(builder, in.Values...)
+		builder.WriteByte(')')
+	}
+}
+
+func (in IN) NegationBuild(builder Builder) {
+	builder.WriteQuoted(in.Column)
+	switch len(in.Values) {
+	case 0:
+		builder.WriteString(" IS NOT NULL")
+	case 1:
+		if _, ok := in.Values[0].([]interface{}); !ok {
+			builder.WriteString(" <> ")
+			builder.AddVar(builder, in.Values[0])
+			break
+		}
+
+		fallthrough
+	default:
+		builder.WriteString(" NOT IN (")
+		builder.AddVar(builder, in.Values...)
+		builder.WriteByte(')')
+	}
+}
+
+// Eq equal to for where
+type Eq struct {
+	Column interface{}
+	Value  interface{}
+}
+
+func (eq Eq) Build(builder Builder) {
+	builder.WriteQuoted(eq.Column)
+
+	switch eq.Value.(type) {
+	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []interface{}:
+		rv := reflect.ValueOf(eq.Value)
+		if rv.Len() == 0 {
+			builder.WriteString(" IN (NULL)")
+		} else {
+			builder.WriteString(" IN (")
+			for i := 0; i < rv.Len(); i++ {
+				if i > 0 {
+					builder.WriteByte(',')
+				}
+				builder.AddVar(builder, rv.Index(i).Interface())
+			}
+			builder.WriteByte(')')
+		}
+	default:
+		if eqNil(eq.Value) {
+			builder.WriteString(" IS NULL")
+		} else {
+			builder.WriteString(" = ")
+			builder.AddVar(builder, eq.Value)
+		}
+	}
+}
+
+func (eq Eq) NegationBuild(builder Builder) {
+	Neq(eq).Build(builder)
+}
+
+// Neq not equal to for where
+type Neq Eq
+
+func (neq Neq) Build(builder Builder) {
+	builder.WriteQuoted(neq.Column)
+
+	switch neq.Value.(type) {
+	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []interface{}:
+		builder.WriteString(" NOT IN (")
+		rv := reflect.ValueOf(neq.Value)
+		for i := 0; i < rv.Len(); i++ {
+			if i > 0 {
+				builder.WriteByte(',')
+			}
+			builder.AddVar(builder, rv.Index(i).Interface())
+		}
+		builder.WriteByte(')')
+	default:
+		if eqNil(neq.Value) {
+			builder.WriteString(" IS NOT NULL")
+		} else {
+			builder.WriteString(" <> ")
+			builder.AddVar(builder, neq.Value)
+		}
+	}
+}
+
+func (neq Neq) NegationBuild(builder Builder) {
+	Eq(neq).Build(builder)
+}
+
+// Gt greater than for where
+type Gt Eq
+
+func (gt Gt) Build(builder Builder) {
+	builder.WriteQuoted(gt.Column)
+	builder.WriteString(" > ")
+	builder.AddVar(builder, gt.Value)
+}
+
+func (gt Gt) NegationBuild(builder Builder) {
+	Lte(gt).Build(builder)
+}
+
+// Gte greater than or equal to for where
+type Gte Eq
+
+func (gte Gte) Build(builder Builder) {
+	builder.WriteQuoted(gte.Column)
+	builder.WriteString(" >= ")
+	builder.AddVar(builder, gte.Value)
+}
+
+func (gte Gte) NegationBuild(builder Builder) {
+	Lt(gte).Build(builder)
+}
+
+// Lt less than for where
+type Lt Eq
+
+func (lt Lt) Build(builder Builder) {
+	builder.WriteQuoted(lt.Column)
+	builder.WriteString(" < ")
+	builder.AddVar(builder, lt.Value)
+}
+
+func (lt Lt) NegationBuild(builder Builder) {
+	Gte(lt).Build(builder)
+}
+
+// Lte less than or equal to for where
+type Lte Eq
+
+func (lte Lte) Build(builder Builder) {
+	builder.WriteQuoted(lte.Column)
+	builder.WriteString(" <= ")
+	builder.AddVar(builder, lte.Value)
+}
+
+func (lte Lte) NegationBuild(builder Builder) {
+	Gt(lte).Build(builder)
+}
+
+// Like whether string matches regular expression
+type Like Eq
+
+func (like Like) Build(builder Builder) {
+	builder.WriteQuoted(like.Column)
+	builder.WriteString(" LIKE ")
+	builder.AddVar(builder, like.Value)
+}
+
+func (like Like) NegationBuild(builder Builder) {
+	builder.WriteQuoted(like.Column)
+	builder.WriteString(" NOT LIKE ")
+	builder.AddVar(builder, like.Value)
+}
+
+func eqNil(value interface{}) bool {
+	if valuer, ok := value.(driver.Valuer); ok && !eqNilReflect(valuer) {
+		value, _ = valuer.Value()
+	}
+
+	return value == nil || eqNilReflect(value)
+}
+
+func eqNilReflect(value interface{}) bool {
+	reflectValue := reflect.ValueOf(value)
+	return reflectValue.Kind() == reflect.Ptr && reflectValue.IsNil()
+}
+===
+package pipeline
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/dataorigin/strata"
+	"github.com/dataorigin/strata/meta"
+	"github.com/dataorigin/strata/sqlexpr"
+	"github.com/dataorigin/strata/utils"
+)
+
+func Query(db *strata.Engine) {
+	if db.Error == nil {
+		BuildQuerySQL(db)
+
+		if !db.DryRun && db.Error == nil {
+			rows, err := db.Plan.ConnPool.QueryContext(db.Plan.Context, db.Plan.SQL.String(), db.Plan.Vars...)
+			if err != nil {
+				db.AddError(err)
+				return
+			}
+			defer func() {
+				db.AddError(rows.Close())
+			}()
+			strata.Scan(rows, db, 0)
+
+			if db.Plan.Result != nil {
+				db.Plan.Result.RowsAffected = db.RowsAffected
+			}
+		}
+	}
+}
+
+func BuildQuerySQL(db *strata.Engine) {
+	if db.Plan.Schema != nil {
+		for _, c := range db.Plan.Schema.QueryClauses {
+			db.Plan.AddClause(c)
+		}
+	}
+
+	if db.Plan.SQL.Len() == 0 {
+		db.Plan.SQL.Grow(100)
+		clauseSelect := sqlexpr.Select{Distinct: db.Plan.Distinct}
+
+		if db.Plan.ReflectValue.Kind() == reflect.Struct && db.Plan.ReflectValue.Type() == db.Plan.Schema.ModelType {
+			var conds []sqlexpr.Expression
+			for _, primaryField := range db.Plan.Schema.PrimaryFields {
+				if v, isZero := primaryField.ValueOf(db.Plan.Context, db.Plan.ReflectValue); !isZero {
+					conds = append(conds, sqlexpr.Eq{Column: sqlexpr.Column{Table: db.Plan.Table, Name: primaryField.DBName}, Value: v})
+				}
+			}
+
+			if len(conds) > 0 {
+				db.Plan.AddClause(sqlexpr.Filter{Exprs: conds})
+			}
+		}
+
+		if len(db.Plan.Selects) > 0 {
+===
+/workspace/strata/meta/index_test.go:135:				{Field: &meta.Field{Name: "CompName1", NotNull: true}},
+/workspace/strata/meta/index_test.go:271:				tests.AssertObjEqual(t, af, ef, "Name", "Unique", "UniqueIndex", "Expression", "Sort", "Collate", "Length", "NotNull")
+/workspace/strata/meta/field.go:73:	NotNull                bool
+/workspace/strata/meta/field.go:129:		NotNull:                utils.CheckTruth(tagSetting["NOT NULL"], tagSetting["NOTNULL"]),
+/workspace/strata/meta/schema_helper_test.go:61:			tests.AssertObjEqual(t, parsedField, f, "Name", "DBName", "BindNames", "DataType", "PrimaryKey", "AutoIncrement", "Creatable", "Updatable", "Readable", "HasDefaultValue", "DefaultValue", "NotNull", "Unique", "Comment", "Size", "Precision", "TagSettings")
+/workspace/strata/tests/associations_test.go:38:func TestAssociationNotNullClear(t *testing.T) {
+/workspace/strata/evolve/migrator.go:94:	if field.NotNull {
+/workspace/strata/evolve/migrator.go:537:	if nullable, ok := columnType.Nullable(); ok && nullable == field.NotNull {
+/workspace/strata/evolve/migrator.go:546:		currentDefaultNotNull := field.HasDefaultValue && (field.DefaultValueInterface != nil || !strings.EqualFold(field.DefaultValue, "NULL"))
+/workspace/strata/evolve/migrator.go:547:		dv, dvNotNull := columnType.DefaultValue()
+/workspace/strata/evolve/migrator.go:548:		if dvNotNull && !currentDefaultNotNull {
+/workspace/strata/evolve/migrator.go:551:		} else if !dvNotNull && currentDefaultNotNull {
+/workspace/strata/evolve/migrator.go:554:		} else if currentDefaultNotNull || dvNotNull {

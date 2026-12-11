@@ -1,0 +1,131 @@
+==> utils/tests/dummy_dialecter.go <==
+package tests
+
+import (
+	"github.com/dataorigin/strata"
+	"github.com/dataorigin/strata/logbook"
+	"github.com/dataorigin/strata/meta"
+	"github.com/dataorigin/strata/pipeline"
+	"github.com/dataorigin/strata/sqlexpr"
+)
+
+type DummyDialector struct {
+	TranslatedErr error
+}
+
+func (DummyDialector) Name() string {
+	return "dummy"
+}
+
+func (DummyDialector) Initialize(db *strata.Engine) error {
+	pipeline.RegisterDefaultCallbacks(db, &pipeline.Config{
+		CreateClauses:        []string{"INSERT", "VALUES", "ON CONFLICT", "RETURNING"},
+		UpdateClauses:        []string{"UPDATE", "SET", "WHERE", "RETURNING"},
+		DeleteClauses:        []string{"DELETE", "FROM", "WHERE", "RETURNING"},
+		LastInsertIDReversed: true,
+	})
+
+	return nil
+}
+
+func (DummyDialector) DefaultValueOf(field *meta.Field) sqlexpr.Expression {
+	return sqlexpr.Expr{SQL: "DEFAULT"}
+}
+
+func (DummyDialector) Migrator(*strata.Engine) strata.Migrator {
+	return nil
+}
+
+func (DummyDialector) BindVarTo(writer sqlexpr.Writer, stmt *strata.Plan, v interface{}) {
+	writer.WriteByte('?')
+}
+
+func (DummyDialector) QuoteTo(writer sqlexpr.Writer, str string) {
+	var (
+		underQuoted, selfQuoted bool
+		continuousBacktick      int8
+		shiftDelimiter          int8
+	)
+
+	for _, v := range []byte(str) {
+		switch v {
+		case '`':
+			continuousBacktick++
+			if continuousBacktick == 2 {
+				writer.WriteString("``")
+				continuousBacktick = 0
+			}
+		case '.':
+			if continuousBacktick > 0 || !selfQuoted {
+				shiftDelimiter = 0
+				underQuoted = false
+				continuousBacktick = 0
+				writer.WriteByte('`')
+			}
+			writer.WriteByte(v)
+			continue
+		default:
+			if shiftDelimiter-continuousBacktick <= 0 && !underQuoted {
+				writer.WriteByte('`')
+				underQuoted = true
+				if selfQuoted = continuousBacktick > 0; selfQuoted {
+					continuousBacktick -= 1
+				}
+			}
+
+			for ; continuousBacktick > 0; continuousBacktick -= 1 {
+				writer.WriteString("``")
+			}
+
+			writer.WriteByte(v)
+		}
+
+==> utils/tests/models.go <==
+package tests
+
+import (
+	"database/sql"
+	"time"
+
+	"github.com/dataorigin/strata"
+)
+
+// User has one `Account` (has one), many `Pets` (has many) and `Toys` (has many - polymorphic)
+// He works in a Company (belongs to), he has a Manager (belongs to - single-table), and also managed a Team (has many - single-table)
+// He speaks many languages (many to many) and has many friends (many to many - single-table)
+// His pet also has one Toy (has one - polymorphic)
+// NamedPet is a reference to a named `Pet` (has one)
+type User struct {
+	strata.Entity
+	Name      string
+	Age       uint
+	Birthday  *time.Time
+	Account   Account
+	Pets      []*Pet
+	NamedPet  *Pet
+	Toys      []Toy   `strata:"polymorphic:Owner"`
+	Tools     []Tools `strata:"polymorphicType:Type;polymorphicId:CustomID"`
+	CompanyID *int
+	Company   Company
+	ManagerID *uint
+	Manager   *User
+	Team      []User     `strata:"foreignkey:ManagerID"`
+	Languages []Language `strata:"many2many:UserSpeak;"`
+	Friends   []*User    `strata:"many2many:user_friends;"`
+	Active    bool
+}
+
+type Account struct {
+	strata.Entity
+	UserID sql.NullInt64
+===
+module github.com/dataorigin/strata
+
+go 1.18
+
+require (
+	github.com/jinzhu/inflection v1.0.0
+	github.com/jinzhu/now v1.1.5
+	github.com/mattn/go-sqlite3 v1.14.22
+	golang.org/x/text v0.20.0
+)

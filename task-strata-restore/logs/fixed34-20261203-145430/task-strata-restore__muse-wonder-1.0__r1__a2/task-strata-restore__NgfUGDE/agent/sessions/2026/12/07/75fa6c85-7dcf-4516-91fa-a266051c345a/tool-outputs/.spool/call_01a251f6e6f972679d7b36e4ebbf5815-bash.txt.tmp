@@ -1,0 +1,97 @@
+tests/delete_test.go:210:func TestSoftDeleteReturning(t *testing.T) {
+tests/helper_test.go:98:			AssertObjEqual(t, newPet, pet, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "UserID", "Name")
+tests/helper_test.go:99:			AssertObjEqual(t, newPet, expect, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "UserID", "Name")
+tests/helper_test.go:103:	AssertObjEqual(t, pet, expect, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "UserID", "Name")
+tests/helper_test.go:105:	AssertObjEqual(t, pet.Toy, expect.Toy, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "OwnerID", "OwnerType")
+tests/helper_test.go:126:			AssertObjEqual(t, newUser, user, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age", "Birthday",
+tests/helper_test.go:131:	AssertObjEqual(t, user, expect, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age", "Birthday", "CompanyID",
+tests/helper_test.go:135:		AssertObjEqual(t, user.Account, expect.Account, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "UserID", "Number")
+tests/helper_test.go:143:				AssertObjEqual(t, account, user.Account, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "UserID",
+tests/helper_test.go:204:				AssertObjEqual(t, manager, user.Manager, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age",
+tests/helper_test.go:206:				AssertObjEqual(t, manager, expect.Manager, "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age",
+tests/helper_test.go:228:			AssertObjEqual(t, team, expect.Team[idx], "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age",
+tests/helper_test.go:264:			AssertObjEqual(t, friend, expect.Friends[idx], "ID", "CreatedAt", "UpdatedAt", "DeletedAt", "Name", "Age",
+tests/joins_table_test.go:15:	DeletedAt strata.Tombstone
+tests/joins_table_test.go:27:	DeletedAt strata.Tombstone
+tests/joins_test.go:208:func TestJoinWithSoftDeleted(t *testing.T) {
+tests/joins_test.go:209:	user := GetUser("TestJoinWithSoftDeletedUser", Config{Account: true, NamedPet: true})
+tests/migrate_test.go:861:		if !m.HasIndex(&DynamicUser{}, "DeletedAt") {
+tests/soft_delete_test.go:15:func TestSoftDelete(t *testing.T) {
+tests/soft_delete_test.go:16:	user := *GetUser("SoftDelete", Config{})
+tests/soft_delete_test.go:34:	if sql.NullTime(user.DeletedAt).Time.IsZero() {
+tests/soft_delete_test.go:82:func TestDeletedAtUnMarshal(t *testing.T) {
+tests/soft_delete_test.go:88:	if result.DeletedAt != expected.DeletedAt {
+tests/soft_delete_test.go:89:		t.Errorf("Failed, result.DeletedAt: %v is not same as expected.DeletedAt: %v", result.DeletedAt, expected.DeletedAt)
+tests/soft_delete_test.go:93:func TestDeletedAtOneOr(t *testing.T) {
+tests/soft_delete_test.go:103:func TestSoftDeleteZeroValue(t *testing.T) {
+tests/soft_delete_test.go:104:	type SoftDeleteBook struct {
+tests/soft_delete_test.go:108:		DeletedAt strata.Tombstone `strata:"zeroValue:'1970-01-01 00:00:01'"`
+tests/soft_delete_test.go:110:	Engine.Migrator().DropTable(&SoftDeleteBook{})
+tests/soft_delete_test.go:111:	if err := Engine.SyncSchema(&SoftDeleteBook{}); err != nil {
+tests/soft_delete_test.go:115:	book := SoftDeleteBook{Name: "jinzhu", Pages: 10}
+tests/soft_delete_test.go:119:	if Engine.Entity(&SoftDeleteBook{}).Filter("name = ?", book.Name).Count(&count).Error != nil || count != 1 {
+tests/soft_delete_test.go:124:	if Engine.Entity(&SoftDeleteBook{}).Select("pages").Filter("name = ?", book.Name).Scan(&pages).Error != nil || pages != book.Pages {
+tests/soft_delete_test.go:133:	if book.DeletedAt.Time.Equal(zeroTime) {
+tests/soft_delete_test.go:134:		t.Errorf("book's deleted at should not be zero, DeletedAt: %v", book.DeletedAt)
+tests/soft_delete_test.go:137:	if Engine.FetchOne(&SoftDeleteBook{}, "name = ?", book.Name).Error == nil {
+tests/soft_delete_test.go:142:	if Engine.Entity(&SoftDeleteBook{}).Filter("name = ?", book.Name).Count(&count).Error != nil || count != 0 {
+tests/soft_delete_test.go:147:	if err := Engine.Entity(&SoftDeleteBook{}).Select("pages").Filter("name = ?", book.Name).Scan(&pages).Error; err != nil || pages != 0 {
+tests/soft_delete_test.go:151:	if err := Engine.WithArchived().FetchOne(&SoftDeleteBook{}, "name = ?", book.Name).Error; err != nil {
+tests/soft_delete_test.go:156:	if Engine.WithArchived().Entity(&SoftDeleteBook{}).Filter("name = ?", book.Name).Count(&count).Error != nil || count != 1 {
+tests/soft_delete_test.go:161:	if Engine.WithArchived().Entity(&SoftDeleteBook{}).Select("pages").Filter("name = ?", book.Name).Scan(&pages).Error != nil || pages != book.Pages {
+tests/soft_delete_test.go:166:	if err := Engine.WithArchived().FetchOne(&SoftDeleteBook{}, "name = ?", book.Name).Error; !errors.Is(err, strata.ErrRecordNotFound) {
+---
+13:	users := []User{*GetUser("delete", Config{}), *GetUser("delete", Config{}), *GetUser("delete", Config{})}
+25:	if res := Engine.Erase(&users[1]); res.Error != nil || res.RowsAffected != 1 {
+26:		t.Errorf("errors happened when delete: %v, affected: %v", res.Error, res.RowsAffected)
+48:	if err := Engine.Erase(&users[0]).Error; err != nil {
+49:		t.Errorf("errors happened when delete: %v", err)
+52:	if err := Engine.Erase(&User{}).Error; err != strata.ErrMissingWhereClause {
+53:		t.Errorf("errors happened when delete: %v", err)
+67:	Engine.Table("deleted_users").Migrator().DropTable(UserWithDelete{})
+68:	Engine.Table("deleted_users").SyncSchema(UserWithDelete{})
+70:	user := UserWithDelete{Name: "delete1"}
+71:	Engine.Table("deleted_users").Put(&user)
+74:	if err := Engine.Table("deleted_users").FetchOne(&result).Error; err != nil {
+75:		t.Errorf("failed to find deleted user, got error %v", err)
+80:	if err := Engine.Table("deleted_users").Erase(&result).Error; err != nil {
+81:		t.Errorf("failed to delete user, got error %v", err)
+85:	if err := Engine.Table("deleted_users").FetchOne(&result2, user.ID).Error; !errors.Is(err, strata.ErrRecordNotFound) {
+90:	if err := Engine.Table("deleted_users").WithArchived().FetchOne(&result3, user.ID).Error; err != nil {
+94:	if err := Engine.Table("deleted_users").WithArchived().Erase(&result).Error; err != nil {
+95:		t.Errorf("failed to delete user with unscoped, got error %v", err)
+99:	if err := Engine.Table("deleted_users").WithArchived().FetchOne(&result4, user.ID).Error; !errors.Is(err, strata.ErrRecordNotFound) {
+105:	user1 := *GetUser("inline_delete_1", Config{})
+106:	user2 := *GetUser("inline_delete_2", Config{})
+109:	if Engine.Erase(&User{}, user1.ID).Error != nil {
+110:		t.Errorf("No error should happen when delete a record")
+112:		t.Errorf("User can't be found after delete")
+115:	if err := Engine.Erase(&User{}, "name = ?", user2.Name).Error; err != nil {
+116:		t.Errorf("No error should happen when delete a record, err=%s", err)
+118:		t.Errorf("User can't be found after delete")
+123:	if err := Engine.Erase(&User{}).Error; err == nil || !errors.Is(err, strata.ErrMissingWhereClause) {
+127:	if err := Engine.Scope(&strata.Scope{AllowGlobalUpdate: true}).Erase(&User{}).Error; err != nil {
+133:	user := GetUser("delete_with_associations", Config{Account: true, Pets: 2, Toys: 4, Company: true, Manager: true, Team: 1, Languages: 1, Friends: 1})
+139:	if err := Engine.Select(sqlexpr.Associations, "Pets.Toy").Erase(&user).Error; err != nil {
+140:		t.Fatalf("failed to delete user, got error %v", err)
+157:	user := GetUser("unscoped_delete_with_associations", Config{Account: true, Pets: 2, Toys: 4, Company: true, Manager: true, Team: 1, Languages: 1, Friends: 1})
+163:	if err := Engine.WithArchived().Select(sqlexpr.Associations, "Pets.Toy").Erase(&user).Error; err != nil {
+164:		t.Fatalf("failed to delete user, got error %v", err)
+182:		*GetUser("delete_slice_with_associations1", Config{Account: true, Pets: 4, Toys: 1, Company: true, Manager: true, Team: 1, Languages: 1, Friends: 4}),
+183:		*GetUser("delete_slice_with_associations2", Config{Account: true, Pets: 3, Toys: 2, Company: true, Manager: true, Team: 2, Languages: 2, Friends: 3}),
+184:		*GetUser("delete_slice_with_associations3", Config{Account: true, Pets: 2, Toys: 3, Company: true, Manager: true, Team: 3, Languages: 3, Friends: 2}),
+185:		*GetUser("delete_slice_with_associations4", Config{Account: true, Pets: 1, Toys: 4, Company: true, Manager: true, Team: 4, Languages: 4, Friends: 1}),
+192:	if err := Engine.Select(sqlexpr.Associations).Erase(&users).Error; err != nil {
+193:		t.Fatalf("failed to delete user, got error %v", err)
+216:		GetUser("delete-returning-1", Config{}),
+217:		GetUser("delete-returning-2", Config{}),
+218:		GetUser("delete-returning-3", Config{}),
+223:	Engine.Filter("name IN ?", []string{users[0].Name, users[1].Name}).Clauses(sqlexpr.Returning{}).Erase(&results)
+225:		t.Errorf("failed to return delete data, got %v", results)
+231:		t.Errorf("failed to delete data, current count %v", count)
+241:		{Name: "delete-returning-1"},
+242:		{Name: "delete-returning-2"},
+243:		{Name: "delete-returning-3"},
+248:	Engine.Filter("name IN ?", []string{companies[0].Name, companies[1].Name}).Clauses(sqlexpr.Returning{}).Erase(&results)
+250:		t.Errorf("failed to return delete data, got %v", results)
+256:		t.Errorf("failed to delete data, current count %v", count)

@@ -1,0 +1,121 @@
+728:func (rel *Relationship) ToQueryConditions(ctx context.Context, reflectValue reflect.Value) (conds []sqlexpr.Expression) {
+package tests_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/dataorigin/strata"
+	"github.com/dataorigin/strata/sqlexpr"
+	. "github.com/dataorigin/strata/utils/tests"
+)
+
+func TestDelete(t *testing.T) {
+	users := []User{*GetUser("delete", Config{}), *GetUser("delete", Config{}), *GetUser("delete", Config{})}
+
+	if err := Engine.Put(&users).Error; err != nil {
+		t.Errorf("errors happened when create: %v", err)
+	}
+
+	for _, user := range users {
+		if user.ID == 0 {
+			t.Fatalf("user's primary key should has value after create, got : %v", user.ID)
+		}
+	}
+
+	if res := Engine.Erase(&users[1]); res.Error != nil || res.RowsAffected != 1 {
+		t.Errorf("errors happened when delete: %v, affected: %v", res.Error, res.RowsAffected)
+	}
+
+	var result User
+	if err := Engine.Filter("id = ?", users[1].ID).FetchOne(&result).Error; err == nil || !errors.Is(err, strata.ErrRecordNotFound) {
+		t.Errorf("should returns record not found error, but got %v", err)
+	}
+
+	for _, user := range []User{users[0], users[2]} {
+		result = User{}
+		if err := Engine.Filter("id = ?", user.ID).FetchOne(&result).Error; err != nil {
+			t.Errorf("no error should returns when query %v, but got %v", user.ID, err)
+		}
+	}
+
+	for _, user := range []User{users[0], users[2]} {
+		result = User{}
+		if err := Engine.Filter("id = ?", user.ID).FetchOne(&result).Error; err != nil {
+			t.Errorf("no error should returns when query %v, but got %v", user.ID, err)
+		}
+	}
+
+	if err := Engine.Erase(&users[0]).Error; err != nil {
+		t.Errorf("errors happened when delete: %v", err)
+	}
+
+	if err := Engine.Erase(&User{}).Error; err != strata.ErrMissingWhereClause {
+		t.Errorf("errors happened when delete: %v", err)
+	}
+
+	if err := Engine.Filter("id = ?", users[0].ID).FetchOne(&result).Error; err == nil || !errors.Is(err, strata.ErrRecordNotFound) {
+		t.Errorf("should returns record not found error, but got %v", err)
+	}
+}
+
+func TestDeleteWithTable(t *testing.T) {
+	type UserWithDelete struct {
+		strata.Entity
+		Name string
+	}
+
+	Engine.Table("deleted_users").Migrator().DropTable(UserWithDelete{})
+	Engine.Table("deleted_users").SyncSchema(UserWithDelete{})
+
+	user := UserWithDelete{Name: "delete1"}
+	Engine.Table("deleted_users").Put(&user)
+
+	var result UserWithDelete
+	if err := Engine.Table("deleted_users").FetchOne(&result).Error; err != nil {
+		t.Errorf("failed to find deleted user, got error %v", err)
+	}
+
+	AssertEqual(t, result, user)
+
+	if err := Engine.Table("deleted_users").Erase(&result).Error; err != nil {
+		t.Errorf("failed to delete user, got error %v", err)
+	}
+
+	var result2 UserWithDelete
+	if err := Engine.Table("deleted_users").FetchOne(&result2, user.ID).Error; !errors.Is(err, strata.ErrRecordNotFound) {
+		t.Errorf("should raise record not found error, but got error %v", err)
+	}
+
+	var result3 UserWithDelete
+	if err := Engine.Table("deleted_users").WithArchived().FetchOne(&result3, user.ID).Error; err != nil {
+		t.Fatalf("failed to find record, got error %v", err)
+	}
+
+	if err := Engine.Table("deleted_users").WithArchived().Erase(&result).Error; err != nil {
+		t.Errorf("failed to delete user with unscoped, got error %v", err)
+	}
+
+	var result4 UserWithDelete
+	if err := Engine.Table("deleted_users").WithArchived().FetchOne(&result4, user.ID).Error; !errors.Is(err, strata.ErrRecordNotFound) {
+		t.Errorf("should raise record not found error, but got error %v", err)
+	}
+}
+
+func TestInlineCondDelete(t *testing.T) {
+	user1 := *GetUser("inline_delete_1", Config{})
+	user2 := *GetUser("inline_delete_2", Config{})
+	Engine.Persist(&user1).Persist(&user2)
+
+	if Engine.Erase(&User{}, user1.ID).Error != nil {
+		t.Errorf("No error should happen when delete a record")
+	} else if err := Engine.Filter("name = ?", user1.Name).FetchOne(&User{}).Error; !errors.Is(err, strata.ErrRecordNotFound) {
+		t.Errorf("User can't be found after delete")
+	}
+
+	if err := Engine.Erase(&User{}, "name = ?", user2.Name).Error; err != nil {
+		t.Errorf("No error should happen when delete a record, err=%s", err)
+	} else if err := Engine.Filter("name = ?", user2.Name).FetchOne(&User{}).Error; !errors.Is(err, strata.ErrRecordNotFound) {
+		t.Errorf("User can't be found after delete")
+	}
+}

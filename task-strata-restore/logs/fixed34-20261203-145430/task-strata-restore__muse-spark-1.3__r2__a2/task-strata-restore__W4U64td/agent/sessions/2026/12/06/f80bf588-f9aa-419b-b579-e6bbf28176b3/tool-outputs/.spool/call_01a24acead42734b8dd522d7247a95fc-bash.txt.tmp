@@ -1,0 +1,152 @@
+				Context:         ctx,
+				fieldValue:      value,
+			}, zero
+		}
+	}
+
+	// ReflectValueOf returns field's reflect value
+	switch {
+	case len(field.StructField.Index) == 1 && fieldIndex >= 0:
+		field.ReflectValueOf = func(ctx context.Context, v reflect.Value) reflect.Value {
+			v = reflect.Indirect(v)
+			return v.Field(fieldIndex)
+		}
+	default:
+		field.ReflectValueOf = func(ctx context.Context, v reflect.Value) reflect.Value {
+			v = reflect.Indirect(v)
+			for idx, fieldIdx := range field.StructField.Index {
+				if fieldIdx >= 0 {
+					v = v.Field(fieldIdx)
+				} else {
+					v = v.Field(-fieldIdx - 1)
+
+					if v.IsNil() {
+						v.Set(reflect.New(v.Type().Elem()))
+					}
+
+					if idx < len(field.StructField.Index)-1 {
+						v = v.Elem()
+					}
+				}
+			}
+			return v
+		}
+	}
+
+	fallbackSetter := func(ctx context.Context, value reflect.Value, v interface{}, setter func(context.Context, reflect.Value, interface{}) error) (err error) {
+		if v == nil {
+			field.ReflectValueOf(ctx, value).Set(reflect.New(field.FieldType).Elem())
+		} else {
+			reflectV := reflect.ValueOf(v)
+			// Optimal value type acquisition for v
+			reflectValType := reflectV.Type()
+
+			if reflectValType.AssignableTo(field.FieldType) {
+				if reflectV.Kind() == reflect.Ptr && reflectV.Elem().Kind() == reflect.Ptr {
+					reflectV = reflect.Indirect(reflectV)
+				}
+				field.ReflectValueOf(ctx, value).Set(reflectV)
+				return
+			} else if reflectValType.ConvertibleTo(field.FieldType) {
+				field.ReflectValueOf(ctx, value).Set(reflectV.Convert(field.FieldType))
+				return
+			} else if field.FieldType.Kind() == reflect.Ptr {
+				fieldValue := field.ReflectValueOf(ctx, value)
+				fieldType := field.FieldType.Elem()
+
+				if reflectValType.AssignableTo(fieldType) {
+					if !fieldValue.IsValid() {
+						fieldValue = reflect.New(fieldType)
+					} else if fieldValue.IsNil() {
+						fieldValue.Set(reflect.New(fieldType))
+===
+535:	fallbackSetter := func(ctx context.Context, value reflect.Value, v interface{}, setter func(context.Context, reflect.Value, interface{}) error) (err error) {
+612:				return fallbackSetter(ctx, value, v, field.Set)
+692:				return fallbackSetter(ctx, value, v, field.Set)
+760:				return fallbackSetter(ctx, value, v, field.Set)
+808:				return fallbackSetter(ctx, value, v, field.Set)
+828:				return fallbackSetter(ctx, value, v, field.Set)
+857:					return fallbackSetter(ctx, value, v, field.Set)
+890:					return fallbackSetter(ctx, value, v, field.Set)
+944:					return fallbackSetter(ctx, value, v, field.Set)
+				field.ReflectValueOf(ctx, value).SetString(data)
+			case []byte:
+				field.ReflectValueOf(ctx, value).SetString(string(data))
+			case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+				field.ReflectValueOf(ctx, value).SetString(utils.ToString(data))
+			case float64, float32:
+				field.ReflectValueOf(ctx, value).SetString(fmt.Sprintf("%."+strconv.Itoa(field.Precision)+"f", data))
+			default:
+				return fallbackSetter(ctx, value, v, field.Set)
+			}
+			return err
+		}
+	default:
+		fieldValue := reflect.New(field.FieldType)
+		switch fieldValue.Elem().Interface().(type) {
+		case time.Time:
+			field.Set = func(ctx context.Context, value reflect.Value, v interface{}) error {
+				switch data := v.(type) {
+				case **time.Time:
+					if data != nil && *data != nil {
+						field.Set(ctx, value, *data)
+					}
+				case time.Time:
+					field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(v))
+				case *time.Time:
+					if data != nil {
+						field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(data).Elem())
+					} else {
+						field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(time.Time{}))
+					}
+				case string:
+					if t, err := now.Parse(data); err == nil {
+						field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(t))
+					} else {
+						return fmt.Errorf("failed to set string %v to time.Time field %s, failed to parse it as time, got error %v", v, field.Name, err)
+					}
+				default:
+					return fallbackSetter(ctx, value, v, field.Set)
+				}
+				return nil
+			}
+		case *time.Time:
+			field.Set = func(ctx context.Context, value reflect.Value, v interface{}) error {
+				switch data := v.(type) {
+				case **time.Time:
+					if data != nil && *data != nil {
+						field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(*data))
+					}
+				case time.Time:
+					fieldValue := field.ReflectValueOf(ctx, value)
+					if fieldValue.IsNil() {
+						fieldValue.Set(reflect.New(field.FieldType.Elem()))
+					}
+					fieldValue.Elem().Set(reflect.ValueOf(v))
+				case *time.Time:
+					field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(v))
+				case string:
+					if t, err := now.Parse(data); err == nil {
+						fieldValue := field.ReflectValueOf(ctx, value)
+						if fieldValue.IsNil() {
+							if v == "" {
+								return nil
+							}
+							fieldValue.Set(reflect.New(field.FieldType.Elem()))
+						}
+						fieldValue.Elem().Set(reflect.ValueOf(t))
+					} else {
+						return fmt.Errorf("failed to set string %v to time.Time field %s, failed to parse it as time, got error %v", v, field.Name, err)
+					}
+				default:
+					return fallbackSetter(ctx, value, v, field.Set)
+				}
+				return nil
+			}
+		default:
+			if _, ok := fieldValue.Elem().Interface().(sql.Scanner); ok {
+				// pointer scanner
+				field.Set = func(ctx context.Context, value reflect.Value, v interface{}) (err error) {
+					reflectV := reflect.ValueOf(v)
+					if !reflectV.IsValid() {
+						field.ReflectValueOf(ctx, value).Set(reflect.New(field.FieldType).Elem())

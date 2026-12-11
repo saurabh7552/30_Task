@@ -1,0 +1,72 @@
+Skipping image OS validation for hb__4eddd8510107d99d0677e0fb315de993: docker inspect returned 1
+Running command: mkdir -p /opt/codex/0.173.0-x86_64-unknown-linux-musl /opt/codex/0.173.0-x86_64-unknown-linux-musl/bin /opt/codex/0.173.0-x86_64-unknown-linux-musl/codex-path /opt/codex/0.173.0-x86_64-unknown-linux-musl/codex-resources /usr/local/bin
+Command outputs captured
+Running command: chmod -R a+rX /opt/codex && chmod 755 /opt/codex/0.173.0-x86_64-unknown-linux-musl/bin/codex /opt/codex/0.173.0-x86_64-unknown-linux-musl/bin/codex-exec-server /opt/codex/0.173.0-x86_64-unknown-linux-musl/bin/codex-code-mode-host /opt/codex/0.173.0-x86_64-unknown-linux-musl/codex-path/rg /opt/codex/0.173.0-x86_64-unknown-linux-musl/codex-resources/bwrap && ln -sf /opt/codex/0.173.0-x86_64-unknown-linux-musl/bin/codex /usr/local/bin/codex && ln -sf /opt/codex/0.173.0-x86_64-unknown-linux-musl/codex-path/rg /usr/local/bin/rg
+Command outputs captured
+Running command: codex --version
+Command outputs captured
+Running command: printf "\nCODEX_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/codex-home && chown -R 0:0 /installed-agent/codex-home && chmod 700 /installed-agent/codex-home
+Command outputs captured
+Running command: mkdir -p "$CODEX_HOME" /tmp/codex-secrets /logs/agent
+Command outputs captured
+Codex auth: using auth.json from /opt/evalforge/config/codex/auth.json
+Running command: chown 0:0 /tmp/codex-secrets/auth.json && chmod 600 /tmp/codex-secrets/auth.json
+Command outputs captured
+Running command: ln -sf /tmp/codex-secrets/auth.json "$CODEX_HOME/auth.json"
+
+Command outputs captured
+Running command: if [ -s ~/.nvm/nvm.sh ]; then . ~/.nvm/nvm.sh; fi; CODEX_API_KEY= OPENAI_API_KEY= codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --model gpt-6.1-sol --json --enable unified_exec -c model_reasoning_effort=medium -c web_search=disabled -- 'The Strata repository is checked out at `/workspace/strata`.
+
+## Feature request: restore soft-deleted records
+
+Strata supports soft delete (models with a `strata.Tombstone` field), but there is no supported way to undo it. Users currently write `db.WithArchived().Entity(&u).Update("deleted_at", nil)`, which also rewrites rows that were never deleted, runs the update/save hooks, ignores associations and silently "works" on models that have no soft-delete column.
+
+Add a first-class `Restore` API.
+
+### API
+
+```go
+func (db *Engine) Restore(value interface{}, conds ...interface{}) (tx *Engine)
+var ErrNotSoftDeletable error // exported from package strata
+```
+
+Optional hooks a model can implement (same style as the existing BeforeDelete / AfterDelete hooks):
+
+```go
+BeforeRestore(tx *strata.Engine) error
+AfterRestore(tx *strata.Engine) error
+```
+
+### Required behaviour
+
+1. `db.Restore(&user)` restores the record(s) identified by the primary key(s) of `value`, which may be a pointer to a struct or to a slice of structs. Inline `conds` and chained `Filter(...)` work the same way they do for `Erase`.
+2. Only rows that are currently soft deleted are changed. `RowsAffected` is the number of rows actually restored. Restoring a record that is not deleted is a no-op: no error, `RowsAffected == 0`, and nothing about the row changes.
+3. After a successful restore, the soft-delete field of the passed-in value(s) is cleared in memory.
+4. A model'"'"'s auto-update timestamp (e.g. `UpdatedAt`) is refreshed on restored rows, using the session'"'"'s `NowFunc`.
+5. Like `Erase` / `Update`, `Restore` must refuse to touch the whole table: with no primary key and no conditions it returns `strata.ErrMissingWhereClause` and changes nothing, unless the session has `AllowGlobalUpdate`.
+6. Calling `Restore` on a model without a `strata.Tombstone` field returns `strata.ErrNotSoftDeletable` and does not build or run any SQL.
+7. `BeforeRestore` runs before the change and `AfterRestore` after it. The update/save hooks (`BeforeSave`, `BeforeUpdate`, `AfterUpdate`, `AfterSave`) must **not** run for a restore. An error from either restore hook is returned and the restore is rolled back. `Scope(&strata.Scope{SkipHooks: true})` skips the restore hooks.
+8. `db.Select("Pets").Restore(&user)` also restores the user'"'"'s soft-deleted has-one / has-many associations named in `Select`; `Select(clause.Associations)` restores all of them. Without `Select`, associations are left as they are.
+9. In `DryRun` mode, `Restore` builds an `UPDATE` that sets the soft-delete column back to NULL and only matches rows whose soft-delete column `IS NOT NULL`.
+
+Keep existing behaviour unchanged: all current tests must still pass. Do not modify existing test files.
+
+### Ground rules
+
+- Work in `/workspace/strata`. Use only the Go modules already present; do not add new dependencies or change `go.mod`.
+- You may add your own tests while working, but existing test files, `tests/`, `utils/tests/` and `go.mod` are restored to their original state before grading, and any test files you added are removed. Grading uses hidden tests.
+- When you are finished, simply stop. Your working tree is graded as you leave it.
+' 2>&1 </dev/null | tee /logs/agent/codex.txt
+Command outputs captured
+Running command: mkdir -p /logs/agent
+if [ -d "$CODEX_HOME/sessions" ]; then
+  rm -rf /logs/agent/sessions
+  cp -R "$CODEX_HOME/sessions" /logs/agent/sessions
+fi
+Command outputs captured
+Running command: rm -rf /tmp/codex-secrets /installed-agent/codex-home
+Command outputs captured
+Wrote Codex trajectory to /opt/evalforge/jobs/sol-fixed34-20261204-091744/task-strata-restore__sol-6.1__r1__a1/task-strata-restore__ragzrng/agent/trajectory.json
+Collecting main service artifacts
