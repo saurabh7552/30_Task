@@ -1,0 +1,57 @@
+49:def get_best_encoding(stream: t.IO[t.Any]) -> str:
+50-    """Returns the default stream encoding if not found."""
+51-    rv = getattr(stream, "encoding", None) or sys.getdefaultencoding()
+52-    if is_ascii_encoding(rv):
+53-        return "utf-8"
+54-    return rv
+55-
+56-
+57-class _NonClosingTextIOWrapper(io.TextIOWrapper):
+58-    def __init__(
+59-        self,
+60-        stream: t.BinaryIO,
+61-        encoding: str | None,
+62-        errors: str | None,
+63-        force_readable: bool = False,
+64-        force_writable: bool = False,
+--
+78:    def isatty(self) -> bool:
+79-        # https://bitbucket.org/pypy/pypy/issue/1803
+80-        return self._stream.isatty()
+81-
+82-
+83-class _FixupStream:
+84-    """The new io interface needs more from streams than streams
+85-    traditionally implement.  As such, this fix-up code is necessary in
+86-    some circumstances.
+87-
+88-    The forcing of readable and writable flags are there because some tools
+89-    put badly patched objects on sys (one such offender are certain version
+90-    of jupyter notebook).
+91-    """
+92-
+93-    def __init__(
+--
+577:def isatty(stream: t.IO[t.Any]) -> bool:
+578-    try:
+579-        return stream.isatty()
+580-    except Exception:
+581-        return False
+582-
+583-
+584:def _make_cached_stream_func(
+585-    src_func: t.Callable[[], t.TextIO | None],
+586-    wrapper_func: t.Callable[[], t.TextIO],
+587-) -> t.Callable[[], t.TextIO | None]:
+588-    cache: cabc.MutableMapping[t.TextIO, t.TextIO] = WeakKeyDictionary()
+589-
+590-    def func() -> t.TextIO | None:
+591-        stream = src_func()
+592-
+593-        if stream is None:
+594-            return None
+595-
+596-        try:
+597-            rv = cache.get(stream)
+598-        except Exception:
+599-            rv = None

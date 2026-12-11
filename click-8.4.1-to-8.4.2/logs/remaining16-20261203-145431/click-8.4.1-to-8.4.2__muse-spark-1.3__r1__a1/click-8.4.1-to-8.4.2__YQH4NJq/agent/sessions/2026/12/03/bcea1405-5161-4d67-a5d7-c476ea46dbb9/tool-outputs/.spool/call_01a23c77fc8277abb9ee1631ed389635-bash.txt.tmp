@@ -1,0 +1,252 @@
+ src/click/_termui_impl.py     | 18 +++++++++++++-----
+ src/click/core.py             | 33 +++++++++++++++++++++++++++------
+ src/click/decorators.py       | 23 +++++++++++++++++++----
+ src/click/shell_completion.py | 27 +++++++--------------------
+ src/click/termui.py           |  1 +
+ 5 files changed, 67 insertions(+), 35 deletions(-)
+===
+diff --git a/src/click/_termui_impl.py b/src/click/_termui_impl.py
+index 76113e9..5744d90 100644
+--- a/src/click/_termui_impl.py
++++ b/src/click/_termui_impl.py
+@@ -439,16 +439,24 @@ def get_pager_file(color: bool | None = None) -> t.Generator[t.TextIO, None, Non
+         # Split streams by capabilities rather than the abstract TextIO /
+         # BinaryIO annotations: buffered text streams can be unwrapped to bytes,
+         # while text-only streams are yielded as-is.
++        wrapped = False
++
+         if _has_binary_buffer(stream):
+             # Text stream backed by a binary buffer.
+             stream = MaybeStripAnsi(stream.buffer, color=color, encoding=encoding)
++            wrapped = True
+         elif isinstance(stream, t.BinaryIO):
+             # Binary stream
+             stream = MaybeStripAnsi(stream, color=color, encoding=encoding)
++            wrapped = True
+         try:
+             yield stream
+         finally:
+-            stream.flush()
++            try:
++                stream.flush()
++            finally:
++                if wrapped:
++                    stream.detach()
+ 
+ 
+ @contextlib.contextmanager
+@@ -469,7 +477,7 @@ def _pipepager(
+     # Split the command into the invoked CLI and its parameters.
+     if not cmd_parts:
+         stdout = _default_text_stdout() or StringIO()
+-        yield stdout, "utf-8", False
++        yield _SkipClose(stdout), "utf-8", False
+         return
+ 
+     import shutil
+@@ -480,7 +488,7 @@ def _pipepager(
+     cmd_filepath = shutil.which(cmd)
+     if not cmd_filepath:
+         stdout = _default_text_stdout() or StringIO()
+-        yield stdout, "utf-8", False
++        yield _SkipClose(stdout), "utf-8", False
+         return
+ 
+     # Produces a normalized absolute path string.
+@@ -569,7 +577,7 @@ def _tempfilepager(
+     # Split the command into the invoked CLI and its parameters.
+     if not cmd_parts:
+         stdout = _default_text_stdout() or StringIO()
+-        yield stdout, "utf-8", False
++        yield _SkipClose(stdout), "utf-8", False
+         return
+ 
+     import shutil
+@@ -580,7 +588,7 @@ def _tempfilepager(
+     cmd_filepath = shutil.which(cmd)
+     if not cmd_filepath:
+         stdout = _default_text_stdout() or StringIO()
+-        yield stdout, "utf-8", False
++        yield _SkipClose(stdout), "utf-8", False
+         return
+ 
+     # Produces a normalized absolute path string.
+diff --git a/src/click/core.py b/src/click/core.py
+index bc04f64..8f3ed98 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -1159,7 +1159,12 @@ class Command:
+             text = ""
+ 
+         if self.deprecated:
+-            text = f"{_(text)} {_format_deprecated_label(self.deprecated)}"
++            label = _format_deprecated_label(self.deprecated)
++
++            if text:
++                text = f"{_(text)} {label}"
++            else:
++                text = label
+ 
+         return text.strip()
+ 
+@@ -1189,7 +1194,12 @@ class Command:
+             text = ""
+ 
+         if self.deprecated:
+-            text = f"{_(text)} {_format_deprecated_label(self.deprecated)}"
++            label = _format_deprecated_label(self.deprecated)
++
++            if text:
++                text = f"{_(text)} {label}"
++            else:
++                text = label
+ 
+         if text:
+             formatter.write_paragraph()
+@@ -1623,9 +1633,19 @@ class Group(Command):
+ 
+         if subcommand_metavar is None:
+             if chain:
+-                subcommand_metavar = "COMMAND1 [ARGS]... [COMMAND2 [ARGS]...]..."
++                if invoke_without_command:
++                    subcommand_metavar = (
++                        "[COMMAND1] [ARGS]... [COMMAND2 [ARGS]...]..."
++                    )
++                else:
++                    subcommand_metavar = (
++                        "COMMAND1 [ARGS]... [COMMAND2 [ARGS]...]..."
++                    )
+             else:
+-                subcommand_metavar = "COMMAND [ARGS]..."
++                if invoke_without_command:
++                    subcommand_metavar = "[COMMAND] [ARGS]..."
++                else:
++                    subcommand_metavar = "COMMAND [ARGS]..."
+ 
+         self.subcommand_metavar = subcommand_metavar
+         self.chain = chain
+@@ -2826,7 +2846,7 @@ class Option(Parameter):
+ 
+         if deprecated:
+             label = _format_deprecated_label(deprecated)
+-            help = f"{help} {label}" if help is not None else label
++            help = f"{help} {label}" if help else label
+ 
+         self.prompt = prompt_text
+         self.confirmation_prompt = confirmation_prompt
+@@ -3479,9 +3499,10 @@ class Argument(Parameter):
+         var = self.type.get_metavar(param=self, ctx=ctx)
+         if not var:
+             var = self.name.upper()
++        is_bracketed = var.startswith("[") and var.endswith("]")
+         if self.deprecated:
+             var += "!"
+-        if not self.required:
++        if not self.required and not is_bracketed:
+             var = f"[{var}]"
+         if self.nargs != 1:
+             var += "..."
+diff --git a/src/click/decorators.py b/src/click/decorators.py
+index 14aee42..265a881 100644
+--- a/src/click/decorators.py
++++ b/src/click/decorators.py
+@@ -487,6 +487,7 @@ def version_option(
+ 
+         nonlocal prog_name
+         nonlocal version
++        nonlocal package_name
+ 
+         if prog_name is None:
+             prog_name = ctx.find_root().info_name
+@@ -497,10 +498,24 @@ def version_option(
+             try:
+                 version = importlib.metadata.version(package_name)
+             except importlib.metadata.PackageNotFoundError:
+-                raise RuntimeError(
+-                    f"{package_name!r} is not installed. Try passing"
+-                    " 'package_name' instead."
+-                ) from None
++                candidates = importlib.metadata.packages_distributions().get(
++                    package_name, []
++                )
++
++                if len(candidates) == 1:
++                    package_name = candidates[0]
++                    version = importlib.metadata.version(package_name)
++                elif len(candidates) > 1:
++                    names = ", ".join(sorted(candidates))
++                    raise RuntimeError(
++                        f"multiple installed distributions for {package_name!r}:"
++                        f" {names}"
++                    ) from None
++                else:
++                    raise RuntimeError(
++                        f"{package_name!r} is not installed. Try passing"
++                        " 'package_name' instead."
++                    ) from None
+ 
+         if version is None:
+             raise RuntimeError(
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index b01e290..442f782 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -181,18 +181,14 @@ function %(complete_func)s;
+ COMP_CWORD=(commandline -t) %(prog_name)s);
+ 
+     for completion in $response;
+-        set -l metadata (string split \n $completion);
++        set -l metadata (string split "," $completion);
+ 
+         if test $metadata[1] = "dir";
+             __fish_complete_directories $metadata[2];
+         else if test $metadata[1] = "file";
+             __fish_complete_path $metadata[2];
+         else if test $metadata[1] = "plain";
+-            if test $metadata[3] != "_";
+-                echo $metadata[2]\t$metadata[3];
+-            else;
+-                echo $metadata[2];
+-            end;
++            echo $metadata[2];
+         end;
+     end;
+ end;
+@@ -422,20 +418,11 @@ class FishComplete(ShellComplete):
+         return args, incomplete
+ 
+     def format_completion(self, item: CompletionItem) -> str:
+-        """
+-        .. versionchanged:: 8.4.0
+-            Escape newlines in value and help to fix completion errors with
+-            multi-line help strings.
+-        """
+-        # The fish completion script splits each response line on literal
+-        # newlines, so any newline in the value or help would corrupt the
+-        # frame. Replace them with the two-character escape "\n" so the text
+-        # round-trips through fish without breaking the format. The "_"
+-        # sentinel for missing help mirrors :class:`ZshComplete`.
+-        help_ = item.help or "_"
+-        value = item.value.replace("\n", r"\n")
+-        help_escaped = help_.replace("\n", r"\n")
+-        return f"{item.type}\n{value}\n{help_escaped}"
++        if item.help:
++            help_ = item.help.replace("\n", r"\n").replace("\t", " ")
++            return f"{item.type},{item.value}\t{help_}"
++
++        return f"{item.type},{item.value}"
+ 
+ 
+ ShellCompleteType = t.TypeVar("ShellCompleteType", bound="type[ShellComplete]")
+diff --git a/src/click/termui.py b/src/click/termui.py
+index 91ef6e1..ed72354 100644
+--- a/src/click/termui.py
++++ b/src/click/termui.py
+@@ -346,6 +346,7 @@ def echo_via_pager(
+     with get_pager_file(color=color) as pager:
+         for text in itertools.chain(text_generator, "\n"):
+             pager.write(text)
++            pager.flush()
+ 
+ 
+ @t.overload

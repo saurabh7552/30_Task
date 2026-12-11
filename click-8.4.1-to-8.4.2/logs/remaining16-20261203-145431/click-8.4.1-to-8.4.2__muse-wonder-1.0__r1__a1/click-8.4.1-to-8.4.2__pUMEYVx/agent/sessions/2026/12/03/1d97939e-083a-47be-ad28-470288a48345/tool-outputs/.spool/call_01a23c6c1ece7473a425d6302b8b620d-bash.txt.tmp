@@ -1,0 +1,69 @@
+438:        # PR #1477: pager/editor command with flags, like ``less -FRSX``.
+573:    ("pager_env", "expected_parts"),
+598:            "'/usr/local/bin/my pager'",
+599:            ["/usr/local/bin/my pager"],
+605:            "/usr/bin/my\\ pager",
+606:            ["/usr/bin/my pager"],
+618:def test_pager_shlex_split(pager_env, expected_parts):
+621:    Tests the splitting logic used by :func:`click._termui_impl.pager` to
+625:    assert shlex.split(pager_env) == expected_parts
+628:def _get_real_pager_command() -> str:
+629:    """Return a real pager binary path used to exercise the pipe pager branch.
+633:        through ``_tempfilepager`` rather than ``_pipepager``.
+635:    pager_path = shutil.which("cat")
+636:    assert pager_path is not None, "cat not available"
+637:    return pager_path
+640:def _run_get_pager_file_with_real_pager(monkeypatch, capfd, writer, color=False):
+641:    """Run through the pipe pager backend selected by ``PAGER``."""
+644:        click._termui_impl.os.environ, "PAGER", _get_real_pager_command()
+647:    with click.get_pager_file(color=color) as pager:
+648:        writer(pager)
+650:    # The real pager writes to the process stdout; stderr should stay quiet.
+656:def _write_pager_from_multiple_sites(pager):
+657:    pager.write("prefix\n")
+658:    click.echo("middle", file=pager)
+659:    pager.write("suffix\n")
+664:    reason="Exercises the pipe pager path; Windows uses _tempfilepager.",
+670:            _write_pager_from_multiple_sites,
+676:            lambda pager: pager.write("hello\n"), False, "hello\n", id="plain text"
+679:            lambda pager: pager.write(click.style("hello", fg="red") + "\n"),
+685:            lambda pager: pager.write(click.style("hello", fg="red") + "\n"),
+690:        pytest.param(lambda pager: pager.write(""), False, "", id="empty string"),
+693:def test_get_pager_file_with_real_pager_binary_stream(
+696:    """A real pager should exercise the BinaryIO branch."""
+697:    output = _run_get_pager_file_with_real_pager(
+706:    reason="Exercises the pipe pager path; Windows uses _tempfilepager.",
+715:def test_echo_via_pager_real_pager_handles_ansi(monkeypatch, capfd, color, expected):
+716:    """``echo_via_pager`` should honor ``color`` like ``get_pager_file``."""
+719:        click._termui_impl.os.environ, "PAGER", _get_real_pager_command()
+722:    click.echo_via_pager(click.style("hello", fg="red"), color=color)
+729:def test_get_pager_file_pager_missing_binary_falls_back(monkeypatch, tmp_path):
+731:    pager_out = tmp_path / "pager_out.txt"
+736:        "click-tests-nonexistent-pager-9b3f2",
+740:    with pager_out.open("w", encoding="utf-8") as text_stream:
+745:        with click.get_pager_file() as pager:
+746:            pager.write("hello\n")
+748:    assert pager_out.read_text(encoding="utf-8") == "hello\n"
+751:def test_get_pager_file_pager_unset_falls_back_when_no_default(monkeypatch, tmp_path):
+753:    pager_out = tmp_path / "pager_out.txt"
+760:    with pager_out.open("w", encoding="utf-8") as text_stream:
+765:        with click.get_pager_file() as pager:
+766:            pager.write("hello\n")
+768:    assert pager_out.read_text(encoding="utf-8") == "hello\n"
+778:def test_get_pager_file_nullpager_wraps_textio_stream(
+782:    pager_out = tmp_path / "pager_out.txt"
+784:    with pager_out.open("w", encoding="utf-8") as text_stream:
+792:        with click.get_pager_file(color=color) as pager:
+793:            pager.write(click.style("hello", fg="red") + "\n")
+795:    assert pager_out.read_text(encoding="utf-8") == expected
+798:def test_get_pager_file_nullpager_keeps_stringio_stream(monkeypatch):
+808:    with click.get_pager_file(color=False) as pager:
+809:        pager.write(styled_text)
+815:def test_get_pager_file_flushes_stream_on_exception(monkeypatch):
+830:    def pager_contextmanager(color=None):
+834:        click._termui_impl, "_pager_contextmanager", pager_contextmanager
+838:        with click.get_pager_file() as pager:
+839:            assert pager is stream
+src/click/_compat.py:613:_default_text_stdout = _make_cached_stream_func(lambda: sys.stdout, get_text_stdout)
+src/click/utils.py:14:from ._compat import _default_text_stdout
+src/click/utils.py:283:            file = _default_text_stdout()

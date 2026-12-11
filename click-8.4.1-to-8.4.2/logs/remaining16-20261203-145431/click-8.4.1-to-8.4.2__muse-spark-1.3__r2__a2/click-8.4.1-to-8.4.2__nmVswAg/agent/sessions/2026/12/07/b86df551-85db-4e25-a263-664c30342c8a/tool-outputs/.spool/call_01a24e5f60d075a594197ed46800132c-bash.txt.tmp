@@ -1,0 +1,223 @@
+    def cli(f):
+        click.echo(f)
+
+    result = runner.invoke(cli, [])
+    assert result.exit_code == 0
+    assert result.output == "test\n"
+
+
+def test_deprecated_usage(runner):
+    @click.command()
+    @click.argument("f", required=False, deprecated=True)
+    def cli(f):
+        click.echo(f)
+
+    result = runner.invoke(cli, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "[F!]" in result.output
+
+
+@pytest.mark.parametrize("deprecated", [True, "USE B INSTEAD"])
+def test_deprecated_warning(runner, deprecated):
+    @click.command()
+    @click.argument(
+        "my-argument", required=False, deprecated=deprecated, default="default argument"
+    )
+    def cli(my_argument: str):
+        click.echo(f"{my_argument}")
+
+    # defaults should not give a deprecated warning
+    result = runner.invoke(cli, [])
+    assert result.exit_code == 0, result.output
+    assert "is deprecated" not in result.output
+
+    result = runner.invoke(cli, ["hello"])
+    assert result.exit_code == 0, result.output
+    assert "argument 'MY_ARGUMENT' is deprecated" in result.output
+
+    if isinstance(deprecated, str):
+        assert deprecated in result.output
+
+
+def test_deprecated_required(runner):
+    with pytest.raises(ValueError, match="is deprecated and still required"):
+        click.Argument(["a"], required=True, deprecated=True)
+
+
+===
+        "Verbosity: 4",
+        "Args: -foo|-x|--muhaha|x|y|-x",
+    ]
+
+
+@pytest.mark.parametrize("doc", ["CLI HELP", None])
+@pytest.mark.parametrize("deprecated", [True, "USE OTHER COMMAND INSTEAD"])
+def test_deprecated_in_help_messages(runner, doc, deprecated):
+    @click.command(deprecated=deprecated, help=doc)
+    def cli():
+        pass
+
+    result = runner.invoke(cli, ["--help"])
+    assert "(DEPRECATED" in result.output
+
+    if isinstance(deprecated, str):
+        assert deprecated in result.output
+
+
+@pytest.mark.parametrize("deprecated", [True, "USE OTHER COMMAND INSTEAD"])
+def test_deprecated_in_invocation(runner, deprecated):
+    @click.command(deprecated=deprecated)
+    def deprecated_cmd():
+        pass
+
+    result = runner.invoke(deprecated_cmd)
+    assert "DeprecationWarning:" in result.output
+
+    if isinstance(deprecated, str):
+        assert deprecated in result.output
+
+
+def test_command_parse_args_collects_option_prefixes():
+    @click.command()
+    @click.option("+p", is_flag=True)
+    @click.option("!e", is_flag=True)
+===
+
+    message = str(exc_info.value)
+    assert "name was passed (foo)" in message
+    assert "declare an argument" in message
+    assert "'--foo'" in message
+
+
+@pytest.mark.parametrize("deprecated", [True, "USE B INSTEAD"])
+def test_deprecated_usage(runner, deprecated):
+    @click.command()
+    @click.option("--foo", default="bar", deprecated=deprecated)
+    def cmd(foo):
+        click.echo(foo)
+
+    result = runner.invoke(cmd, ["--help"])
+    assert "(DEPRECATED" in result.output
+
+    if isinstance(deprecated, str):
+        assert deprecated in result.output
+
+
+@pytest.mark.parametrize("deprecated", [True, "USE B INSTEAD"])
+def test_deprecated_warning(runner, deprecated):
+    @click.command()
+    @click.option(
+        "--my-option", required=False, deprecated=deprecated, default="default option"
+    )
+    def cli(my_option: str):
+        click.echo(f"{my_option}")
+
+    # defaults should not give a deprecated warning
+    result = runner.invoke(cli, [])
+    assert result.exit_code == 0, result.output
+    assert "is deprecated" not in result.output
+
+    result = runner.invoke(cli, ["--my-option", "hello"])
+    assert result.exit_code == 0, result.output
+    assert "option 'my_option' is deprecated" in result.output
+
+    if isinstance(deprecated, str):
+        assert deprecated in result.output
+===
+    assert result.output.splitlines() == ["bdist called 1", "sdist called 2"]
+
+
+@pytest.mark.parametrize(("chain", "expect"), [(False, "1"), (True, "[]")])
+def test_no_command_result_callback(runner, chain, expect):
+    """When a group has ``invoke_without_command=True``, the result
+    callback is always invoked. A regular group invokes it with
+    its return value, a chained group with ``[]``.
+    """
+
+    @click.group(invoke_without_command=True, chain=chain)
+    def cli():
+        return 1
+
+    @cli.result_callback()
+    def process_result(result):
+        click.echo(result, nl=False)
+
+    result = runner.invoke(cli, [])
+    assert result.output == expect
+
+
+def test_chaining_with_arguments(runner):
+    @click.group(chain=True)
+    def cli():
+        pass
+
+    @cli.command("sdist")
+    @click.argument("format")
+    def sdist(format):
+        click.echo(f"sdist called {format}")
+
+    @cli.command("bdist")
+    @click.argument("format")
+    def bdist(format):
+        click.echo(f"bdist called {format}")
+
+    result = runner.invoke(cli, ["bdist", "1", "sdist", "2"])
+    assert not result.exception
+    assert result.output.splitlines() == ["bdist called 1", "sdist called 2"]
+
+
+@pytest.mark.parametrize(
+    ("args", "input", "expect"),
+    [
+        (["-f", "-"], "foo\nbar", ["foo", "bar"]),
+        (["-f", "-", "strip"], "foo \n bar", ["foo", "bar"]),
+        (["-f", "-", "strip", "uppercase"], "foo \n bar", ["FOO", "BAR"]),
+    ],
+)
+def test_pipeline(runner, args, input, expect):
+    @click.group(chain=True, invoke_without_command=True)
+    @click.option("-f", type=click.File("r"))
+    def cli(f):
+        pass
+
+    @cli.result_callback()
+    def process_pipeline(processors, f):
+        iterator = (x.rstrip("\r\n") for x in f)
+        for processor in processors:
+            iterator = processor(iterator)
+        for item in iterator:
+            click.echo(item)
+
+    @cli.command("uppercase")
+    def make_uppercase():
+===
+tests/test_termui.py:438:        # PR #1477: pager/editor command with flags, like ``less -FRSX``.
+tests/test_termui.py:573:    ("pager_env", "expected_parts"),
+tests/test_termui.py:598:            "'/usr/local/bin/my pager'",
+tests/test_termui.py:599:            ["/usr/local/bin/my pager"],
+tests/test_termui.py:605:            "/usr/bin/my\\ pager",
+tests/test_termui.py:606:            ["/usr/bin/my pager"],
+tests/test_termui.py:618:def test_pager_shlex_split(pager_env, expected_parts):
+tests/test_termui.py:621:    Tests the splitting logic used by :func:`click._termui_impl.pager` to
+tests/test_termui.py:625:    assert shlex.split(pager_env) == expected_parts
+tests/test_termui.py:628:def _get_real_pager_command() -> str:
+tests/test_termui.py:629:    """Return a real pager binary path used to exercise the pipe pager branch.
+tests/test_termui.py:633:        through ``_tempfilepager`` rather than ``_pipepager``.
+tests/test_termui.py:635:    pager_path = shutil.which("cat")
+tests/test_termui.py:636:    assert pager_path is not None, "cat not available"
+tests/test_termui.py:637:    return pager_path
+tests/test_termui.py:640:def _run_get_pager_file_with_real_pager(monkeypatch, capfd, writer, color=False):
+tests/test_termui.py:641:    """Run through the pipe pager backend selected by ``PAGER``."""
+tests/test_termui.py:644:        click._termui_impl.os.environ, "PAGER", _get_real_pager_command()
+tests/test_termui.py:647:    with click.get_pager_file(color=color) as pager:
+tests/test_termui.py:648:        writer(pager)
+tests/test_termui.py:650:    # The real pager writes to the process stdout; stderr should stay quiet.
+tests/test_termui.py:656:def _write_pager_from_multiple_sites(pager):
+tests/test_termui.py:657:    pager.write("prefix\n")
+tests/test_termui.py:658:    click.echo("middle", file=pager)
+tests/test_termui.py:659:    pager.write("suffix\n")
+tests/test_termui.py:664:    reason="Exercises the pipe pager path; Windows uses _tempfilepager.",
+tests/test_termui.py:670:            _write_pager_from_multiple_sites,
+tests/test_termui.py:676:            lambda pager: pager.write("hello\n"), False, "hello\n", id="plain text"
+tests/test_termui.py:679:            lambda pager: pager.write(click.style("hello", fg="red") + "\n"),
+tests/test_termui.py:685:            lambda pager: pager.write(click.style("hello", fg="red") + "\n"),

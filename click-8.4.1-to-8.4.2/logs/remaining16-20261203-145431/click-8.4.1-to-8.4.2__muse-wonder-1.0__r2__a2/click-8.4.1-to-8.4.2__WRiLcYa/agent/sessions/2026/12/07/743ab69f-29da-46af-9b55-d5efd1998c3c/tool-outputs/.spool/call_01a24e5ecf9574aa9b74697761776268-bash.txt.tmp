@@ -1,0 +1,51 @@
+src/click/_compat.py:613:_default_text_stdout = _make_cached_stream_func(lambda: sys.stdout, get_text_stdout)
+src/click/_termui_impl.py:23:from ._compat import _default_text_stdout
+src/click/_termui_impl.py:88:            file = _default_text_stdout()
+src/click/_termui_impl.py:403:    stdout = _default_text_stdout()
+src/click/_termui_impl.py:471:        stdout = _default_text_stdout() or StringIO()
+src/click/_termui_impl.py:482:        stdout = _default_text_stdout() or StringIO()
+src/click/_termui_impl.py:571:        stdout = _default_text_stdout() or StringIO()
+src/click/_termui_impl.py:582:        stdout = _default_text_stdout() or StringIO()
+src/click/utils.py:14:from ._compat import _default_text_stdout
+src/click/utils.py:283:            file = _default_text_stdout()
+138:class _NamedTextIOWrapper(io.TextIOWrapper):
+139-    """A :class:`~io.TextIOWrapper` with custom ``name`` and ``mode``
+140-    that does not close its underlying buffer.
+141-
+142-    When ``CliRunner`` runs in ``fd`` mode, ``_original_fd`` is patched to
+143-    point at the saved (pre-redirection) ``fd``, so C-level consumers that call
+144-    :meth:`fileno` (like ``faulthandler`` or ``subprocess``) keep working. In
+145-    the default ``sys`` mode ``_original_fd`` stays at ``-1`` and
+146-    :meth:`fileno` raises :exc:`io.UnsupportedOperation`, matching the
+147-    pre-``8.3.3`` behavior.
+148-    """
+149-
+150-    def __init__(
+151-        self,
+152-        buffer: t.BinaryIO,
+153-        name: str,
+154-        mode: str,
+155-        **kwargs: t.Any,
+156-    ) -> None:
+157-        super().__init__(buffer, **kwargs)
+158-        self._name = name
+159-        self._mode = mode
+160-        self._original_fd: int = -1
+161-
+162-    def close(self) -> None:
+163-        """The buffer this object contains belongs to some other object,
+164-        so prevent the default ``__del__`` implementation from closing
+165-        that buffer.
+166-
+167-        .. versionadded:: 8.3.2
+168-        """
+169-
+170-    def fileno(self) -> int:
+171-        """Return the file descriptor of the saved original stream when
+172-        ``CliRunner`` runs in ``fd`` mode. Otherwise delegate to
+173-        :class:`~io.TextIOWrapper`, which raises
+174-        :exc:`io.UnsupportedOperation` for a ``BytesIO``-backed buffer.
+175-        """
+176-        if self._original_fd >= 0:
+177-            return self._original_fd
+178-        return super().fileno()

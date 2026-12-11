@@ -1,0 +1,41 @@
+'plain,--at\tfirst\\nsecond third'
+function _cli_completion;
+    set -l response (env _CLI_COMPLETE=fish_complete COMP_WORDS=(commandline -cp) COMP_CWORD=(commandline -t) cli);
+
+    for completion in $response;
+        set -l metadata (string split "," $completion);
+
+        if test $metadata[1] = "dir";
+            __fish_complete_directories $metadata[2];
+        else if test $metadata[1] = "file";
+            __fish_complete_path $metadata[2];
+        else if test $metadata[1] = "plain";
+            echo $metadata[2];
+        end;
+    end;
+end;
+
+complete --no-files --command cli --arguments "(_cli_completion)";
+
+'plain,a\nplain,b\tbee\n'
+cmd dep True  'Usage: c [OPTIONS]\n\n  (DEPRECATED)\n\nOptions:\n  --help  Show this message and exit.\n'
+cmd dep True None 'Usage: c [OPTIONS]\n\n  (DEPRECATED)\n\nOptions:\n  --help  Show this message and exit.\n'
+opt empty help help output 'Usage: cmd2 [OPTIONS]\n\nOptions:\n  --foo TEXT  (DEPRECATED)\n  --help      Show this message and exit.\n'
+record ('--foo TEXT', '(DEPRECATED)')
+cmd dep USE OTHER COMMAND INSTEAD  'Usage: c [OPTIONS]\n\n  (DEPRECATED: USE OTHER COMMAND INSTEAD)\n\nOptions:\n  --help  Show this message and exit.\n'
+cmd dep USE OTHER COMMAND INSTEAD None 'Usage: c [OPTIONS]\n\n  (DEPRECATED: USE OTHER COMMAND INSTEAD)\n\nOptions:\n  --help  Show this message and exit.\n'
+opt empty help help output 'Usage: cmd2 [OPTIONS]\n\nOptions:\n  --foo TEXT  (DEPRECATED: USE OTHER COMMAND INSTEAD)\n  --help      Show this message and exit.\n'
+record ('--foo TEXT', '(DEPRECATED: USE OTHER COMMAND INSTEAD)')
+group ok
+Usage: c5 [OPTIONS] [foo|bar|baz]
+Usage: c5 [OPTIONS] [foo|bar|baz]...
+Usage: c5 [OPTIONS] [%Y-%m-%d|%Y-%m-%dT%H:%M:%S|%Y-%m-%d %H:%M:%S]
+Usage: c5 [OPTIONS] X
+Usage: c5 [OPTIONS] [X]
+Usage: c5 [OPTIONS] [X]...
+Usage: c5 [OPTIONS] X...
+Traceback (most recent call last):
+  File "/tmp/probe.py", line 91, in <module>
+    assert "[%Y-%m-%d]" in usage((["x"], {"type": click.DateTime(), "required": False}))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
