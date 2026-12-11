@@ -1,0 +1,157 @@
+Skipping image OS validation for hb__f790b82b5dfe30a41e3dd25a193f134d: docker inspect returned 1
+Running command: apt-get update && apt-get install -y curl ca-certificates procps
+Command outputs captured
+Running command: set -euo pipefail; curl -fsSL https://x.ai/cli/install.sh | bash && export PATH="$HOME/.grok/bin:$PATH" && grok --version
+Command outputs captured
+Running command: printf "\nGROK_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/grok-login && chown 0:0 /installed-agent/grok-login && chmod 700 /installed-agent/grok-login
+Command outputs captured
+Running command: chown 0:0 /installed-agent/grok-login/auth.json && chmod 600 /installed-agent/grok-login/auth.json
+Command outputs captured
+Running command: mkdir -p ~/.grok && mv /installed-agent/grok-login/auth.json ~/.grok/auth.json && chmod 600 ~/.grok/auth.json && rmdir /installed-agent/grok-login || true
+Command outputs captured
+Running command: mkdir -p ~/.grok && printf '%s' 'disable_web_search = true
+
+[cli]
+auto_update = false
+
+[features]
+telemetry = false
+
+[harness]
+disable_codebase_upload = true
+' > ~/.grok/config.toml
+Command outputs captured
+Running command: unset XAI_API_KEY XAI_BASE_URL
+export PATH="$HOME/.grok/bin:$PATH"
+rm -f /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.pid /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.children
+
+{
+  grok --no-auto-update --single '# voluptuous: complex required keys, extra-key handling fixes, unsortable containers
+
+This repository is voluptuous at version 0.14.0 (a Python schema validation library). Evolve it the way the next release would, delivering the changes below. The existing test-suite must keep passing, and the package'"'"'s documented behaviour not listed here must stay the same.
+
+## Required changes
+
+1. **`Required(Any(...))` as a "at least one of these keys" requirement** — a mapping schema may now use `Required(Any("a", "b", "c"))` as a key (the `Any` validator wrapped by `Required`). The meaning is: the input mapping must contain at least one of the keys listed inside the `Any`.
+   - Keys are matched by equality, so the candidate keys may be of mixed types (for example `Any("string_key", 123, 45.6)`: the input may supply the string, the int or the float key).
+   - More than one candidate may be present at the same time; this is valid.
+   - Each present key is still validated against the value schema given for that schema entry (for example `str`), and a bad value is reported as it would be for any other key (e.g. `expected str`).
+   - If none of the candidate keys is present, validation fails with a `MultipleInvalid` containing a `RequiredFieldInvalid` whose message is `at least one of ['"'"'color'"'"', '"'"'temperature'"'"', '"'"'brightness'"'"'] is required`, i.e. the text `at least one of ` followed by the Python list repr of the candidate keys in the order they were given to `Any`, followed by ` is required`. For mixed types that renders as `at least one of ['"'"'string_key'"'"', 123, 45.6] is required`. The error'"'"'s path is the original path plus the `Required` marker object.
+   - If `Required(..., msg="...")` was given a message, that message is used instead of the default text.
+   - Several such complex `Required` entries can coexist in one schema; each is checked independently and an unsatisfied one produces its own error. Satisfying one group must not satisfy another.
+   - `Required` should expose whether its key is "complex" and the list of candidate keys it extracted from the `Any` (the validators inside the `Any`, in order), so the schema compiler can use them. A `Required` wrapping anything other than an `Any` behaves exactly as before. Plain `Any` keys without `Required` (and with `Optional`) behave as before.
+   - When `required=True` is set on the `Schema` itself, existing semantics for ordinary keys are unchanged.
+
+2. **`Any` keys combined with the `extra` setting** — when a schema key is a non-literal validator (such as `Any("name", "area")`), an input key that does not satisfy any schema key must be treated as an *extra* key and governed by the schema'"'"'s `extra` setting before any key-validation error is reported:
+   - `ALLOW_EXTRA`: the unknown key and its value are copied through to the output unchanged.
+   - `REMOVE_EXTRA`: the unknown key is silently dropped from the output.
+   - `PREVENT_EXTRA` (the default): behaviour is unchanged; the key-validation error is reported (for example `not a valid value @ data['"'"'additional_key'"'"']` for the `Any` example above, exactly one error). When no key-validation error was recorded, the usual `extra keys not allowed` error is used.
+   Keys that do match the schema are validated and output as before.
+
+3. **`Remove` markers and keys that also fail another schema key** — a key matched by a `Remove(...)` schema entry must be removed from the output even if some *other* schema key candidate raised a key-validation error for it while candidates were being tried. For instance, with a schema containing `Remove(All(str, starts_with_dot)): object` and a plain-function key validator `does_not_start_with_dot: Any(None)` (the latter raising `Invalid` for keys beginning with a dot), the input `{".remove": None, "ok": None}` must validate successfully and return a mapping that contains `"ok"` but not `".remove"`. In other words the "key was removed" outcome takes priority over reporting a recorded key error, and over the extra handling in change 2.
+
+4. **`In` and `NotIn` with unsortable containers** — when validation fails, `In` and `NotIn` build their message using the container'"'"'s items in sorted order. If the items cannot be ordered against each other (for example a tuple of types such as `(int, str, float)`), fall back to ordering the items by their `str()` representation instead of letting a `TypeError` escape. The raised exceptions remain `InInvalid` / `NotInInvalid`. Example messages: `value must be one of [<class '"'"'float'"'"'>, <class '"'"'int'"'"'>, <class '"'"'str'"'"'>]` and `value must not be one of [<class '"'"'float'"'"'>, <class '"'"'int'"'"'>, <class '"'"'str'"'"'>]`. Messages for sortable containers are unchanged (for example `value must be one of ['"'"'blue'"'"', '"'"'red'"'"', '"'"'yellow'"'"']`), and a custom `msg` still overrides. Membership checking itself (including containers that raise `TypeError` on `in`) is unchanged.
+
+## Notes
+- The package version string is updated by the release (`0.16.0`); nothing in the behaviour above depends on it except that `voluptuous.__version__` should read `0.16.0`.
+- Python 3.9 is the minimum supported version; remaining changes in the release are typing/formatting only.
+' --always-approve --output-format streaming-json --session-id 30e6014b-db99-420c-99d9-84001fcd359f --model grok-4.7 --background-wait-timeout 600 --reasoning-effort medium </dev/null &
+  GROK_PID=$!
+  echo "$GROK_PID" > /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.pid
+  wait "$GROK_PID"
+  echo $? > /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit
+} 2>&1 | stdbuf -oL tee /logs/agent/grok-build.txt >/dev/null &
+
+{
+  # Grok spawns background tool tasks as setsid'd session leaders, so killing
+  # each child's process group also reaps grandchildren (npm -> node etc.).
+  # Children sharing the script's own group (never grok's task style) get a
+  # plain kill so grok and this script are never signalled.
+  OWN_PGID=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
+  kill_pids() {
+    SIG=$1; shift
+    for PID in "$@"; do
+      PGID=$(ps -o pgid= -p "$PID" 2>/dev/null | tr -d ' ')
+      if [ -n "$PGID" ] && [ "$PGID" != "$OWN_PGID" ]; then
+        kill -"$SIG" -- "-$PGID" 2>/dev/null || kill -"$SIG" "$PID" 2>/dev/null
+      else
+        kill -"$SIG" "$PID" 2>/dev/null
+      fi
+    done
+  }
+  # Sleep in poll-sized slices so we react promptly once grok exits.
+  wait_for_exit() {
+    REMAIN=$1
+    while [ "$REMAIN" -gt 0 ]; do
+      [ -f /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit ] && return 0
+      sleep 5
+      REMAIN=$((REMAIN - 5))
+    done
+    [ -f /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit ]
+  }
+  while [ ! -f /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit ]; do
+    GROK_PID=$(cat /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.pid 2>/dev/null)
+    # Snapshot live children so orphans can be swept after grok exits.
+    [ -n "$GROK_PID" ] && ps -o pid= --ppid "$GROK_PID" 2>/dev/null > /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.children
+    sleep 5
+    grep -qs '"type":"turn_ended"' "$HOME"/.grok/sessions/*/30e6014b-db99-420c-99d9-84001fcd359f/events.jsonl || continue
+    wait_for_exit 660 && break
+    [ -n "$GROK_PID" ] || continue
+    CHILDREN=$(ps -o pid= --ppid "$GROK_PID" 2>/dev/null)
+    [ -n "$CHILDREN" ] || continue
+    echo "$(date -u +%FT%TZ) grok-build watchdog: grok still running 660s after turn end; terminating leftover child process groups: $CHILDREN" | tee -a /logs/agent/grok-build-watchdog.log >&2
+    kill_pids TERM $CHILDREN
+    wait_for_exit 10 && break
+    CHILDREN=$(ps -o pid= --ppid "$GROK_PID" 2>/dev/null)
+    [ -n "$CHILDREN" ] && kill_pids KILL $CHILDREN
+  done
+} &
+
+# Key on grok's own exit signal, not pipeline completion: an orphan holding
+# the stdout pipe would otherwise stall tee (and this script) until it dies.
+while [ ! -f /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit ]; do
+  sleep 5
+done
+
+# Pre-reap grok versions exit their background wait leaving tasks orphaned
+# (reparented to init); sweep the last child snapshot so nothing outlives the
+# agent phase or holds ports during verification.
+if [ -s /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.children ]; then
+  SWEPT=""
+  for PID in $(cat /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.children); do
+    kill -0 "$PID" 2>/dev/null && SWEPT="$SWEPT $PID"
+  done
+  if [ -n "$SWEPT" ]; then
+    echo "$(date -u +%FT%TZ) grok-build watchdog: sweeping orphaned processes:$SWEPT" | tee -a /logs/agent/grok-build-watchdog.log >&2
+    OWN_PGID=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
+    for PID in $SWEPT; do
+      PGID=$(ps -o pgid= -p "$PID" 2>/dev/null | tr -d ' ')
+      if [ -n "$PGID" ] && [ "$PGID" != "$OWN_PGID" ]; then
+        kill -TERM -- "-$PGID" 2>/dev/null || kill -TERM "$PID" 2>/dev/null
+      else
+        kill -TERM "$PID" 2>/dev/null
+      fi
+    done
+  fi
+fi
+
+# Orphans are gone, so tee gets EOF promptly and the watchdog sees the exit
+# file; both finish here.
+wait
+STATUS=$(cat /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit 2>/dev/null)
+rm -f /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.pid /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.exit /tmp/.grok-build-30e6014b-db99-420c-99d9-84001fcd359f.children
+tail -c 65536 /logs/agent/grok-build.txt 2>/dev/null
+exit "${STATUS:-1}"
+
+Command outputs captured
+Running command: mkdir -p /logs/agent
+if [ -d "$HOME/.grok/sessions" ]; then
+  rm -rf /logs/agent/sessions
+  cp -R "$HOME/.grok/sessions" /logs/agent/sessions
+fi
+Command outputs captured
+Wrote grok-build trajectory to /opt/evalforge/jobs/remaining16-20261203-145431/w-voluptuous-0.14.0-to-0.16.0__grok-4.7__r1__a2/w-voluptuous-0.14.0-to-0.16.0__CRGwWbv/agent/trajectory.json
+Collecting main service artifacts
+Skipping image OS validation for hb__f790b82b5dfe30a41e3dd25a193f134d: docker inspect returned 1

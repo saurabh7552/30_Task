@@ -1,0 +1,2378 @@
+diff --git a/.git-blame-ignore-revs b/.git-blame-ignore-revs
+new file mode 100644
+index 0000000..08653ed
+--- /dev/null
++++ b/.git-blame-ignore-revs
+@@ -0,0 +1,2 @@
++# Add linters configuration, reformat whole code (#503)
++c5189d2b6f9dfb3016f094561afcfb5584d143ad
+diff --git a/.github/workflows/tests.yml b/.github/workflows/tests.yml
+index 768188a..71b8919 100644
+--- a/.github/workflows/tests.yml
++++ b/.github/workflows/tests.yml
+@@ -14,19 +14,21 @@ jobs:
+       fail-fast: false
+       matrix:
+         include:
+-          - { python-version: "3.10", session: "flake8" }
+-          - { python-version: "3.10", session: "mypy" }
++          - { python-version: "3.11", session: "black" }
++          - { python-version: "3.11", session: "flake8" }
++          - { python-version: "3.11", session: "mypy" }
++          - { python-version: "3.11", session: "isort" }
++          - { python-version: "3.12", session: "py312" }
++          - { python-version: "3.11", session: "py311" }
+           - { python-version: "3.10", session: "py310" }
+           - { python-version: "3.9",  session: "py39" }
+-          - { python-version: "3.8",  session: "py38" }
+-          - { python-version: "3.7",  session: "py37" }
+ 
+     steps:
+       - name: Check out the repository
+-        uses: actions/checkout@v3
++        uses: actions/checkout@v5
+ 
+       - name: Set up Python ${{ matrix.python-version }}
+-        uses: actions/setup-python@v3
++        uses: actions/setup-python@v5
+         with:
+           python-version: ${{ matrix.python-version }}
+ 
+diff --git a/.travis.yml b/.travis.yml
+deleted file mode 100644
+index e6d6c6e..0000000
+--- a/.travis.yml
++++ /dev/null
+@@ -1,20 +0,0 @@
+-language: python
+-sudo: true
+-dist: xenial
+-python:
+-- '2.7'
+-- '3.6'
+-- '3.7'
+-- '3.8'
+-- '3.9'
+-install:
+-- pip install coveralls
+-- pip install coverage
+-script: nosetests --with-coverage --cover-package=voluptuous
+-after_success:
+-- coveralls
+-#- if [ "$TRAVIS_PULL_REQUEST" = "false" ]; then bash ./update_documentation.sh $USERNAME $PASSWORD; fi # Fix this later
+-env:
+-  global:
+-  - secure: UKVFCaFRRECYeNaLJr4POqt6zENBjyUe79U/5b9pEGBFWzXWoJ+EElOFOJdkquL6u3AwL6Bw93GqRIYHKcRW70doCYiEI7p2CuXey2mjoC7bLKdk4Fcrj0MTbiS6WJxEDfcsP/Tj3tv4kPqA4nYYm9DQoNfUX3skns442h0zals=
+-  - secure: EK2dbVB4T7qNFWCSu3tL+l2YnpcrCvPk9E3W05rGZnkT38Do21kVDncf8XRh/5Nn4J6zGmdoHw6NFqeQtF6/+3GNIqEW4PzA5x5pUx1rI6drB0hTaEURG3VYUmLOoQ/thziaEmnez8Qt1hUtn/0Jhl6eUYOtmSTSkDeLz7zehm0=
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 67e248f..8f61df4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,12 +1,78 @@
+ # Changelog
+ 
++## [0.16.0]
++
++**New**:
++
++* [#534](https://github.com/alecthomas/voluptuous/pull/534): Support requiring `anyOf` a list of keys
++
++**Fixes**:
++
++* [#523](https://github.com/alecthomas/voluptuous/pull/523): Allow Generators for `vol.In`
++* [#524](https://github.com/alecthomas/voluptuous/pull/524): Fix bug with `Any` validator and `REMOVE_EXTRA`
++  
++**Changes**:
++
++* [#530](https://github.com/alecthomas/voluptuous/pull/530): Add comprehensive tests for `humanize.py` module
++
++## [0.15.2]
++
++**Fixes**:
++
++* [522](https://github.com/alecthomas/voluptuous/pull/522): Fix regression with ALLOW_EXTRA and `Any` validator
++
++## [0.15.1]
++
++**Fixes**:
++
++* [515](https://github.com/alecthomas/voluptuous/pull/515): Fix `Remove` not removing keys that do not validate
++* [516](https://github.com/alecthomas/voluptuous/pull/516): Improve validator typing to allow non-number formats for min and max
++* [517](https://github.com/alecthomas/voluptuous/pull/517): Remove `Maybe` validator typing
++* [518](https://github.com/alecthomas/voluptuous/pull/518): Use typing.Container for `In` validator
++* [519](https://github.com/alecthomas/voluptuous/pull/519): Don't enforce type for unused description attribute
++* [521](https://github.com/alecthomas/voluptuous/pull/521): Type schema attribute as `Any`
++
++## [0.15.0]
++
++**Fixes**:
++
++* [#512](https://github.com/alecthomas/voluptuous/pull/512): Add Any type to defaults
++* [#513](https://github.com/alecthomas/voluptuous/pull/513): Only calculate hash once for Marker objects
++  
++**Changes**:
++
++* [#514](https://github.com/alecthomas/voluptuous/pull/514): Remove python 3.8 support
++
++## [0.14.2]
++
++**New**:
++* [#507](https://github.com/alecthomas/voluptuous/pull/507): docs: document description field of Marker
++
++**Fixes**:
++* [#506](https://github.com/alecthomas/voluptuous/pull/506): fix: allow unsortable containers in In and NotIn validators (fixes [#451](https://github.com/alecthomas/voluptuous/issues/451)) (bug introduced in 0.12.1)
++* [#488](https://github.com/alecthomas/voluptuous/pull/488): fix(typing): fix type hint for Coerce type param (bug introduced in 0.14.0)
++* [#497](https://github.com/alecthomas/voluptuous/pull/497): fix(typing): allow path to be a list of strings, integers or any other hashables (bug introduced in 0.14.0)
++
++**Changes**:
++* [#499](https://github.com/alecthomas/voluptuous/pull/499): support: drop support for python 3.7
++* [#501](https://github.com/alecthomas/voluptuous/pull/501): support: run tests on python 3.11
++* [#502](https://github.com/alecthomas/voluptuous/pull/502): support: run tests on python 3.12
++* [#495](https://github.com/alecthomas/voluptuous/pull/495): refactor: drop duplicated type checks in Schema._compile
++* [#500](https://github.com/alecthomas/voluptuous/pull/500): refactor: fix few tests, use pytest.raises, extend raises helper
++* [#503](https://github.com/alecthomas/voluptuous/pull/503): refactor: Add linters configuration, reformat whole code
++
++## [0.14.1]
++
++**Changes**:
++* [#487](https://github.com/alecthomas/voluptuous/pull/487): Add pytest.ini and tox.ini to sdist
++* [#494](https://github.com/alecthomas/voluptuous/pull/494): Add `python_requires` so package installers know requirement is >= 3.7
++
+ ## [0.14.0]
+ 
+ **Fixes**:
+ * [#470](https://github.com/alecthomas/voluptuous/pull/470): Fix a few code comment typos
+ * [#472](https://github.com/alecthomas/voluptuous/pull/472): Change to SPDX conform license string
+ 
+-
+ **New**:
+ * [#475](https://github.com/alecthomas/voluptuous/pull/475): Add typing information
+ * [#478](https://github.com/alecthomas/voluptuous/pull/478): Fix new type hint of schemas, for example for `Required('key')`
+diff --git a/MANIFEST.in b/MANIFEST.in
+index dd15c3a..cfd6717 100644
+--- a/MANIFEST.in
++++ b/MANIFEST.in
+@@ -2,3 +2,5 @@ include *.md
+ include COPYING
+ include voluptuous/tests/*.py
+ include voluptuous/tests/*.md
++include pyproject.toml
++include tox.ini
+diff --git a/bin/.python3-3.12.3.pkg b/bin/.python3-3.12.3.pkg
+new file mode 120000
+index 0000000..383f451
+--- /dev/null
++++ b/bin/.python3-3.12.3.pkg
+@@ -0,0 +1 @@
++hermit
+\ No newline at end of file
+diff --git a/bin/README.hermit.md b/bin/README.hermit.md
+new file mode 100644
+index 0000000..e889550
+--- /dev/null
++++ b/bin/README.hermit.md
+@@ -0,0 +1,7 @@
++# Hermit environment
++
++This is a [Hermit](https://github.com/cashapp/hermit) bin directory.
++
++The symlinks in this directory are managed by Hermit and will automatically
++download and install Hermit itself as well as packages. These packages are
++local to this environment.
+diff --git a/bin/activate-hermit b/bin/activate-hermit
+new file mode 100755
+index 0000000..fe28214
+--- /dev/null
++++ b/bin/activate-hermit
+@@ -0,0 +1,21 @@
++#!/bin/bash
++# This file must be used with "source bin/activate-hermit" from bash or zsh.
++# You cannot run it directly
++#
++# THIS FILE IS GENERATED; DO NOT MODIFY
++
++if [ "${BASH_SOURCE-}" = "$0" ]; then
++  echo "You must source this script: \$ source $0" >&2
++  exit 33
++fi
++
++BIN_DIR="$(dirname "${BASH_SOURCE[0]:-${(%):-%x}}")"
++if "${BIN_DIR}/hermit" noop > /dev/null; then
++  eval "$("${BIN_DIR}/hermit" activate "${BIN_DIR}/..")"
++
++  if [ -n "${BASH-}" ] || [ -n "${ZSH_VERSION-}" ]; then
++      hash -r 2>/dev/null
++    fi
++
++    echo "Hermit environment $("${HERMIT_ENV}"/bin/hermit env HERMIT_ENV) activated"
++fi
+diff --git a/bin/hermit b/bin/hermit
+new file mode 100755
+index 0000000..7fef769
+--- /dev/null
++++ b/bin/hermit
+@@ -0,0 +1,43 @@
++#!/bin/bash
++#
++# THIS FILE IS GENERATED; DO NOT MODIFY
++
++set -eo pipefail
++
++export HERMIT_USER_HOME=~
++
++if [ -z "${HERMIT_STATE_DIR}" ]; then
++  case "$(uname -s)" in
++  Darwin)
++    export HERMIT_STATE_DIR="${HERMIT_USER_HOME}/Library/Caches/hermit"
++    ;;
++  Linux)
++    export HERMIT_STATE_DIR="${XDG_CACHE_HOME:-${HERMIT_USER_HOME}/.cache}/hermit"
++    ;;
++  esac
++fi
++
++export HERMIT_DIST_URL="${HERMIT_DIST_URL:-https://github.com/cashapp/hermit/releases/download/stable}"
++HERMIT_CHANNEL="$(basename "${HERMIT_DIST_URL}")"
++export HERMIT_CHANNEL
++export HERMIT_EXE=${HERMIT_EXE:-${HERMIT_STATE_DIR}/pkg/hermit@${HERMIT_CHANNEL}/hermit}
++
++if [ ! -x "${HERMIT_EXE}" ]; then
++  echo "Bootstrapping ${HERMIT_EXE} from ${HERMIT_DIST_URL}" 1>&2
++  INSTALL_SCRIPT="$(mktemp)"
++  # This value must match that of the install script
++  INSTALL_SCRIPT_SHA256="180e997dd837f839a3072a5e2f558619b6d12555cd5452d3ab19d87720704e38"
++  if [ "${INSTALL_SCRIPT_SHA256}" = "BYPASS" ]; then
++    curl -fsSL "${HERMIT_DIST_URL}/install.sh" -o "${INSTALL_SCRIPT}"
++  else
++    # Install script is versioned by its sha256sum value
++    curl -fsSL "${HERMIT_DIST_URL}/install-${INSTALL_SCRIPT_SHA256}.sh" -o "${INSTALL_SCRIPT}"
++    # Verify install script's sha256sum
++    openssl dgst -sha256 "${INSTALL_SCRIPT}" | \
++      awk -v EXPECTED="$INSTALL_SCRIPT_SHA256" \
++      '$2!=EXPECTED {print "Install script sha256 " $2 " does not match " EXPECTED; exit 1}'
++  fi
++  /bin/bash "${INSTALL_SCRIPT}" 1>&2
++fi
++
++exec "${HERMIT_EXE}" --level=fatal exec "$0" -- "$@"
+diff --git a/bin/hermit.hcl b/bin/hermit.hcl
+new file mode 100644
+index 0000000..e69de29
+diff --git a/bin/pip b/bin/pip
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/pip
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/pip3 b/bin/pip3
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/pip3
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/pip3.12 b/bin/pip3.12
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/pip3.12
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/pydoc3 b/bin/pydoc3
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/pydoc3
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/pydoc3.12 b/bin/pydoc3.12
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/pydoc3.12
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/python b/bin/python
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/python
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/python3 b/bin/python3
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/python3
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/python3-config b/bin/python3-config
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/python3-config
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/python3.12 b/bin/python3.12
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/python3.12
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/bin/python3.12-config b/bin/python3.12-config
+new file mode 120000
+index 0000000..0289f6d
+--- /dev/null
++++ b/bin/python3.12-config
+@@ -0,0 +1 @@
++.python3-3.12.3.pkg
+\ No newline at end of file
+diff --git a/pyproject.toml b/pyproject.toml
+new file mode 100644
+index 0000000..2fd3294
+--- /dev/null
++++ b/pyproject.toml
+@@ -0,0 +1,18 @@
++[tool.black]
++target-version = ["py39", "py310", "py311", "py312"]
++skip-string-normalization = true
++
++[tool.isort]
++skip_gitignore = true
++profile = "black"
++multi_line_output = 5
++
++[tool.mypy]
++python_version = "3.9"
++
++warn_unused_ignores = true
++
++[tool.pytest.ini_options]
++python_files = "tests.py"
++testpaths = "voluptuous/tests"
++addopts = "--doctest-glob=*.md -v"
+diff --git a/pytest.ini b/pytest.ini
+deleted file mode 100644
+index 0048dd0..0000000
+--- a/pytest.ini
++++ /dev/null
+@@ -1,4 +0,0 @@
+-[pytest]
+-python_files = tests.py
+-testpaths = voluptuous/tests
+-addopts = --doctest-glob=*.md -v
+diff --git a/renovate.json5 b/renovate.json5
+new file mode 100644
+index 0000000..897864b
+--- /dev/null
++++ b/renovate.json5
+@@ -0,0 +1,11 @@
++{
++  $schema: "https://docs.renovatebot.com/renovate-schema.json",
++  extends: [
++    "config:recommended",
++    ":semanticCommits",
++    ":semanticCommitTypeAll(chore)",
++    ":semanticCommitScope(deps)",
++    "group:allNonMajor",
++    "schedule:earlyMondays", // Run once a week.
++  ],
++}
+diff --git a/setup.py b/setup.py
+index e7e19c0..a889e41 100644
+--- a/setup.py
++++ b/setup.py
+@@ -1,7 +1,8 @@
++import io
++import sys
++
+ from setuptools import setup
+ 
+-import sys
+-import io
+ sys.path.insert(0, '.')
+ version = __import__('voluptuous').__version__
+ 
+@@ -26,18 +27,16 @@ setup(
+     },
+     author='Alec Thomas',
+     author_email='alec@swapoff.org',
++    python_requires=">=3.9",
+     classifiers=[
+         'Development Status :: 5 - Production/Stable',
+         'Intended Audience :: Developers',
+         'License :: OSI Approved :: BSD License',
+         'Operating System :: OS Independent',
+-        'Programming Language :: Python :: 2',
+-        'Programming Language :: Python :: 2.7',
+         'Programming Language :: Python :: 3',
+-        'Programming Language :: Python :: 3.6',
+-        'Programming Language :: Python :: 3.7',
+-        'Programming Language :: Python :: 3.8',
+         'Programming Language :: Python :: 3.9',
+         'Programming Language :: Python :: 3.10',
+-    ]
++        'Programming Language :: Python :: 3.11',
++        'Programming Language :: Python :: 3.12',
++    ],
+ )
+diff --git a/tox.ini b/tox.ini
+index b3681a2..acb505d 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -1,10 +1,10 @@
+ [tox]
+-envlist = flake8,py37,py38,py39,py310
++envlist = flake8,black,py39,py310,py311,py312
+ 
+ [flake8]
+ ; E501: line too long (X > 79 characters)
+-; W503 line break before binary operator
+-ignore = E501,W503
++; E203, E704: black-related ignores (see https://black.readthedocs.io/en/stable/the_black_code_style/current_style.html#flake8)
++extend-ignore = E203, E501, E704
+ exclude = .tox,.venv,build,*.egg
+ 
+ [testenv]
+@@ -28,3 +28,13 @@ deps =
+     mypy
+     pytest
+ commands = mypy voluptuous
++
++[testenv:black]
++deps =
++    black
++commands = black --check .
++
++[testenv:isort]
++deps =
++    isort
++commands = isort --check .
+diff --git a/voluptuous/__init__.py b/voluptuous/__init__.py
+index 76170c4..e198047 100644
+--- a/voluptuous/__init__.py
++++ b/voluptuous/__init__.py
+@@ -1,9 +1,88 @@
+-# flake8: noqa
++"""Schema validation for Python data structures.
++
++Given eg. a nested data structure like this:
++
++    {
++        'exclude': ['Users', 'Uptime'],
++        'include': [],
++        'set': {
++            'snmp_community': 'public',
++            'snmp_timeout': 15,
++            'snmp_version': '2c',
++        },
++        'targets': {
++            'localhost': {
++                'exclude': ['Uptime'],
++                'features': {
++                    'Uptime': {
++                        'retries': 3,
++                    },
++                    'Users': {
++                        'snmp_community': 'monkey',
++                        'snmp_port': 15,
++                    },
++                },
++                'include': ['Users'],
++                'set': {
++                    'snmp_community': 'monkeys',
++                },
++            },
++        },
++    }
++
++A schema like this:
++
++    >>> settings = {
++    ...   'snmp_community': str,
++    ...   'retries': int,
++    ...   'snmp_version': All(Coerce(str), Any('3', '2c', '1')),
++    ... }
++    >>> features = ['Ping', 'Uptime', 'Http']
++    >>> schema = Schema({
++    ...    'exclude': features,
++    ...    'include': features,
++    ...    'set': settings,
++    ...    'targets': {
++    ...      'exclude': features,
++    ...      'include': features,
++    ...      'features': {
++    ...        str: settings,
++    ...      },
++    ...    },
++    ... })
++
++Validate like so:
+ 
++    >>> schema({
++    ...   'set': {
++    ...     'snmp_community': 'public',
++    ...     'snmp_version': '2c',
++    ...   },
++    ...   'targets': {
++    ...     'exclude': ['Ping'],
++    ...     'features': {
++    ...       'Uptime': {'retries': 3},
++    ...       'Users': {'snmp_community': 'monkey'},
++    ...     },
++    ...   },
++    ... }) == {
++    ...   'set': {'snmp_version': '2c', 'snmp_community': 'public'},
++    ...   'targets': {
++    ...     'exclude': ['Ping'],
++    ...     'features': {'Uptime': {'retries': 3},
++    ...                  'Users': {'snmp_community': 'monkey'}}}}
++    True
++"""
++
++# flake8: noqa
++# fmt: off
+ from voluptuous.schema_builder import *
+-from voluptuous.validators import *
+ from voluptuous.util import *
+-from voluptuous.error import *
++from voluptuous.validators import *
++
++from voluptuous.error import *  # isort: skip
++
++# fmt: on
+ 
+-__version__ = '0.14.0'
++__version__ = '0.16.0'
+ __author__ = 'alecthomas'
+diff --git a/voluptuous/error.py b/voluptuous/error.py
+index 2789880..9dab943 100644
+--- a/voluptuous/error.py
++++ b/voluptuous/error.py
+@@ -1,5 +1,8 @@
++# fmt: off
+ import typing
+ 
++# fmt: on
++
+ 
+ class Error(Exception):
+     """Base validation exception."""
+@@ -19,7 +22,13 @@ class Invalid(Error):
+ 
+     """
+ 
+-    def __init__(self, message: str, path: typing.Optional[typing.List[str]] = None, error_message: typing.Optional[str] = None, error_type: typing.Optional[str] = None) -> None:
++    def __init__(
++        self,
++        message: str,
++        path: typing.Optional[typing.List[typing.Hashable]] = None,
++        error_message: typing.Optional[str] = None,
++        error_type: typing.Optional[str] = None,
++    ) -> None:
+         Error.__init__(self, message)
+         self._path = path or []
+         self._error_message = error_message or message
+@@ -30,7 +39,7 @@ class Invalid(Error):
+         return self.args[0]
+ 
+     @property
+-    def path(self) -> typing.List[str]:
++    def path(self) -> typing.List[typing.Hashable]:
+         return self._path
+ 
+     @property
+@@ -38,14 +47,13 @@ class Invalid(Error):
+         return self._error_message
+ 
+     def __str__(self) -> str:
+-        path = ' @ data[%s]' % ']['.join(map(repr, self.path)) \
+-            if self.path else ''
++        path = ' @ data[%s]' % ']['.join(map(repr, self.path)) if self.path else ''
+         output = Exception.__str__(self)
+         if self.error_type:
+             output += ' for ' + self.error_type
+         return output + path
+ 
+-    def prepend(self, path: typing.List[str]) -> None:
++    def prepend(self, path: typing.List[typing.Hashable]) -> None:
+         self._path = path + self.path
+ 
+ 
+@@ -61,7 +69,7 @@ class MultipleInvalid(Invalid):
+         return self.errors[0].msg
+ 
+     @property
+-    def path(self) -> typing.List[str]:
++    def path(self) -> typing.List[typing.Hashable]:
+         return self.errors[0].path
+ 
+     @property
+@@ -74,7 +82,7 @@ class MultipleInvalid(Invalid):
+     def __str__(self) -> str:
+         return str(self.errors[0])
+ 
+-    def prepend(self, path: typing.List[str]) -> None:
++    def prepend(self, path: typing.List[typing.Hashable]) -> None:
+         for error in self.errors:
+             error.prepend(path)
+ 
+@@ -201,9 +209,11 @@ class ExactSequenceInvalid(Invalid):
+ 
+ class NotEnoughValid(Invalid):
+     """The value did not pass enough validations."""
++
+     pass
+ 
+ 
+ class TooManyValid(Invalid):
+     """The value passed more than expected validations."""
++
+     pass
+diff --git a/voluptuous/humanize.py b/voluptuous/humanize.py
+index 734f367..eabfd02 100644
+--- a/voluptuous/humanize.py
++++ b/voluptuous/humanize.py
+@@ -1,16 +1,18 @@
++# fmt: off
++import typing
++
+ from voluptuous import Invalid, MultipleInvalid
+ from voluptuous.error import Error
+ from voluptuous.schema_builder import Schema
+-import typing
+ 
++# fmt: on
+ 
+ MAX_VALIDATION_ERROR_ITEM_LENGTH = 500
+ 
+ 
+-IndexT = typing.TypeVar("IndexT")
+-
+-
+-def _nested_getitem(data: typing.Dict[IndexT, typing.Any], path: typing.List[IndexT]) -> typing.Optional[typing.Any]:
++def _nested_getitem(
++    data: typing.Any, path: typing.List[typing.Hashable]
++) -> typing.Optional[typing.Any]:
+     for item_index in path:
+         try:
+             data = data[item_index]
+@@ -21,24 +23,34 @@ def _nested_getitem(data: typing.Dict[IndexT, typing.Any], path: typing.List[Ind
+     return data
+ 
+ 
+-def humanize_error(data, validation_error: Invalid, max_sub_error_length: int = MAX_VALIDATION_ERROR_ITEM_LENGTH) -> str:
+-    """ Provide a more helpful + complete validation error message than that provided automatically
++def humanize_error(
++    data,
++    validation_error: Invalid,
++    max_sub_error_length: int = MAX_VALIDATION_ERROR_ITEM_LENGTH,
++) -> str:
++    """Provide a more helpful + complete validation error message than that provided automatically
+     Invalid and MultipleInvalid do not include the offending value in error messages,
+     and MultipleInvalid.__str__ only provides the first error.
+     """
+     if isinstance(validation_error, MultipleInvalid):
+-        return '\n'.join(sorted(
+-            humanize_error(data, sub_error, max_sub_error_length)
+-            for sub_error in validation_error.errors
+-        ))
++        return '\n'.join(
++            sorted(
++                humanize_error(data, sub_error, max_sub_error_length)
++                for sub_error in validation_error.errors
++            )
++        )
+     else:
+         offending_item_summary = repr(_nested_getitem(data, validation_error.path))
+         if len(offending_item_summary) > max_sub_error_length:
+-            offending_item_summary = offending_item_summary[:max_sub_error_length - 3] + '...'
++            offending_item_summary = (
++                offending_item_summary[: max_sub_error_length - 3] + '...'
++            )
+         return '%s. Got %s' % (validation_error, offending_item_summary)
+ 
+ 
+-def validate_with_humanized_errors(data, schema: Schema, max_sub_error_length: int = MAX_VALIDATION_ERROR_ITEM_LENGTH) -> typing.Any:
++def validate_with_humanized_errors(
++    data, schema: Schema, max_sub_error_length: int = MAX_VALIDATION_ERROR_ITEM_LENGTH
++) -> typing.Any:
+     try:
+         return schema(data)
+     except (Invalid, MultipleInvalid) as e:
+diff --git a/voluptuous/schema_builder.py b/voluptuous/schema_builder.py
+index 9da759b..895c6e9 100644
+--- a/voluptuous/schema_builder.py
++++ b/voluptuous/schema_builder.py
+@@ -1,112 +1,20 @@
++# fmt: off
+ from __future__ import annotations
+ 
+ import collections
+ import inspect
++import itertools
+ import re
+-from functools import wraps
+ import sys
++import typing
++from collections.abc import Generator
+ from contextlib import contextmanager
++from functools import cache, wraps
+ 
+-import itertools
+ from voluptuous import error as er
+-from collections.abc import Generator
+-import typing
+ from voluptuous.error import Error
+ 
+-if sys.version_info >= (3,):
+-    long = int
+-    unicode = str
+-    basestring = str
+-    ifilter = filter
+-
+-    def iteritems(d):
+-        return d.items()
+-else:
+-    from itertools import ifilter
+-
+-    def iteritems(d):
+-        return d.iteritems()
+-
+-if sys.version_info >= (3, 3):
+-    _Mapping = collections.abc.Mapping
+-else:
+-    _Mapping = collections.Mapping
+-
+-"""Schema validation for Python data structures.
+-
+-Given eg. a nested data structure like this:
+-
+-    {
+-        'exclude': ['Users', 'Uptime'],
+-        'include': [],
+-        'set': {
+-            'snmp_community': 'public',
+-            'snmp_timeout': 15,
+-            'snmp_version': '2c',
+-        },
+-        'targets': {
+-            'localhost': {
+-                'exclude': ['Uptime'],
+-                'features': {
+-                    'Uptime': {
+-                        'retries': 3,
+-                    },
+-                    'Users': {
+-                        'snmp_community': 'monkey',
+-                        'snmp_port': 15,
+-                    },
+-                },
+-                'include': ['Users'],
+-                'set': {
+-                    'snmp_community': 'monkeys',
+-                },
+-            },
+-        },
+-    }
+-
+-A schema like this:
+-
+-    >>> settings = {
+-    ...   'snmp_community': str,
+-    ...   'retries': int,
+-    ...   'snmp_version': All(Coerce(str), Any('3', '2c', '1')),
+-    ... }
+-    >>> features = ['Ping', 'Uptime', 'Http']
+-    >>> schema = Schema({
+-    ...    'exclude': features,
+-    ...    'include': features,
+-    ...    'set': settings,
+-    ...    'targets': {
+-    ...      'exclude': features,
+-    ...      'include': features,
+-    ...      'features': {
+-    ...        str: settings,
+-    ...      },
+-    ...    },
+-    ... })
+-
+-Validate like so:
+-
+-    >>> schema({
+-    ...   'set': {
+-    ...     'snmp_community': 'public',
+-    ...     'snmp_version': '2c',
+-    ...   },
+-    ...   'targets': {
+-    ...     'exclude': ['Ping'],
+-    ...     'features': {
+-    ...       'Uptime': {'retries': 3},
+-    ...       'Users': {'snmp_community': 'monkey'},
+-    ...     },
+-    ...   },
+-    ... }) == {
+-    ...   'set': {'snmp_version': '2c', 'snmp_community': 'public'},
+-    ...   'targets': {
+-    ...     'exclude': ['Ping'],
+-    ...     'features': {'Uptime': {'retries': 3},
+-    ...                  'Users': {'snmp_community': 'monkey'}}}}
+-    True
+-"""
++# fmt: on
+ 
+ # options for extra keys
+ PREVENT_EXTRA = 0  # any extra key not in schema will raise an error
+@@ -143,7 +51,9 @@ def default_factory(value) -> DefaultFactory:
+ 
+ 
+ @contextmanager
+-def raises(exc, msg: typing.Optional[str] = None, regex: typing.Optional[re.Pattern] = None) -> Generator[None, None, None]:
++def raises(
++    exc, msg: typing.Optional[str] = None, regex: typing.Optional[re.Pattern] = None
++) -> Generator[None, None, None]:
+     try:
+         yield
+     except exc as e:
+@@ -151,6 +61,8 @@ def raises(exc, msg: typing.Optional[str] = None, regex: typing.Optional[re.Patt
+             assert str(e) == msg, '%r != %r' % (str(e), msg)
+         if regex is not None:
+             assert re.search(regex, str(e)), '%r does not match %r' % (str(e), regex)
++    else:
++        raise AssertionError(f"Did not raise exception {exc.__name__}")
+ 
+ 
+ def Extra(_) -> None:
+@@ -162,15 +74,17 @@ def Extra(_) -> None:
+ # deprecated object, so we just leave an alias here instead.
+ extra = Extra
+ 
+-primitive_types = (bool, bytes, int, long, str, unicode, float, complex)
++primitive_types = (bool, bytes, int, str, float, complex)
+ 
++# fmt: off
+ Schemable = typing.Union[
+     'Schema', 'Object',
+-    _Mapping,
++    collections.abc.Mapping,
+     list, tuple, frozenset, set,
+-    bool, bytes, int, long, str, unicode, float, complex,
++    bool, bytes, int, str, float, complex,
+     type, object, dict, None, typing.Callable
+ ]
++# fmt: on
+ 
+ 
+ class Schema(object):
+@@ -187,9 +101,9 @@ class Schema(object):
+ 
+     For Example:
+ 
+-            >>> v = Schema({Required('a'): unicode})
+-            >>> v1 = Schema({Required('a'): unicode})
+-            >>> v2 = Schema({Required('b'): unicode})
++            >>> v = Schema({Required('a'): str})
++            >>> v1 = Schema({Required('a'): str})
++            >>> v2 = Schema({Required('b'): str})
+             >>> assert v == v1
+             >>> assert v != v2
+ 
+@@ -201,7 +115,9 @@ class Schema(object):
+         PREVENT_EXTRA: 'PREVENT_EXTRA',
+     }
+ 
+-    def __init__(self, schema: Schemable, required: bool = False, extra: int = PREVENT_EXTRA) -> None:
++    def __init__(
++        self, schema: Schemable, required: bool = False, extra: int = PREVENT_EXTRA
++    ) -> None:
+         """Create a new Schema.
+ 
+         :param schema: Validation schema. See :module:`voluptuous` for details.
+@@ -216,7 +132,7 @@ class Schema(object):
+             - Any value other than the above defaults to
+               :const:`~voluptuous.PREVENT_EXTRA`
+         """
+-        self.schema = schema
++        self.schema: typing.Any = schema
+         self.required = required
+         self.extra = int(extra)  # ensure the value is an integer
+         self._compiled = self._compile(schema)
+@@ -249,18 +165,17 @@ class Schema(object):
+ 
+         Note: only very basic inference is supported.
+         """
++
+         def value_to_schema_type(value):
+             if isinstance(value, dict):
+                 if len(value) == 0:
+                     return dict
+-                return {k: value_to_schema_type(v)
+-                        for k, v in iteritems(value)}
++                return {k: value_to_schema_type(v) for k, v in value.items()}
+             if isinstance(value, list):
+                 if len(value) == 0:
+                     return list
+                 else:
+-                    return [value_to_schema_type(v)
+-                            for v in value]
++                    return [value_to_schema_type(v) for v in value]
+             return type(value)
+ 
+         return cls(value_to_schema_type(data), **kwargs)
+@@ -278,8 +193,11 @@ class Schema(object):
+ 
+     def __repr__(self):
+         return "<Schema(%s, extra=%s, required=%s) object at 0x%x>" % (
+-            self.schema, self._extra_to_name.get(self.extra, '??'),
+-            self.required, id(self))
++            self.schema,
++            self._extra_to_name.get(self.extra, '??'),
++            self.required,
++            id(self),
++        )
+ 
+     def __call__(self, data):
+         """Validate data against this schema."""
+@@ -300,7 +218,7 @@ class Schema(object):
+             return schema.__voluptuous_compile__(self)
+         if isinstance(schema, Object):
+             return self._compile_object(schema)
+-        if isinstance(schema, _Mapping):
++        if isinstance(schema, collections.abc.Mapping):
+             return self._compile_dict(schema)
+         elif isinstance(schema, list):
+             return self._compile_list(schema)
+@@ -311,29 +229,41 @@ class Schema(object):
+         type_ = type(schema)
+         if inspect.isclass(schema):
+             type_ = schema
+-        if type_ in (*primitive_types, object, list, dict, type(None)) or callable(schema):
++        if type_ in (*primitive_types, object, type(None)) or callable(schema):
+             return _compile_scalar(schema)
+-        raise er.SchemaError('unsupported schema data type %r' %
+-                             type(schema).__name__)
++        raise er.SchemaError('unsupported schema data type %r' % type(schema).__name__)
+ 
+     def _compile_mapping(self, schema, invalid_msg=None):
+         """Create validator for given mapping."""
+         invalid_msg = invalid_msg or 'mapping value'
+ 
+         # Keys that may be required
+-        all_required_keys = set(key for key in schema
+-                                if key is not Extra
+-                                and ((self.required
+-                                      and not isinstance(key, (Optional, Remove)))
+-                                     or isinstance(key, Required)))
++        all_required_keys = set(
++            key
++            for key in schema
++            if key is not Extra
++            and (
++                (self.required and not isinstance(key, (Optional, Remove)))
++                or isinstance(key, Required)
++            )
++        )
++
++        # Complex required keys that need special validation
++        complex_required_keys = set(
++            key
++            for key in all_required_keys
++            if isinstance(key, Required) and key.is_complex_key
++        )
+ 
+         # Keys that may have defaults
+-        all_default_keys = set(key for key in schema
+-                               if isinstance(key, Required)
+-                               or isinstance(key, Optional))
++        all_default_keys = set(
++            key
++            for key in schema
++            if isinstance(key, Required) or isinstance(key, Optional)
++        )
+ 
+         _compiled_schema = {}
+-        for skey, svalue in iteritems(schema):
++        for skey, svalue in schema.items():
+             new_key = self._compile(skey)
+             new_value = self._compile(svalue)
+             _compiled_schema[skey] = (new_key, new_value)
+@@ -349,7 +279,9 @@ class Schema(object):
+             if type(skey) in primitive_types:
+                 candidates_by_key.setdefault(skey, []).append((skey, (ckey, cvalue)))
+             elif isinstance(skey, Marker) and type(skey.schema) in primitive_types:
+-                candidates_by_key.setdefault(skey.schema, []).append((skey, (ckey, cvalue)))
++                candidates_by_key.setdefault(skey.schema, []).append(
++                    (skey, (ckey, cvalue))
++                )
+             else:
+                 # These are wildcards such as 'int', 'str', 'Remove' and others which should be applied to all keys
+                 additional_candidates.append((skey, (ckey, cvalue)))
+@@ -366,19 +298,39 @@ class Schema(object):
+ 
+             # Insert default values for non-existing keys.
+             for key in all_default_keys:
+-                if not isinstance(key.default, Undefined) and \
+-                   key.schema not in key_value_map:
++                if (
++                    not isinstance(key.default, Undefined)
++                    and key.schema not in key_value_map
++                ):
+                     # A default value has been specified for this missing
+                     # key, insert it.
+                     key_value_map[key.schema] = key.default()
+ 
+             errors = []
++
++            # Check complex required keys - at least one candidate key must be present
++            for complex_key in complex_required_keys:
++                if not any(
++                    candidate in key_value_map
++                    for candidate in complex_key.candidate_keys
++                ):
++                    msg = (
++                        complex_key.msg
++                        if hasattr(complex_key, 'msg') and complex_key.msg
++                        else f'at least one of {complex_key.candidate_keys} is required'
++                    )
++                    errors.append(er.RequiredFieldInvalid(msg, path + [complex_key]))
++                else:
++                    # If at least one candidate key is present, mark this complex requirement as satisfied
++                    required_keys.discard(complex_key)
+             for key, value in key_value_map.items():
+                 key_path = path + [key]
+                 remove_key = False
+ 
+                 # Optimization. Validate against the matching key first, then fallback to the rest
+-                relevant_candidates = itertools.chain(candidates_by_key.get(key, []), additional_candidates)
++                relevant_candidates = itertools.chain(
++                    candidates_by_key.get(key, []), additional_candidates
++                )
+ 
+                 # compare each given key/value against all compiled key/values
+                 # schema key, (compiled key, compiled value)
+@@ -430,20 +382,26 @@ class Schema(object):
+ 
+                     break
+                 else:
+-                    if error:
+-                        errors.append(error)
+-                    elif remove_key:
++                    if remove_key:
+                         # remove key
+                         continue
+                     elif self.extra == ALLOW_EXTRA:
+                         out[key] = value
+-                    elif self.extra != REMOVE_EXTRA:
++                    elif self.extra == REMOVE_EXTRA:
++                        #  ignore the key so it's removed from output
++                        continue
++                    elif error:
++                        errors.append(error)
++                    else:
+                         errors.append(er.Invalid('extra keys not allowed', key_path))
+-                        # else REMOVE_EXTRA: ignore the key so it's removed from output
+ 
+             # for any required keys left that weren't found and don't have defaults:
+             for key in required_keys:
+-                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'
++                msg = (
++                    key.msg
++                    if hasattr(key, 'msg') and key.msg
++                    else 'required key not provided'
++                )
+                 errors.append(er.RequiredFieldInvalid(msg, path + [key]))
+             if errors:
+                 raise er.MultipleInvalid(errors)
+@@ -470,14 +428,13 @@ class Schema(object):
+             ...   validate(Structure(one='three'))
+ 
+         """
+-        base_validate = self._compile_mapping(
+-            schema, invalid_msg='object value')
++        base_validate = self._compile_mapping(schema, invalid_msg='object value')
+ 
+         def validate_object(path, data):
+             if schema.cls is not UNDEFINED and not isinstance(data, schema.cls):
+                 raise er.ObjectInvalid('expected a {0!r}'.format(schema.cls), path)
+             iterable = _iterate_object(data)
+-            iterable = ifilter(lambda item: item[1] is not None, iterable)
++            iterable = filter(lambda item: item[1] is not None, iterable)
+             out = base_validate(path, iterable, {})
+             return type(data)(**out)
+ 
+@@ -559,8 +516,7 @@ class Schema(object):
+          "expected str for dictionary value @ data['adict']['strfield']"]
+ 
+         """
+-        base_validate = self._compile_mapping(
+-            schema, invalid_msg='dictionary value')
++        base_validate = self._compile_mapping(schema, invalid_msg='dictionary value')
+ 
+         groups_of_exclusion = {}
+         groups_of_inclusion = {}
+@@ -582,8 +538,12 @@ class Schema(object):
+                 for exclusive in group:
+                     if exclusive.schema in data:
+                         if exists:
+-                            msg = exclusive.msg if hasattr(exclusive, 'msg') and exclusive.msg else \
+-                                "two or more values in the same group of exclusion '%s'" % label
++                            msg = (
++                                exclusive.msg
++                                if hasattr(exclusive, 'msg') and exclusive.msg
++                                else "two or more values in the same group of exclusion '%s'"
++                                % label
++                            )
+                             next_path = path + [VirtualPathComponent(label)]
+                             errors.append(er.ExclusiveInvalid(msg, next_path))
+                             break
+@@ -595,7 +555,10 @@ class Schema(object):
+             for label, group in groups_of_inclusion.items():
+                 included = [node.schema in data for node in group]
+                 if any(included) and not all(included):
+-                    msg = "some but not all values in the same group of inclusion '%s'" % label
++                    msg = (
++                        "some but not all values in the same group of inclusion '%s'"
++                        % label
++                    )
+                     for g in group:
+                         if hasattr(g, 'msg') and g.msg:
+                             msg = g.msg
+@@ -608,7 +571,7 @@ class Schema(object):
+                 raise er.MultipleInvalid(errors)
+ 
+             out = data.__class__()
+-            return base_validate(path, iteritems(data), out)
++            return base_validate(path, data.items(), out)
+ 
+         return validate_dict
+ 
+@@ -635,9 +598,9 @@ class Schema(object):
+             # Empty seq schema, reject any data.
+             if not schema:
+                 if data:
+-                    raise er.MultipleInvalid([
+-                        er.ValueInvalid('not a valid value', path if path else data)
+-                    ])
++                    raise er.MultipleInvalid(
++                        [er.ValueInvalid('not a valid value', path if path else data)]
++                    )
+                 return data
+ 
+             out = []
+@@ -739,7 +702,12 @@ class Schema(object):
+ 
+         return validate_set
+ 
+-    def extend(self, schema: Schemable, required: typing.Optional[bool] = None, extra: typing.Optional[int] = None) -> Schema:
++    def extend(
++        self,
++        schema: Schemable,
++        required: typing.Optional[bool] = None,
++        extra: typing.Optional[int] = None,
++    ) -> Schema:
+         """Create a new `Schema` by merging this and the provided `schema`.
+ 
+         Neither this `Schema` nor the provided `schema` are modified. The
+@@ -753,13 +721,15 @@ class Schema(object):
+         :param extra: if set, overrides `extra` of this `Schema`
+         """
+ 
+-        assert isinstance(self.schema, dict) and isinstance(schema, dict), 'Both schemas must be dictionary-based'
++        assert isinstance(self.schema, dict) and isinstance(
++            schema, dict
++        ), 'Both schemas must be dictionary-based'
+ 
+         result = self.schema.copy()
+ 
+         # returns the key that may have been passed as an argument to Marker constructor
+         def key_literal(key):
+-            return (key.schema if isinstance(key, Marker) else key)
++            return key.schema if isinstance(key, Marker) else key
+ 
+         # build a map that takes the key literals to the needed objects
+         # literal -> Required|Optional|literal
+@@ -767,12 +737,10 @@ class Schema(object):
+ 
+         # for each item in the extension schema, replace duplicates
+         # or add new keys
+-        for key, value in iteritems(schema):
+-
++        for key, value in schema.items():
+             # if the key is already in the dictionary, we need to replace it
+             # transform key to literal before checking presence
+             if key_literal(key) in result_key_map:
+-
+                 result_key = result_key_map[key_literal(key)]
+                 result_value = result[result_key]
+ 
+@@ -794,8 +762,8 @@ class Schema(object):
+ 
+         # recompile and send old object
+         result_cls = type(self)
+-        result_required = (required if required is not None else self.required)
+-        result_extra = (extra if extra is not None else self.extra)
++        result_required = required if required is not None else self.required
++        result_extra = extra if extra is not None else self.extra
+         return result_cls(result, required=result_required, extra=result_extra)
+ 
+ 
+@@ -819,6 +787,7 @@ def _compile_scalar(schema):
+     ...   _compile_scalar(lambda v: float(v))([], 'a')
+     """
+     if inspect.isclass(schema):
++
+         def validate_instance(path, data):
+             if isinstance(data, schema):
+                 return data
+@@ -829,6 +798,7 @@ def _compile_scalar(schema):
+         return validate_instance
+ 
+     if callable(schema):
++
+         def validate_callable(path, data):
+             try:
+                 return schema(data)
+@@ -871,11 +841,13 @@ def _compile_itemsort():
+     # Remove markers should match first (since invalid values will not
+     # raise an Error, instead the validator will check if other schemas match
+     # the same value).
+-    priority = [(1, is_remove),  # Remove highest priority after values
+-                (2, is_marker),  # then other Markers
+-                (4, is_type),  # types/classes lowest before Extra
+-                (3, is_callable),  # callables after markers
+-                (5, is_extra)]  # Extra lowest priority
++    priority = [
++        (1, is_remove),  # Remove highest priority after values
++        (2, is_marker),  # then other Markers
++        (4, is_type),  # types/classes lowest before Extra
++        (3, is_callable),  # callables after markers
++        (5, is_extra),  # Extra lowest priority
++    ]
+ 
+     def item_priority(item_):
+         key_ = item_[0]
+@@ -896,7 +868,7 @@ def _iterate_mapping_candidates(schema):
+     # Without this, Extra might appear first in the iterator, and fail to
+     # validate a key even though it's a Required that has its own validation,
+     # generating a false positive.
+-    return sorted(iteritems(schema), key=_sort_item)
++    return sorted(schema.items(), key=_sort_item)
+ 
+ 
+ def _iterate_object(obj):
+@@ -911,7 +883,7 @@ def _iterate_object(obj):
+         # maybe we have named tuple here?
+         if hasattr(obj, '_asdict'):
+             d = obj._asdict()
+-    for item in iteritems(d):
++    for item in d.items():
+         yield item
+     try:
+         slots = obj.__slots__
+@@ -952,10 +924,16 @@ class Msg(object):
+     ...   assert isinstance(e.errors[0], er.RangeInvalid)
+     """
+ 
+-    def __init__(self, schema: Schemable, msg: str, cls: typing.Optional[typing.Type[Error]] = None) -> None:
++    def __init__(
++        self,
++        schema: Schemable,
++        msg: str,
++        cls: typing.Optional[typing.Type[Error]] = None,
++    ) -> None:
+         if cls and not issubclass(cls, er.Invalid):
+-            raise er.SchemaError("Msg can only use subclases of"
+-                                 " Invalid as custom class")
++            raise er.SchemaError(
++                "Msg can only use subclases of Invalid as custom class"
++            )
+         self._schema = schema
+         self.schema = Schema(schema)
+         self.msg = msg
+@@ -991,13 +969,25 @@ class VirtualPathComponent(str):
+ 
+ 
+ class Marker(object):
+-    """Mark nodes for special treatment."""
++    """Mark nodes for special treatment.
++
++    `description` is an optional field, unused by Voluptuous itself, but can be
++    introspected by any external tool, for example to generate schema documentation.
++    """
+ 
+-    def __init__(self, schema_: Schemable, msg: typing.Optional[str] = None, description: typing.Optional[str] = None) -> None:
+-        self.schema = schema_
++    __slots__ = ('schema', '_schema', 'msg', 'description', '__hash__')
++
++    def __init__(
++        self,
++        schema_: Schemable,
++        msg: typing.Optional[str] = None,
++        description: typing.Any | None = None,
++    ) -> None:
++        self.schema: typing.Any = schema_
+         self._schema = Schema(schema_)
+         self.msg = msg
+         self.description = description
++        self.__hash__ = cache(lambda: hash(schema_))  # type: ignore[method-assign]
+ 
+     def __call__(self, v):
+         try:
+@@ -1018,9 +1008,6 @@ class Marker(object):
+             return self.schema < other.schema
+         return self.schema < other
+ 
+-    def __hash__(self):
+-        return hash(self.schema)
+-
+     def __eq__(self, other):
+         return self.schema == other
+ 
+@@ -1051,9 +1038,14 @@ class Optional(Marker):
+     {'key2': 'value'}
+     """
+ 
+-    def __init__(self, schema: Schemable, msg: typing.Optional[str] = None, default=UNDEFINED, description: typing.Optional[str] = None) -> None:
+-        super(Optional, self).__init__(schema, msg=msg,
+-                                       description=description)
++    def __init__(
++        self,
++        schema: Schemable,
++        msg: typing.Optional[str] = None,
++        default: typing.Any = UNDEFINED,
++        description: typing.Any | None = None,
++    ) -> None:
++        super(Optional, self).__init__(schema, msg=msg, description=description)
+         self.default = default_factory(default)
+ 
+ 
+@@ -1076,15 +1068,15 @@ class Exclusive(Optional):
+     >>> msg = 'Please, use only one type of authentication at the same time.'
+     >>> schema = Schema({
+     ... Exclusive('classic', 'auth', msg=msg):{
+-    ...     Required('email'): basestring,
+-    ...     Required('password'): basestring
++    ...     Required('email'): str,
++    ...     Required('password'): str
+     ...     },
+     ... Exclusive('internal', 'auth', msg=msg):{
+-    ...     Required('secret_key'): basestring
++    ...     Required('secret_key'): str
+     ...     },
+     ... Exclusive('social', 'auth', msg=msg):{
+-    ...     Required('social_network'): basestring,
+-    ...     Required('token'): basestring
++    ...     Required('social_network'): str,
++    ...     Required('token'): str
+     ...     }
+     ... })
+ 
+@@ -1093,14 +1085,19 @@ class Exclusive(Optional):
+     ...             'social': {'social_network': 'barfoo', 'token': 'tEMp'}})
+     """
+ 
+-    def __init__(self, schema: Schemable, group_of_exclusion: str, msg: typing.Optional[str] = None, description: typing.Optional[str] = None) -> None:
+-        super(Exclusive, self).__init__(schema, msg=msg,
+-                                        description=description)
++    def __init__(
++        self,
++        schema: Schemable,
++        group_of_exclusion: str,
++        msg: typing.Optional[str] = None,
++        description: typing.Any | None = None,
++    ) -> None:
++        super(Exclusive, self).__init__(schema, msg=msg, description=description)
+         self.group_of_exclusion = group_of_exclusion
+ 
+ 
+ class Inclusive(Optional):
+-    """ Mark a node in the schema as inclusive.
++    """Mark a node in the schema as inclusive.
+ 
+     Inclusive keys inherited from Optional:
+ 
+@@ -1141,11 +1138,17 @@ class Inclusive(Optional):
+     True
+     """
+ 
+-    def __init__(self, schema: Schemable, group_of_inclusion: str,
+-                 msg: typing.Optional[str] = None, description: typing.Optional[str] = None, default=UNDEFINED) -> None:
+-        super(Inclusive, self).__init__(schema, msg=msg,
+-                                        default=default,
+-                                        description=description)
++    def __init__(
++        self,
++        schema: Schemable,
++        group_of_inclusion: str,
++        msg: typing.Optional[str] = None,
++        description: typing.Any | None = None,
++        default: typing.Any = UNDEFINED,
++    ) -> None:
++        super(Inclusive, self).__init__(
++            schema, msg=msg, default=default, description=description
++        )
+         self.group_of_inclusion = group_of_inclusion
+ 
+ 
+@@ -1162,12 +1165,53 @@ class Required(Marker):
+     >>> schema = Schema({Required('key', default=list): list})
+     >>> schema({})
+     {'key': []}
++
++    Complex key validation - at least one of the specified keys must be present:
++
++    >>> from voluptuous.validators import Any
++    >>> schema = Schema({Required(Any('color', 'temperature', 'brightness')): str})
++    >>> schema({'color': 'red'})  # Valid - has color
++    {'color': 'red'}
++    >>> schema({'temperature': 'warm'})  # Valid - has temperature
++    {'temperature': 'warm'}
++    >>> schema({'color': 'blue', 'brightness': 'high'})  # Valid - has multiple
++    {'color': 'blue', 'brightness': 'high'}
+     """
+ 
+-    def __init__(self, schema: Schemable, msg: typing.Optional[str] = None, default=UNDEFINED, description: typing.Optional[str] = None) -> None:
+-        super(Required, self).__init__(schema, msg=msg,
+-                                       description=description)
++    def __init__(
++        self,
++        schema: Schemable,
++        msg: typing.Optional[str] = None,
++        default: typing.Any = UNDEFINED,
++        description: typing.Any | None = None,
++    ) -> None:
++        super(Required, self).__init__(schema, msg=msg, description=description)
+         self.default = default_factory(default)
++        self.is_complex_key = self._is_complex_key_validator(schema)
++        self.candidate_keys = (
++            self._extract_candidate_keys(schema) if self.is_complex_key else None
++        )
++
++    def _is_complex_key_validator(self, schema):
++        """Check if schema is a validator that can match multiple keys."""
++        # Import here to avoid circular imports
++        from voluptuous.validators import Any
++
++        return isinstance(schema, Any)
++
++    def _extract_candidate_keys(self, schema):
++        """Extract possible keys from validators like Any("key1", "key2", "key3")."""
++        # Import here to avoid circular imports
++        from voluptuous.validators import Any
++
++        if isinstance(schema, Any):
++            # Extract literal values (strings, ints, etc.) from Any validators
++            return [
++                v
++                for v in schema.validators
++                if isinstance(v, (str, int, float, bool, type(None)))
++            ]
++        return []
+ 
+ 
+ class Remove(Marker):
+@@ -1185,6 +1229,15 @@ class Remove(Marker):
+     [1, 2, 3, 5, '7']
+     """
+ 
++    def __init__(
++        self,
++        schema_: Schemable,
++        msg: typing.Optional[str] = None,
++        description: typing.Any | None = None,
++    ) -> None:
++        super().__init__(schema_, msg, description)
++        self.__hash__ = cache(lambda: object.__hash__(self))  # type: ignore[method-assign]
++
+     def __call__(self, schema: Schemable):
+         super(Remove, self).__call__(schema)
+         return self.__class__
+@@ -1192,11 +1245,11 @@ class Remove(Marker):
+     def __repr__(self):
+         return "Remove(%r)" % (self.schema,)
+ 
+-    def __hash__(self):
+-        return object.__hash__(self)
+ 
+-
+-def message(default: typing.Optional[str] = None, cls: typing.Optional[typing.Type[Error]] = None) -> typing.Callable:
++def message(
++    default: typing.Optional[str] = None,
++    cls: typing.Optional[typing.Type[Error]] = None,
++) -> typing.Callable:
+     """Convenience decorator to allow functions to provide a message.
+ 
+     Set a default message:
+@@ -1225,7 +1278,9 @@ def message(default: typing.Optional[str] = None, cls: typing.Optional[typing.Ty
+         ...   assert isinstance(e.errors[0], IntegerInvalid)
+     """
+     if cls and not issubclass(cls, er.Invalid):
+-        raise er.SchemaError("message can only use subclases of Invalid as custom class")
++        raise er.SchemaError(
++            "message can only use subclases of Invalid as custom class"
++        )
+ 
+     def decorator(f):
+         @wraps(f)
+@@ -1235,7 +1290,9 @@ def message(default: typing.Optional[str] = None, cls: typing.Optional[typing.Ty
+                 try:
+                     return f(*args, **kwargs)
+                 except ValueError:
+-                    raise (clsoverride or cls or er.ValueInvalid)(msg or default or 'invalid value')
++                    raise (clsoverride or cls or er.ValueInvalid)(
++                        msg or default or 'invalid value'
++                    )
+ 
+             return wrapper
+ 
+@@ -1254,9 +1311,11 @@ def _args_to_dict(func, args):
+         arg_names = func.func_code.co_varnames[:arg_count]
+ 
+     arg_value_list = list(args)
+-    arguments = dict((arg_name, arg_value_list[i])
+-                     for i, arg_name in enumerate(arg_names)
+-                     if i < len(arg_value_list))
++    arguments = dict(
++        (arg_name, arg_value_list[i])
++        for i, arg_name in enumerate(arg_names)
++        if i < len(arg_value_list)
++    )
+     return arguments
+ 
+ 
+@@ -1286,7 +1345,6 @@ def validate(*a, **kw) -> typing.Callable:
+     RETURNS_KEY = '__return__'
+ 
+     def validate_schema_decorator(func):
+-
+         returns_defined = False
+         returns = None
+ 
+@@ -1298,8 +1356,11 @@ def validate(*a, **kw) -> typing.Callable:
+             returns = schema_arguments[RETURNS_KEY]
+             del schema_arguments[RETURNS_KEY]
+ 
+-        input_schema = (Schema(schema_arguments, extra=ALLOW_EXTRA)
+-                        if len(schema_arguments) != 0 else lambda x: x)
++        input_schema = (
++            Schema(schema_arguments, extra=ALLOW_EXTRA)
++            if len(schema_arguments) != 0
++            else lambda x: x
++        )
+         output_schema = Schema(returns) if returns_defined else lambda x: x
+ 
+         @wraps(func)
+diff --git a/voluptuous/util.py b/voluptuous/util.py
+index 58b9195..0bf9302 100644
+--- a/voluptuous/util.py
++++ b/voluptuous/util.py
+@@ -1,21 +1,15 @@
+-import sys
+-
+ # F401: "imported but unused"
+-from voluptuous.error import LiteralInvalid, TypeInvalid, Invalid  # noqa: F401
+-from voluptuous.schema_builder import Schema, default_factory, raises  # noqa: F401
+-from voluptuous import validators  # noqa: F401
+-from voluptuous.schema_builder import DefaultFactory  # noqa: F401
++# fmt: off
+ import typing
+ 
+-__author__ = 'tusharmakkar08'
++from voluptuous import validators  # noqa: F401
++from voluptuous.error import Invalid, LiteralInvalid, TypeInvalid  # noqa: F401
++from voluptuous.schema_builder import DefaultFactory  # noqa: F401
++from voluptuous.schema_builder import Schema, default_factory, raises  # noqa: F401
+ 
++# fmt: on
+ 
+-def _fix_str(v: str) -> str:
+-    if sys.version_info[0] == 2 and isinstance(v, unicode):  # noqa: F821
+-        s = v
+-    else:
+-        s = str(v)
+-    return s
++__author__ = 'tusharmakkar08'
+ 
+ 
+ def Lower(v: str) -> str:
+@@ -25,7 +19,7 @@ def Lower(v: str) -> str:
+     >>> s('HI')
+     'hi'
+     """
+-    return _fix_str(v).lower()
++    return str(v).lower()
+ 
+ 
+ def Upper(v: str) -> str:
+@@ -35,7 +29,7 @@ def Upper(v: str) -> str:
+     >>> s('hi')
+     'HI'
+     """
+-    return _fix_str(v).upper()
++    return str(v).upper()
+ 
+ 
+ def Capitalize(v: str) -> str:
+@@ -45,7 +39,7 @@ def Capitalize(v: str) -> str:
+     >>> s('hello world')
+     'Hello world'
+     """
+-    return _fix_str(v).capitalize()
++    return str(v).capitalize()
+ 
+ 
+ def Title(v: str) -> str:
+@@ -55,7 +49,7 @@ def Title(v: str) -> str:
+     >>> s('hello world')
+     'Hello World'
+     """
+-    return _fix_str(v).title()
++    return str(v).title()
+ 
+ 
+ def Strip(v: str) -> str:
+@@ -65,7 +59,7 @@ def Strip(v: str) -> str:
+     >>> s('  hello world  ')
+     'hello world'
+     """
+-    return _fix_str(v).strip()
++    return str(v).strip()
+ 
+ 
+ class DefaultTo(object):
+@@ -131,8 +125,7 @@ class Set(object):
+         try:
+             set_v = set(v)
+         except Exception as e:
+-            raise TypeInvalid(
+-                self.msg or 'cannot be presented as set: {0}'.format(e))
++            raise TypeInvalid(self.msg or 'cannot be presented as set: {0}'.format(e))
+         return set_v
+ 
+     def __repr__(self):
+@@ -145,9 +138,7 @@ class Literal(object):
+ 
+     def __call__(self, value, msg: typing.Optional[str] = None):
+         if self.lit != value:
+-            raise LiteralInvalid(
+-                msg or '%s not match for %s' % (value, self.lit)
+-            )
++            raise LiteralInvalid(msg or '%s not match for %s' % (value, self.lit))
+         else:
+             return self.lit
+ 
+@@ -156,10 +147,3 @@ class Literal(object):
+ 
+     def __repr__(self):
+         return repr(self.lit)
+-
+-
+-def u(x: str) -> str:
+-    if sys.version_info < (3,):
+-        return unicode(x)  # noqa: F821
+-    else:
+-        return x
+diff --git a/voluptuous/validators.py b/voluptuous/validators.py
+index 776adb8..da75415 100644
+--- a/voluptuous/validators.py
++++ b/voluptuous/validators.py
+@@ -1,18 +1,50 @@
+-from voluptuous.error import (MultipleInvalid, CoerceInvalid, TrueInvalid, FalseInvalid, BooleanInvalid, Invalid,
+-                              AnyInvalid, AllInvalid, MatchInvalid, UrlInvalid, EmailInvalid, FileInvalid, DirInvalid,
+-                              RangeInvalid, PathInvalid, ExactSequenceInvalid, LengthInvalid, DatetimeInvalid,
+-                              DateInvalid, InInvalid, TypeInvalid, NotInInvalid, ContainsInvalid, NotEnoughValid,
+-                              TooManyValid)
++# fmt: off
++from __future__ import annotations
+ 
+-# F401: flake8 complains about 'raises' not being used, but it is used in doctests
+-from voluptuous.schema_builder import Schema, raises, message, Schemable  # noqa: F401
++import datetime
+ import os
+ import re
+-import datetime
+ import sys
+-from functools import wraps
+-from decimal import Decimal, InvalidOperation
+ import typing
++from decimal import Decimal, InvalidOperation
++from functools import wraps
++
++from voluptuous.error import (
++    AllInvalid,
++    AnyInvalid,
++    BooleanInvalid,
++    CoerceInvalid,
++    ContainsInvalid,
++    DateInvalid,
++    DatetimeInvalid,
++    DirInvalid,
++    EmailInvalid,
++    ExactSequenceInvalid,
++    FalseInvalid,
++    FileInvalid,
++    InInvalid,
++    Invalid,
++    LengthInvalid,
++    MatchInvalid,
++    MultipleInvalid,
++    NotEnoughValid,
++    NotInInvalid,
++    PathInvalid,
++    RangeInvalid,
++    TooManyValid,
++    TrueInvalid,
++    TypeInvalid,
++    UrlInvalid,
++)
++
++# F401: flake8 complains about 'raises' not being used, but it is used in doctests
++from voluptuous.schema_builder import Schema, Schemable, message, raises  # noqa: F401
++
++if typing.TYPE_CHECKING:
++    from _typeshed import SupportsAllComparisons
++
++# fmt: on
++
+ 
+ Enum: typing.Union[type, None]
+ try:
+@@ -29,6 +61,7 @@ else:
+     import urlparse
+ 
+ # Taken from https://github.com/kvesteri/validators/blob/master/validators/email.py
++# fmt: off
+ USER_REGEX = re.compile(
+     # start anchor, because fullmatch is not available in python 2.7
+     "(?:"
+@@ -40,20 +73,23 @@ USER_REGEX = re.compile(
+     r"""\\[\001-\011\013\014\016-\177])*"$)"""
+     # end anchor, because fullmatch is not available in python 2.7
+     r")\Z",
+-    re.IGNORECASE
++    re.IGNORECASE,
+ )
+ DOMAIN_REGEX = re.compile(
+     # start anchor, because fullmatch is not available in python 2.7
+     "(?:"
+     # domain
+     r'(?:[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?\.)+'
++    # tld
+     r'(?:[A-Z]{2,6}\.?|[A-Z0-9-]{2,}\.?$)'
+     # literal form, ipv4 address (SMTP 4.1.3)
+     r'|^\[(25[0-5]|2[0-4]\d|[0-1]?\d?\d)'
+     r'(\.(25[0-5]|2[0-4]\d|[0-1]?\d?\d)){3}\]$'
+     # end anchor, because fullmatch is not available in python 2.7
+     r")\Z",
+-    re.IGNORECASE)
++    re.IGNORECASE,
++)
++# fmt: on
+ 
+ __author__ = 'tusharmakkar08'
+ 
+@@ -61,14 +97,14 @@ __author__ = 'tusharmakkar08'
+ def truth(f: typing.Callable) -> typing.Callable:
+     """Convenience decorator to convert truth functions into validators.
+ 
+-        >>> @truth
+-        ... def isdir(v):
+-        ...   return os.path.isdir(v)
+-        >>> validate = Schema(isdir)
+-        >>> validate('/')
+-        '/'
+-        >>> with raises(MultipleInvalid, 'not a valid value'):
+-        ...   validate('/notavaliddir')
++    >>> @truth
++    ... def isdir(v):
++    ...   return os.path.isdir(v)
++    >>> validate = Schema(isdir)
++    >>> validate('/')
++    '/'
++    >>> with raises(MultipleInvalid, 'not a valid value'):
++    ...   validate('/notavaliddir')
+     """
+ 
+     @wraps(f)
+@@ -102,7 +138,11 @@ class Coerce(object):
+         ...   validate('foo')
+     """
+ 
+-    def __init__(self, type: type, msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self,
++        type: typing.Union[type, typing.Callable],
++        msg: typing.Optional[str] = None,
++    ) -> None:
+         self.type = type
+         self.msg = msg
+         self.type_name = type.__name__
+@@ -208,7 +248,9 @@ class _WithSubValidators(object):
+     sub-validators are compiled by the parent `Schema`.
+     """
+ 
+-    def __init__(self, *validators, msg=None, required=False, discriminant=None, **kwargs) -> None:
++    def __init__(
++        self, *validators, msg=None, required=False, discriminant=None, **kwargs
++    ) -> None:
+         self.validators = validators
+         self.msg = msg
+         self.required = required
+@@ -224,7 +266,7 @@ class _WithSubValidators(object):
+         schema.required = old_required
+         return self._run
+ 
+-    def _run(self, path: typing.List[str], value):
++    def _run(self, path: typing.List[typing.Hashable], value):
+         if self.discriminant is not None:
+             self._compiled = [
+                 self.schema._compile(v)
+@@ -240,10 +282,15 @@ class _WithSubValidators(object):
+         return '%s(%s, msg=%r)' % (
+             self.__class__.__name__,
+             ", ".join(repr(v) for v in self.validators),
+-            self.msg
++            self.msg,
+         )
+ 
+-    def _exec(self, funcs: typing.Iterable, v, path: typing.Optional[typing.List[str]] = None):
++    def _exec(
++        self,
++        funcs: typing.Iterable,
++        v,
++        path: typing.Optional[typing.List[typing.Hashable]] = None,
++    ):
+         raise NotImplementedError()
+ 
+ 
+@@ -285,10 +332,8 @@ class Any(_WithSubValidators):
+                     error = e
+         else:
+             if error:
+-                raise error if self.msg is None else AnyInvalid(
+-                    self.msg, path=path)
+-            raise AnyInvalid(self.msg or 'no valid value found',
+-                             path=path)
++                raise error if self.msg is None else AnyInvalid(self.msg, path=path)
++            raise AnyInvalid(self.msg or 'no valid value found', path=path)
+ 
+ 
+ # Convenience alias
+@@ -329,10 +374,8 @@ class Union(_WithSubValidators):
+                     error = e
+         else:
+             if error:
+-                raise error if self.msg is None else AnyInvalid(
+-                    self.msg, path=path)
+-            raise AnyInvalid(self.msg or 'no valid value found',
+-                             path=path)
++                raise error if self.msg is None else AnyInvalid(self.msg, path=path)
++            raise AnyInvalid(self.msg or 'no valid value found', path=path)
+ 
+ 
+ # Convenience alias
+@@ -387,7 +430,9 @@ class Match(object):
+     '0x123ef4'
+     """
+ 
+-    def __init__(self, pattern: typing.Union[re.Pattern, str], msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self, pattern: typing.Union[re.Pattern, str], msg: typing.Optional[str] = None
++    ) -> None:
+         if isinstance(pattern, basestring):
+             pattern = re.compile(pattern)
+         self.pattern = pattern
+@@ -399,7 +444,10 @@ class Match(object):
+         except TypeError:
+             raise MatchInvalid("expected string or buffer")
+         if not match:
+-            raise MatchInvalid(self.msg or 'does not match regular expression {}'.format(self.pattern.pattern))
++            raise MatchInvalid(
++                self.msg
++                or 'does not match regular expression {}'.format(self.pattern.pattern)
++            )
+         return v
+ 
+     def __repr__(self):
+@@ -415,7 +463,12 @@ class Replace(object):
+     'I say goodbye'
+     """
+ 
+-    def __init__(self, pattern: typing.Union[re.Pattern, str], substitution: str, msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self,
++        pattern: typing.Union[re.Pattern, str],
++        substitution: str,
++        msg: typing.Optional[str] = None,
++    ) -> None:
+         if isinstance(pattern, basestring):
+             pattern = re.compile(pattern)
+         self.pattern = pattern
+@@ -426,9 +479,11 @@ class Replace(object):
+         return self.pattern.sub(self.substitution, v)
+ 
+     def __repr__(self):
+-        return 'Replace(%r, %r, msg=%r)' % (self.pattern.pattern,
+-                                            self.substitution,
+-                                            self.msg)
++        return 'Replace(%r, %r, msg=%r)' % (
++            self.pattern.pattern,
++            self.substitution,
++            self.msg,
++        )
+ 
+ 
+ def _url_validation(v: str) -> urlparse.ParseResult:
+@@ -564,7 +619,7 @@ def PathExists(v):
+         raise PathInvalid("Not a Path")
+ 
+ 
+-def Maybe(validator: typing.Callable, msg: typing.Optional[str] = None):
++def Maybe(validator: Schemable, msg: typing.Optional[str] = None):
+     """Validate that the object matches given validator or is None.
+ 
+     :raises Invalid: If the value does not match the given validator and is not
+@@ -580,9 +635,6 @@ def Maybe(validator: typing.Callable, msg: typing.Optional[str] = None):
+     return Any(None, validator, msg=msg)
+ 
+ 
+-NullableNumber = typing.Union[int, float, None]
+-
+-
+ class Range(object):
+     """Limit a value to a range.
+ 
+@@ -604,9 +656,14 @@ class Range(object):
+     ...   Schema(Range(max=10, max_included=False))(20)
+     """
+ 
+-    def __init__(self, min: NullableNumber = None, max: NullableNumber = None,
+-                 min_included: bool = True, max_included: bool = True,
+-                 msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self,
++        min: SupportsAllComparisons | None = None,
++        max: SupportsAllComparisons | None = None,
++        min_included: bool = True,
++        max_included: bool = True,
++        msg: typing.Optional[str] = None,
++    ) -> None:
+         self.min = min
+         self.max = max
+         self.min_included = min_included
+@@ -618,33 +675,40 @@ class Range(object):
+             if self.min_included:
+                 if self.min is not None and not v >= self.min:
+                     raise RangeInvalid(
+-                        self.msg or 'value must be at least %s' % self.min)
++                        self.msg or 'value must be at least %s' % self.min
++                    )
+             else:
+                 if self.min is not None and not v > self.min:
+                     raise RangeInvalid(
+-                        self.msg or 'value must be higher than %s' % self.min)
++                        self.msg or 'value must be higher than %s' % self.min
++                    )
+             if self.max_included:
+                 if self.max is not None and not v <= self.max:
+                     raise RangeInvalid(
+-                        self.msg or 'value must be at most %s' % self.max)
++                        self.msg or 'value must be at most %s' % self.max
++                    )
+             else:
+                 if self.max is not None and not v < self.max:
+                     raise RangeInvalid(
+-                        self.msg or 'value must be lower than %s' % self.max)
++                        self.msg or 'value must be lower than %s' % self.max
++                    )
+ 
+             return v
+ 
+         # Objects that lack a partial ordering, e.g. None or strings will raise TypeError
+         except TypeError:
+             raise RangeInvalid(
+-                self.msg or 'invalid value or type (must have a partial ordering)')
++                self.msg or 'invalid value or type (must have a partial ordering)'
++            )
+ 
+     def __repr__(self):
+-        return ('Range(min=%r, max=%r, min_included=%r,'
+-                ' max_included=%r, msg=%r)' % (self.min, self.max,
+-                                               self.min_included,
+-                                               self.max_included,
+-                                               self.msg))
++        return 'Range(min=%r, max=%r, min_included=%r, max_included=%r, msg=%r)' % (
++            self.min,
++            self.max,
++            self.min_included,
++            self.max_included,
++            self.msg,
++        )
+ 
+ 
+ class Clamp(object):
+@@ -661,8 +725,12 @@ class Clamp(object):
+     0
+     """
+ 
+-    def __init__(self, min: NullableNumber = None, max: NullableNumber = None,
+-                 msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self,
++        min: SupportsAllComparisons | None = None,
++        max: SupportsAllComparisons | None = None,
++        msg: typing.Optional[str] = None,
++    ) -> None:
+         self.min = min
+         self.max = max
+         self.msg = msg
+@@ -678,7 +746,8 @@ class Clamp(object):
+         # Objects that lack a partial ordering, e.g. None or strings will raise TypeError
+         except TypeError:
+             raise RangeInvalid(
+-                self.msg or 'invalid value or type (must have a partial ordering)')
++                self.msg or 'invalid value or type (must have a partial ordering)'
++            )
+ 
+     def __repr__(self):
+         return 'Clamp(min=%s, max=%s)' % (self.min, self.max)
+@@ -687,8 +756,12 @@ class Clamp(object):
+ class Length(object):
+     """The length of a value must be in a certain range."""
+ 
+-    def __init__(self, min: NullableNumber = None, max: NullableNumber = None,
+-                 msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self,
++        min: SupportsAllComparisons | None = None,
++        max: SupportsAllComparisons | None = None,
++        msg: typing.Optional[str] = None,
++    ) -> None:
+         self.min = min
+         self.max = max
+         self.msg = msg
+@@ -697,16 +770,17 @@ class Length(object):
+         try:
+             if self.min is not None and len(v) < self.min:
+                 raise LengthInvalid(
+-                    self.msg or 'length of value must be at least %s' % self.min)
++                    self.msg or 'length of value must be at least %s' % self.min
++                )
+             if self.max is not None and len(v) > self.max:
+                 raise LengthInvalid(
+-                    self.msg or 'length of value must be at most %s' % self.max)
++                    self.msg or 'length of value must be at most %s' % self.max
++                )
+             return v
+ 
+         # Objects that have no length e.g. None or strings will raise TypeError
+         except TypeError:
+-            raise RangeInvalid(
+-                self.msg or 'invalid value or type')
++            raise RangeInvalid(self.msg or 'invalid value or type')
+ 
+     def __repr__(self):
+         return 'Length(min=%s, max=%s)' % (self.min, self.max)
+@@ -717,7 +791,9 @@ class Datetime(object):
+ 
+     DEFAULT_FORMAT = '%Y-%m-%dT%H:%M:%S.%fZ'
+ 
+-    def __init__(self, format: typing.Optional[str] = None, msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self, format: typing.Optional[str] = None, msg: typing.Optional[str] = None
++    ) -> None:
+         self.format = format or self.DEFAULT_FORMAT
+         self.msg = msg
+ 
+@@ -726,8 +802,8 @@ class Datetime(object):
+             datetime.datetime.strptime(v, self.format)
+         except (TypeError, ValueError):
+             raise DatetimeInvalid(
+-                self.msg or 'value does not match'
+-                            ' expected format %s' % self.format)
++                self.msg or 'value does not match expected format %s' % self.format
++            )
+         return v
+ 
+     def __repr__(self):
+@@ -744,8 +820,8 @@ class Date(Datetime):
+             datetime.datetime.strptime(v, self.format)
+         except (TypeError, ValueError):
+             raise DateInvalid(
+-                self.msg or 'value does not match'
+-                            ' expected format %s' % self.format)
++                self.msg or 'value does not match expected format %s' % self.format
++            )
+         return v
+ 
+     def __repr__(self):
+@@ -755,7 +831,11 @@ class Date(Datetime):
+ class In(object):
+     """Validate that a value is in a collection."""
+ 
+-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self,
++        container: typing.Container | typing.Iterable,
++        msg: typing.Optional[str] = None,
++    ) -> None:
+         self.container = container
+         self.msg = msg
+ 
+@@ -765,8 +845,15 @@ class In(object):
+         except TypeError:
+             check = True
+         if check:
+-            raise InInvalid(self.msg
+-                            or 'value must be one of {}'.format(sorted(self.container)))
++            try:
++                raise InInvalid(
++                    self.msg or f'value must be one of {sorted(self.container)}'
++                )
++            except TypeError:
++                raise InInvalid(
++                    self.msg
++                    or f'value must be one of {sorted(self.container, key=str)}'
++                )
+         return v
+ 
+     def __repr__(self):
+@@ -776,7 +863,9 @@ class In(object):
+ class NotIn(object):
+     """Validate that a value is not in a collection."""
+ 
+-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:
++    def __init__(
++        self, container: typing.Iterable, msg: typing.Optional[str] = None
++    ) -> None:
+         self.container = container
+         self.msg = msg
+ 
+@@ -786,8 +875,15 @@ class NotIn(object):
+         except TypeError:
+             check = True
+         if check:
+-            raise NotInInvalid(self.msg
+-                               or 'value must not be one of {}'.format(sorted(self.container)))
++            try:
++                raise NotInInvalid(
++                    self.msg or f'value must not be one of {sorted(self.container)}'
++                )
++            except TypeError:
++                raise NotInInvalid(
++                    self.msg
++                    or f'value must not be one of {sorted(self.container, key=str)}'
++                )
+         return v
+ 
+     def __repr__(self):
+@@ -837,7 +933,12 @@ class ExactSequence(object):
+     ('hourly_report', 10, [], [])
+     """
+ 
+-    def __init__(self, validators: typing.Iterable[Schemable], msg: typing.Optional[str] = None, **kwargs) -> None:
++    def __init__(
++        self,
++        validators: typing.Iterable[Schemable],
++        msg: typing.Optional[str] = None,
++        **kwargs,
++    ) -> None:
+         self.validators = validators
+         self.msg = msg
+         self._schemas = [Schema(val, **kwargs) for val in validators]
+@@ -852,8 +953,7 @@ class ExactSequence(object):
+         return v
+ 
+     def __repr__(self):
+-        return 'ExactSequence([%s])' % (", ".join(repr(v)
+-                                                  for v in self.validators))
++        return 'ExactSequence([%s])' % ", ".join(repr(v) for v in self.validators)
+ 
+ 
+ class Unique(object):
+@@ -889,13 +989,11 @@ class Unique(object):
+         try:
+             set_v = set(v)
+         except TypeError as e:
+-            raise TypeInvalid(
+-                self.msg or 'contains unhashable elements: {0}'.format(e))
++            raise TypeInvalid(self.msg or 'contains unhashable elements: {0}'.format(e))
+         if len(set_v) != len(v):
+             seen = set()
+             dupes = list(set(x for x in v if x in seen or seen.add(x)))
+-            raise Invalid(
+-                self.msg or 'contains duplicate items: {0}'.format(dupes))
++            raise Invalid(self.msg or 'contains duplicate items: {0}'.format(dupes))
+         return v
+ 
+     def __repr__(self):
+@@ -924,7 +1022,10 @@ class Equal(object):
+ 
+     def __call__(self, v):
+         if v != self.target:
+-            raise Invalid(self.msg or 'Values are not equal: value:{} != target:{}'.format(v, self.target))
++            raise Invalid(
++                self.msg
++                or 'Values are not equal: value:{} != target:{}'.format(v, self.target)
++            )
+         return v
+ 
+     def __repr__(self):
+@@ -946,8 +1047,12 @@ class Unordered(object):
+     [1, 'foo']
+     """
+ 
+-    def __init__(self, validators: typing.Iterable[Schemable],
+-                 msg: typing.Optional[str] = None, **kwargs) -> None:
++    def __init__(
++        self,
++        validators: typing.Iterable[Schemable],
++        msg: typing.Optional[str] = None,
++        **kwargs,
++    ) -> None:
+         self.validators = validators
+         self.msg = msg
+         self._schemas = [Schema(val, **kwargs) for val in validators]
+@@ -957,7 +1062,12 @@ class Unordered(object):
+             raise Invalid(self.msg or 'Value {} is not sequence!'.format(v))
+ 
+         if len(v) != len(self._schemas):
+-            raise Invalid(self.msg or 'List lengths differ, value:{} != target:{}'.format(len(v), len(self._schemas)))
++            raise Invalid(
++                self.msg
++                or 'List lengths differ, value:{} != target:{}'.format(
++                    len(v), len(self._schemas)
++                )
++            )
+ 
+         consumed = set()
+         missing = []
+@@ -979,10 +1089,24 @@ class Unordered(object):
+ 
+         if len(missing) == 1:
+             el = missing[0]
+-            raise Invalid(self.msg or 'Element #{} ({}) is not valid against any validator'.format(el[0], el[1]))
++            raise Invalid(
++                self.msg
++                or 'Element #{} ({}) is not valid against any validator'.format(
++                    el[0], el[1]
++                )
++            )
+         elif missing:
+-            raise MultipleInvalid([Invalid(self.msg or 'Element #{} ({}) is not valid against any validator'.format(
+-                el[0], el[1])) for el in missing])
++            raise MultipleInvalid(
++                [
++                    Invalid(
++                        self.msg
++                        or 'Element #{} ({}) is not valid against any validator'.format(
++                            el[0], el[1]
++                        )
++                    )
++                    for el in missing
++                ]
++            )
+         return v
+ 
+     def __repr__(self):
+@@ -1004,8 +1128,13 @@ class Number(object):
+     Decimal('1234.01')
+     """
+ 
+-    def __init__(self, precision: typing.Optional[int] = None, scale: typing.Optional[int] = None,
+-                 msg: typing.Optional[str] = None, yield_decimal: bool = False) -> None:
++    def __init__(
++        self,
++        precision: typing.Optional[int] = None,
++        scale: typing.Optional[int] = None,
++        msg: typing.Optional[str] = None,
++        yield_decimal: bool = False,
++    ) -> None:
+         self.precision = precision
+         self.scale = scale
+         self.msg = msg
+@@ -1018,13 +1147,22 @@ class Number(object):
+         """
+         precision, scale, decimal_num = self._get_precision_scale(v)
+ 
+-        if self.precision is not None and self.scale is not None and precision != self.precision\
+-                and scale != self.scale:
+-            raise Invalid(self.msg or "Precision must be equal to %s, and Scale must be equal to %s" % (self.precision,
+-                                                                                                        self.scale))
++        if (
++            self.precision is not None
++            and self.scale is not None
++            and precision != self.precision
++            and scale != self.scale
++        ):
++            raise Invalid(
++                self.msg
++                or "Precision must be equal to %s, and Scale must be equal to %s"
++                % (self.precision, self.scale)
++            )
+         else:
+             if self.precision is not None and precision != self.precision:
+-                raise Invalid(self.msg or "Precision must be equal to %s" % self.precision)
++                raise Invalid(
++                    self.msg or "Precision must be equal to %s" % self.precision
++                )
+ 
+             if self.scale is not None and scale != self.scale:
+                 raise Invalid(self.msg or "Scale must be equal to %s" % self.scale)
+@@ -1035,7 +1173,11 @@ class Number(object):
+             return v
+ 
+     def __repr__(self):
+-        return ('Number(precision=%s, scale=%s, msg=%s)' % (self.precision, self.scale, self.msg))
++        return 'Number(precision=%s, scale=%s, msg=%s)' % (
++            self.precision,
++            self.scale,
++            self.msg,
++        )
+ 
+     def _get_precision_scale(self, number) -> typing.Tuple[int, int, Decimal]:
+         """
+@@ -1080,11 +1222,17 @@ class SomeOf(_WithSubValidators):
+     ...     validate(6.2)
+     """
+ 
+-    def __init__(self, validators: typing.List[Schemable],
+-                 min_valid: typing.Optional[int] = None, max_valid: typing.Optional[int] = None,
+-                 **kwargs) -> None:
+-        assert min_valid is not None or max_valid is not None, \
+-            'when using "%s" you should specify at least one of min_valid and max_valid' % (type(self).__name__,)
++    def __init__(
++        self,
++        validators: typing.List[Schemable],
++        min_valid: typing.Optional[int] = None,
++        max_valid: typing.Optional[int] = None,
++        **kwargs,
++    ) -> None:
++        assert min_valid is not None or max_valid is not None, (
++            'when using "%s" you should specify at least one of min_valid and max_valid'
++            % (type(self).__name__,)
++        )
+         self.min_valid = min_valid or 0
+         self.max_valid = max_valid or len(validators)
+         super(SomeOf, self).__init__(*validators, **kwargs)
+@@ -1115,4 +1263,8 @@ class SomeOf(_WithSubValidators):
+ 
+     def __repr__(self):
+         return 'SomeOf(min_valid=%s, validators=[%s], max_valid=%s, msg=%r)' % (
+-            self.min_valid, ", ".join(repr(v) for v in self.validators), self.max_valid, self.msg)
++            self.min_valid,
++            ", ".join(repr(v) for v in self.validators),
++            self.max_valid,
++            self.msg,
++        )

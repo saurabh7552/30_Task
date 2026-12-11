@@ -1,0 +1,219 @@
+/usr/local/bin/python: No module named flake8
+exit:0
+diff --git a/voluptuous/__init__.py b/voluptuous/__init__.py
+index 76170c4..829c607 100644
+--- a/voluptuous/__init__.py
++++ b/voluptuous/__init__.py
+@@ -5,5 +5,5 @@ from voluptuous.validators import *
+ from voluptuous.util import *
+ from voluptuous.error import *
+ 
+-__version__ = '0.14.0'
++__version__ = '0.16.0'
+ __author__ = 'alecthomas'
+diff --git a/voluptuous/schema_builder.py b/voluptuous/schema_builder.py
+index 9da759b..f8e9b4f 100644
+--- a/voluptuous/schema_builder.py
++++ b/voluptuous/schema_builder.py
+@@ -366,6 +366,8 @@ class Schema(object):
+ 
+             # Insert default values for non-existing keys.
+             for key in all_default_keys:
++                if getattr(key, 'is_complex', False):
++                    continue
+                 if not isinstance(key.default, Undefined) and \
+                    key.schema not in key_value_map:
+                     # A default value has been specified for this missing
+@@ -430,20 +432,33 @@ class Schema(object):
+ 
+                     break
+                 else:
+-                    if error:
+-                        errors.append(error)
+-                    elif remove_key:
+-                        # remove key
++                    if remove_key:
++                        # A removed key wins over any recorded key error
++                        # and over extra-key handling.
+                         continue
+                     elif self.extra == ALLOW_EXTRA:
+                         out[key] = value
+-                    elif self.extra != REMOVE_EXTRA:
++                    elif self.extra == REMOVE_EXTRA:
++                        # ignore the key so it's removed from output
++                        continue
++                    elif error:
++                        errors.append(error)
++                    else:
+                         errors.append(er.Invalid('extra keys not allowed', key_path))
+-                        # else REMOVE_EXTRA: ignore the key so it's removed from output
+ 
+             # for any required keys left that weren't found and don't have defaults:
+             for key in required_keys:
+-                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'
++                if getattr(key, 'is_complex', False):
++                    # Satisfied if any candidate key was present, even if
++                    # another schema entry consumed that key first.
++                    if any(candidate == present
++                           for candidate in key.candidate_keys
++                           for present in key_value_map):
++                        continue
++                    msg = key.msg if hasattr(key, 'msg') and key.msg else \
++                        'at least one of {} is required'.format(key.candidate_keys)
++                else:
++                    msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'
+                 errors.append(er.RequiredFieldInvalid(msg, path + [key]))
+             if errors:
+                 raise er.MultipleInvalid(errors)
+@@ -1168,6 +1183,17 @@ class Required(Marker):
+         super(Required, self).__init__(schema, msg=msg,
+                                        description=description)
+         self.default = default_factory(default)
++        # A Required wrapping an Any(...) is a "complex" requirement: at
++        # least one of the Any's validators must be present as a key.
++        # Duck-typed (by class name / validators) to avoid a circular
++        # import of voluptuous.validators.Any.
++        self.is_complex = (
++            any(cls.__name__ == 'Any' for cls in type(schema).__mro__)
++            and hasattr(schema, 'validators')
++        )
++        self.candidate_keys = (
++            list(schema.validators) if self.is_complex else []
++        )
+ 
+ 
+ class Remove(Marker):
+diff --git a/voluptuous/tests/tests.py b/voluptuous/tests/tests.py
+index abca5f8..8184329 100644
+--- a/voluptuous/tests/tests.py
++++ b/voluptuous/tests/tests.py
+@@ -1,6 +1,6 @@
+ from voluptuous.util import Capitalize, Lower, Strip, Title, Upper, u
+ from voluptuous.humanize import humanize_error
+-from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,
++from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, REMOVE_EXTRA, All, Any, Clamp, Coerce,
+                         Contains, Date, Datetime, Email, Equal, ExactSequence,
+                         Exclusive, Extra, FqdnUrl, In, Inclusive, Invalid,
+                         IsDir, IsFile, Length, Literal, LiteralInvalid, Marker,
+@@ -1710,3 +1710,85 @@ def test_exception():
+         assert str(e.errors) == "[{}]".format(invalid_scalar_excp_repr)
+         e.add("Test Error")
+         assert str(e.errors) == "[{}, 'Test Error']".format(invalid_scalar_excp_repr)
++
++
++def test_required_any_key():
++    required = Required(Any('color', 'temperature', 'brightness'))
++    assert required.is_complex
++    assert required.candidate_keys == ['color', 'temperature', 'brightness']
++    assert not Required('color').is_complex
++    schema = Schema({required: str})
++    assert schema({'temperature': '20'}) == {'temperature': '20'}
++    assert schema({'color': 'red', 'brightness': '1'}) == {
++        'color': 'red', 'brightness': '1'}
++    with pytest.raises(MultipleInvalid) as excinfo:
++        schema({'color': 1})
++    assert 'expected str' in str(excinfo.value)
++    with pytest.raises(MultipleInvalid) as excinfo:
++        schema({})
++    assert len(excinfo.value.errors) == 1
++    error = excinfo.value.errors[0]
++    assert error.msg == (
++        "at least one of ['color', 'temperature', 'brightness'] is required")
++    assert error.path[-1] is required
++
++
++def test_required_any_key_mixed_types_and_multiple_groups():
++    schema = Schema({Required(Any('string_key', 123, 45.6)): str})
++    assert schema({45.6: 'x'}) == {45.6: 'x'}
++    with pytest.raises(MultipleInvalid) as excinfo:
++        schema({})
++    assert excinfo.value.errors[0].msg == (
++        "at least one of ['string_key', 123, 45.6] is required")
++
++    schema = Schema({
++        Required(Any('a', 'b')): str,
++        Required(Any('c', 'd'), msg='need c or d'): str,
++    })
++    assert schema({'b': 'x', 'c': 'y'}) == {'b': 'x', 'c': 'y'}
++    with pytest.raises(MultipleInvalid) as excinfo:
++        schema({'b': 'x'})
++    assert [e.msg for e in excinfo.value.errors] == ['need c or d']
++
++
++def test_any_key_extra_handling():
++    schema = Schema({Any('name', 'area'): str}, extra=ALLOW_EXTRA)
++    assert schema({'name': 'x', 'other': 1}) == {'name': 'x', 'other': 1}
++    schema = Schema({Any('name', 'area'): str}, extra=REMOVE_EXTRA)
++    assert schema({'name': 'x', 'other': 1}) == {'name': 'x'}
++    schema = Schema({Any('name', 'area'): str}, extra=PREVENT_EXTRA)
++    with pytest.raises(MultipleInvalid) as excinfo:
++        schema({'additional_key': 'x'})
++    assert len(excinfo.value.errors) == 1
++    assert str(excinfo.value.errors[0]) == (
++        "not a valid value @ data['additional_key']")
++
++
++def test_remove_wins_over_key_error():
++    def starts_with_dot(v):
++        if isinstance(v, str) and v.startswith('.'):
++            return v
++        raise Invalid('does not start with dot')
++
++    def does_not_start_with_dot(v):
++        if isinstance(v, str) and v.startswith('.'):
++            raise Invalid('starts with dot')
++        return v
++
++    schema = Schema({
++        Remove(All(str, starts_with_dot)): object,
++        does_not_start_with_dot: Any(None),
++    })
++    assert schema({'.remove': None, 'ok': None}) == {'ok': None}
++
++
++def test_in_not_in_unsortable_container():
++    with pytest.raises(MultipleInvalid) as excinfo:
++        Schema(In((int, str, float)))('x')
++    assert excinfo.value.errors[0].msg == (
++        "value must be one of [<class 'float'>, <class 'int'>, <class 'str'>]")
++    with pytest.raises(MultipleInvalid) as excinfo:
++        Schema(NotIn((int, str, float)))(int)
++    assert excinfo.value.errors[0].msg == (
++        "value must not be one of "
++        "[<class 'float'>, <class 'int'>, <class 'str'>]")
+diff --git a/voluptuous/validators.py b/voluptuous/validators.py
+index 776adb8..97986a2 100644
+--- a/voluptuous/validators.py
++++ b/voluptuous/validators.py
+@@ -752,6 +752,13 @@ class Date(Datetime):
+         return 'Date(format=%s)' % self.format
+ 
+ 
++def _sorted_container(container):
++    try:
++        return sorted(container)
++    except TypeError:
++        return sorted(container, key=str)
++
++
+ class In(object):
+     """Validate that a value is in a collection."""
+ 
+@@ -766,7 +773,7 @@ class In(object):
+             check = True
+         if check:
+             raise InInvalid(self.msg
+-                            or 'value must be one of {}'.format(sorted(self.container)))
++                            or 'value must be one of {}'.format(_sorted_container(self.container)))
+         return v
+ 
+     def __repr__(self):
+@@ -787,7 +794,7 @@ class NotIn(object):
+             check = True
+         if check:
+             raise NotInInvalid(self.msg
+-                               or 'value must not be one of {}'.format(sorted(self.container)))
++                               or 'value must not be one of {}'.format(_sorted_container(self.container)))
+         return v
+ 
+     def __repr__(self):

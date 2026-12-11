@@ -1,0 +1,1205 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "session_id": "87a5ed75-2c41-4e8b-92b6-eda3569ab242",
+  "agent": {
+    "name": "claude-code",
+    "version": "2.1.335",
+    "model_name": "claude-opus-5-5",
+    "extra": {
+      "cwds": [
+        "/workspace/repo/voluptuous",
+        "/workspace/repo"
+      ],
+      "git_branches": [
+        "main"
+      ]
+    }
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-03T19:07:55.970Z",
+      "source": "user",
+      "message": "# voluptuous: complex required keys, extra-key handling fixes, unsortable containers\n\nThis repository is voluptuous at version 0.14.0 (a Python schema validation library). Evolve it the way the next release would, delivering the changes below. The existing test-suite must keep passing, and the package's documented behaviour not listed here must stay the same.\n\n## Required changes\n\n1. **`Required(Any(...))` as a \"at least one of these keys\" requirement** — a mapping schema may now use `Required(Any(\"a\", \"b\", \"c\"))` as a key (the `Any` validator wrapped by `Required`). The meaning is: the input mapping must contain at least one of the keys listed inside the `Any`.\n   - Keys are matched by equality, so the candidate keys may be of mixed types (for example `Any(\"string_key\", 123, 45.6)`: the input may supply the string, the int or the float key).\n   - More than one candidate may be present at the same time; this is valid.\n   - Each present key is still validated against the value schema given for that schema entry (for example `str`), and a bad value is reported as it would be for any other key (e.g. `expected str`).\n   - If none of the candidate keys is present, validation fails with a `MultipleInvalid` containing a `RequiredFieldInvalid` whose message is `at least one of ['color', 'temperature', 'brightness'] is required`, i.e. the text `at least one of ` followed by the Python list repr of the candidate keys in the order they were given to `Any`, followed by ` is required`. For mixed types that renders as `at least one of ['string_key', 123, 45.6] is required`. The error's path is the original path plus the `Required` marker object.\n   - If `Required(..., msg=\"...\")` was given a message, that message is used instead of the default text.\n   - Several such complex `Required` entries can coexist in one schema; each is checked independently and an unsatisfied one produces its own error. Satisfying one group must not satisfy another.\n   - `Required` should expose whether its key is \"complex\" and the list of candidate keys it extracted from the `Any` (the validators inside the `Any`, in order), so the schema compiler can use them. A `Required` wrapping anything other than an `Any` behaves exactly as before. Plain `Any` keys without `Required` (and with `Optional`) behave as before.\n   - When `required=True` is set on the `Schema` itself, existing semantics for ordinary keys are unchanged.\n\n2. **`Any` keys combined with the `extra` setting** — when a schema key is a non-literal validator (such as `Any(\"name\", \"area\")`), an input key that does not satisfy any schema key must be treated as an *extra* key and governed by the schema's `extra` setting before any key-validation error is reported:\n   - `ALLOW_EXTRA`: the unknown key and its value are copied through to the output unchanged.\n   - `REMOVE_EXTRA`: the unknown key is silently dropped from the output.\n   - `PREVENT_EXTRA` (the default): behaviour is unchanged; the key-validation error is reported (for example `not a valid value @ data['additional_key']` for the `Any` example above, exactly one error). When no key-validation error was recorded, the usual `extra keys not allowed` error is used.\n   Keys that do match the schema are validated and output as before.\n\n3. **`Remove` markers and keys that also fail another schema key** — a key matched by a `Remove(...)` schema entry must be removed from the output even if some *other* schema key candidate raised a key-validation error for it while candidates were being tried. For instance, with a schema containing `Remove(All(str, starts_with_dot)): object` and a plain-function key validator `does_not_start_with_dot: Any(None)` (the latter raising `Invalid` for keys beginning with a dot), the input `{\".remove\": None, \"ok\": None}` must validate successfully and return a mapping that contains `\"ok\"` but not `\".remove\"`. In other words the \"key was removed\" outcome takes priority over reporting a recorded key error, and over the extra handling in change 2.\n\n4. **`In` and `NotIn` with unsortable containers** — when validation fails, `In` and `NotIn` build their message using the container's items in sorted order. If the items cannot be ordered against each other (for example a tuple of types such as `(int, str, float)`), fall back to ordering the items by their `str()` representation instead of letting a `TypeError` escape. The raised exceptions remain `InInvalid` / `NotInInvalid`. Example messages: `value must be one of [<class 'float'>, <class 'int'>, <class 'str'>]` and `value must not be one of [<class 'float'>, <class 'int'>, <class 'str'>]`. Messages for sortable containers are unchanged (for example `value must be one of ['blue', 'red', 'yellow']`), and a custom `msg` still overrides. Membership checking itself (including containers that raise `TypeError` on `in`) is unchanged.\n\n## Notes\n- The package version string is updated by the release (`0.16.0`); nothing in the behaviour above depends on it except that `voluptuous.__version__` should read `0.16.0`.\n- Python 3.9 is the minimum supported version; remaining changes in the release are typing/formatting only.\n",
+      "extra": {
+        "is_sidechain": false
+      }
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-03T19:07:57.735Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_01RWEgMC83aCEZ2hHf8VBbJs",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "ls && cat voluptuous/__init__.py | grep -n version && grep -n \"def _compile_mapping\" -A 190 voluptuous/schema_builder.py"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "ls && cat voluptuous/__init__.py | grep -n version && grep -n \"def _compile_mapping\" -A 190 voluptuous/schema_builder.py"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_01RWEgMC83aCEZ2hHf8VBbJs",
+            "content": "CHANGELOG.md\nCOPYING\nMANIFEST.in\nREADME.md\npytest.ini\nsetup.py\ntox.ini\nvoluptuous\n8:__version__ = '0.14.0'\n319:    def _compile_mapping(self, schema, invalid_msg=None):\n320-        \"\"\"Create validator for given mapping.\"\"\"\n321-        invalid_msg = invalid_msg or 'mapping value'\n322-\n323-        # Keys that may be required\n324-        all_required_keys = set(key for key in schema\n325-                                if key is not Extra\n326-                                and ((self.required\n327-                                      and not isinstance(key, (Optional, Remove)))\n328-                                     or isinstance(key, Required)))\n329-\n330-        # Keys that may have defaults\n331-        all_default_keys = set(key for key in schema\n332-                               if isinstance(key, Required)\n333-                               or isinstance(key, Optional))\n334-\n335-        _compiled_schema = {}\n336-        for skey, svalue in iteritems(schema):\n337-            new_key = self._compile(skey)\n338-            new_value = self._compile(svalue)\n339-            _compiled_schema[skey] = (new_key, new_value)\n340-\n341-        candidates = list(_iterate_mapping_candidates(_compiled_schema))\n342-\n343-        # After we have the list of candidates in the correct order, we want to apply some optimization so that each\n344-        # key in the data being validated will be matched against the relevant schema keys only.\n345-        # No point in matching against different keys\n346-        additional_candidates = []\n347-        candidates_by_key = {}\n348-        for skey, (ckey, cvalue) in candidates:\n349-            if type(skey) in primitive_types:\n350-                candidates_by_key.setdefault(skey, []).append((skey, (ckey, cvalue)))\n351-            elif isinstance(skey, Marker) and type(skey.schema) in primitive_types:\n352-                candidates_by_key.setdefault(skey.schema, []).append((skey, (ckey, cvalue)))\n353-            else:\n354-                # These are wildcards such as 'int', 'str', 'Remove' and others which should be applied to all keys\n355-                additional_candidates.append((skey, (ckey, cvalue)))\n356-\n357-        def validate_mapping(path, iterable, out):\n358-            required_keys = all_required_keys.copy()\n359-\n360-            # Build a map of all provided key-value pairs.\n361-            # The type(out) is used to retain ordering in case a ordered\n362-            # map type is provided as input.\n363-            key_value_map = type(out)()\n364-            for key, value in iterable:\n365-                key_value_map[key] = value\n366-\n367-            # Insert default values for non-existing keys.\n368-            for key in all_default_keys:\n369-                if not isinstance(key.default, Undefined) and \\\n370-                   key.schema not in key_value_map:\n371-                    # A default value has been specified for this missing\n372-                    # key, insert it.\n373-                    key_value_map[key.schema] = key.default()\n374-\n375-            errors = []\n376-            for key, value in key_value_map.items():\n377-                key_path = path + [key]\n378-                remove_key = False\n379-\n380-                # Optimization. Validate against the matching key first, then fallback to the rest\n381-                relevant_candidates = itertools.chain(candidates_by_key.get(key, []), additional_candidates)\n382-\n383-                # compare each given key/value against all compiled key/values\n384-                # schema key, (compiled key, compiled value)\n385-                error = None\n386-                for skey, (ckey, cvalue) in relevant_candidates:\n387-                    try:\n388-                        new_key = ckey(key_path, key)\n389-                    except er.Invalid as e:\n390-                        if len(e.path) > len(key_path):\n391-                            raise\n392-                        if not error or len(e.path) > len(error.path):\n393-                            error = e\n394-                        continue\n395-                    # Backtracking is not performed once a key is selected, so if\n396-                    # the value is invalid we immediately throw an exception.\n397-                    exception_errors = []\n398-                    # check if the key is marked for removal\n399-                    is_remove = new_key is Remove\n400-                    try:\n401-                        cval = cvalue(key_path, value)\n402-                        # include if it's not marked for removal\n403-                        if not is_remove:\n404-                            out[new_key] = cval\n405-                        else:\n406-                            remove_key = True\n407-                            continue\n408-                    except er.MultipleInvalid as e:\n409-                        exception_errors.extend(e.errors)\n410-                    except er.Invalid as e:\n411-                        exception_errors.append(e)\n412-\n413-                    if exception_errors:\n414-                        if is_remove or remove_key:\n415-                            continue\n416-                        for err in exception_errors:\n417-                            if len(err.path) <= len(key_path):\n418-                                err.error_type = invalid_msg\n419-                            errors.append(err)\n420-                        # If there is a validation error for a required\n421-                        # key, this means that the key was provided.\n422-                        # Discard the required key so it does not\n423-                        # create an additional, noisy exception.\n424-                        required_keys.discard(skey)\n425-                        break\n426-\n427-                    # Key and value okay, mark as found in case it was\n428-                    # a Required() field.\n429-                    required_keys.discard(skey)\n430-\n431-                    break\n432-                else:\n433-                    if error:\n434-                        errors.append(error)\n435-                    elif remove_key:\n436-                        # remove key\n437-                        continue\n438-                    elif self.extra == ALLOW_EXTRA:\n439-                        out[key] = value\n440-                    elif self.extra != REMOVE_EXTRA:\n441-                        errors.append(er.Invalid('extra keys not allowed', key_path))\n442-                        # else REMOVE_EXTRA: ignore the key so it's removed from output\n443-\n444-            # for any required keys left that weren't found and don't have defaults:\n445-            for key in required_keys:\n446-                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n447-                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n448-            if errors:\n449-                raise er.MultipleInvalid(errors)\n450-\n451-            return out\n452-\n453-        return validate_mapping\n454-\n455-    def _compile_object(self, schema):\n456-        \"\"\"Validate an object.\n457-\n458-        Has the same behavior as dictionary validator but work with object\n459-        attributes.\n460-\n461-        For example:\n462-\n463-            >>> class Structure(object):\n464-            ...     def __init__(self, one=None, three=None):\n465-            ...         self.one = one\n466-            ...         self.three = three\n467-            ...\n468-            >>> validate = Schema(Object({'one': 'two', 'three': 'four'}, cls=Structure))\n469-            >>> with raises(er.MultipleInvalid, \"not a valid value for object value @ data['one']\"):\n470-            ...   validate(Structure(one='three'))\n471-\n472-        \"\"\"\n473-        base_validate = self._compile_mapping(\n474-            schema, invalid_msg='object value')\n475-\n476-        def validate_object(path, data):\n477-            if schema.cls is not UNDEFINED and not isinstance(data, schema.cls):\n478-                raise er.ObjectInvalid('expected a {0!r}'.format(schema.cls), path)\n479-            iterable = _iterate_object(data)\n480-            iterable = ifilter(lambda item: item[1] is not None, iterable)\n481-            out = base_validate(path, iterable, {})\n482-            return type(data)(**out)\n483-\n484-        return validate_object\n485-\n486-    def _compile_dict(self, schema):\n487-        \"\"\"Validate a dictionary.\n488-\n489-        A dictionary schema can contain a set of values, or at most one\n490-        validator function/type.\n491-\n492-        A dictionary schema will only validate a dictionary:\n493-\n494-            >>> validate = Schema({})\n495-            >>> with raises(er.MultipleInvalid, 'expected a dictionary'):\n496-            ...   validate([])\n497-\n498-        An invalid dictionary value:\n499-\n500-            >>> validate = Schema({'one': 'two', 'three': 'four'})\n501-            >>> with raises(er.MultipleInvalid, \"not a valid value for dictionary value @ data['one']\"):\n502-            ...   validate({'one': 'three'})\n503-\n504-        An invalid key:\n505-\n506-            >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data['two']\"):\n507-            ...   validate({'two': 'three'})\n508-\n509-\n\n[stdout]\nCHANGELOG.md\nCOPYING\nMANIFEST.in\nREADME.md\npytest.ini\nsetup.py\ntox.ini\nvoluptuous\n8:__version__ = '0.14.0'\n319:    def _compile_mapping(self, schema, invalid_msg=None):\n320-        \"\"\"Create validator for given mapping.\"\"\"\n321-        invalid_msg = invalid_msg or 'mapping value'\n322-\n323-        # Keys that may be required\n324-        all_required_keys = set(key for key in schema\n325-                                if key is not Extra\n326-                                and ((self.required\n327-                                      and not isinstance(key, (Optional, Remove)))\n328-                                     or isinstance(key, Required)))\n329-\n330-        # Keys that may have defaults\n331-        all_default_keys = set(key for key in schema\n332-                               if isinstance(key, Required)\n333-                               or isinstance(key, Optional))\n334-\n335-        _compiled_schema = {}\n336-        for skey, svalue in iteritems(schema):\n337-            new_key = self._compile(skey)\n338-            new_value = self._compile(svalue)\n339-            _compiled_schema[skey] = (new_key, new_value)\n340-\n341-        candidates = list(_iterate_mapping_candidates(_compiled_schema))\n342-\n343-        # After we have the list of candidates in the correct order, we want to apply some optimization so that each\n344-        # key in the data being validated will be matched against the relevant schema keys only.\n345-        # No point in matching against different keys\n346-        additional_candidates = []\n347-        candidates_by_key = {}\n348-        for skey, (ckey, cvalue) in candidates:\n349-            if type(skey) in primitive_types:\n350-                candidates_by_key.setdefault(skey, []).append((skey, (ckey, cvalue)))\n351-            elif isinstance(skey, Marker) and type(skey.schema) in primitive_types:\n352-                candidates_by_key.setdefault(skey.schema, []).append((skey, (ckey, cvalue)))\n353-            else:\n354-                # These are wildcards such as 'int', 'str', 'Remove' and others which should be applied to all keys\n355-                additional_candidates.append((skey, (ckey, cvalue)))\n356-\n357-        def validate_mapping(path, iterable, out):\n358-            required_keys = all_required_keys.copy()\n359-\n360-            # Build a map of all provided key-value pairs.\n361-            # The type(out) is used to retain ordering in case a ordered\n362-            # map type is provided as input.\n363-            key_value_map = type(out)()\n364-            for key, value in iterable:\n365-                key_value_map[key] = value\n366-\n367-            # Insert default values for non-existing keys.\n368-            for key in all_default_keys:\n369-                if not isinstance(key.default, Undefined) and \\\n370-                   key.schema not in key_value_map:\n371-                    # A default value has been specified for this missing\n372-                    # key, insert it.\n373-                    key_value_map[key.schema] = key.default()\n374-\n375-            errors = []\n376-            for key, value in key_value_map.items():\n377-                key_path = path + [key]\n378-                remove_key = False\n379-\n380-                # Optimization. Validate against the matching key first, then fallback to the rest\n381-                relevant_candidates = itertools.chain(candidates_by_key.get(key, []), additional_candidates)\n382-\n383-                # compare each given key/value against all compiled key/values\n384-                # schema key, (compiled key, compiled value)\n385-                error = None\n386-                for skey, (ckey, cvalue) in relevant_candidates:\n387-                    try:\n388-                        new_key = ckey(key_path, key)\n389-                    except er.Invalid as e:\n390-                        if len(e.path) > len(key_path):\n391-                            raise\n392-                        if not error or len(e.path) > len(error.path):\n393-                            error = e\n394-                        continue\n395-                    # Backtracking is not performed once a key is selected, so if\n396-                    # the value is invalid we immediately throw an exception.\n397-                    exception_errors = []\n398-                    # check if the key is marked for removal\n399-                    is_remove = new_key is Remove\n400-                    try:\n401-                        cval = cvalue(key_path, value)\n402-                        # include if it's not marked for removal\n403-                        if not is_remove:\n404-                            out[new_key] = cval\n405-                        else:\n406-                            remove_key = True\n407-                            continue\n408-                    except er.MultipleInvalid as e:\n409-                        exception_errors.extend(e.errors)\n410-                    except er.Invalid as e:\n411-                        exception_errors.append(e)\n412-\n413-                    if exception_errors:\n414-                        if is_remove or remove_key:\n415-                            continue\n416-                        for err in exception_errors:\n417-                            if len(err.path) <= len(key_path):\n418-                                err.error_type = invalid_msg\n419-                            errors.append(err)\n420-                        # If there is a validation error for a required\n421-                        # key, this means that the key was provided.\n422-                        # Discard the required key so it does not\n423-                        # create an additional, noisy exception.\n424-                        required_keys.discard(skey)\n425-                        break\n426-\n427-                    # Key and value okay, mark as found in case it was\n428-                    # a Required() field.\n429-                    required_keys.discard(skey)\n430-\n431-                    break\n432-                else:\n433-                    if error:\n434-                        errors.append(error)\n435-                    elif remove_key:\n436-                        # remove key\n437-                        continue\n438-                    elif self.extra == ALLOW_EXTRA:\n439-                        out[key] = value\n440-                    elif self.extra != REMOVE_EXTRA:\n441-                        errors.append(er.Invalid('extra keys not allowed', key_path))\n442-                        # else REMOVE_EXTRA: ignore the key so it's removed from output\n443-\n444-            # for any required keys left that weren't found and don't have defaults:\n445-            for key in required_keys:\n446-                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n447-                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n448-            if errors:\n449-                raise er.MultipleInvalid(errors)\n450-\n451-            return out\n452-\n453-        return validate_mapping\n454-\n455-    def _compile_object(self, schema):\n456-        \"\"\"Validate an object.\n457-\n458-        Has the same behavior as dictionary validator but work with object\n459-        attributes.\n460-\n461-        For example:\n462-\n463-            >>> class Structure(object):\n464-            ...     def __init__(self, one=None, three=None):\n465-            ...         self.one = one\n466-            ...         self.three = three\n467-            ...\n468-            >>> validate = Schema(Object({'one': 'two', 'three': 'four'}, cls=Structure))\n469-            >>> with raises(er.MultipleInvalid, \"not a valid value for object value @ data['one']\"):\n470-            ...   validate(Structure(one='three'))\n471-\n472-        \"\"\"\n473-        base_validate = self._compile_mapping(\n474-            schema, invalid_msg='object value')\n475-\n476-        def validate_object(path, data):\n477-            if schema.cls is not UNDEFINED and not isinstance(data, schema.cls):\n478-                raise er.ObjectInvalid('expected a {0!r}'.format(schema.cls), path)\n479-            iterable = _iterate_object(data)\n480-            iterable = ifilter(lambda item: item[1] is not None, iterable)\n481-            out = base_validate(path, iterable, {})\n482-            return type(data)(**out)\n483-\n484-        return validate_object\n485-\n486-    def _compile_dict(self, schema):\n487-        \"\"\"Validate a dictionary.\n488-\n489-        A dictionary schema can contain a set of values, or at most one\n490-        validator function/type.\n491-\n492-        A dictionary schema will only validate a dictionary:\n493-\n494-            >>> validate = Schema({})\n495-            >>> with raises(er.MultipleInvalid, 'expected a dictionary'):\n496-            ...   validate([])\n497-\n498-        An invalid dictionary value:\n499-\n500-            >>> validate = Schema({'one': 'two', 'three': 'four'})\n501-            >>> with raises(er.MultipleInvalid, \"not a valid value for dictionary value @ data['one']\"):\n502-            ...   validate({'one': 'three'})\n503-\n504-        An invalid key:\n505-\n506-            >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data['two']\"):\n507-            ...   validate({'two': 'three'})\n508-\n509-\n[metadata] {\"noOutputExpected\": false}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "CHANGELOG.md\nCOPYING\nMANIFEST.in\nREADME.md\npytest.ini\nsetup.py\ntox.ini\nvoluptuous\n8:__version__ = '0.14.0'\n319:    def _compile_mapping(self, schema, invalid_msg=None):\n320-        \"\"\"Create validator for given mapping.\"\"\"\n321-        invalid_msg = invalid_msg or 'mapping value'\n322-\n323-        # Keys that may be required\n324-        all_required_keys = set(key for key in schema\n325-                                if key is not Extra\n326-                                and ((self.required\n327-                                      and not isinstance(key, (Optional, Remove)))\n328-                                     or isinstance(key, Required)))\n329-\n330-        # Keys that may have defaults\n331-        all_default_keys = set(key for key in schema\n332-                               if isinstance(key, Required)\n333-                               or isinstance(key, Optional))\n334-\n335-        _compiled_schema = {}\n336-        for skey, svalue in iteritems(schema):\n337-            new_key = self._compile(skey)\n338-            new_value = self._compile(svalue)\n339-            _compiled_schema[skey] = (new_key, new_value)\n340-\n341-        candidates = list(_iterate_mapping_candidates(_compiled_schema))\n342-\n343-        # After we have the list of candidates in the correct order, we want to apply some optimization so that each\n344-        # key in the data being validated will be matched against the relevant schema keys only.\n345-        # No point in matching against different keys\n346-        additional_candidates = []\n347-        candidates_by_key = {}\n348-        for skey, (ckey, cvalue) in candidates:\n349-            if type(skey) in primitive_types:\n350-                candidates_by_key.setdefault(skey, []).append((skey, (ckey, cvalue)))\n351-            elif isinstance(skey, Marker) and type(skey.schema) in primitive_types:\n352-                candidates_by_key.setdefault(skey.schema, []).append((skey, (ckey, cvalue)))\n353-            else:\n354-                # These are wildcards such as 'int', 'str', 'Remove' and others which should be applied to all keys\n355-                additional_candidates.append((skey, (ckey, cvalue)))\n356-\n357-        def validate_mapping(path, iterable, out):\n358-            required_keys = all_required_keys.copy()\n359-\n360-            # Build a map of all provided key-value pairs.\n361-            # The type(out) is used to retain ordering in case a ordered\n362-            # map type is provided as input.\n363-            key_value_map = type(out)()\n364-            for key, value in iterable:\n365-                key_value_map[key] = value\n366-\n367-            # Insert default values for non-existing keys.\n368-            for key in all_default_keys:\n369-                if not isinstance(key.default, Undefined) and \\\n370-                   key.schema not in key_value_map:\n371-                    # A default value has been specified for this missing\n372-                    # key, insert it.\n373-                    key_value_map[key.schema] = key.default()\n374-\n375-            errors = []\n376-            for key, value in key_value_map.items():\n377-                key_path = path + [key]\n378-                remove_key = False\n379-\n380-                # Optimization. Validate against the matching key first, then fallback to the rest\n381-                relevant_candidates = itertools.chain(candidates_by_key.get(key, []), additional_candidates)\n382-\n383-                # compare each given key/value against all compiled key/values\n384-                # schema key, (compiled key, compiled value)\n385-                error = None\n386-                for skey, (ckey, cvalue) in relevant_candidates:\n387-                    try:\n388-                        new_key = ckey(key_path, key)\n389-                    except er.Invalid as e:\n390-                        if len(e.path) > len(key_path):\n391-                            raise\n392-                        if not error or len(e.path) > len(error.path):\n393-                            error = e\n394-                        continue\n395-                    # Backtracking is not performed once a key is selected, so if\n396-                    # the value is invalid we immediately throw an exception.\n397-                    exception_errors = []\n398-                    # check if the key is marked for removal\n399-                    is_remove = new_key is Remove\n400-                    try:\n401-                        cval = cvalue(key_path, value)\n402-                        # include if it's not marked for removal\n403-                        if not is_remove:\n404-                            out[new_key] = cval\n405-                        else:\n406-                            remove_key = True\n407-                            continue\n408-                    except er.MultipleInvalid as e:\n409-                        exception_errors.extend(e.errors)\n410-                    except er.Invalid as e:\n411-                        exception_errors.append(e)\n412-\n413-                    if exception_errors:\n414-                        if is_remove or remove_key:\n415-                            continue\n416-                        for err in exception_errors:\n417-                            if len(err.path) <= len(key_path):\n418-                                err.error_type = invalid_msg\n419-                            errors.append(err)\n420-                        # If there is a validation error for a required\n421-                        # key, this means that the key was provided.\n422-                        # Discard the required key so it does not\n423-                        # create an additional, noisy exception.\n424-                        required_keys.discard(skey)\n425-                        break\n426-\n427-                    # Key and value okay, mark as found in case it was\n428-                    # a Required() field.\n429-                    required_keys.discard(skey)\n430-\n431-                    break\n432-                else:\n433-                    if error:\n434-                        errors.append(error)\n435-                    elif remove_key:\n436-                        # remove key\n437-                        continue\n438-                    elif self.extra == ALLOW_EXTRA:\n439-                        out[key] = value\n440-                    elif self.extra != REMOVE_EXTRA:\n441-                        errors.append(er.Invalid('extra keys not allowed', key_path))\n442-                        # else REMOVE_EXTRA: ignore the key so it's removed from output\n443-\n444-            # for any required keys left that weren't found and don't have defaults:\n445-            for key in required_keys:\n446-                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n447-                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n448-            if errors:\n449-                raise er.MultipleInvalid(errors)\n450-\n451-            return out\n452-\n453-        return validate_mapping\n454-\n455-    def _compile_object(self, schema):\n456-        \"\"\"Validate an object.\n457-\n458-        Has the same behavior as dictionary validator but work with object\n459-        attributes.\n460-\n461-        For example:\n462-\n463-            >>> class Structure(object):\n464-            ...     def __init__(self, one=None, three=None):\n465-            ...         self.one = one\n466-            ...         self.three = three\n467-            ...\n468-            >>> validate = Schema(Object({'one': 'two', 'three': 'four'}, cls=Structure))\n469-            >>> with raises(er.MultipleInvalid, \"not a valid value for object value @ data['one']\"):\n470-            ...   validate(Structure(one='three'))\n471-\n472-        \"\"\"\n473-        base_validate = self._compile_mapping(\n474-            schema, invalid_msg='object value')\n475-\n476-        def validate_object(path, data):\n477-            if schema.cls is not UNDEFINED and not isinstance(data, schema.cls):\n478-                raise er.ObjectInvalid('expected a {0!r}'.format(schema.cls), path)\n479-            iterable = _iterate_object(data)\n480-            iterable = ifilter(lambda item: item[1] is not None, iterable)\n481-            out = base_validate(path, iterable, {})\n482-            return type(data)(**out)\n483-\n484-        return validate_object\n485-\n486-    def _compile_dict(self, schema):\n487-        \"\"\"Validate a dictionary.\n488-\n489-        A dictionary schema can contain a set of values, or at most one\n490-        validator function/type.\n491-\n492-        A dictionary schema will only validate a dictionary:\n493-\n494-            >>> validate = Schema({})\n495-            >>> with raises(er.MultipleInvalid, 'expected a dictionary'):\n496-            ...   validate([])\n497-\n498-        An invalid dictionary value:\n499-\n500-            >>> validate = Schema({'one': 'two', 'three': 'four'})\n501-            >>> with raises(er.MultipleInvalid, \"not a valid value for dictionary value @ data['one']\"):\n502-            ...   validate({'one': 'three'})\n503-\n504-        An invalid key:\n505-\n506-            >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data['two']\"):\n507-            ...   validate({'two': 'three'})\n508-\n509-",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_01RWEgMC83aCEZ2hHf8VBbJs",
+                  "type": "tool_result",
+                  "content": "CHANGELOG.md\nCOPYING\nMANIFEST.in\nREADME.md\npytest.ini\nsetup.py\ntox.ini\nvoluptuous\n8:__version__ = '0.14.0'\n319:    def _compile_mapping(self, schema, invalid_msg=None):\n320-        \"\"\"Create validator for given mapping.\"\"\"\n321-        invalid_msg = invalid_msg or 'mapping value'\n322-\n323-        # Keys that may be required\n324-        all_required_keys = set(key for key in schema\n325-                                if key is not Extra\n326-                                and ((self.required\n327-                                      and not isinstance(key, (Optional, Remove)))\n328-                                     or isinstance(key, Required)))\n329-\n330-        # Keys that may have defaults\n331-        all_default_keys = set(key for key in schema\n332-                               if isinstance(key, Required)\n333-                               or isinstance(key, Optional))\n334-\n335-        _compiled_schema = {}\n336-        for skey, svalue in iteritems(schema):\n337-            new_key = self._compile(skey)\n338-            new_value = self._compile(svalue)\n339-            _compiled_schema[skey] = (new_key, new_value)\n340-\n341-        candidates = list(_iterate_mapping_candidates(_compiled_schema))\n342-\n343-        # After we have the list of candidates in the correct order, we want to apply some optimization so that each\n344-        # key in the data being validated will be matched against the relevant schema keys only.\n345-        # No point in matching against different keys\n346-        additional_candidates = []\n347-        candidates_by_key = {}\n348-        for skey, (ckey, cvalue) in candidates:\n349-            if type(skey) in primitive_types:\n350-                candidates_by_key.setdefault(skey, []).append((skey, (ckey, cvalue)))\n351-            elif isinstance(skey, Marker) and type(skey.schema) in primitive_types:\n352-                candidates_by_key.setdefault(skey.schema, []).append((skey, (ckey, cvalue)))\n353-            else:\n354-                # These are wildcards such as 'int', 'str', 'Remove' and others which should be applied to all keys\n355-                additional_candidates.append((skey, (ckey, cvalue)))\n356-\n357-        def validate_mapping(path, iterable, out):\n358-            required_keys = all_required_keys.copy()\n359-\n360-            # Build a map of all provided key-value pairs.\n361-            # The type(out) is used to retain ordering in case a ordered\n362-            # map type is provided as input.\n363-            key_value_map = type(out)()\n364-            for key, value in iterable:\n365-                key_value_map[key] = value\n366-\n367-            # Insert default values for non-existing keys.\n368-            for key in all_default_keys:\n369-                if not isinstance(key.default, Undefined) and \\\n370-                   key.schema not in key_value_map:\n371-                    # A default value has been specified for this missing\n372-                    # key, insert it.\n373-                    key_value_map[key.schema] = key.default()\n374-\n375-            errors = []\n376-            for key, value in key_value_map.items():\n377-                key_path = path + [key]\n378-                remove_key = False\n379-\n380-                # Optimization. Validate against the matching key first, then fallback to the rest\n381-                relevant_candidates = itertools.chain(candidates_by_key.get(key, []), additional_candidates)\n382-\n383-                # compare each given key/value against all compiled key/values\n384-                # schema key, (compiled key, compiled value)\n385-                error = None\n386-                for skey, (ckey, cvalue) in relevant_candidates:\n387-                    try:\n388-                        new_key = ckey(key_path, key)\n389-                    except er.Invalid as e:\n390-                        if len(e.path) > len(key_path):\n391-                            raise\n392-                        if not error or len(e.path) > len(error.path):\n393-                            error = e\n394-                        continue\n395-                    # Backtracking is not performed once a key is selected, so if\n396-                    # the value is invalid we immediately throw an exception.\n397-                    exception_errors = []\n398-                    # check if the key is marked for removal\n399-                    is_remove = new_key is Remove\n400-                    try:\n401-                        cval = cvalue(key_path, value)\n402-                        # include if it's not marked for removal\n403-                        if not is_remove:\n404-                            out[new_key] = cval\n405-                        else:\n406-                            remove_key = True\n407-                            continue\n408-                    except er.MultipleInvalid as e:\n409-                        exception_errors.extend(e.errors)\n410-                    except er.Invalid as e:\n411-                        exception_errors.append(e)\n412-\n413-                    if exception_errors:\n414-                        if is_remove or remove_key:\n415-                            continue\n416-                        for err in exception_errors:\n417-                            if len(err.path) <= len(key_path):\n418-                                err.error_type = invalid_msg\n419-                            errors.append(err)\n420-                        # If there is a validation error for a required\n421-                        # key, this means that the key was provided.\n422-                        # Discard the required key so it does not\n423-                        # create an additional, noisy exception.\n424-                        required_keys.discard(skey)\n425-                        break\n426-\n427-                    # Key and value okay, mark as found in case it was\n428-                    # a Required() field.\n429-                    required_keys.discard(skey)\n430-\n431-                    break\n432-                else:\n433-                    if error:\n434-                        errors.append(error)\n435-                    elif remove_key:\n436-                        # remove key\n437-                        continue\n438-                    elif self.extra == ALLOW_EXTRA:\n439-                        out[key] = value\n440-                    elif self.extra != REMOVE_EXTRA:\n441-                        errors.append(er.Invalid('extra keys not allowed', key_path))\n442-                        # else REMOVE_EXTRA: ignore the key so it's removed from output\n443-\n444-            # for any required keys left that weren't found and don't have defaults:\n445-            for key in required_keys:\n446-                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n447-                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n448-            if errors:\n449-                raise er.MultipleInvalid(errors)\n450-\n451-            return out\n452-\n453-        return validate_mapping\n454-\n455-    def _compile_object(self, schema):\n456-        \"\"\"Validate an object.\n457-\n458-        Has the same behavior as dictionary validator but work with object\n459-        attributes.\n460-\n461-        For example:\n462-\n463-            >>> class Structure(object):\n464-            ...     def __init__(self, one=None, three=None):\n465-            ...         self.one = one\n466-            ...         self.three = three\n467-            ...\n468-            >>> validate = Schema(Object({'one': 'two', 'three': 'four'}, cls=Structure))\n469-            >>> with raises(er.MultipleInvalid, \"not a valid value for object value @ data['one']\"):\n470-            ...   validate(Structure(one='three'))\n471-\n472-        \"\"\"\n473-        base_validate = self._compile_mapping(\n474-            schema, invalid_msg='object value')\n475-\n476-        def validate_object(path, data):\n477-            if schema.cls is not UNDEFINED and not isinstance(data, schema.cls):\n478-                raise er.ObjectInvalid('expected a {0!r}'.format(schema.cls), path)\n479-            iterable = _iterate_object(data)\n480-            iterable = ifilter(lambda item: item[1] is not None, iterable)\n481-            out = base_validate(path, iterable, {})\n482-            return type(data)(**out)\n483-\n484-        return validate_object\n485-\n486-    def _compile_dict(self, schema):\n487-        \"\"\"Validate a dictionary.\n488-\n489-        A dictionary schema can contain a set of values, or at most one\n490-        validator function/type.\n491-\n492-        A dictionary schema will only validate a dictionary:\n493-\n494-            >>> validate = Schema({})\n495-            >>> with raises(er.MultipleInvalid, 'expected a dictionary'):\n496-            ...   validate([])\n497-\n498-        An invalid dictionary value:\n499-\n500-            >>> validate = Schema({'one': 'two', 'three': 'four'})\n501-            >>> with raises(er.MultipleInvalid, \"not a valid value for dictionary value @ data['one']\"):\n502-            ...   validate({'one': 'three'})\n503-\n504-        An invalid key:\n505-\n506-            >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data['two']\"):\n507-            ...   validate({'two': 'three'})\n508-\n509-",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 19137,
+        "completion_tokens": 111,
+        "cached_tokens": 13335,
+        "cost_usd": 0.033895,
+        "extra": {
+          "cache_creation_input_tokens": 5800,
+          "cache_read_input_tokens": 13335,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 5800,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-03T19:08:06.065Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_01W6nBaeDBJ4Uv2JY545efw7",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "cd voluptuous; grep -n \"^class Marker\" -A 50 schema_builder.py; grep -n \"^class Required\" -A 45 schema_builder.py; grep -n \"class In\\b\\|class NotIn\" -A 30 validators.py; grep -n \"0.14\\|python_requires\\|Programming\" ../setup.py; head -30 ../CHANGELOG.md"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "cd voluptuous; grep -n \"^class Marker\" -A 50 schema_builder.py; grep -n \"^class Required\" -A 45 schema_builder.py; grep -n \"class In\\b\\|class NotIn\" -A 30 validators.py; grep -n \"0.14\\|python_requires\\|Programming\" ../setup.py; head -30 ../CHANGELOG.md"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_01W6nBaeDBJ4Uv2JY545efw7",
+            "content": "993:class Marker(object):\n994-    \"\"\"Mark nodes for special treatment.\"\"\"\n995-\n996-    def __init__(self, schema_: Schemable, msg: typing.Optional[str] = None, description: typing.Optional[str] = None) -> None:\n997-        self.schema = schema_\n998-        self._schema = Schema(schema_)\n999-        self.msg = msg\n1000-        self.description = description\n1001-\n1002-    def __call__(self, v):\n1003-        try:\n1004-            return self._schema(v)\n1005-        except er.Invalid as e:\n1006-            if not self.msg or len(e.path) > 1:\n1007-                raise\n1008-            raise er.Invalid(self.msg)\n1009-\n1010-    def __str__(self):\n1011-        return str(self.schema)\n1012-\n1013-    def __repr__(self):\n1014-        return repr(self.schema)\n1015-\n1016-    def __lt__(self, other):\n1017-        if isinstance(other, Marker):\n1018-            return self.schema < other.schema\n1019-        return self.schema < other\n1020-\n1021-    def __hash__(self):\n1022-        return hash(self.schema)\n1023-\n1024-    def __eq__(self, other):\n1025-        return self.schema == other\n1026-\n1027-    def __ne__(self, other):\n1028-        return not (self.schema == other)\n1029-\n1030-\n1031-class Optional(Marker):\n1032-    \"\"\"Mark a node in the schema as optional, and optionally provide a default\n1033-\n1034-    >>> schema = Schema({Optional('key'): str})\n1035-    >>> schema({})\n1036-    {}\n1037-    >>> schema = Schema({Optional('key', default='value'): str})\n1038-    >>> schema({})\n1039-    {'key': 'value'}\n1040-    >>> schema = Schema({Optional('key', default=list): list})\n1041-    >>> schema({})\n1042-    {'key': []}\n1043-\n1152:class Required(Marker):\n1153-    \"\"\"Mark a node in the schema as being required, and optionally provide a default value.\n1154-\n1155-    >>> schema = Schema({Required('key'): str})\n1156-    >>> with raises(er.MultipleInvalid, \"required key not provided @ data['key']\"):\n1157-    ...   schema({})\n1158-\n1159-    >>> schema = Schema({Required('key', default='value'): str})\n1160-    >>> schema({})\n1161-    {'key': 'value'}\n1162-    >>> schema = Schema({Required('key', default=list): list})\n1163-    >>> schema({})\n1164-    {'key': []}\n1165-    \"\"\"\n1166-\n1167-    def __init__(self, schema: Schemable, msg: typing.Optional[str] = None, default=UNDEFINED, description: typing.Optional[str] = None) -> None:\n1168-        super(Required, self).__init__(schema, msg=msg,\n1169-                                       description=description)\n1170-        self.default = default_factory(default)\n1171-\n1172-\n1173-class Remove(Marker):\n1174-    \"\"\"Mark a node in the schema to be removed and excluded from the validated\n1175-    output. Keys that fail validation will not raise ``Invalid``. Instead, these\n1176-    keys will be treated as extras.\n1177-\n1178-    >>> schema = Schema({str: int, Remove(int): str})\n1179-    >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data[1]\"):\n1180-    ...    schema({'keep': 1, 1: 1.0})\n1181-    >>> schema({1: 'red', 'red': 1, 2: 'green'})\n1182-    {'red': 1}\n1183-    >>> schema = Schema([int, Remove(float), Extra])\n1184-    >>> schema([1, 2, 3, 4.0, 5, 6.0, '7'])\n1185-    [1, 2, 3, 5, '7']\n1186-    \"\"\"\n1187-\n1188-    def __call__(self, schema: Schemable):\n1189-        super(Remove, self).__call__(schema)\n1190-        return self.__class__\n1191-\n1192-    def __repr__(self):\n1193-        return \"Remove(%r)\" % (self.schema,)\n1194-\n1195-    def __hash__(self):\n1196-        return object.__hash__(self)\n1197-\n755:class In(object):\n756-    \"\"\"Validate that a value is in a collection.\"\"\"\n757-\n758-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n759-        self.container = container\n760-        self.msg = msg\n761-\n762-    def __call__(self, v):\n763-        try:\n764-            check = v not in self.container\n765-        except TypeError:\n766-            check = True\n767-        if check:\n768-            raise InInvalid(self.msg\n769-                            or 'value must be one of {}'.format(sorted(self.container)))\n770-        return v\n771-\n772-    def __repr__(self):\n773-        return 'In(%s)' % (self.container,)\n774-\n775-\n776:class NotIn(object):\n777-    \"\"\"Validate that a value is not in a collection.\"\"\"\n778-\n779-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n780-        self.container = container\n781-        self.msg = msg\n782-\n783-    def __call__(self, v):\n784-        try:\n785-            check = v in self.container\n786-        except TypeError:\n787-            check = True\n788-        if check:\n789-            raise NotInInvalid(self.msg\n790-                               or 'value must not be one of {}'.format(sorted(self.container)))\n791-        return v\n792-\n793-    def __repr__(self):\n794-        return 'NotIn(%s)' % (self.container,)\n795-\n796-\n797-class Contains(object):\n798-    \"\"\"Validate that the given schema element is in the sequence being validated.\n799-\n800-    >>> s = Contains(1)\n801-    >>> s([3, 2, 1])\n802-    [3, 2, 1]\n803-    >>> with raises(ContainsInvalid, 'value is not allowed'):\n804-    ...   s([3, 2])\n805-    \"\"\"\n806-\n34:        'Programming Language :: Python :: 2',\n35:        'Programming Language :: Python :: 2.7',\n36:        'Programming Language :: Python :: 3',\n37:        'Programming Language :: Python :: 3.6',\n38:        'Programming Language :: Python :: 3.7',\n39:        'Programming Language :: Python :: 3.8',\n40:        'Programming Language :: Python :: 3.9',\n41:        'Programming Language :: Python :: 3.10',\n# Changelog\n\n## [0.14.0]\n\n**Fixes**:\n* [#470](https://github.com/alecthomas/voluptuous/pull/470): Fix a few code comment typos\n* [#472](https://github.com/alecthomas/voluptuous/pull/472): Change to SPDX conform license string\n\n\n**New**:\n* [#475](https://github.com/alecthomas/voluptuous/pull/475): Add typing information\n* [#478](https://github.com/alecthomas/voluptuous/pull/478): Fix new type hint of schemas, for example for `Required('key')`\n* [#486](https://github.com/alecthomas/voluptuous/pull/486): Fix new type hints and enable `mypy`\n* [#479](https://github.com/alecthomas/voluptuous/pull/479): Allow error reporting on keys\n\n**Changes**:\n* [#476](https://github.com/alecthomas/voluptuous/pull/476): Set static PyPI project description\n* [#482](https://github.com/alecthomas/voluptuous/pull/482): Remove Travis build status badge\n\n## [0.13.1]\n\n**Fixes**:\n\n- [#439](https://github.com/alecthomas/voluptuous/pull/454): Ignore `Enum` if it is unavailable\n- [#456](https://github.com/alecthomas/voluptuous/pull/456): Fix email regex match for Python 2.7\n\n**New**:\n\n- [#457](https://github.com/alecthomas/voluptuous/pull/457): Enable github actions\n- [#462](https://github.com/alecthomas/voluptuous/pull/462): Convert codebase to adhere to `flake8` W504 (PEP 8)\n\n[stdout]\n993:class Marker(object):\n994-    \"\"\"Mark nodes for special treatment.\"\"\"\n995-\n996-    def __init__(self, schema_: Schemable, msg: typing.Optional[str] = None, description: typing.Optional[str] = None) -> None:\n997-        self.schema = schema_\n998-        self._schema = Schema(schema_)\n999-        self.msg = msg\n1000-        self.description = description\n1001-\n1002-    def __call__(self, v):\n1003-        try:\n1004-            return self._schema(v)\n1005-        except er.Invalid as e:\n1006-            if not self.msg or len(e.path) > 1:\n1007-                raise\n1008-            raise er.Invalid(self.msg)\n1009-\n1010-    def __str__(self):\n1011-        return str(self.schema)\n1012-\n1013-    def __repr__(self):\n1014-        return repr(self.schema)\n1015-\n1016-    def __lt__(self, other):\n1017-        if isinstance(other, Marker):\n1018-            return self.schema < other.schema\n1019-        return self.schema < other\n1020-\n1021-    def __hash__(self):\n1022-        return hash(self.schema)\n1023-\n1024-    def __eq__(self, other):\n1025-        return self.schema == other\n1026-\n1027-    def __ne__(self, other):\n1028-        return not (self.schema == other)\n1029-\n1030-\n1031-class Optional(Marker):\n1032-    \"\"\"Mark a node in the schema as optional, and optionally provide a default\n1033-\n1034-    >>> schema = Schema({Optional('key'): str})\n1035-    >>> schema({})\n1036-    {}\n1037-    >>> schema = Schema({Optional('key', default='value'): str})\n1038-    >>> schema({})\n1039-    {'key': 'value'}\n1040-    >>> schema = Schema({Optional('key', default=list): list})\n1041-    >>> schema({})\n1042-    {'key': []}\n1043-\n1152:class Required(Marker):\n1153-    \"\"\"Mark a node in the schema as being required, and optionally provide a default value.\n1154-\n1155-    >>> schema = Schema({Required('key'): str})\n1156-    >>> with raises(er.MultipleInvalid, \"required key not provided @ data['key']\"):\n1157-    ...   schema({})\n1158-\n1159-    >>> schema = Schema({Required('key', default='value'): str})\n1160-    >>> schema({})\n1161-    {'key': 'value'}\n1162-    >>> schema = Schema({Required('key', default=list): list})\n1163-    >>> schema({})\n1164-    {'key': []}\n1165-    \"\"\"\n1166-\n1167-    def __init__(self, schema: Schemable, msg: typing.Optional[str] = None, default=UNDEFINED, description: typing.Optional[str] = None) -> None:\n1168-        super(Required, self).__init__(schema, msg=msg,\n1169-                                       description=description)\n1170-        self.default = default_factory(default)\n1171-\n1172-\n1173-class Remove(Marker):\n1174-    \"\"\"Mark a node in the schema to be removed and excluded from the validated\n1175-    output. Keys that fail validation will not raise ``Invalid``. Instead, these\n1176-    keys will be treated as extras.\n1177-\n1178-    >>> schema = Schema({str: int, Remove(int): str})\n1179-    >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data[1]\"):\n1180-    ...    schema({'keep': 1, 1: 1.0})\n1181-    >>> schema({1: 'red', 'red': 1, 2: 'green'})\n1182-    {'red': 1}\n1183-    >>> schema = Schema([int, Remove(float), Extra])\n1184-    >>> schema([1, 2, 3, 4.0, 5, 6.0, '7'])\n1185-    [1, 2, 3, 5, '7']\n1186-    \"\"\"\n1187-\n1188-    def __call__(self, schema: Schemable):\n1189-        super(Remove, self).__call__(schema)\n1190-        return self.__class__\n1191-\n1192-    def __repr__(self):\n1193-        return \"Remove(%r)\" % (self.schema,)\n1194-\n1195-    def __hash__(self):\n1196-        return object.__hash__(self)\n1197-\n755:class In(object):\n756-    \"\"\"Validate that a value is in a collection.\"\"\"\n757-\n758-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n759-        self.container = container\n760-        self.msg = msg\n761-\n762-    def __call__(self, v):\n763-        try:\n764-            check = v not in self.container\n765-        except TypeError:\n766-            check = True\n767-        if check:\n768-            raise InInvalid(self.msg\n769-                            or 'value must be one of {}'.format(sorted(self.container)))\n770-        return v\n771-\n772-    def __repr__(self):\n773-        return 'In(%s)' % (self.container,)\n774-\n775-\n776:class NotIn(object):\n777-    \"\"\"Validate that a value is not in a collection.\"\"\"\n778-\n779-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n780-        self.container = container\n781-        self.msg = msg\n782-\n783-    def __call__(self, v):\n784-        try:\n785-            check = v in self.container\n786-        except TypeError:\n787-            check = True\n788-        if check:\n789-            raise NotInInvalid(self.msg\n790-                               or 'value must not be one of {}'.format(sorted(self.container)))\n791-        return v\n792-\n793-    def __repr__(self):\n794-        return 'NotIn(%s)' % (self.container,)\n795-\n796-\n797-class Contains(object):\n798-    \"\"\"Validate that the given schema element is in the sequence being validated.\n799-\n800-    >>> s = Contains(1)\n801-    >>> s([3, 2, 1])\n802-    [3, 2, 1]\n803-    >>> with raises(ContainsInvalid, 'value is not allowed'):\n804-    ...   s([3, 2])\n805-    \"\"\"\n806-\n34:        'Programming Language :: Python :: 2',\n35:        'Programming Language :: Python :: 2.7',\n36:        'Programming Language :: Python :: 3',\n37:        'Programming Language :: Python :: 3.6',\n38:        'Programming Language :: Python :: 3.7',\n39:        'Programming Language :: Python :: 3.8',\n40:        'Programming Language :: Python :: 3.9',\n41:        'Programming Language :: Python :: 3.10',\n# Changelog\n\n## [0.14.0]\n\n**Fixes**:\n* [#470](https://github.com/alecthomas/voluptuous/pull/470): Fix a few code comment typos\n* [#472](https://github.com/alecthomas/voluptuous/pull/472): Change to SPDX conform license string\n\n\n**New**:\n* [#475](https://github.com/alecthomas/voluptuous/pull/475): Add typing information\n* [#478](https://github.com/alecthomas/voluptuous/pull/478): Fix new type hint of schemas, for example for `Required('key')`\n* [#486](https://github.com/alecthomas/voluptuous/pull/486): Fix new type hints and enable `mypy`\n* [#479](https://github.com/alecthomas/voluptuous/pull/479): Allow error reporting on keys\n\n**Changes**:\n* [#476](https://github.com/alecthomas/voluptuous/pull/476): Set static PyPI project description\n* [#482](https://github.com/alecthomas/voluptuous/pull/482): Remove Travis build status badge\n\n## [0.13.1]\n\n**Fixes**:\n\n- [#439](https://github.com/alecthomas/voluptuous/pull/454): Ignore `Enum` if it is unavailable\n- [#456](https://github.com/alecthomas/voluptuous/pull/456): Fix email regex match for Python 2.7\n\n**New**:\n\n- [#457](https://github.com/alecthomas/voluptuous/pull/457): Enable github actions\n- [#462](https://github.com/alecthomas/voluptuous/pull/462): Convert codebase to adhere to `flake8` W504 (PEP 8)\n[metadata] {\"noOutputExpected\": false}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "993:class Marker(object):\n994-    \"\"\"Mark nodes for special treatment.\"\"\"\n995-\n996-    def __init__(self, schema_: Schemable, msg: typing.Optional[str] = None, description: typing.Optional[str] = None) -> None:\n997-        self.schema = schema_\n998-        self._schema = Schema(schema_)\n999-        self.msg = msg\n1000-        self.description = description\n1001-\n1002-    def __call__(self, v):\n1003-        try:\n1004-            return self._schema(v)\n1005-        except er.Invalid as e:\n1006-            if not self.msg or len(e.path) > 1:\n1007-                raise\n1008-            raise er.Invalid(self.msg)\n1009-\n1010-    def __str__(self):\n1011-        return str(self.schema)\n1012-\n1013-    def __repr__(self):\n1014-        return repr(self.schema)\n1015-\n1016-    def __lt__(self, other):\n1017-        if isinstance(other, Marker):\n1018-            return self.schema < other.schema\n1019-        return self.schema < other\n1020-\n1021-    def __hash__(self):\n1022-        return hash(self.schema)\n1023-\n1024-    def __eq__(self, other):\n1025-        return self.schema == other\n1026-\n1027-    def __ne__(self, other):\n1028-        return not (self.schema == other)\n1029-\n1030-\n1031-class Optional(Marker):\n1032-    \"\"\"Mark a node in the schema as optional, and optionally provide a default\n1033-\n1034-    >>> schema = Schema({Optional('key'): str})\n1035-    >>> schema({})\n1036-    {}\n1037-    >>> schema = Schema({Optional('key', default='value'): str})\n1038-    >>> schema({})\n1039-    {'key': 'value'}\n1040-    >>> schema = Schema({Optional('key', default=list): list})\n1041-    >>> schema({})\n1042-    {'key': []}\n1043-\n1152:class Required(Marker):\n1153-    \"\"\"Mark a node in the schema as being required, and optionally provide a default value.\n1154-\n1155-    >>> schema = Schema({Required('key'): str})\n1156-    >>> with raises(er.MultipleInvalid, \"required key not provided @ data['key']\"):\n1157-    ...   schema({})\n1158-\n1159-    >>> schema = Schema({Required('key', default='value'): str})\n1160-    >>> schema({})\n1161-    {'key': 'value'}\n1162-    >>> schema = Schema({Required('key', default=list): list})\n1163-    >>> schema({})\n1164-    {'key': []}\n1165-    \"\"\"\n1166-\n1167-    def __init__(self, schema: Schemable, msg: typing.Optional[str] = None, default=UNDEFINED, description: typing.Optional[str] = None) -> None:\n1168-        super(Required, self).__init__(schema, msg=msg,\n1169-                                       description=description)\n1170-        self.default = default_factory(default)\n1171-\n1172-\n1173-class Remove(Marker):\n1174-    \"\"\"Mark a node in the schema to be removed and excluded from the validated\n1175-    output. Keys that fail validation will not raise ``Invalid``. Instead, these\n1176-    keys will be treated as extras.\n1177-\n1178-    >>> schema = Schema({str: int, Remove(int): str})\n1179-    >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data[1]\"):\n1180-    ...    schema({'keep': 1, 1: 1.0})\n1181-    >>> schema({1: 'red', 'red': 1, 2: 'green'})\n1182-    {'red': 1}\n1183-    >>> schema = Schema([int, Remove(float), Extra])\n1184-    >>> schema([1, 2, 3, 4.0, 5, 6.0, '7'])\n1185-    [1, 2, 3, 5, '7']\n1186-    \"\"\"\n1187-\n1188-    def __call__(self, schema: Schemable):\n1189-        super(Remove, self).__call__(schema)\n1190-        return self.__class__\n1191-\n1192-    def __repr__(self):\n1193-        return \"Remove(%r)\" % (self.schema,)\n1194-\n1195-    def __hash__(self):\n1196-        return object.__hash__(self)\n1197-\n755:class In(object):\n756-    \"\"\"Validate that a value is in a collection.\"\"\"\n757-\n758-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n759-        self.container = container\n760-        self.msg = msg\n761-\n762-    def __call__(self, v):\n763-        try:\n764-            check = v not in self.container\n765-        except TypeError:\n766-            check = True\n767-        if check:\n768-            raise InInvalid(self.msg\n769-                            or 'value must be one of {}'.format(sorted(self.container)))\n770-        return v\n771-\n772-    def __repr__(self):\n773-        return 'In(%s)' % (self.container,)\n774-\n775-\n776:class NotIn(object):\n777-    \"\"\"Validate that a value is not in a collection.\"\"\"\n778-\n779-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n780-        self.container = container\n781-        self.msg = msg\n782-\n783-    def __call__(self, v):\n784-        try:\n785-            check = v in self.container\n786-        except TypeError:\n787-            check = True\n788-        if check:\n789-            raise NotInInvalid(self.msg\n790-                               or 'value must not be one of {}'.format(sorted(self.container)))\n791-        return v\n792-\n793-    def __repr__(self):\n794-        return 'NotIn(%s)' % (self.container,)\n795-\n796-\n797-class Contains(object):\n798-    \"\"\"Validate that the given schema element is in the sequence being validated.\n799-\n800-    >>> s = Contains(1)\n801-    >>> s([3, 2, 1])\n802-    [3, 2, 1]\n803-    >>> with raises(ContainsInvalid, 'value is not allowed'):\n804-    ...   s([3, 2])\n805-    \"\"\"\n806-\n34:        'Programming Language :: Python :: 2',\n35:        'Programming Language :: Python :: 2.7',\n36:        'Programming Language :: Python :: 3',\n37:        'Programming Language :: Python :: 3.6',\n38:        'Programming Language :: Python :: 3.7',\n39:        'Programming Language :: Python :: 3.8',\n40:        'Programming Language :: Python :: 3.9',\n41:        'Programming Language :: Python :: 3.10',\n# Changelog\n\n## [0.14.0]\n\n**Fixes**:\n* [#470](https://github.com/alecthomas/voluptuous/pull/470): Fix a few code comment typos\n* [#472](https://github.com/alecthomas/voluptuous/pull/472): Change to SPDX conform license string\n\n\n**New**:\n* [#475](https://github.com/alecthomas/voluptuous/pull/475): Add typing information\n* [#478](https://github.com/alecthomas/voluptuous/pull/478): Fix new type hint of schemas, for example for `Required('key')`\n* [#486](https://github.com/alecthomas/voluptuous/pull/486): Fix new type hints and enable `mypy`\n* [#479](https://github.com/alecthomas/voluptuous/pull/479): Allow error reporting on keys\n\n**Changes**:\n* [#476](https://github.com/alecthomas/voluptuous/pull/476): Set static PyPI project description\n* [#482](https://github.com/alecthomas/voluptuous/pull/482): Remove Travis build status badge\n\n## [0.13.1]\n\n**Fixes**:\n\n- [#439](https://github.com/alecthomas/voluptuous/pull/454): Ignore `Enum` if it is unavailable\n- [#456](https://github.com/alecthomas/voluptuous/pull/456): Fix email regex match for Python 2.7\n\n**New**:\n\n- [#457](https://github.com/alecthomas/voluptuous/pull/457): Enable github actions\n- [#462](https://github.com/alecthomas/voluptuous/pull/462): Convert codebase to adhere to `flake8` W504 (PEP 8)",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_01W6nBaeDBJ4Uv2JY545efw7",
+                  "type": "tool_result",
+                  "content": "993:class Marker(object):\n994-    \"\"\"Mark nodes for special treatment.\"\"\"\n995-\n996-    def __init__(self, schema_: Schemable, msg: typing.Optional[str] = None, description: typing.Optional[str] = None) -> None:\n997-        self.schema = schema_\n998-        self._schema = Schema(schema_)\n999-        self.msg = msg\n1000-        self.description = description\n1001-\n1002-    def __call__(self, v):\n1003-        try:\n1004-            return self._schema(v)\n1005-        except er.Invalid as e:\n1006-            if not self.msg or len(e.path) > 1:\n1007-                raise\n1008-            raise er.Invalid(self.msg)\n1009-\n1010-    def __str__(self):\n1011-        return str(self.schema)\n1012-\n1013-    def __repr__(self):\n1014-        return repr(self.schema)\n1015-\n1016-    def __lt__(self, other):\n1017-        if isinstance(other, Marker):\n1018-            return self.schema < other.schema\n1019-        return self.schema < other\n1020-\n1021-    def __hash__(self):\n1022-        return hash(self.schema)\n1023-\n1024-    def __eq__(self, other):\n1025-        return self.schema == other\n1026-\n1027-    def __ne__(self, other):\n1028-        return not (self.schema == other)\n1029-\n1030-\n1031-class Optional(Marker):\n1032-    \"\"\"Mark a node in the schema as optional, and optionally provide a default\n1033-\n1034-    >>> schema = Schema({Optional('key'): str})\n1035-    >>> schema({})\n1036-    {}\n1037-    >>> schema = Schema({Optional('key', default='value'): str})\n1038-    >>> schema({})\n1039-    {'key': 'value'}\n1040-    >>> schema = Schema({Optional('key', default=list): list})\n1041-    >>> schema({})\n1042-    {'key': []}\n1043-\n1152:class Required(Marker):\n1153-    \"\"\"Mark a node in the schema as being required, and optionally provide a default value.\n1154-\n1155-    >>> schema = Schema({Required('key'): str})\n1156-    >>> with raises(er.MultipleInvalid, \"required key not provided @ data['key']\"):\n1157-    ...   schema({})\n1158-\n1159-    >>> schema = Schema({Required('key', default='value'): str})\n1160-    >>> schema({})\n1161-    {'key': 'value'}\n1162-    >>> schema = Schema({Required('key', default=list): list})\n1163-    >>> schema({})\n1164-    {'key': []}\n1165-    \"\"\"\n1166-\n1167-    def __init__(self, schema: Schemable, msg: typing.Optional[str] = None, default=UNDEFINED, description: typing.Optional[str] = None) -> None:\n1168-        super(Required, self).__init__(schema, msg=msg,\n1169-                                       description=description)\n1170-        self.default = default_factory(default)\n1171-\n1172-\n1173-class Remove(Marker):\n1174-    \"\"\"Mark a node in the schema to be removed and excluded from the validated\n1175-    output. Keys that fail validation will not raise ``Invalid``. Instead, these\n1176-    keys will be treated as extras.\n1177-\n1178-    >>> schema = Schema({str: int, Remove(int): str})\n1179-    >>> with raises(er.MultipleInvalid, \"extra keys not allowed @ data[1]\"):\n1180-    ...    schema({'keep': 1, 1: 1.0})\n1181-    >>> schema({1: 'red', 'red': 1, 2: 'green'})\n1182-    {'red': 1}\n1183-    >>> schema = Schema([int, Remove(float), Extra])\n1184-    >>> schema([1, 2, 3, 4.0, 5, 6.0, '7'])\n1185-    [1, 2, 3, 5, '7']\n1186-    \"\"\"\n1187-\n1188-    def __call__(self, schema: Schemable):\n1189-        super(Remove, self).__call__(schema)\n1190-        return self.__class__\n1191-\n1192-    def __repr__(self):\n1193-        return \"Remove(%r)\" % (self.schema,)\n1194-\n1195-    def __hash__(self):\n1196-        return object.__hash__(self)\n1197-\n755:class In(object):\n756-    \"\"\"Validate that a value is in a collection.\"\"\"\n757-\n758-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n759-        self.container = container\n760-        self.msg = msg\n761-\n762-    def __call__(self, v):\n763-        try:\n764-            check = v not in self.container\n765-        except TypeError:\n766-            check = True\n767-        if check:\n768-            raise InInvalid(self.msg\n769-                            or 'value must be one of {}'.format(sorted(self.container)))\n770-        return v\n771-\n772-    def __repr__(self):\n773-        return 'In(%s)' % (self.container,)\n774-\n775-\n776:class NotIn(object):\n777-    \"\"\"Validate that a value is not in a collection.\"\"\"\n778-\n779-    def __init__(self, container: typing.Iterable, msg: typing.Optional[str] = None) -> None:\n780-        self.container = container\n781-        self.msg = msg\n782-\n783-    def __call__(self, v):\n784-        try:\n785-            check = v in self.container\n786-        except TypeError:\n787-            check = True\n788-        if check:\n789-            raise NotInInvalid(self.msg\n790-                               or 'value must not be one of {}'.format(sorted(self.container)))\n791-        return v\n792-\n793-    def __repr__(self):\n794-        return 'NotIn(%s)' % (self.container,)\n795-\n796-\n797-class Contains(object):\n798-    \"\"\"Validate that the given schema element is in the sequence being validated.\n799-\n800-    >>> s = Contains(1)\n801-    >>> s([3, 2, 1])\n802-    [3, 2, 1]\n803-    >>> with raises(ContainsInvalid, 'value is not allowed'):\n804-    ...   s([3, 2])\n805-    \"\"\"\n806-\n34:        'Programming Language :: Python :: 2',\n35:        'Programming Language :: Python :: 2.7',\n36:        'Programming Language :: Python :: 3',\n37:        'Programming Language :: Python :: 3.6',\n38:        'Programming Language :: Python :: 3.7',\n39:        'Programming Language :: Python :: 3.8',\n40:        'Programming Language :: Python :: 3.9',\n41:        'Programming Language :: Python :: 3.10',\n# Changelog\n\n## [0.14.0]\n\n**Fixes**:\n* [#470](https://github.com/alecthomas/voluptuous/pull/470): Fix a few code comment typos\n* [#472](https://github.com/alecthomas/voluptuous/pull/472): Change to SPDX conform license string\n\n\n**New**:\n* [#475](https://github.com/alecthomas/voluptuous/pull/475): Add typing information\n* [#478](https://github.com/alecthomas/voluptuous/pull/478): Fix new type hint of schemas, for example for `Required('key')`\n* [#486](https://github.com/alecthomas/voluptuous/pull/486): Fix new type hints and enable `mypy`\n* [#479](https://github.com/alecthomas/voluptuous/pull/479): Allow error reporting on keys\n\n**Changes**:\n* [#476](https://github.com/alecthomas/voluptuous/pull/476): Set static PyPI project description\n* [#482](https://github.com/alecthomas/voluptuous/pull/482): Remove Travis build status badge\n\n## [0.13.1]\n\n**Fixes**:\n\n- [#439](https://github.com/alecthomas/voluptuous/pull/454): Ignore `Enum` if it is unavailable\n- [#456](https://github.com/alecthomas/voluptuous/pull/456): Fix email regex match for Python 2.7\n\n**New**:\n\n- [#457](https://github.com/alecthomas/voluptuous/pull/457): Enable github actions\n- [#462](https://github.com/alecthomas/voluptuous/pull/462): Convert codebase to adhere to `flake8` W504 (PEP 8)",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 22216,
+        "completion_tokens": 999,
+        "cached_tokens": 19135,
+        "cost_usd": 0.03921,
+        "extra": {
+          "cache_creation_input_tokens": 3079,
+          "cache_read_input_tokens": 19135,
+          "output_tokens_details": {
+            "thinking_tokens": 828
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 3079,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-03T19:08:13.581Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_01NtAYAgzBAJKiLrZ7c6C8wk",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "cd /workspace/repo; sed -n 1,60p setup.py; cat tox.ini; ls voluptuous voluptuous/tests; grep -n \"validators\" voluptuous/validators.py | head -20"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "cd /workspace/repo; sed -n 1,60p setup.py; cat tox.ini; ls voluptuous voluptuous/tests; grep -n \"validators\" voluptuous/validators.py | head -20"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_01NtAYAgzBAJKiLrZ7c6C8wk",
+            "content": "from setuptools import setup\n\nimport sys\nimport io\nsys.path.insert(0, '.')\nversion = __import__('voluptuous').__version__\n\n\nwith io.open('README.md', encoding='utf-8') as f:\n    long_description = f.read()\n\n\nsetup(\n    name='voluptuous',\n    url='https://github.com/alecthomas/voluptuous',\n    download_url='https://pypi.python.org/pypi/voluptuous',\n    version=version,\n    description='Python data validation library',\n    long_description=long_description,\n    long_description_content_type='text/markdown',\n    license='BSD-3-Clause',\n    platforms=['any'],\n    packages=['voluptuous'],\n    package_data={\n        'voluptuous': ['py.typed'],\n    },\n    author='Alec Thomas',\n    author_email='alec@swapoff.org',\n    classifiers=[\n        'Development Status :: 5 - Production/Stable',\n        'Intended Audience :: Developers',\n        'License :: OSI Approved :: BSD License',\n        'Operating System :: OS Independent',\n        'Programming Language :: Python :: 2',\n        'Programming Language :: Python :: 2.7',\n        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.6',\n        'Programming Language :: Python :: 3.7',\n        'Programming Language :: Python :: 3.8',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n    ]\n)\n[tox]\nenvlist = flake8,py37,py38,py39,py310\n\n[flake8]\n; E501: line too long (X > 79 characters)\n; W503 line break before binary operator\nignore = E501,W503\nexclude = .tox,.venv,build,*.egg\n\n[testenv]\ndistribute = True\nsitepackages = False\ndeps =\n    pytest\n    pytest-cov\n    coverage>=3.0\ncommands =\n    pytest \\\n        --cov=voluptuous \\\n        voluptuous/tests/\n\n[testenv:flake8]\ndeps = flake8\ncommands = flake8 --doctests setup.py voluptuous\n\n[testenv:mypy]\ndeps =\n    mypy\n    pytest\ncommands = mypy voluptuous\nvoluptuous:\n__init__.py\nerror.py\nhumanize.py\npy.typed\nschema_builder.py\ntests\nutil.py\nvalidators.py\n\nvoluptuous/tests:\n__init__.py\ntests.md\ntests.py\n31:# Taken from https://github.com/kvesteri/validators/blob/master/validators/email.py\n62:    \"\"\"Convenience decorator to convert truth functions into validators.\n204:    \"\"\"Base class for validators that use sub-validators.\n206:    Special class to use as a parent class for validators using sub-validators.\n208:    sub-validators are compiled by the parent `Schema`.\n211:    def __init__(self, *validators, msg=None, required=False, discriminant=None, **kwargs) -> None:\n212:        self.validators = validators\n221:        for v in self.validators:\n231:                for v in self.discriminant(value, self.validators)\n237:        return self._exec((Schema(val) for val in self.validators), v)\n242:            \", \".join(repr(v) for v in self.validators),\n302:    :param discriminant(value, validators): Returns the filtered list of validators based on the value.\n343:    \"\"\"Value must pass all validators.\n508:    >>> os.path.basename(IsFile()(__file__)).startswith('validators.py')\n550:    >>> os.path.basename(PathExists()(__file__)).startswith('validators.py')\n826:    the validators.\n840:    def __init__(self, validators: typing.Iterable[Schemable], msg: typing.Optional[str] = None, **kwargs) -> None:\n841:        self.validators = validators\n843:        self._schemas = [Schema(val, **kwargs) for val in validators]\n856:                                                  for v in self.validators))\n\n[stdout]\nfrom setuptools import setup\n\nimport sys\nimport io\nsys.path.insert(0, '.')\nversion = __import__('voluptuous').__version__\n\n\nwith io.open('README.md', encoding='utf-8') as f:\n    long_description = f.read()\n\n\nsetup(\n    name='voluptuous',\n    url='https://github.com/alecthomas/voluptuous',\n    download_url='https://pypi.python.org/pypi/voluptuous',\n    version=version,\n    description='Python data validation library',\n    long_description=long_description,\n    long_description_content_type='text/markdown',\n    license='BSD-3-Clause',\n    platforms=['any'],\n    packages=['voluptuous'],\n    package_data={\n        'voluptuous': ['py.typed'],\n    },\n    author='Alec Thomas',\n    author_email='alec@swapoff.org',\n    classifiers=[\n        'Development Status :: 5 - Production/Stable',\n        'Intended Audience :: Developers',\n        'License :: OSI Approved :: BSD License',\n        'Operating System :: OS Independent',\n        'Programming Language :: Python :: 2',\n        'Programming Language :: Python :: 2.7',\n        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.6',\n        'Programming Language :: Python :: 3.7',\n        'Programming Language :: Python :: 3.8',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n    ]\n)\n[tox]\nenvlist = flake8,py37,py38,py39,py310\n\n[flake8]\n; E501: line too long (X > 79 characters)\n; W503 line break before binary operator\nignore = E501,W503\nexclude = .tox,.venv,build,*.egg\n\n[testenv]\ndistribute = True\nsitepackages = False\ndeps =\n    pytest\n    pytest-cov\n    coverage>=3.0\ncommands =\n    pytest \\\n        --cov=voluptuous \\\n        voluptuous/tests/\n\n[testenv:flake8]\ndeps = flake8\ncommands = flake8 --doctests setup.py voluptuous\n\n[testenv:mypy]\ndeps =\n    mypy\n    pytest\ncommands = mypy voluptuous\nvoluptuous:\n__init__.py\nerror.py\nhumanize.py\npy.typed\nschema_builder.py\ntests\nutil.py\nvalidators.py\n\nvoluptuous/tests:\n__init__.py\ntests.md\ntests.py\n31:# Taken from https://github.com/kvesteri/validators/blob/master/validators/email.py\n62:    \"\"\"Convenience decorator to convert truth functions into validators.\n204:    \"\"\"Base class for validators that use sub-validators.\n206:    Special class to use as a parent class for validators using sub-validators.\n208:    sub-validators are compiled by the parent `Schema`.\n211:    def __init__(self, *validators, msg=None, required=False, discriminant=None, **kwargs) -> None:\n212:        self.validators = validators\n221:        for v in self.validators:\n231:                for v in self.discriminant(value, self.validators)\n237:        return self._exec((Schema(val) for val in self.validators), v)\n242:            \", \".join(repr(v) for v in self.validators),\n302:    :param discriminant(value, validators): Returns the filtered list of validators based on the value.\n343:    \"\"\"Value must pass all validators.\n508:    >>> os.path.basename(IsFile()(__file__)).startswith('validators.py')\n550:    >>> os.path.basename(PathExists()(__file__)).startswith('validators.py')\n826:    the validators.\n840:    def __init__(self, validators: typing.Iterable[Schemable], msg: typing.Optional[str] = None, **kwargs) -> None:\n841:        self.validators = validators\n843:        self._schemas = [Schema(val, **kwargs) for val in validators]\n856:                                                  for v in self.validators))\n[metadata] {\"noOutputExpected\": false}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "from setuptools import setup\n\nimport sys\nimport io\nsys.path.insert(0, '.')\nversion = __import__('voluptuous').__version__\n\n\nwith io.open('README.md', encoding='utf-8') as f:\n    long_description = f.read()\n\n\nsetup(\n    name='voluptuous',\n    url='https://github.com/alecthomas/voluptuous',\n    download_url='https://pypi.python.org/pypi/voluptuous',\n    version=version,\n    description='Python data validation library',\n    long_description=long_description,\n    long_description_content_type='text/markdown',\n    license='BSD-3-Clause',\n    platforms=['any'],\n    packages=['voluptuous'],\n    package_data={\n        'voluptuous': ['py.typed'],\n    },\n    author='Alec Thomas',\n    author_email='alec@swapoff.org',\n    classifiers=[\n        'Development Status :: 5 - Production/Stable',\n        'Intended Audience :: Developers',\n        'License :: OSI Approved :: BSD License',\n        'Operating System :: OS Independent',\n        'Programming Language :: Python :: 2',\n        'Programming Language :: Python :: 2.7',\n        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.6',\n        'Programming Language :: Python :: 3.7',\n        'Programming Language :: Python :: 3.8',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n    ]\n)\n[tox]\nenvlist = flake8,py37,py38,py39,py310\n\n[flake8]\n; E501: line too long (X > 79 characters)\n; W503 line break before binary operator\nignore = E501,W503\nexclude = .tox,.venv,build,*.egg\n\n[testenv]\ndistribute = True\nsitepackages = False\ndeps =\n    pytest\n    pytest-cov\n    coverage>=3.0\ncommands =\n    pytest \\\n        --cov=voluptuous \\\n        voluptuous/tests/\n\n[testenv:flake8]\ndeps = flake8\ncommands = flake8 --doctests setup.py voluptuous\n\n[testenv:mypy]\ndeps =\n    mypy\n    pytest\ncommands = mypy voluptuous\nvoluptuous:\n__init__.py\nerror.py\nhumanize.py\npy.typed\nschema_builder.py\ntests\nutil.py\nvalidators.py\n\nvoluptuous/tests:\n__init__.py\ntests.md\ntests.py\n31:# Taken from https://github.com/kvesteri/validators/blob/master/validators/email.py\n62:    \"\"\"Convenience decorator to convert truth functions into validators.\n204:    \"\"\"Base class for validators that use sub-validators.\n206:    Special class to use as a parent class for validators using sub-validators.\n208:    sub-validators are compiled by the parent `Schema`.\n211:    def __init__(self, *validators, msg=None, required=False, discriminant=None, **kwargs) -> None:\n212:        self.validators = validators\n221:        for v in self.validators:\n231:                for v in self.discriminant(value, self.validators)\n237:        return self._exec((Schema(val) for val in self.validators), v)\n242:            \", \".join(repr(v) for v in self.validators),\n302:    :param discriminant(value, validators): Returns the filtered list of validators based on the value.\n343:    \"\"\"Value must pass all validators.\n508:    >>> os.path.basename(IsFile()(__file__)).startswith('validators.py')\n550:    >>> os.path.basename(PathExists()(__file__)).startswith('validators.py')\n826:    the validators.\n840:    def __init__(self, validators: typing.Iterable[Schemable], msg: typing.Optional[str] = None, **kwargs) -> None:\n841:        self.validators = validators\n843:        self._schemas = [Schema(val, **kwargs) for val in validators]\n856:                                                  for v in self.validators))",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_01NtAYAgzBAJKiLrZ7c6C8wk",
+                  "type": "tool_result",
+                  "content": "from setuptools import setup\n\nimport sys\nimport io\nsys.path.insert(0, '.')\nversion = __import__('voluptuous').__version__\n\n\nwith io.open('README.md', encoding='utf-8') as f:\n    long_description = f.read()\n\n\nsetup(\n    name='voluptuous',\n    url='https://github.com/alecthomas/voluptuous',\n    download_url='https://pypi.python.org/pypi/voluptuous',\n    version=version,\n    description='Python data validation library',\n    long_description=long_description,\n    long_description_content_type='text/markdown',\n    license='BSD-3-Clause',\n    platforms=['any'],\n    packages=['voluptuous'],\n    package_data={\n        'voluptuous': ['py.typed'],\n    },\n    author='Alec Thomas',\n    author_email='alec@swapoff.org',\n    classifiers=[\n        'Development Status :: 5 - Production/Stable',\n        'Intended Audience :: Developers',\n        'License :: OSI Approved :: BSD License',\n        'Operating System :: OS Independent',\n        'Programming Language :: Python :: 2',\n        'Programming Language :: Python :: 2.7',\n        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.6',\n        'Programming Language :: Python :: 3.7',\n        'Programming Language :: Python :: 3.8',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n    ]\n)\n[tox]\nenvlist = flake8,py37,py38,py39,py310\n\n[flake8]\n; E501: line too long (X > 79 characters)\n; W503 line break before binary operator\nignore = E501,W503\nexclude = .tox,.venv,build,*.egg\n\n[testenv]\ndistribute = True\nsitepackages = False\ndeps =\n    pytest\n    pytest-cov\n    coverage>=3.0\ncommands =\n    pytest \\\n        --cov=voluptuous \\\n        voluptuous/tests/\n\n[testenv:flake8]\ndeps = flake8\ncommands = flake8 --doctests setup.py voluptuous\n\n[testenv:mypy]\ndeps =\n    mypy\n    pytest\ncommands = mypy voluptuous\nvoluptuous:\n__init__.py\nerror.py\nhumanize.py\npy.typed\nschema_builder.py\ntests\nutil.py\nvalidators.py\n\nvoluptuous/tests:\n__init__.py\ntests.md\ntests.py\n31:# Taken from https://github.com/kvesteri/validators/blob/master/validators/email.py\n62:    \"\"\"Convenience decorator to convert truth functions into validators.\n204:    \"\"\"Base class for validators that use sub-validators.\n206:    Special class to use as a parent class for validators using sub-validators.\n208:    sub-validators are compiled by the parent `Schema`.\n211:    def __init__(self, *validators, msg=None, required=False, discriminant=None, **kwargs) -> None:\n212:        self.validators = validators\n221:        for v in self.validators:\n231:                for v in self.discriminant(value, self.validators)\n237:        return self._exec((Schema(val) for val in self.validators), v)\n242:            \", \".join(repr(v) for v in self.validators),\n302:    :param discriminant(value, validators): Returns the filtered list of validators based on the value.\n343:    \"\"\"Value must pass all validators.\n508:    >>> os.path.basename(IsFile()(__file__)).startswith('validators.py')\n550:    >>> os.path.basename(PathExists()(__file__)).startswith('validators.py')\n826:    the validators.\n840:    def __init__(self, validators: typing.Iterable[Schemable], msg: typing.Optional[str] = None, **kwargs) -> None:\n841:        self.validators = validators\n843:        self._schemas = [Schema(val, **kwargs) for val in validators]\n856:                                                  for v in self.validators))",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 26062,
+        "completion_tokens": 743,
+        "cached_tokens": 22214,
+        "cost_usd": 0.0385408,
+        "extra": {
+          "cache_creation_input_tokens": 3846,
+          "cache_read_input_tokens": 22214,
+          "output_tokens_details": {
+            "thinking_tokens": 626
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 3846,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo/voluptuous"
+      }
+    },
+    {
+      "step_id": 5,
+      "timestamp": "2026-12-03T19:08:15.455Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "Now the edits.",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_01Gbq98VdxPPtAz4fUQwD2gT",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "python - <<'EOF'\nimport re\np='voluptuous/schema_builder.py'\ns=open(p).read()\nold=\"\"\"        all_required_keys = set(key for key in schema\n                                if key is not Extra\n                                and ((self.required\n                                      and not isinstance(key, (Optional, Remove)))\n                                     or isinstance(key, Required)))\n\"\"\"\nnew=\"\"\"        all_required_keys = set(key for key in schema\n                                if key is not Extra\n                                and ((self.required\n                                      and not isinstance(key, (Optional, Remove)))\n                                     or isinstance(key, Required))\n                                and not (isinstance(key, Required) and key.is_complex_key))\n\n        # Required keys of the form Required(Any(...)): at least one of the\n        # candidate keys must be present in the input.\n        complex_required_keys = [key for key in schema\n                                 if isinstance(key, Required) and key.is_complex_key]\n\"\"\"\nassert old in s; s=s.replace(old,new)\nold=\"\"\"                else:\n                    if error:\n                        errors.append(error)\n                    elif remove_key:\n                        # remove key\n                        continue\n                    elif self.extra == ALLOW_EXTRA:\n                        out[key] = value\n                    elif self.extra != REMOVE_EXTRA:\n                        errors.append(er.Invalid('extra keys not allowed', key_path))\n                        # else REMOVE_EXTRA: ignore the key so it's removed from output\n\n            # for any required keys left that weren't found and don't have defaults:\n            for key in required_keys:\n                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n\"\"\"\nnew=\"\"\"                else:\n                    if remove_key:\n                        # remove key\n                        continue\n                    elif self.extra == ALLOW_EXTRA:\n                        out[key] = value\n                    elif self.extra == REMOVE_EXTRA:\n                        # ignore the key so it's removed from output\n                        continue\n                    elif error:\n                        errors.append(error)\n                    else:\n                        errors.append(er.Invalid('extra keys not allowed', key_path))\n\n            # for any required keys left that weren't found and don't have defaults:\n            for key in required_keys:\n                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n\n            # for complex required keys, at least one candidate must be present\n            for key in complex_required_keys:\n                if any(_contains_key(key_value_map, k) for k in key.complex_key_list):\n                    continue\n                msg = key.msg if key.msg else \\\\\n                    'at least one of {} is required'.format(key.complex_key_list)\n                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n\"\"\"\nassert old in s; s=s.replace(old,new)\nold=\"\"\"class Remove(Marker):\"\"\"\nnew='''def _contains_key(mapping, key):\n    \"\"\"Check whether ``key`` is present in ``mapping``, matching by equality.\n\n    Falls back to a linear equality scan for unhashable keys.\n    \"\"\"\n    try:\n        return key in mapping\n    except TypeError:\n        return any(k == key for k in mapping)\n\n\nclass Remove(Marker):'''\nassert old in s; s=s.replace(old,new,1)\nold=\"\"\"        self.default = default_factory(default)\n\n\nclass Remove\"\"\"\nnew=\"\"\"        self.default = default_factory(default)\n\n        # A Required(Any(...)) key means \"at least one of these keys is required\".\n        from voluptuous.validators import Any\n        self.is_complex_key = isinstance(schema, Any)\n        self.complex_key_list = list(schema.validators) if self.is_complex_key else []\n\n\ndef _contains_key\"\"\"\ns=s.replace(\"\"\"        self.default = default_factory(default)\n\n\ndef _contains_key\"\"\", new) if False else s\n# place Required additions\nold_req=\"\"\"        super(Required, self).__init__(schema, msg=msg,\n                                       description=description)\n        self.default = default_factory(default)\n\"\"\"\nnew_req=old_req+\"\"\"\n        # A Required(Any(...)) key means \"at least one of these keys is required\".\n        from voluptuous.validators import Any\n        self.is_complex_key = isinstance(schema, Any)\n        self.complex_key_list = list(schema.validators) if self.is_complex_key else []\n\"\"\"\nassert old_req in s; s=s.replace(old_req,new_req)\nopen(p,'w').write(s)\n\np='voluptuous/validators.py'\ns=open(p).read()\nfor name in ('sorted(self.container)',):\n    s=s.replace(\"'value must be one of {}'.format(sorted(self.container))\",\"'value must be one of {}'.format(_sorted_items(self.container))\")\n    s=s.replace(\"'value must not be one of {}'.format(sorted(self.container))\",\"'value must not be one of {}'.format(_sorted_items(self.container))\")\ns=s.replace('''class In(object):''','''def _sorted_items(container):\n    \"\"\"Return the container's items sorted, falling back to sorting by\n    their string representation when the items are not mutually orderable.\"\"\"\n    try:\n        return sorted(container)\n    except TypeError:\n        return sorted(container, key=str)\n\n\nclass In(object):''',1)\nopen(p,'w').write(s)\np='voluptuous/__init__.py'\ns=open(p).read().replace(\"__version__ = '0.14.0'\",\"__version__ = '0.16.0'\")\nopen(p,'w').write(s)\nEOF\ngit diff --stat"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "python - <<'EOF'\nimport re\np='voluptuous/schema_builder.py'\ns=open(p).read()\nold=\"\"\"        all_required_keys = set(key for key in schema\n                                if key is not Extra\n                                and ((self.required\n                                      and not isinstance(key, (Optional, Remove)))\n                                     or isinstance(key, Required)))\n\"\"\"\nnew=\"\"\"        all_required_keys = set(key for key in schema\n                                if key is not Extra\n                                and ((self.required\n                                      and not isinstance(key, (Optional, Remove)))\n                                     or isinstance(key, Required))\n                                and not (isinstance(key, Required) and key.is_complex_key))\n\n        # Required keys of the form Required(Any(...)): at least one of the\n        # candidate keys must be present in the input.\n        complex_required_keys = [key for key in schema\n                                 if isinstance(key, Required) and key.is_complex_key]\n\"\"\"\nassert old in s; s=s.replace(old,new)\nold=\"\"\"                else:\n                    if error:\n                        errors.append(error)\n                    elif remove_key:\n                        # remove key\n                        continue\n                    elif self.extra == ALLOW_EXTRA:\n                        out[key] = value\n                    elif self.extra != REMOVE_EXTRA:\n                        errors.append(er.Invalid('extra keys not allowed', key_path))\n                        # else REMOVE_EXTRA: ignore the key so it's removed from output\n\n            # for any required keys left that weren't found and don't have defaults:\n            for key in required_keys:\n                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n\"\"\"\nnew=\"\"\"                else:\n                    if remove_key:\n                        # remove key\n                        continue\n                    elif self.extra == ALLOW_EXTRA:\n                        out[key] = value\n                    elif self.extra == REMOVE_EXTRA:\n                        # ignore the key so it's removed from output\n                        continue\n                    elif error:\n                        errors.append(error)\n                    else:\n                        errors.append(er.Invalid('extra keys not allowed', key_path))\n\n            # for any required keys left that weren't found and don't have defaults:\n            for key in required_keys:\n                msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\n                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n\n            # for complex required keys, at least one candidate must be present\n            for key in complex_required_keys:\n                if any(_contains_key(key_value_map, k) for k in key.complex_key_list):\n                    continue\n                msg = key.msg if key.msg else \\\\\n                    'at least one of {} is required'.format(key.complex_key_list)\n                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\n\"\"\"\nassert old in s; s=s.replace(old,new)\nold=\"\"\"class Remove(Marker):\"\"\"\nnew='''def _contains_key(mapping, key):\n    \"\"\"Check whether ``key`` is present in ``mapping``, matching by equality.\n\n    Falls back to a linear equality scan for unhashable keys.\n    \"\"\"\n    try:\n        return key in mapping\n    except TypeError:\n        return any(k == key for k in mapping)\n\n\nclass Remove(Marker):'''\nassert old in s; s=s.replace(old,new,1)\nold=\"\"\"        self.default = default_factory(default)\n\n\nclass Remove\"\"\"\nnew=\"\"\"        self.default = default_factory(default)\n\n        # A Required(Any(...)) key means \"at least one of these keys is required\".\n        from voluptuous.validators import Any\n        self.is_complex_key = isinstance(schema, Any)\n        self.complex_key_list = list(schema.validators) if self.is_complex_key else []\n\n\ndef _contains_key\"\"\"\ns=s.replace(\"\"\"        self.default = default_factory(default)\n\n\ndef _contains_key\"\"\", new) if False else s\n# place Required additions\nold_req=\"\"\"        super(Required, self).__init__(schema, msg=msg,\n                                       description=description)\n        self.default = default_factory(default)\n\"\"\"\nnew_req=old_req+\"\"\"\n        # A Required(Any(...)) key means \"at least one of these keys is required\".\n        from voluptuous.validators import Any\n        self.is_complex_key = isinstance(schema, Any)\n        self.complex_key_list = list(schema.validators) if self.is_complex_key else []\n\"\"\"\nassert old_req in s; s=s.replace(old_req,new_req)\nopen(p,'w').write(s)\n\np='voluptuous/validators.py'\ns=open(p).read()\nfor name in ('sorted(self.container)',):\n    s=s.replace(\"'value must be one of {}'.format(sorted(self.container))\",\"'value must be one of {}'.format(_sorted_items(self.container))\")\n    s=s.replace(\"'value must not be one of {}'.format(sorted(self.container))\",\"'value must not be one of {}'.format(_sorted_items(self.container))\")\ns=s.replace('''class In(object):''','''def _sorted_items(container):\n    \"\"\"Return the container's items sorted, falling back to sorting by\n    their string representation when the items are not mutually orderable.\"\"\"\n    try:\n        return sorted(container)\n    except TypeError:\n        return sorted(container, key=str)\n\n\nclass In(object):''',1)\nopen(p,'w').write(s)\np='voluptuous/__init__.py'\ns=open(p).read().replace(\"__version__ = '0.14.0'\",\"__version__ = '0.16.0'\")\nopen(p,'w').write(s)\nEOF\ngit diff --stat"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_01Gbq98VdxPPtAz4fUQwD2gT",
+            "content": "voluptuous/__init__.py       |  2 +-\n voluptuous/schema_builder.py | 44 ++++++++++++++++++++++++++++++++++++++------\n voluptuous/validators.py     | 13 +++++++++++--\n 3 files changed, 50 insertions(+), 9 deletions(-)\n\n[stdout]\n voluptuous/__init__.py       |  2 +-\n voluptuous/schema_builder.py | 44 ++++++++++++++++++++++++++++++++++++++------\n voluptuous/validators.py     | 13 +++++++++++--\n 3 files changed, 50 insertions(+), 9 deletions(-)\n[metadata] {\"noOutputExpected\": false, \"bashEditDiff\": {\"files\": [{\"filePath\": \"/workspace/repo/voluptuous/__init__.py\", \"hunks\": [{\"oldStart\": 5, \"oldLines\": 5, \"newStart\": 5, \"newLines\": 5, \"lines\": [\" from voluptuous.util import *\", \" from voluptuous.error import *\", \" \", \"-__version__ = '0.14.0'\", \"+__version__ = '0.16.0'\", \" __author__ = 'alecthomas'\"]}]}, {\"filePath\": \"/workspace/repo/voluptuous/schema_builder.py\", \"hunks\": [{\"oldStart\": 325, \"oldLines\": 7, \"newStart\": 325, \"newLines\": 13, \"lines\": [\"                                 if key is not Extra\", \"                                 and ((self.required\", \"                                       and not isinstance(key, (Optional, Remove)))\", \"-                                     or isinstance(key, Required)))\", \"+                                     or isinstance(key, Required))\", \"+                                and not (isinstance(key, Required) and key.is_complex_key))\", \"+\", \"+        # Required keys of the form Required(Any(...)): at least one of the\", \"+        # candidate keys must be present in the input.\", \"+        complex_required_keys = [key for key in schema\", \"+                                 if isinstance(key, Required) and key.is_complex_key]\", \" \", \"         # Keys that may have defaults\", \"         all_default_keys = set(key for key in schema\"]}, {\"oldStart\": 430, \"oldLines\": 21, \"newStart\": 436, \"newLines\": 31, \"lines\": [\" \", \"                     break\", \"                 else:\", \"-                    if error:\", \"-                        errors.append(error)\", \"-                    elif remove_key:\", \"+                    if remove_key:\", \"                         # remove key\", \"                         continue\", \"                     elif self.extra == ALLOW_EXTRA:\", \"                         out[key] = value\", \"-                    elif self.extra != REMOVE_EXTRA:\", \"+                    elif self.extra == REMOVE_EXTRA:\", \"+                        # ignore the key so it's removed from output\", \"+                        continue\", \"+                    elif error:\", \"+                        errors.append(error)\", \"+                    else:\", \"                         errors.append(er.Invalid('extra keys not allowed', key_path))\", \"-                        # else REMOVE_EXTRA: ignore the key so it's removed from output\", \" \", \"             # for any required keys left that weren't found and don't have defaults:\", \"             for key in required_keys:\", \"                 msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'\", \"                 errors.append(er.RequiredFieldInvalid(msg, path + [key]))\", \"+\", \"+            # for complex required keys, at least one candidate must be present\", \"+            for key in complex_required_keys:\", \"+                if any(_contains_key(key_value_map, k) for k in key.complex_key_list):\", \"+                    continue\", \"+                msg = key.msg if key.msg else \\\\\", \"+                    'at least one of {} is required'.format(key.complex_key_list)\", \"+                errors.append(er.RequiredFieldInvalid(msg, path + [key]))\", \"             if errors:\", \"                 raise er.MultipleInvalid(errors)\", \" \"]}, {\"oldStart\": 1169, \"oldLines\": 6, \"newStart\": 1185, \"newLines\": 22, \"lines\": [\"                                        description=description)\", \"         self.default = default_factory(default)\", \" \", \"+        # A Required(Any(...)) key means \\\"at least one of these keys is required\\\".\", \"+        from voluptuous.validators import Any\", \"+        self.is_complex_key = isinstance(schema, Any)\", \"+        self.complex_key_list = list(schema.validators) if self.is_complex_key else []\", \"+\", \"+\", \"+def _contains_key(mapping, key):\", \"+    \\\"\\\"\\\"Check whether ``key`` is present in ``mapping``, matching by equality.\", \"+\", \"+    Falls back to a linear equality scan for unhashable keys.\", \"+    \\\"\\\"\\\"\", \"+    try:\", \"+        return key in mapping\", \"+    except TypeError:\", \"+        return any(k == key for k in mapping)\", \"+\", \" \", \" class Remove(Marker):\", \"     \\\"\\\"\\\"Mark a node in the schema to be removed and excluded from the validated\"]}]}, {\"filePath\": \"/workspace/repo/voluptuous/validators.py\", \"hunks\": [{\"oldStart\": 752, \"oldLines\": 6, \"newStart\": 752, \"newLines\": 15, \"lines\": [\"         return 'Date(format=%s)' % self.format\", \" \", \" \", \"+def _sorted_items(container):\", \"+    \\\"\\\"\\\"Return the container's items sorted, falling back to sorting by\", \"+    their string representation when the items are not mutually orderable.\\\"\\\"\\\"\", \"+    try:\", \"+        return sorted(container)\", \"+    except TypeError:\", \"+        return sorted(container, key=str)\", \"+\", \"+\", \" class In(object):\", \"     \\\"\\\"\\\"Validate that a value is in a collection.\\\"\\\"\\\"\", \" \"]}, {\"oldStart\": 766, \"oldLines\": 7, \"newStart\": 775, \"newLines\": 7, \"lines\": [\"             check = True\", \"         if check:\", \"             raise InInvalid(self.msg\", \"-                            or 'value must be one of {}'.format(sorted(self.container)))\", \"+                            or 'value must be one of {}'.format(_sorted_items(self.container)))\", \"         return v\", \" \", \"     def __repr__(self):\"]}, {\"oldStart\": 787, \"oldLines\": 7, \"newStart\": 796, \"newLines\": 7, \"lines\": [\"             check = True\", \"         if check:\", \"             raise NotInInvalid(self.msg\", \"-                               or 'value must not be one of {}'.format(sorted(self.container)))\", \"+                               or 'value must not be one of {}'.format(_sorted_items(self.container)))\", \"         return v\", \" \", \"     def __repr__(self):\"]}]}], \"moreFiles\": 0, \"changedFiles\": [\"/workspace/repo/voluptuous/__init__.py\", \"/workspace/repo/voluptuous/schema_builder.py\", \"/workspace/repo/voluptuous/validators.py\"], \"screened\": false}}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": " voluptuous/__init__.py       |  2 +-\n voluptuous/schema_builder.py | 44 ++++++++++++++++++++++++++++++++++++++------\n voluptuous/validators.py     | 13 +++++++++++--\n 3 files changed, 50 insertions(+), 9 deletions(-)",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false,
+                  "bashEditDiff": {
+                    "files": [
+                      {
+                        "filePath": "/workspace/repo/voluptuous/__init__.py",
+                        "hunks": [
+                          {
+                            "oldStart": 5,
+                            "oldLines": 5,
+                            "newStart": 5,
+                            "newLines": 5,
+                            "lines": [
+                              " from voluptuous.util import *",
+                              " from voluptuous.error import *",
+                              " ",
+                              "-__version__ = '0.14.0'",
+                              "+__version__ = '0.16.0'",
+                              " __author__ = 'alecthomas'"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "filePath": "/workspace/repo/voluptuous/schema_builder.py",
+                        "hunks": [
+                          {
+                            "oldStart": 325,
+                            "oldLines": 7,
+                            "newStart": 325,
+                            "newLines": 13,
+                            "lines": [
+                              "                                 if key is not Extra",
+                              "                                 and ((self.required",
+                              "                                       and not isinstance(key, (Optional, Remove)))",
+                              "-                                     or isinstance(key, Required)))",
+                              "+                                     or isinstance(key, Required))",
+                              "+                                and not (isinstance(key, Required) and key.is_complex_key))",
+                              "+",
+                              "+        # Required keys of the form Required(Any(...)): at least one of the",
+                              "+        # candidate keys must be present in the input.",
+                              "+        complex_required_keys = [key for key in schema",
+                              "+                                 if isinstance(key, Required) and key.is_complex_key]",
+                              " ",
+                              "         # Keys that may have defaults",
+                              "         all_default_keys = set(key for key in schema"
+                            ]
+                          },
+                          {
+                            "oldStart": 430,
+                            "oldLines": 21,
+                            "newStart": 436,
+                            "newLines": 31,
+                            "lines": [
+                              " ",
+                              "                     break",
+                              "                 else:",
+                              "-                    if error:",
+                              "-                        errors.append(error)",
+                              "-                    elif remove_key:",
+                              "+                    if remove_key:",
+                              "                         # remove key",
+                              "                         continue",
+                              "                     elif self.extra == ALLOW_EXTRA:",
+                              "                         out[key] = value",
+                              "-                    elif self.extra != REMOVE_EXTRA:",
+                              "+                    elif self.extra == REMOVE_EXTRA:",
+                              "+                        # ignore the key so it's removed from output",
+                              "+                        continue",
+                              "+                    elif error:",
+                              "+                        errors.append(error)",
+                              "+                    else:",
+                              "                         errors.append(er.Invalid('extra keys not allowed', key_path))",
+                              "-                        # else REMOVE_EXTRA: ignore the key so it's removed from output",
+                              " ",
+                              "             # for any required keys left that weren't found and don't have defaults:",
+                              "             for key in required_keys:",
+                              "                 msg = key.msg if hasattr(key, 'msg') and key.msg else 'required key not provided'",
+                              "                 errors.append(er.RequiredFieldInvalid(msg, path + [key]))",
+                              "+",
+                              "+            # for complex required keys, at least one candidate must be present",
+                              "+            for key in complex_required_keys:",
+                              "+                if any(_contains_key(key_value_map, k) for k in key.complex_key_list):",
+                              "+                    continue",
+                              "+                msg = key.msg if key.msg else \\",
+                              "+                    'at least one of {} is required'.format(key.complex_key_list)",
+                              "+                errors.append(er.RequiredFieldInvalid(msg, path + [key]))",
+                              "             if errors:",
+                              "                 raise er.MultipleInvalid(errors)",
+                              " "
+                            ]
+                          },
+                          {
+                            "oldStart": 1169,
+                            "oldLines": 6,
+                            "newStart": 1185,
+                            "newLines": 22,
+                            "lines": [
+                              "                                        description=description)",
+                              "         self.default = default_factory(default)",
+                              " ",
+                              "+        # A Required(Any(...)) key means \"at least one of these keys is required\".",
+                              "+        from voluptuous.validators import Any",
+                              "+        self.is_complex_key = isinstance(schema, Any)",
+                              "+        self.complex_key_list = list(schema.validators) if self.is_complex_key else []",
+                              "+",
+                              "+",
+                              "+def _contains_key(mapping, key):",
+                              "+    \"\"\"Check whether ``key`` is present in ``mapping``, matching by equality.",
+                              "+",
+                              "+    Falls back to a linear equality scan for unhashable keys.",
+                              "+    \"\"\"",
+                              "+    try:",
+                              "+        return key in mapping",
+                              "+    except TypeError:",
+                              "+        return any(k == key for k in mapping)",
+                              "+",
+                              " ",
+                              " class Remove(Marker):",
+                              "     \"\"\"Mark a node in the schema to be removed and excluded from the validated"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "filePath": "/workspace/repo/voluptuous/validators.py",
+                        "hunks": [
+                          {
+                            "oldStart": 752,
+                            "oldLines": 6,
+                            "newStart": 752,
+                            "newLines": 15,
+                            "lines": [
+                              "         return 'Date(format=%s)' % self.format",
+                              " ",
+                              " ",
+                              "+def _sorted_items(container):",
+                              "+    \"\"\"Return the container's items sorted, falling back to sorting by",
+                              "+    their string representation when the items are not mutually orderable.\"\"\"",
+                              "+    try:",
+                              "+        return sorted(container)",
+                              "+    except TypeError:",
+                              "+        return sorted(container, key=str)",
+                              "+",
+                              "+",
+                              " class In(object):",
+                              "     \"\"\"Validate that a value is in a collection.\"\"\"",
+                              " "
+                            ]
+                          },
+                          {
+                            "oldStart": 766,
+                            "oldLines": 7,
+                            "newStart": 775,
+                            "newLines": 7,
+                            "lines": [
+                              "             check = True",
+                              "         if check:",
+                              "             raise InInvalid(self.msg",
+                              "-                            or 'value must be one of {}'.format(sorted(self.container)))",
+                              "+                            or 'value must be one of {}'.format(_sorted_items(self.container)))",
+                              "         return v",
+                              " ",
+                              "     def __repr__(self):"
+                            ]
+                          },
+                          {
+                            "oldStart": 787,
+                            "oldLines": 7,
+                            "newStart": 796,
+                            "newLines": 7,
+                            "lines": [
+                              "             check = True",
+                              "         if check:",
+                              "             raise NotInInvalid(self.msg",
+                              "-                               or 'value must not be one of {}'.format(sorted(self.container)))",
+                              "+                               or 'value must not be one of {}'.format(_sorted_items(self.container)))",
+                              "         return v",
+                              " ",
+                              "     def __repr__(self):"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "moreFiles": 0,
+                    "changedFiles": [
+                      "/workspace/repo/voluptuous/__init__.py",
+                      "/workspace/repo/voluptuous/schema_builder.py",
+                      "/workspace/repo/voluptuous/validators.py"
+                    ],
+                    "screened": false
+                  }
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_01Gbq98VdxPPtAz4fUQwD2gT",
+                  "type": "tool_result",
+                  "content": " voluptuous/__init__.py       |  2 +-\n voluptuous/schema_builder.py | 44 ++++++++++++++++++++++++++++++++++++++------\n voluptuous/validators.py     | 13 +++++++++++--\n 3 files changed, 50 insertions(+), 9 deletions(-)",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 28157,
+        "completion_tokens": 1930,
+        "cached_tokens": 26060,
+        "cost_usd": 0.054295,
+        "extra": {
+          "cache_creation_input_tokens": 2095,
+          "cache_read_input_tokens": 26060,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 2095,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 6,
+      "timestamp": "2026-12-03T19:08:32.322Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_016w8tKfgmQRkVGZoreQd8iZ",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "python -m pytest -q 2>&1 | tail -3 && python - <<'EOF'\nfrom voluptuous import *\ns=Schema({Required(Any('color','temperature','brightness')):str, Required(Any('string_key',123,45.6)):str, 'x':int})\nfor d in [{'color':'a',123:'b'},{'color':'a','brightness':'c',45.6:'z'},{},{'color':1,'string_key':'s'}]:\n    try: print(s(d))\n    except MultipleInvalid as e: print([ (str(x), x.path) for x in e.errors])\ns=Schema({Required(Any('a','b'),msg='custom'):int})\ntry: s({})\nexcept MultipleInvalid as e: print(e)\nfor ex in (ALLOW_EXTRA,REMOVE_EXTRA,PREVENT_EXTRA):\n    s=Schema({Any('name','area'):str}, extra=ex)\n    try: print(s({'name':'n','additional_key':1}))\n    except MultipleInvalid as e: print(e.errors)\ndef sw(v):\n    if not v.startswith('.'): raise Invalid('no')\n    return v\ndef nsw(v):\n    if v.startswith('.'): raise Invalid('dot')\n    return v\ns=Schema({Remove(All(str,sw)):object, nsw:Any(None)})\nprint(s({'.remove':None,'ok':None}))\nfor v in (In((int,str,float)),NotIn((int,str,float))):\n    try: v(int if isinstance(v,NotIn) else 'x')\n    except Exception as e: print(type(e).__name__, e)\nimport voluptuous; print(voluptuous.__version__)\nEOF"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "python -m pytest -q 2>&1 | tail -3 && python - <<'EOF'\nfrom voluptuous import *\ns=Schema({Required(Any('color','temperature','brightness')):str, Required(Any('string_key',123,45.6)):str, 'x':int})\nfor d in [{'color':'a',123:'b'},{'color':'a','brightness':'c',45.6:'z'},{},{'color':1,'string_key':'s'}]:\n    try: print(s(d))\n    except MultipleInvalid as e: print([ (str(x), x.path) for x in e.errors])\ns=Schema({Required(Any('a','b'),msg='custom'):int})\ntry: s({})\nexcept MultipleInvalid as e: print(e)\nfor ex in (ALLOW_EXTRA,REMOVE_EXTRA,PREVENT_EXTRA):\n    s=Schema({Any('name','area'):str}, extra=ex)\n    try: print(s({'name':'n','additional_key':1}))\n    except MultipleInvalid as e: print(e.errors)\ndef sw(v):\n    if not v.startswith('.'): raise Invalid('no')\n    return v\ndef nsw(v):\n    if v.startswith('.'): raise Invalid('dot')\n    return v\ns=Schema({Remove(All(str,sw)):object, nsw:Any(None)})\nprint(s({'.remove':None,'ok':None}))\nfor v in (In((int,str,float)),NotIn((int,str,float))):\n    try: v(int if isinstance(v,NotIn) else 'x')\n    except Exception as e: print(type(e).__name__, e)\nimport voluptuous; print(voluptuous.__version__)\nEOF"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_016w8tKfgmQRkVGZoreQd8iZ",
+            "content": "...................                                                      [100%]\n\n============================= 138 passed in 1.49s ==============================\n{'color': 'a', 123: 'b'}\n{'color': 'a', 'brightness': 'c', 45.6: 'z'}\n[(\"at least one of ['color', 'temperature', 'brightness'] is required @ data[Any('color', 'temperature', 'brightness', msg=None)]\", [Any('color', 'temperature', 'brightness', msg=None)]), (\"at least one of ['string_key', 123, 45.6] is required @ data[Any('string_key', 123, 45.6, msg=None)]\", [Any('string_key', 123, 45.6, msg=None)])]\n[(\"expected str for dictionary value @ data['color']\", ['color'])]\ncustom @ data[Any('a', 'b', msg=None)]\n{'name': 'n', 'additional_key': 1}\n{'name': 'n'}\n[ScalarInvalid('not a valid value')]\n{'ok': None}\nInInvalid value must be one of [<class 'float'>, <class 'int'>, <class 'str'>]\nNotInInvalid value must not be one of [<class 'float'>, <class 'int'>, <class 'str'>]\n0.16.0\n\n[stdout]\n...................                                                      [100%]\n\n============================= 138 passed in 1.49s ==============================\n{'color': 'a', 123: 'b'}\n{'color': 'a', 'brightness': 'c', 45.6: 'z'}\n[(\"at least one of ['color', 'temperature', 'brightness'] is required @ data[Any('color', 'temperature', 'brightness', msg=None)]\", [Any('color', 'temperature', 'brightness', msg=None)]), (\"at least one of ['string_key', 123, 45.6] is required @ data[Any('string_key', 123, 45.6, msg=None)]\", [Any('string_key', 123, 45.6, msg=None)])]\n[(\"expected str for dictionary value @ data['color']\", ['color'])]\ncustom @ data[Any('a', 'b', msg=None)]\n{'name': 'n', 'additional_key': 1}\n{'name': 'n'}\n[ScalarInvalid('not a valid value')]\n{'ok': None}\nInInvalid value must be one of [<class 'float'>, <class 'int'>, <class 'str'>]\nNotInInvalid value must not be one of [<class 'float'>, <class 'int'>, <class 'str'>]\n0.16.0\n[metadata] {\"noOutputExpected\": false}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "...................                                                      [100%]\n\n============================= 138 passed in 1.49s ==============================\n{'color': 'a', 123: 'b'}\n{'color': 'a', 'brightness': 'c', 45.6: 'z'}\n[(\"at least one of ['color', 'temperature', 'brightness'] is required @ data[Any('color', 'temperature', 'brightness', msg=None)]\", [Any('color', 'temperature', 'brightness', msg=None)]), (\"at least one of ['string_key', 123, 45.6] is required @ data[Any('string_key', 123, 45.6, msg=None)]\", [Any('string_key', 123, 45.6, msg=None)])]\n[(\"expected str for dictionary value @ data['color']\", ['color'])]\ncustom @ data[Any('a', 'b', msg=None)]\n{'name': 'n', 'additional_key': 1}\n{'name': 'n'}\n[ScalarInvalid('not a valid value')]\n{'ok': None}\nInInvalid value must be one of [<class 'float'>, <class 'int'>, <class 'str'>]\nNotInInvalid value must not be one of [<class 'float'>, <class 'int'>, <class 'str'>]\n0.16.0",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_016w8tKfgmQRkVGZoreQd8iZ",
+                  "type": "tool_result",
+                  "content": "...................                                                      [100%]\n\n============================= 138 passed in 1.49s ==============================\n{'color': 'a', 123: 'b'}\n{'color': 'a', 'brightness': 'c', 45.6: 'z'}\n[(\"at least one of ['color', 'temperature', 'brightness'] is required @ data[Any('color', 'temperature', 'brightness', msg=None)]\", [Any('color', 'temperature', 'brightness', msg=None)]), (\"at least one of ['string_key', 123, 45.6] is required @ data[Any('string_key', 123, 45.6, msg=None)]\", [Any('string_key', 123, 45.6, msg=None)])]\n[(\"expected str for dictionary value @ data['color']\", ['color'])]\ncustom @ data[Any('a', 'b', msg=None)]\n{'name': 'n', 'additional_key': 1}\n{'name': 'n'}\n[ScalarInvalid('not a valid value')]\n{'ok': None}\nInInvalid value must be one of [<class 'float'>, <class 'int'>, <class 'str'>]\nNotInInvalid value must not be one of [<class 'float'>, <class 'int'>, <class 'str'>]\n0.16.0",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 30191,
+        "completion_tokens": 877,
+        "cached_tokens": 28155,
+        "cost_usd": 0.033349000000000004,
+        "extra": {
+          "cache_creation_input_tokens": 2034,
+          "cache_read_input_tokens": 28155,
+          "output_tokens_details": {
+            "thinking_tokens": 254
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 2034,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 7,
+      "timestamp": "2026-12-03T19:08:41.186Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "Everything behaves as specified. Now packaging metadata, changelog, and lint.",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_014XtoZNw75WRHSYYJW8bBZf",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "python - <<'EOF'\np='setup.py'\ns=open(p).read()\ns=s.replace(\"\"\"        'Programming Language :: Python :: 2',\n        'Programming Language :: Python :: 2.7',\n        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.6',\n        'Programming Language :: Python :: 3.7',\n        'Programming Language :: Python :: 3.8',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n    ]\"\"\",\"\"\"        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n        'Programming Language :: Python :: 3.11',\n        'Programming Language :: Python :: 3.12',\n    ],\n    python_requires=\">=3.9\",\"\"\")\nopen(p,'w').write(s)\np='CHANGELOG.md'\ns=open(p).read().replace(\"# Changelog\\n\",\"\"\"# Changelog\n\n## [0.16.0]\n\n**New**:\n* `Required(Any(...))` keys: require at least one of the listed keys to be present\n* `Any` (and other non-literal) keys now respect the `extra` setting (`ALLOW_EXTRA` / `REMOVE_EXTRA`) for unmatched keys\n\n**Fixes**:\n* Keys matched by `Remove(...)` are removed even if another schema key raised a key error for them\n* `In` / `NotIn` no longer raise `TypeError` when building the error message for unsortable containers\n\n**Changes**:\n* Python 3.9 is now the minimum supported version\n\"\"\",1)\nopen(p,'w').write(s)\nEOF\nsed -i 's/envlist = flake8,py37,py38,py39,py310/envlist = flake8,py39,py310,py311,py312/' tox.ini\npython -m flake8 --doctests setup.py voluptuous 2>&1 | tail -5; python -m mypy voluptuous 2>&1 | tail -2; python -m pytest -q 2>&1 | tail -1"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "python - <<'EOF'\np='setup.py'\ns=open(p).read()\ns=s.replace(\"\"\"        'Programming Language :: Python :: 2',\n        'Programming Language :: Python :: 2.7',\n        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.6',\n        'Programming Language :: Python :: 3.7',\n        'Programming Language :: Python :: 3.8',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n    ]\"\"\",\"\"\"        'Programming Language :: Python :: 3',\n        'Programming Language :: Python :: 3.9',\n        'Programming Language :: Python :: 3.10',\n        'Programming Language :: Python :: 3.11',\n        'Programming Language :: Python :: 3.12',\n    ],\n    python_requires=\">=3.9\",\"\"\")\nopen(p,'w').write(s)\np='CHANGELOG.md'\ns=open(p).read().replace(\"# Changelog\\n\",\"\"\"# Changelog\n\n## [0.16.0]\n\n**New**:\n* `Required(Any(...))` keys: require at least one of the listed keys to be present\n* `Any` (and other non-literal) keys now respect the `extra` setting (`ALLOW_EXTRA` / `REMOVE_EXTRA`) for unmatched keys\n\n**Fixes**:\n* Keys matched by `Remove(...)` are removed even if another schema key raised a key error for them\n* `In` / `NotIn` no longer raise `TypeError` when building the error message for unsortable containers\n\n**Changes**:\n* Python 3.9 is now the minimum supported version\n\"\"\",1)\nopen(p,'w').write(s)\nEOF\nsed -i 's/envlist = flake8,py37,py38,py39,py310/envlist = flake8,py39,py310,py311,py312/' tox.ini\npython -m flake8 --doctests setup.py voluptuous 2>&1 | tail -5; python -m mypy voluptuous 2>&1 | tail -2; python -m pytest -q 2>&1 | tail -1"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_014XtoZNw75WRHSYYJW8bBZf",
+            "content": "/usr/local/bin/python: No module named flake8\n/usr/local/bin/python: No module named mypy\n============================= 138 passed in 1.43s ==============================\n\n[stdout]\n/usr/local/bin/python: No module named flake8\n/usr/local/bin/python: No module named mypy\n============================= 138 passed in 1.43s ==============================\n[metadata] {\"noOutputExpected\": false, \"bashEditDiff\": {\"files\": [{\"filePath\": \"/workspace/repo/setup.py\", \"hunks\": [{\"oldStart\": 31, \"oldLines\": 13, \"newStart\": 31, \"newLines\": 11, \"lines\": [\"         'Intended Audience :: Developers',\", \"         'License :: OSI Approved :: BSD License',\", \"         'Operating System :: OS Independent',\", \"-        'Programming Language :: Python :: 2',\", \"-        'Programming Language :: Python :: 2.7',\", \"         'Programming Language :: Python :: 3',\", \"-        'Programming Language :: Python :: 3.6',\", \"-        'Programming Language :: Python :: 3.7',\", \"-        'Programming Language :: Python :: 3.8',\", \"         'Programming Language :: Python :: 3.9',\", \"         'Programming Language :: Python :: 3.10',\", \"-    ]\", \"+        'Programming Language :: Python :: 3.11',\", \"+        'Programming Language :: Python :: 3.12',\", \"+    ],\", \"+    python_requires=\\\">=3.9\\\",\", \" )\"]}]}, {\"filePath\": \"/workspace/repo/CHANGELOG.md\", \"hunks\": [{\"oldStart\": 1, \"oldLines\": 5, \"newStart\": 1, \"newLines\": 18, \"lines\": [\" # Changelog\", \" \", \"+## [0.16.0]\", \"+\", \"+**New**:\", \"+* `Required(Any(...))` keys: require at least one of the listed keys to be present\", \"+* `Any` (and other non-literal) keys now respect the `extra` setting (`ALLOW_EXTRA` / `REMOVE_EXTRA`) for unmatched keys\", \"+\", \"+**Fixes**:\", \"+* Keys matched by `Remove(...)` are removed even if another schema key raised a key error for them\", \"+* `In` / `NotIn` no longer raise `TypeError` when building the error message for unsortable containers\", \"+\", \"+**Changes**:\", \"+* Python 3.9 is now the minimum supported version\", \"+\", \" ## [0.14.0]\", \" \", \" **Fixes**:\"]}]}, {\"filePath\": \"/workspace/repo/tox.ini\", \"hunks\": [{\"oldStart\": 1, \"oldLines\": 5, \"newStart\": 1, \"newLines\": 5, \"lines\": [\" [tox]\", \"-envlist = flake8,py37,py38,py39,py310\", \"+envlist = flake8,py39,py310,py311,py312\", \" \", \" [flake8]\", \" ; E501: line too long (X > 79 characters)\"]}]}], \"moreFiles\": 0, \"changedFiles\": [\"/workspace/repo/setup.py\", \"/workspace/repo/CHANGELOG.md\", \"/workspace/repo/tox.ini\"], \"screened\": false}}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "/usr/local/bin/python: No module named flake8\n/usr/local/bin/python: No module named mypy\n============================= 138 passed in 1.43s ==============================",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false,
+                  "bashEditDiff": {
+                    "files": [
+                      {
+                        "filePath": "/workspace/repo/setup.py",
+                        "hunks": [
+                          {
+                            "oldStart": 31,
+                            "oldLines": 13,
+                            "newStart": 31,
+                            "newLines": 11,
+                            "lines": [
+                              "         'Intended Audience :: Developers',",
+                              "         'License :: OSI Approved :: BSD License',",
+                              "         'Operating System :: OS Independent',",
+                              "-        'Programming Language :: Python :: 2',",
+                              "-        'Programming Language :: Python :: 2.7',",
+                              "         'Programming Language :: Python :: 3',",
+                              "-        'Programming Language :: Python :: 3.6',",
+                              "-        'Programming Language :: Python :: 3.7',",
+                              "-        'Programming Language :: Python :: 3.8',",
+                              "         'Programming Language :: Python :: 3.9',",
+                              "         'Programming Language :: Python :: 3.10',",
+                              "-    ]",
+                              "+        'Programming Language :: Python :: 3.11',",
+                              "+        'Programming Language :: Python :: 3.12',",
+                              "+    ],",
+                              "+    python_requires=\">=3.9\",",
+                              " )"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "filePath": "/workspace/repo/CHANGELOG.md",
+                        "hunks": [
+                          {
+                            "oldStart": 1,
+                            "oldLines": 5,
+                            "newStart": 1,
+                            "newLines": 18,
+                            "lines": [
+                              " # Changelog",
+                              " ",
+                              "+## [0.16.0]",
+                              "+",
+                              "+**New**:",
+                              "+* `Required(Any(...))` keys: require at least one of the listed keys to be present",
+                              "+* `Any` (and other non-literal) keys now respect the `extra` setting (`ALLOW_EXTRA` / `REMOVE_EXTRA`) for unmatched keys",
+                              "+",
+                              "+**Fixes**:",
+                              "+* Keys matched by `Remove(...)` are removed even if another schema key raised a key error for them",
+                              "+* `In` / `NotIn` no longer raise `TypeError` when building the error message for unsortable containers",
+                              "+",
+                              "+**Changes**:",
+                              "+* Python 3.9 is now the minimum supported version",
+                              "+",
+                              " ## [0.14.0]",
+                              " ",
+                              " **Fixes**:"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "filePath": "/workspace/repo/tox.ini",
+                        "hunks": [
+                          {
+                            "oldStart": 1,
+                            "oldLines": 5,
+                            "newStart": 1,
+                            "newLines": 5,
+                            "lines": [
+                              " [tox]",
+                              "-envlist = flake8,py37,py38,py39,py310",
+                              "+envlist = flake8,py39,py310,py311,py312",
+                              " ",
+                              " [flake8]",
+                              " ; E501: line too long (X > 79 characters)"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "moreFiles": 0,
+                    "changedFiles": [
+                      "/workspace/repo/setup.py",
+                      "/workspace/repo/CHANGELOG.md",
+                      "/workspace/repo/tox.ini"
+                    ],
+                    "screened": false
+                  }
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_014XtoZNw75WRHSYYJW8bBZf",
+                  "type": "tool_result",
+                  "content": "/usr/local/bin/python: No module named flake8\n/usr/local/bin/python: No module named mypy\n============================= 138 passed in 1.43s ==============================",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 31471,
+        "completion_tokens": 849,
+        "cached_tokens": 30189,
+        "cost_usd": 0.029425800000000002,
+        "extra": {
+          "cache_creation_input_tokens": 1280,
+          "cache_read_input_tokens": 30189,
+          "output_tokens_details": {
+            "thinking_tokens": 70
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 1280,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 8,
+      "timestamp": "2026-12-03T19:08:50.483Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "Adding regression tests for the new behaviour:",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_01Vaa6Hy9tMQqYD1kyP7dXbv",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "cat >> voluptuous/tests/tests.py <<'EOF'\n\n\ndef test_required_complex_key():\n    schema = Schema({Required(Any('color', 'temperature', 'brightness')): str})\n    assert schema({'color': 'red', 'brightness': 'hi'}) == {'color': 'red', 'brightness': 'hi'}\n    with pytest.raises(MultipleInvalid) as ctx:\n        schema({})\n    assert len(ctx.value.errors) == 1\n    assert isinstance(ctx.value.errors[0], RequiredFieldInvalid)\n    assert ctx.value.errors[0].msg == \"at least one of ['color', 'temperature', 'brightness'] is required\"\n    with pytest.raises(MultipleInvalid, match='expected str'):\n        schema({'color': 1})\n\n\ndef test_required_complex_key_mixed_types_and_groups():\n    schema = Schema({\n        Required(Any('string_key', 123, 45.6)): str,\n        Required(Any('a', 'b'), msg='need a or b'): int,\n    })\n    assert schema({123: 'x', 'b': 1}) == {123: 'x', 'b': 1}\n    with pytest.raises(MultipleInvalid) as ctx:\n        schema({})\n    msgs = sorted(e.msg for e in ctx.value.errors)\n    assert msgs == [\"at least one of ['string_key', 123, 45.6] is required\", 'need a or b']\n\n\ndef test_any_key_with_extra():\n    data = {'name': 'n', 'additional_key': 1}\n    assert Schema({Any('name', 'area'): str}, extra=ALLOW_EXTRA)(data) == data\n    assert Schema({Any('name', 'area'): str}, extra=REMOVE_EXTRA)(data) == {'name': 'n'}\n    with pytest.raises(MultipleInvalid) as ctx:\n        Schema({Any('name', 'area'): str})(data)\n    assert len(ctx.value.errors) == 1\n    assert str(ctx.value) == \"not a valid value @ data['additional_key']\"\n\n\ndef test_remove_wins_over_key_error():\n    def starts_with_dot(key):\n        if not key.startswith('.'):\n            raise Invalid('no dot')\n        return key\n\n    def does_not_start_with_dot(key):\n        if key.startswith('.'):\n            raise Invalid('dot')\n        return key\n\n    schema = Schema({Remove(All(str, starts_with_dot)): object, does_not_start_with_dot: Any(None)})\n    assert schema({'.remove': None, 'ok': None}) == {'ok': None}\n\n\ndef test_in_notin_unsortable():\n    with pytest.raises(InInvalid, match=r\"value must be one of \\[<class 'float'>, <class 'int'>, <class 'str'>\\]\"):\n        In((int, str, float))('x')\n    with pytest.raises(NotInInvalid, match=r\"value must not be one of \\[<class 'float'>, <class 'int'>, <class 'str'>\\]\"):\n        NotIn((int, str, float))(int)\nEOF\ngrep -n \"^from\\|^import\" voluptuous/tests/tests.py | head; python -m pytest -q 2>&1 | tail -3"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "cat >> voluptuous/tests/tests.py <<'EOF'\n\n\ndef test_required_complex_key():\n    schema = Schema({Required(Any('color', 'temperature', 'brightness')): str})\n    assert schema({'color': 'red', 'brightness': 'hi'}) == {'color': 'red', 'brightness': 'hi'}\n    with pytest.raises(MultipleInvalid) as ctx:\n        schema({})\n    assert len(ctx.value.errors) == 1\n    assert isinstance(ctx.value.errors[0], RequiredFieldInvalid)\n    assert ctx.value.errors[0].msg == \"at least one of ['color', 'temperature', 'brightness'] is required\"\n    with pytest.raises(MultipleInvalid, match='expected str'):\n        schema({'color': 1})\n\n\ndef test_required_complex_key_mixed_types_and_groups():\n    schema = Schema({\n        Required(Any('string_key', 123, 45.6)): str,\n        Required(Any('a', 'b'), msg='need a or b'): int,\n    })\n    assert schema({123: 'x', 'b': 1}) == {123: 'x', 'b': 1}\n    with pytest.raises(MultipleInvalid) as ctx:\n        schema({})\n    msgs = sorted(e.msg for e in ctx.value.errors)\n    assert msgs == [\"at least one of ['string_key', 123, 45.6] is required\", 'need a or b']\n\n\ndef test_any_key_with_extra():\n    data = {'name': 'n', 'additional_key': 1}\n    assert Schema({Any('name', 'area'): str}, extra=ALLOW_EXTRA)(data) == data\n    assert Schema({Any('name', 'area'): str}, extra=REMOVE_EXTRA)(data) == {'name': 'n'}\n    with pytest.raises(MultipleInvalid) as ctx:\n        Schema({Any('name', 'area'): str})(data)\n    assert len(ctx.value.errors) == 1\n    assert str(ctx.value) == \"not a valid value @ data['additional_key']\"\n\n\ndef test_remove_wins_over_key_error():\n    def starts_with_dot(key):\n        if not key.startswith('.'):\n            raise Invalid('no dot')\n        return key\n\n    def does_not_start_with_dot(key):\n        if key.startswith('.'):\n            raise Invalid('dot')\n        return key\n\n    schema = Schema({Remove(All(str, starts_with_dot)): object, does_not_start_with_dot: Any(None)})\n    assert schema({'.remove': None, 'ok': None}) == {'ok': None}\n\n\ndef test_in_notin_unsortable():\n    with pytest.raises(InInvalid, match=r\"value must be one of \\[<class 'float'>, <class 'int'>, <class 'str'>\\]\"):\n        In((int, str, float))('x')\n    with pytest.raises(NotInInvalid, match=r\"value must not be one of \\[<class 'float'>, <class 'int'>, <class 'str'>\\]\"):\n        NotIn((int, str, float))(int)\nEOF\ngrep -n \"^from\\|^import\" voluptuous/tests/tests.py | head; python -m pytest -q 2>&1 | tail -3"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_01Vaa6Hy9tMQqYD1kyP7dXbv",
+            "content": "1:from voluptuous.util import Capitalize, Lower, Strip, Title, Upper, u\n2:from voluptuous.humanize import humanize_error\n3:from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n11:import pytest\n12:import sys\n13:import os\n14:import collections\n15:import copy\n16:import typing\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...\n======================== 3 failed, 140 passed in 2.11s =========================\n\n[stdout]\n1:from voluptuous.util import Capitalize, Lower, Strip, Title, Upper, u\n2:from voluptuous.humanize import humanize_error\n3:from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n11:import pytest\n12:import sys\n13:import os\n14:import collections\n15:import copy\n16:import typing\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...\n======================== 3 failed, 140 passed in 2.11s =========================\n[metadata] {\"noOutputExpected\": false, \"bashEditDiff\": {\"files\": [{\"filePath\": \"/workspace/repo/voluptuous/tests/tests.py\", \"hunks\": [{\"oldStart\": 1710, \"oldLines\": 3, \"newStart\": 1710, \"newLines\": 59, \"lines\": [\"         assert str(e.errors) == \\\"[{}]\\\".format(invalid_scalar_excp_repr)\", \"         e.add(\\\"Test Error\\\")\", \"         assert str(e.errors) == \\\"[{}, 'Test Error']\\\".format(invalid_scalar_excp_repr)\", \"+\", \"+\", \"+def test_required_complex_key():\", \"+    schema = Schema({Required(Any('color', 'temperature', 'brightness')): str})\", \"+    assert schema({'color': 'red', 'brightness': 'hi'}) == {'color': 'red', 'brightness': 'hi'}\", \"+    with pytest.raises(MultipleInvalid) as ctx:\", \"+        schema({})\", \"+    assert len(ctx.value.errors) == 1\", \"+    assert isinstance(ctx.value.errors[0], RequiredFieldInvalid)\", \"+    assert ctx.value.errors[0].msg == \\\"at least one of ['color', 'temperature', 'brightness'] is required\\\"\", \"+    with pytest.raises(MultipleInvalid, match='expected str'):\", \"+        schema({'color': 1})\", \"+\", \"+\", \"+def test_required_complex_key_mixed_types_and_groups():\", \"+    schema = Schema({\", \"+        Required(Any('string_key', 123, 45.6)): str,\", \"+        Required(Any('a', 'b'), msg='need a or b'): int,\", \"+    })\", \"+    assert schema({123: 'x', 'b': 1}) == {123: 'x', 'b': 1}\", \"+    with pytest.raises(MultipleInvalid) as ctx:\", \"+        schema({})\", \"+    msgs = sorted(e.msg for e in ctx.value.errors)\", \"+    assert msgs == [\\\"at least one of ['string_key', 123, 45.6] is required\\\", 'need a or b']\", \"+\", \"+\", \"+def test_any_key_with_extra():\", \"+    data = {'name': 'n', 'additional_key': 1}\", \"+    assert Schema({Any('name', 'area'): str}, extra=ALLOW_EXTRA)(data) == data\", \"+    assert Schema({Any('name', 'area'): str}, extra=REMOVE_EXTRA)(data) == {'name': 'n'}\", \"+    with pytest.raises(MultipleInvalid) as ctx:\", \"+        Schema({Any('name', 'area'): str})(data)\", \"+    assert len(ctx.value.errors) == 1\", \"+    assert str(ctx.value) == \\\"not a valid value @ data['additional_key']\\\"\", \"+\", \"+\", \"+def test_remove_wins_over_key_error():\", \"+    def starts_with_dot(key):\", \"+        if not key.startswith('.'):\", \"+            raise Invalid('no dot')\", \"+        return key\", \"+\", \"+    def does_not_start_with_dot(key):\", \"+        if key.startswith('.'):\", \"+            raise Invalid('dot')\", \"+        return key\", \"+\", \"+    schema = Schema({Remove(All(str, starts_with_dot)): object, does_not_start_with_dot: Any(None)})\", \"+    assert schema({'.remove': None, 'ok': None}) == {'ok': None}\", \"+\", \"+\", \"+def test_in_notin_unsortable():\", \"+    with pytest.raises(InInvalid, match=r\\\"value must be one of \\\\[<class 'float'>, <class 'int'>, <class 'str'>\\\\]\\\"):\", \"+        In((int, str, float))('x')\", \"+    with pytest.raises(NotInInvalid, match=r\\\"value must not be one of \\\\[<class 'float'>, <class 'int'>, <class 'str'>\\\\]\\\"):\", \"+        NotIn((int, str, float))(int)\"]}]}], \"moreFiles\": 0, \"changedFiles\": [\"/workspace/repo/voluptuous/tests/tests.py\"], \"screened\": false}, \"hiddenRunFailure\": \"tests\"}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "1:from voluptuous.util import Capitalize, Lower, Strip, Title, Upper, u\n2:from voluptuous.humanize import humanize_error\n3:from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n11:import pytest\n12:import sys\n13:import os\n14:import collections\n15:import copy\n16:import typing\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...\n======================== 3 failed, 140 passed in 2.11s =========================",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false,
+                  "bashEditDiff": {
+                    "files": [
+                      {
+                        "filePath": "/workspace/repo/voluptuous/tests/tests.py",
+                        "hunks": [
+                          {
+                            "oldStart": 1710,
+                            "oldLines": 3,
+                            "newStart": 1710,
+                            "newLines": 59,
+                            "lines": [
+                              "         assert str(e.errors) == \"[{}]\".format(invalid_scalar_excp_repr)",
+                              "         e.add(\"Test Error\")",
+                              "         assert str(e.errors) == \"[{}, 'Test Error']\".format(invalid_scalar_excp_repr)",
+                              "+",
+                              "+",
+                              "+def test_required_complex_key():",
+                              "+    schema = Schema({Required(Any('color', 'temperature', 'brightness')): str})",
+                              "+    assert schema({'color': 'red', 'brightness': 'hi'}) == {'color': 'red', 'brightness': 'hi'}",
+                              "+    with pytest.raises(MultipleInvalid) as ctx:",
+                              "+        schema({})",
+                              "+    assert len(ctx.value.errors) == 1",
+                              "+    assert isinstance(ctx.value.errors[0], RequiredFieldInvalid)",
+                              "+    assert ctx.value.errors[0].msg == \"at least one of ['color', 'temperature', 'brightness'] is required\"",
+                              "+    with pytest.raises(MultipleInvalid, match='expected str'):",
+                              "+        schema({'color': 1})",
+                              "+",
+                              "+",
+                              "+def test_required_complex_key_mixed_types_and_groups():",
+                              "+    schema = Schema({",
+                              "+        Required(Any('string_key', 123, 45.6)): str,",
+                              "+        Required(Any('a', 'b'), msg='need a or b'): int,",
+                              "+    })",
+                              "+    assert schema({123: 'x', 'b': 1}) == {123: 'x', 'b': 1}",
+                              "+    with pytest.raises(MultipleInvalid) as ctx:",
+                              "+        schema({})",
+                              "+    msgs = sorted(e.msg for e in ctx.value.errors)",
+                              "+    assert msgs == [\"at least one of ['string_key', 123, 45.6] is required\", 'need a or b']",
+                              "+",
+                              "+",
+                              "+def test_any_key_with_extra():",
+                              "+    data = {'name': 'n', 'additional_key': 1}",
+                              "+    assert Schema({Any('name', 'area'): str}, extra=ALLOW_EXTRA)(data) == data",
+                              "+    assert Schema({Any('name', 'area'): str}, extra=REMOVE_EXTRA)(data) == {'name': 'n'}",
+                              "+    with pytest.raises(MultipleInvalid) as ctx:",
+                              "+        Schema({Any('name', 'area'): str})(data)",
+                              "+    assert len(ctx.value.errors) == 1",
+                              "+    assert str(ctx.value) == \"not a valid value @ data['additional_key']\"",
+                              "+",
+                              "+",
+                              "+def test_remove_wins_over_key_error():",
+                              "+    def starts_with_dot(key):",
+                              "+        if not key.startswith('.'):",
+                              "+            raise Invalid('no dot')",
+                              "+        return key",
+                              "+",
+                              "+    def does_not_start_with_dot(key):",
+                              "+        if key.startswith('.'):",
+                              "+            raise Invalid('dot')",
+                              "+        return key",
+                              "+",
+                              "+    schema = Schema({Remove(All(str, starts_with_dot)): object, does_not_start_with_dot: Any(None)})",
+                              "+    assert schema({'.remove': None, 'ok': None}) == {'ok': None}",
+                              "+",
+                              "+",
+                              "+def test_in_notin_unsortable():",
+                              "+    with pytest.raises(InInvalid, match=r\"value must be one of \\[<class 'float'>, <class 'int'>, <class 'str'>\\]\"):",
+                              "+        In((int, str, float))('x')",
+                              "+    with pytest.raises(NotInInvalid, match=r\"value must not be one of \\[<class 'float'>, <class 'int'>, <class 'str'>\\]\"):",
+                              "+        NotIn((int, str, float))(int)"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "moreFiles": 0,
+                    "changedFiles": [
+                      "/workspace/repo/voluptuous/tests/tests.py"
+                    ],
+                    "screened": false
+                  },
+                  "hiddenRunFailure": "tests"
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_01Vaa6Hy9tMQqYD1kyP7dXbv",
+                  "type": "tool_result",
+                  "content": "1:from voluptuous.util import Capitalize, Lower, Strip, Title, Upper, u\n2:from voluptuous.humanize import humanize_error\n3:from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n11:import pytest\n12:import sys\n13:import os\n14:import collections\n15:import copy\n16:import typing\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...\n======================== 3 failed, 140 passed in 2.11s =========================",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 32379,
+        "completion_tokens": 1178,
+        "cached_tokens": 31469,
+        "cost_usd": 0.0344018,
+        "extra": {
+          "cache_creation_input_tokens": 908,
+          "cache_read_input_tokens": 31469,
+          "output_tokens_details": {
+            "thinking_tokens": 27
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 908,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 9,
+      "timestamp": "2026-12-03T19:09:02.556Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_01YQ8mYirXGTLPGhGJvQgztt",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "sed -n 3,10p voluptuous/tests/tests.py; python -m pytest -q 2>&1 | grep NameError"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "sed -n 3,10p voluptuous/tests/tests.py; python -m pytest -q 2>&1 | grep NameError"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_01YQ8mYirXGTLPGhGJvQgztt",
+            "content": "from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n                        Contains, Date, Datetime, Email, Equal, ExactSequence,\n                        Exclusive, Extra, FqdnUrl, In, Inclusive, Invalid,\n                        IsDir, IsFile, Length, Literal, LiteralInvalid, Marker,\n                        Match, Maybe, MultipleInvalid, NotIn, Number, Object,\n                        Optional, PathExists, Range, Remove, Replace, Required,\n                        Schema, Self, SomeOf, TooManyValid, TypeInvalid, Union,\n                        Unordered, Url, raises, validate)\nE       NameError: name 'RequiredFieldInvalid' is not defined\nvoluptuous/tests/tests.py:1721: NameError\nE       NameError: name 'REMOVE_EXTRA' is not defined\nvoluptuous/tests/tests.py:1742: NameError\nE       NameError: name 'InInvalid' is not defined\nvoluptuous/tests/tests.py:1765: NameError\nFAILED voluptuous/tests/tests.py::test_required_complex_key - NameError: name...\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...\n\n[stdout]\nfrom voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n                        Contains, Date, Datetime, Email, Equal, ExactSequence,\n                        Exclusive, Extra, FqdnUrl, In, Inclusive, Invalid,\n                        IsDir, IsFile, Length, Literal, LiteralInvalid, Marker,\n                        Match, Maybe, MultipleInvalid, NotIn, Number, Object,\n                        Optional, PathExists, Range, Remove, Replace, Required,\n                        Schema, Self, SomeOf, TooManyValid, TypeInvalid, Union,\n                        Unordered, Url, raises, validate)\nE       NameError: name 'RequiredFieldInvalid' is not defined\nvoluptuous/tests/tests.py:1721: NameError\nE       NameError: name 'REMOVE_EXTRA' is not defined\nvoluptuous/tests/tests.py:1742: NameError\nE       NameError: name 'InInvalid' is not defined\nvoluptuous/tests/tests.py:1765: NameError\nFAILED voluptuous/tests/tests.py::test_required_complex_key - NameError: name...\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...\n[metadata] {\"noOutputExpected\": false}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n                        Contains, Date, Datetime, Email, Equal, ExactSequence,\n                        Exclusive, Extra, FqdnUrl, In, Inclusive, Invalid,\n                        IsDir, IsFile, Length, Literal, LiteralInvalid, Marker,\n                        Match, Maybe, MultipleInvalid, NotIn, Number, Object,\n                        Optional, PathExists, Range, Remove, Replace, Required,\n                        Schema, Self, SomeOf, TooManyValid, TypeInvalid, Union,\n                        Unordered, Url, raises, validate)\nE       NameError: name 'RequiredFieldInvalid' is not defined\nvoluptuous/tests/tests.py:1721: NameError\nE       NameError: name 'REMOVE_EXTRA' is not defined\nvoluptuous/tests/tests.py:1742: NameError\nE       NameError: name 'InInvalid' is not defined\nvoluptuous/tests/tests.py:1765: NameError\nFAILED voluptuous/tests/tests.py::test_required_complex_key - NameError: name...\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_01YQ8mYirXGTLPGhGJvQgztt",
+                  "type": "tool_result",
+                  "content": "from voluptuous import (ALLOW_EXTRA, PREVENT_EXTRA, All, Any, Clamp, Coerce,\n                        Contains, Date, Datetime, Email, Equal, ExactSequence,\n                        Exclusive, Extra, FqdnUrl, In, Inclusive, Invalid,\n                        IsDir, IsFile, Length, Literal, LiteralInvalid, Marker,\n                        Match, Maybe, MultipleInvalid, NotIn, Number, Object,\n                        Optional, PathExists, Range, Remove, Replace, Required,\n                        Schema, Self, SomeOf, TooManyValid, TypeInvalid, Union,\n                        Unordered, Url, raises, validate)\nE       NameError: name 'RequiredFieldInvalid' is not defined\nvoluptuous/tests/tests.py:1721: NameError\nE       NameError: name 'REMOVE_EXTRA' is not defined\nvoluptuous/tests/tests.py:1742: NameError\nE       NameError: name 'InInvalid' is not defined\nvoluptuous/tests/tests.py:1765: NameError\nFAILED voluptuous/tests/tests.py::test_required_complex_key - NameError: name...\nFAILED voluptuous/tests/tests.py::test_any_key_with_extra - NameError: name '...\nFAILED voluptuous/tests/tests.py::test_in_notin_unsortable - NameError: name ...",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 33799,
+        "completion_tokens": 89,
+        "cached_tokens": 32377,
+        "cost_usd": 0.015363400000000001,
+        "extra": {
+          "cache_creation_input_tokens": 1420,
+          "cache_read_input_tokens": 32377,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 1420,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 10,
+      "timestamp": "2026-12-03T19:09:07.623Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_014Qkm8ydwfj9D7wa8p8ZZra",
+          "function_name": "Bash",
+          "arguments": {
+            "command": "sed -i '11i from voluptuous import REMOVE_EXTRA, RequiredFieldInvalid, InInvalid, NotInInvalid' voluptuous/tests/tests.py && python -m pytest -q 2>&1 | tail -1; git status --short"
+          },
+          "extra": {
+            "raw_arguments": {
+              "command": "sed -i '11i from voluptuous import REMOVE_EXTRA, RequiredFieldInvalid, InInvalid, NotInInvalid' voluptuous/tests/tests.py && python -m pytest -q 2>&1 | tail -1; git status --short"
+            },
+            "tool_use_name": "Bash"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_014Qkm8ydwfj9D7wa8p8ZZra",
+            "content": "============================= 143 passed in 1.62s ==============================\n M CHANGELOG.md\n M setup.py\n M tox.ini\n M voluptuous/__init__.py\n M voluptuous/schema_builder.py\n M voluptuous/tests/tests.py\n M voluptuous/validators.py\n\n[stdout]\n============================= 143 passed in 1.62s ==============================\n M CHANGELOG.md\n M setup.py\n M tox.ini\n M voluptuous/__init__.py\n M voluptuous/schema_builder.py\n M voluptuous/tests/tests.py\n M voluptuous/validators.py\n[metadata] {\"noOutputExpected\": false, \"bashEditDiff\": {\"files\": [{\"filePath\": \"/workspace/repo/voluptuous/tests/tests.py\", \"hunks\": [{\"oldStart\": 8, \"oldLines\": 6, \"newStart\": 8, \"newLines\": 7, \"lines\": [\"                         Optional, PathExists, Range, Remove, Replace, Required,\", \"                         Schema, Self, SomeOf, TooManyValid, TypeInvalid, Union,\", \"                         Unordered, Url, raises, validate)\", \"+from voluptuous import REMOVE_EXTRA, RequiredFieldInvalid, InInvalid, NotInInvalid\", \" import pytest\", \" import sys\", \" import os\"]}]}], \"moreFiles\": 0, \"changedFiles\": [\"/workspace/repo/voluptuous/tests/tests.py\"], \"screened\": false}}",
+            "extra": {
+              "tool_result_metadata": {
+                "tool_use_result": {
+                  "stdout": "============================= 143 passed in 1.62s ==============================\n M CHANGELOG.md\n M setup.py\n M tox.ini\n M voluptuous/__init__.py\n M voluptuous/schema_builder.py\n M voluptuous/tests/tests.py\n M voluptuous/validators.py",
+                  "stderr": "",
+                  "interrupted": false,
+                  "isImage": false,
+                  "noOutputExpected": false,
+                  "bashEditDiff": {
+                    "files": [
+                      {
+                        "filePath": "/workspace/repo/voluptuous/tests/tests.py",
+                        "hunks": [
+                          {
+                            "oldStart": 8,
+                            "oldLines": 6,
+                            "newStart": 8,
+                            "newLines": 7,
+                            "lines": [
+                              "                         Optional, PathExists, Range, Remove, Replace, Required,",
+                              "                         Schema, Self, SomeOf, TooManyValid, TypeInvalid, Union,",
+                              "                         Unordered, Url, raises, validate)",
+                              "+from voluptuous import REMOVE_EXTRA, RequiredFieldInvalid, InInvalid, NotInInvalid",
+                              " import pytest",
+                              " import sys",
+                              " import os"
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "moreFiles": 0,
+                    "changedFiles": [
+                      "/workspace/repo/voluptuous/tests/tests.py"
+                    ],
+                    "screened": false
+                  }
+                },
+                "raw_tool_result": {
+                  "tool_use_id": "toolu_014Qkm8ydwfj9D7wa8p8ZZra",
+                  "type": "tool_result",
+                  "content": "============================= 143 passed in 1.62s ==============================\n M CHANGELOG.md\n M setup.py\n M tox.ini\n M voluptuous/__init__.py\n M voluptuous/schema_builder.py\n M voluptuous/tests/tests.py\n M voluptuous/validators.py",
+                  "is_error": false
+                }
+              },
+              "tool_result_is_error": false
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 34388,
+        "completion_tokens": 136,
+        "cached_tokens": 33797,
+        "cost_usd": 0.0124324,
+        "extra": {
+          "cache_creation_input_tokens": 589,
+          "cache_read_input_tokens": 33797,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 589,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "tool_use",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    },
+    {
+      "step_id": 11,
+      "timestamp": "2026-12-03T19:09:17.711Z",
+      "source": "agent",
+      "model_name": "claude-opus-5-5",
+      "message": "All four changes are in. The full suite passes: 143 tests, which is the original 138 plus 5 new regression tests in `voluptuous/tests/tests.py`. I couldn't run flake8 or mypy because neither is installed here. Nothing is committed.\n\n**1. `Required(Any(...))` means \"at least one of these keys\"** (`voluptuous/schema_builder.py`)\n- `Required` now has two new attributes: `is_complex_key` and `complex_key_list` (the validators inside the `Any`, in the order given). The spec didn't name them, so I chose these names.\n- These keys are left out of the normal required-key set and checked separately after the key loop. Each group is checked on its own, so satisfying one group never satisfies another.\n- Keys are matched by equality, so mixed types work: `{123: 'x'}` satisfies `Any('string_key', 123, 45.6)`. If a candidate key can't be hashed, it falls back to a one-by-one comparison.\n- If no candidate is present, the error is a `RequiredFieldInvalid` reading `at least one of [...] is required` (or your custom `msg`). Its path is the original path plus the `Required` marker.\n- Values are still validated, so `{'color': 1}` gives `expected str`. A `Required` wrapping anything other than an `Any`, and plain or `Optional` `Any` keys, behave as before.\n\n**2 and 3. What happens to unmatched keys** — I reordered how a key that matches no schema entry is handled:\n1. A key matched by `Remove(...)` is dropped, even if another key validator raised an error for it.\n2. With `ALLOW_EXTRA` the key is copied through; with `REMOVE_EXTRA` it is dropped.\n3. Otherwise the recorded key error is reported, and if there isn't one, `extra keys not allowed`.\n\nI checked all the spec examples: the `Any('name', 'area')` case under each `extra` setting, and `{\".remove\": None, \"ok\": None}` returning `{'ok': None}`.\n\n**4. `In` / `NotIn` with containers that can't be sorted** (`voluptuous/validators.py`) — a new `_sorted_items` helper tries `sorted()` first and falls back to sorting by `str()`. For example, `(int, str, float)` now gives `value must be one of [<class 'float'>, <class 'int'>, <class 'str'>]`. Messages for sortable containers and custom `msg` are unchanged.\n\n**Release housekeeping:**\n- `__version__` is now `0.16.0`.\n- `setup.py` now requires Python 3.9 or later; I dropped the Python 2 and 3.6–3.8 classifiers and added 3.11 and 3.12.\n- The tox envlist now runs py39 to py312.\n- There is a 0.16.0 entry in `CHANGELOG.md`.\n\n**One behaviour change to know about:** with `ALLOW_EXTRA` or `REMOVE_EXTRA`, a key that fails a non-literal key validator (for example `{int: str}` given a string key) is now treated as an extra key instead of raising an error. That is what change 2 asks for, but it applies to every non-literal key validator, not just `Any`.",
+      "metrics": {
+        "prompt_tokens": 34633,
+        "completion_tokens": 1088,
+        "cached_tokens": 34386,
+        "cost_usd": 0.0298702,
+        "extra": {
+          "cache_creation_input_tokens": 245,
+          "cache_read_input_tokens": 34386,
+          "output_tokens_details": {
+            "thinking_tokens": 22
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 245,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [],
+          "speed": "standard",
+          "fallback_credit": null,
+          "cost_source": "litellm_estimate"
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "stop_reason": "end_turn",
+        "is_sidechain": false,
+        "cwd": "/workspace/repo"
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 292433,
+    "total_completion_tokens": 8000,
+    "total_cached_tokens": 271117,
+    "total_cost_usd": 0.3846714,
+    "total_steps": 11,
+    "extra": {
+      "service_tiers": [
+        "standard"
+      ],
+      "total_cache_creation_input_tokens": 21296,
+      "total_cache_read_input_tokens": 271117
+    }
+  }
+}
