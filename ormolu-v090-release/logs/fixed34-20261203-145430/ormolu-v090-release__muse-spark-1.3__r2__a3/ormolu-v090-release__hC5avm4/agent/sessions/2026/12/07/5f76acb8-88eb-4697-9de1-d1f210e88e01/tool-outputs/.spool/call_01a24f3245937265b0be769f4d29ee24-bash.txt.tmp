@@ -1,0 +1,47 @@
+543:  HsValBinds epAnn (ValBinds _ binds lsigs) -> pseudoLocated epAnn $ do
+563:  HsIPBinds epAnn (IPBinds _ xs) -> pseudoLocated epAnn $ do
+576:    pseudoLocated = \case
+577:      EpAnn {anns = AnnList {al_anchor}}
+579:          not $ isZeroWidthSpan (locA al_anchor) ->
+580:            located (L al_anchor ()) . const
+        items' = sortBy (leftmost_smallest `on` getLocA) items
+    sitcc $ sepSemi p_item' (attachRelativePos items')
+  HsValBinds _ _ -> notImplemented "HsValBinds"
+  HsIPBinds epAnn (IPBinds _ xs) -> pseudoLocated epAnn $ do
+    let p_ipBind (IPBind _ (L _ name) expr) = do
+          atom @HsIPName name
+          space
+          equals
+          breakpoint
+          useBraces $ inci $ located expr p_hsExpr
+    sepSemi (located' p_ipBind) xs
+  EmptyLocalBinds _ -> return ()
+  where
+    -- HsLocalBinds is no longer wrapped in a Located (see call sites
+    -- of p_hsLocalBinds). Hence, we introduce a manual Located as we
+    -- depend on the layout being correctly set.
+    pseudoLocated = \case
+      EpAnn {anns = AnnList {al_anchor}}
+        | -- excluding cases where there are no bindings
+          not $ isZeroWidthSpan (locA al_anchor) ->
+            located (L al_anchor ()) . const
+      _ -> id
+
+p_dotFieldOcc :: DotFieldOcc GhcPs -> R ()
+p_dotFieldOcc =
+  p_rdrName . fmap (mkVarUnqual . field_label) . dfoLabel
+
+p_dotFieldOccs :: NonEmpty (DotFieldOcc GhcPs) -> R ()
+p_dotFieldOccs = sep (txt ".") p_dotFieldOcc . NE.toList
+
+p_fieldOcc :: FieldOcc GhcPs -> R ()
+p_fieldOcc FieldOcc {..} = p_rdrName foLabel
+
+p_hsFieldBind ::
+  (lhs ~ GenLocated l a, HasLoc l) =>
+  (lhs -> R ()) ->
+  HsFieldBind lhs (LHsExpr GhcPs) ->
+  R ()
+p_hsFieldBind p_lhs HsFieldBind {..} = do
+  p_lhs hfbLHS
+  unless hfbPun $ do

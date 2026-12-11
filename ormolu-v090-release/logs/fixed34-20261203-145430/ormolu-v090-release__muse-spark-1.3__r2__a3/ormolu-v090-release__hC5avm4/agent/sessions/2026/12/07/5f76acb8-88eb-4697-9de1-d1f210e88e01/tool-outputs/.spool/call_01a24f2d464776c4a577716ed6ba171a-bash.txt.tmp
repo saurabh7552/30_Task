@@ -1,0 +1,36 @@
+            -- would strand the operator at the start of the next line
+            -- (which in a do block changes what the code means)
+            && not hasComment
+      -- If all operators at the current level match the conditions to be
+      -- trailing, then put them in a trailing position
+      isTrailing <- and <$> mapM couldBeTrailing (zip (NE.toList exprs) ops)
+  ub <- if isTrailing then return useBraces else opBranchBraceStyle placement
+  let p_x = ub $ p_exprOpTree s firstExpr
+      putOpsExprs prevExpr (opi : ops') (expr : exprs') = do
+        let isLast = null exprs'
+            ub' = if not isLast then ub else id
+            p_op = located (opiOp opi) p_hsExpr
+            p_y = ub' $ p_exprOpTree N expr
+        if isTrailing
+          then do
+            space
+            p_op
+            placeHanging
+              -- When we have a chain of trailing operators (staircase style),
+              -- the last operand, when multiline, is allowed to hang
+              -- (ex: do block, lambda...)
+              ( if isLast && (not . isOneLineSpan . opTreeLoc $ expr)
+                  then opBranchPlacement exprPlacement prevExpr expr
+                  else Normal
+              )
+              $ do
+                p_y
+                putOpsExprs expr ops' exprs'
+          else do
+            placeHanging placement $ do
+              p_op
+              space
+              p_y
+            putOpsExprs expr ops' exprs'
+      putOpsExprs _ _ _ = pure ()
+  switchLayout [opTreeLoc t] $ do

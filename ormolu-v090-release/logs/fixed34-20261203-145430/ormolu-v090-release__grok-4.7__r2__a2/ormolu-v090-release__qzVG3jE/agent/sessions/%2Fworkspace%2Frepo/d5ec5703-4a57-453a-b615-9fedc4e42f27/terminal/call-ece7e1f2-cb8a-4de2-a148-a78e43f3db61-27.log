@@ -1,0 +1,133 @@
+23:-- Definitions for: @SynDecl@ and @ConDecl@, @ClassDecl@,
+36:  AnnSynDecl(..),
+42:  isClassDecl, isDataDecl, isSynDecl, tcdName,
+363:type instance XSynDecl      GhcPs = AnnSynDecl
+364:type instance XSynDecl      GhcRn = NameSet -- FVs
+365:type instance XSynDecl      GhcTc = NameSet -- FVs
+387:type instance XCTyFamInstDecl (GhcPass _) = (EpToken "type", EpToken "instance")
+392:      andd_openp    :: [EpToken "("],
+393:      andd_closep   :: [EpToken ")"],
+394:      andd_type     :: EpToken "type",
+395:      andd_newtype  :: EpToken "newtype",
+396:      andd_data     :: EpToken "data",
+397:      andd_instance :: EpToken "instance",
+399:      andd_where    :: EpToken "where",
+400:      andd_openc    :: EpToken "{",
+401:      andd_closec   :: EpToken "}",
+402:      andd_equal    :: EpToken "="
+410:      acd_class  :: EpToken "class",
+411:      acd_openp  :: [EpToken "("],
+412:      acd_closep :: [EpToken ")"],
+413:      acd_vbar   :: EpToken "|",
+414:      acd_where  :: EpToken "where",
+415:      acd_openc  :: EpToken "{",
+416:      acd_closec :: EpToken "}",
+417:      acd_semis  :: [EpToken ";"]
+423:data AnnSynDecl
+424:  = AnnSynDecl {
+425:    asd_opens  :: [EpToken "("],
+426:    asd_closes :: [EpToken ")"],
+427:    asd_type   :: EpToken "type",
+428:    asd_equal  :: EpToken "="
+431:instance NoAnn AnnSynDecl where
+432:  noAnn = AnnSynDecl noAnn noAnn noAnn noAnn
+459:tyClDeclLName (SynDecl { tcdLName = ln })   = ln
+471:    count isSynDecl      decls,  -- excluding...
+499:hsDeclHasCusk (SynDecl { tcdTyVars = tyvars, tcdRhs = rhs })
+510:    ppr (SynDecl { tcdLName = ltycon, tcdTyVars = tyvars, tcdFixity = fixity
+576:tyClDeclFlavour (SynDecl {})     = TypeSynonymFlavour
+636:      afd_openp  :: [EpToken "("],
+637:      afd_closep :: [EpToken ")"],
+638:      afd_type   :: EpToken "type",
+639:      afd_data   :: EpToken "data",
+640:      afd_family :: EpToken "family",
+642:      afd_equal  :: EpToken "=",
+643:      afd_vbar   :: EpToken "|",
+644:      afd_where  :: EpToken "where",
+645:      afd_openc  :: EpToken "{",
+646:      afd_dotdot :: EpToken "..",
+647:      afd_closec :: EpToken "}"
+723:type instance XCHsDerivingClause    (GhcPass _) = EpToken "deriving"
+759:type instance XStandaloneKindSig GhcPs = (EpToken "type", TokDcolon)
+789:    acdh_dot :: EpToken ".",
+798:    acdg_openp  :: [EpToken "("],
+799:    acdg_closep :: [EpToken ")"],
+934:type instance XCFamEqn    (GhcPass _) r = ([EpToken "("], [EpToken ")"], EpToken "=")
+968:    acid_instance :: EpToken "instance",
+969:    acid_where    :: EpToken "where",
+970:    acid_openc    :: EpToken "{",
+971:    acid_semis    :: [EpToken ";"],
+972:    acid_closec   :: EpToken "}"
+==== EXPR ====
+1507:type instance XCmdLamCase (GhcPass _) = EpAnnLam
+1751:data GrhsAnn
+1754:      ga_sep  :: Either (EpToken "=") TokRarrow -- ^ Match separator location, `=` or `->`
+1821:            LamAlt LamCases                        -> lam_cases_result
+1822:            ArrowMatchCtxt (ArrowLamAlt LamCases)  -> lam_cases_result
+2463:    LamCase   -> "LamCase"
+2464:    LamCases  -> "LamCases"
+2468:lamCaseKeyword LamCase   = text "\\case"
+2469:lamCaseKeyword LamCases  = text "\\cases"
+2478:  ppr (ArrowLamAlt lam_variant) = parens $ text "ArrowLamCaseAlt" <+> ppr lam_variant
+==== ANN ====
+14:  getEpTokenLocs, getEpTokenLoc, getEpUniTokenLoc,
+22:  EpaLocation, EpaLocation'(..), epaLocationRealSrcSpan,
+226:data EpToken (tok :: Symbol)
+261:getEpTokenLocs :: [EpToken tok] -> [EpaLocation]
+262:getEpTokenLocs ls = concatMap go ls
+267:getEpTokenLoc :: EpToken tok -> EpaLocation
+268:getEpTokenLoc NoEpTok   = noAnn
+269:getEpTokenLoc (EpTok l) = l
+271:getEpUniTokenLoc :: EpUniToken tok toku -> EpaLocation
+272:getEpUniTokenLoc NoEpUniTok     = noAnn
+273:getEpUniTokenLoc (EpUniTok l _) = l
+350:epaLocationRealSrcSpan :: EpaLocation' a -> RealSrcSpan
+351:epaLocationRealSrcSpan (EpaSpan (RealSrcSpan r _)) = r
+352:epaLocationRealSrcSpan _ = panic "epaLocationRealSrcSpan"
+512:ta_location (AddSemiAnn    tok) = getEpTokenLoc tok
+513:ta_location (AddCommaAnn   tok) = getEpTokenLoc tok
+514:ta_location (AddVbarAnn    tok) = getEpTokenLoc tok
+515:ta_location (AddDarrowAnn  tok) = getEpUniTokenLoc tok
+==== DOC ====
+9:  , HsDocStringDecorator(..)
+12:  , isEmptyDocString
+13:  , unpackHDSC
+20:  , renderHsDocString
+21:  , renderHsDocStrings
+22:  , exactPrintHsDocString
+47:data HsDocString
+48:  = MultiLineDocString !HsDocStringDecorator !(NonEmpty LHsDocStringChunk)
+53:  | NestedDocString !HsDocStringDecorator LHsDocStringChunk
+64:  ppr = text . renderHsDocString
+103:data HsDocStringDecorator
+110:instance Outputable HsDocStringDecorator where
+113:instance NFData HsDocStringDecorator where
+119:printDecorator :: HsDocStringDecorator -> String
+125:instance Binary HsDocStringDecorator where
+138:      t -> fail $ "HsDocStringDecorator: invalid tag " ++ show t
+152:  ppr = text . unpackHDSC
+161:unpackHDSC :: HsDocStringChunk -> String
+162:unpackHDSC (HsDocStringChunk bs) = utf8DecodeByteString bs
+170:isEmptyDocString :: HsDocString -> Bool
+171:isEmptyDocString (MultiLineDocString _ xs) = all (nullHDSC . unLoc) xs
+172:isEmptyDocString (NestedDocString _ s) = nullHDSC $ unLoc s
+173:isEmptyDocString (GeneratedDocString x) = nullHDSC x
+182:pprHsDocString = text . exactPrintHsDocString
+185:pprHsDocStrings = text . intercalate "\n\n" . map exactPrintHsDocString
+188:exactPrintHsDocString :: HsDocString -> String
+189:exactPrintHsDocString (MultiLineDocString dec (x :| xs))
+190:  = unlines' $ ("-- " ++ printDecorator dec ++ unpackHDSC (unLoc x))
+191:            : map (\x -> "--" ++ unpackHDSC (unLoc x)) xs
+192:exactPrintHsDocString (NestedDocString dec (L _ s))
+193:  = "{-" ++ printDecorator dec ++ unpackHDSC s ++ "-}"
+194:exactPrintHsDocString (GeneratedDocString x) = case lines (unpackHDSC x) of
+200:renderHsDocString :: HsDocString -> String
+201:renderHsDocString (MultiLineDocString _ (x :| xs)) = unlines' $ map (unpackHDSC . unLoc) (x:xs)
+202:renderHsDocString (NestedDocString _ ds) = unpackHDSC $ unLoc ds
+203:renderHsDocString (GeneratedDocString x) = unpackHDSC x
+211:renderHsDocStrings :: [HsDocString] -> String
+212:renderHsDocStrings = intercalate "\n\n" . map renderHsDocString
+==== IMP ====
+139:      ideclLevelSpec  = NotLevelled,
+142:      ideclImportList = Nothing
+153:                    , ideclAs = as, ideclImportList = spec })

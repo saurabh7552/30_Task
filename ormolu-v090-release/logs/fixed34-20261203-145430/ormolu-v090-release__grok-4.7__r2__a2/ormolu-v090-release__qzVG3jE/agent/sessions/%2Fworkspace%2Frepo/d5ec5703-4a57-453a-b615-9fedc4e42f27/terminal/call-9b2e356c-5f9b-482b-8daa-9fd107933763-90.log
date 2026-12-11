@@ -1,0 +1,72 @@
+741:data FamilyDecl pass = FamilyDecl
+742:  { fdExt            :: XCFamilyDecl pass
+743:  , fdInfo           :: FamilyInfo pass              -- type/data, closed/open
+744:  , fdTopLevel       :: TopLevelFlag                 -- used for printing only
+745:  , fdLName          :: LIdP pass                    -- type constructor
+746:  , fdTyVars         :: LHsQTyVars pass              -- type variables
+747:                       -- See Note [TyVar binders for associated decls]
+748:  , fdFixity         :: LexicalFixity                -- Fixity used in the declaration
+749:  , fdResultSig      :: LFamilyResultSig pass        -- result signature
+750:  , fdInjectivityAnn :: Maybe (LInjectivityAnn pass) -- optional injectivity ann
+751:  }
+752:  | XFamilyDecl !(XXFamilyDecl pass)
+753:
+754:-- | Located Injectivity Annotation
+755:type LInjectivityAnn pass = XRec pass (InjectivityAnn pass)
+756:
+757:-- | If the user supplied an injectivity annotation it is represented using
+758:-- InjectivityAnn. At the moment this is a single injectivity condition - see
+759:-- Note [Injectivity annotation]. `Located name` stores the LHS of injectivity
+760:-- condition. `[Located name]` stores the RHS of injectivity condition. Example:
+761:--
+762:--   type family Foo a b c = r | r -> a c where ...
+763:--
+764:-- This will be represented as "InjectivityAnn `r` [`a`, `c`]"
+765:data InjectivityAnn pass
+766:  = InjectivityAnn (XCInjectivityAnn pass)
+767:                   (LIdP pass) [LIdP pass]
+768:  | XInjectivityAnn !(XXInjectivityAnn pass)
+769:
+770:data FamilyInfo pass
+771:  = DataFamily
+772:  | OpenTypeFamily
+773:     -- | 'Nothing' if we're in an hs-boot file and the user
+774:     -- said "type family Foo x where .."
+775:  | ClosedTypeFamily (Maybe [LTyFamInstEqn pass])
+----
+807:data HsDataDefn pass   -- The payload of a data type defn
+808:                       -- Used *both* for vanilla data declarations,
+809:                       --       *and* for data family instances
+810:  = -- | Declares a data type or newtype, giving its constructors
+811:    -- @
+812:    --  data/newtype T a = <constrs>
+813:    --  data/newtype instance T [a] = <constrs>
+814:    -- @
+815:    HsDataDefn { dd_ext    :: XCHsDataDefn pass,
+816:                 dd_ctxt   :: Maybe (LHsContext pass), -- ^ Context
+817:                 dd_cType  :: Maybe (XRec pass CType),
+818:                 dd_kindSig:: Maybe (LHsKind pass),
+819:                     -- ^ Optional kind signature.
+820:                     --
+821:                     -- @(Just k)@ for a GADT-style @data@,
+822:                     -- or @data instance@ decl, with explicit kind sig
+823:                     --
+824:                     -- Always @Nothing@ for H98-syntax decls
+825:
+826:                 dd_cons   :: DataDefnCons (LConDecl pass),
+827:                     -- ^ Data constructors
+828:                     --
+829:                     -- For @data T a = T1 | T2 a@
+830:                     --   the 'LConDecl's all have 'ConDeclH98'.
+831:                     -- For @data T a where { T1 :: T a }@
+832:                     --   the 'LConDecls' all have 'ConDeclGADT'.
+833:
+834:                 dd_derivs :: HsDeriving pass  -- ^ Optional 'deriving' clause
+835:
+836:             -- For details on above see Note [exact print annotations] in GHC.Parser.Annotation
+837:   }
+838:  | XHsDataDefn !(XXHsDataDefn pass)
+839:
+840:-- | Haskell Deriving clause
+841:type HsDeriving pass = [LHsDerivingClause pass]
+----

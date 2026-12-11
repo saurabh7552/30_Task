@@ -1,0 +1,78 @@
+393:data TyClDecl pass
+398:    SynDecl { tcdSExt   :: XSynDecl pass          -- ^ Post renamer, FVs
+807:data HsDataDefn pass   -- The payload of a data type defn
+1152:feqn_rhs is either an HsDataDefn (for data family instances) or an LHsType
+1252:data FamEqn pass rhs
+--- snippet fam ---
+1252:data FamEqn pass rhs
+1253:  = FamEqn
+1254:       { feqn_ext    :: XCFamEqn pass rhs
+1255:       , feqn_tycon  :: LIdP pass
+1256:       , feqn_bndrs  :: HsOuterFamEqnTyVarBndrs pass -- ^ Optional quantified type vars
+1257:       , feqn_pats   :: HsFamEqnPats pass
+1258:       , feqn_fixity :: LexicalFixity -- ^ Fixity used in the declaration
+1259:       , feqn_rhs    :: rhs
+1260:       }
+1261:  | XFamEqn !(XXFamEqn pass rhs)
+1262:
+1263:----------------- Class instances -------------
+1264:
+1265:-- | Located Class Instance Declaration
+1266:type LClsInstDecl pass = XRec pass (ClsInstDecl pass)
+1267:
+1268:-- | Class Instance Declaration
+1269:data ClsInstDecl pass
+1270:  = ClsInstDecl
+1271:      { cid_ext     :: XCClsInstDecl pass
+1272:      , cid_poly_ty :: LHsSigType pass    -- Context => Class Instance-type
+1273:                                          -- Using a polytype means that the renamer conveniently
+1274:                                          -- figures out the quantified type variables for us.
+1275:      , cid_binds         :: LHsBinds pass       -- Class methods
+1276:      , cid_sigs          :: [LSig pass]         -- User-supplied pragmatic info
+1277:      , cid_tyfam_insts   :: [LTyFamInstDecl pass]   -- Type family instances
+1278:      , cid_datafam_insts :: [LDataFamInstDecl pass] -- Data family instances
+1279:      , cid_overlap_mode  :: Maybe (XRec pass OverlapMode)
+1280:      }
+1281:  | XClsInstDecl !(XXClsInstDecl pass)
+1282:
+1283:----------------- Instances of all kinds -------------
+1284:
+1285:-- | Located Instance Declaration
+1286:type LInstDecl pass = XRec pass (InstDecl pass)
+1287:
+1288:-- | Instance Declaration
+1289:data InstDecl pass  -- Both class and family instances
+1290:  = ClsInstD
+1291:      { cid_d_ext :: XClsInstD pass
+--- snippet tycl ---
+393:data TyClDecl pass
+394:  = -- | @type/data family T :: *->*@
+395:    FamDecl { tcdFExt :: XFamDecl pass, tcdFam :: FamilyDecl pass }
+396:
+397:  | -- | @type@ declaration
+398:    SynDecl { tcdSExt   :: XSynDecl pass          -- ^ Post renamer, FVs
+399:            , tcdLName  :: LIdP pass              -- ^ Type constructor
+400:            , tcdTyVars :: LHsQTyVars pass        -- ^ Type variables; for an
+401:                                                  -- associated type these
+402:                                                  -- include outer binders
+403:            , tcdFixity :: LexicalFixity          -- ^ Fixity used in the declaration
+404:            , tcdRhs    :: LHsType pass }         -- ^ RHS of type declaration
+405:
+406:  | -- | @data@ declaration
+407:    DataDecl { tcdDExt     :: XDataDecl pass       -- ^ Post renamer, CUSK flag, FVs
+408:             , tcdLName    :: LIdP pass             -- ^ Type constructor
+409:             , tcdTyVars   :: LHsQTyVars pass      -- ^ Type variables
+410:                              -- See Note [TyVar binders for associated decls]
+411:             , tcdFixity   :: LexicalFixity        -- ^ Fixity used in the declaration
+412:             , tcdDataDefn :: HsDataDefn pass }
+413:
+414:  | ClassDecl { tcdCExt    :: XClassDecl pass,         -- ^ Post renamer, FVs
+415:                tcdCtxt    :: Maybe (LHsContext pass), -- ^ Context...
+416:                tcdLName   :: LIdP pass,               -- ^ Name of the class
+417:                tcdTyVars  :: LHsQTyVars pass,         -- ^ Class type variables
+418:                tcdFixity  :: LexicalFixity, -- ^ Fixity used in the declaration
+419:                tcdFDs     :: [LHsFunDep pass],         -- ^ Functional deps
+420:                tcdSigs    :: [LSig pass],              -- ^ Methods' signatures
+421:                tcdMeths   :: LHsBinds pass,            -- ^ Default methods
+422:                tcdATs     :: [LFamilyDecl pass],       -- ^ Associated types;
+----

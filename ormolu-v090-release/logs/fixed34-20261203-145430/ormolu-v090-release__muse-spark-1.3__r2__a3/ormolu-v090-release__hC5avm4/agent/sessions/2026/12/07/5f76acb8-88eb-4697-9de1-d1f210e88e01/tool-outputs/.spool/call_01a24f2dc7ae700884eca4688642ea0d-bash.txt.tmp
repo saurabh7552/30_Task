@@ -1,0 +1,56 @@
+exprOpTree (L _ (OpApp _ x op y)) = BinaryOpBranches (exprOpTree x) op (exprOpTree y)
+exprOpTree n = OpNode n
+
+-- | Print an operator tree where leaves are values.
+p_exprOpTree ::
+  -- | Bracket style to use
+  BracketStyle ->
+  -- | N-ary 'OpTree' to render, enhanced with information regarding
+  -- operator fixity
+  OpTree (LHsExpr GhcPs) (OpInfo (LHsExpr GhcPs)) ->
+  R ()
+p_exprOpTree s (OpNode x) = located x (p_hsExpr' NotApplicand s)
+p_exprOpTree s t@(OpBranches exprs@(firstExpr :| otherExprs) ops) = do
+  let placement =
+        opBranchPlacement
+          exprPlacement
+          firstExpr
+          (last otherExprs)
+      rightMostNode = \case
+        n@(OpNode _) -> n
+        OpBranches exprs'' _ -> rightMostNode (NE.last exprs'')
+      isDoBlock = \case
+        OpNode (L _ (HsDo _ ctx _)) -> case ctx of
+          DoExpr _ -> True
+          MDoExpr _ -> True
+          _ -> False
+        _ -> False
+      -- Whether we could place the operator in a trailing position,
+      -- followed by a breakpoint before the RHS
+      couldBeTrailing (prevExpr, opi) = do
+        hasComment <- opHasOwnLineComment prevExpr (opiOp opi)
+        return $
+          -- An operator with fixity InfixR 0, like seq, $, and $ variants,
+          -- is required
+          isHardSplitterOp (opiFixityApproximation opi)
+            -- the LHS must be single-line
+            && isOneLineSpan (opTreeLoc prevExpr)
+            -- can only happen when a breakpoint would have been added anyway
+            && placement == Normal
+            -- if the node just on the left of the operator (so the rightmost
+            -- node of the subtree prevExpr) is a do-block, then we cannot
+            -- place the operator in a trailing position (because it would be
+            -- read as being part of the do-block)
+            && not (isDoBlock $ rightMostNode prevExpr)
+            -- a comment written on its own line in front of the operator
+            -- would strand the operator at the start of the next line
+            -- (which in a do block changes what the code means)
+            && not hasComment
+      -- If all operators at the current level match the conditions to be
+      -- trailing, then put them in a trailing position
+      isTrailing <- and <$> mapM couldBeTrailing (zip (NE.toList exprs) ops)
+  ub <- if isTrailing then return useBraces else opBranchBraceStyle placement
+  let p_x = ub $ p_exprOpTree s firstExpr
+      putOpsExprs prevExpr (opi : ops') (expr : exprs') = do
+        let isLast = null exprs'
+            ub' = if not isLast then ub else id

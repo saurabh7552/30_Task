@@ -1,0 +1,144 @@
+src/Ormolu/Printer/CommentPlacement.hs:24:1: warning: [GHC-66111] [-Wunused-imports]
+    The import of ‘GHC.Parser.Annotation’ is redundant
+      except perhaps to import instances from ‘GHC.Parser.Annotation’
+    To import instances alone, use: import GHC.Parser.Annotation()
+   |
+24 | import GHC.Parser.Annotation
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+src/Ormolu/Printer/CommentPlacement.hs:40:18: warning: [GHC-63397] [-Wname-shadowing]
+    This binding for ‘spans’ shadows the existing binding
+      imported from ‘GHC.Types.SrcLoc’ at src/Ormolu/Printer/CommentPlacement.hs:25:1-23
+   |
+40 |   let SpanStream spans = mkSpanStream ast
+   |                  ^^^^^
+
+src/Ormolu/Printer/CommentPlacement.hs:100:21: warning: [GHC-63397] [-Wname-shadowing]
+    This binding for ‘comment’ shadows the existing binding
+      imported from ‘GHC.Parser.Annotation’ at src/Ormolu/Printer/CommentPlacement.hs:24:1-28
+    |
+100 | spitOne _ mRhs (L l comment)
+    |                     ^^^^^^^
+
+src/Ormolu/Printer.hs:11:1: warning: [GHC-66111] [-Wunused-imports]
+    The qualified import of ‘Data.Text’ is redundant
+      except perhaps to import instances from ‘Data.Text’
+    To import instances alone, use: import Data.Text()
+   |
+11 | import Data.Text qualified as T
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+src/Ormolu/Printer.hs:33:14: warning: [GHC-63397] [-Wname-shadowing]
+    This binding for ‘txt’ shadows the existing binding
+      imported from ‘Ormolu.Printer.Combinators’ at src/Ormolu/Printer.hs:14:1-33
+      (and originally defined in ‘Ormolu.Printer.Internal’)
+   |
+33 |             (txt, printed) =
+   |              ^^^
+
+##### comments-per-import
+BEFORE:
+AFTER:
+A 1:1-1:11
+  1:12-1:18 "-- (1)" :| []
+A 2:1-2:11
+  2:12-2:18 "-- (2)" :| []
+A 3:1-3:11
+  3:12-3:18 "-- (3)" :| []
+INSIDE:
+REST:
+
+##### foreign-import
+BEFORE:
+B 10:7-10:10
+  9:3-9:49 "-- Here is a comment about my foreign function" :| []
+B 15:60-15:64
+  15:16-15:38 "{- We use capi here -}" :| []
+B 17:74-17:93
+  17:24-17:63 "{- This is a bad place for a comment -}" :| []
+AFTER:
+INSIDE:
+REST:
+
+##### if keyword
+BEFORE:
+B 5:7-5:16
+  3:10-3:22 "-- comment 1" :| []
+  4:7-4:19 "-- comment 2" :| []
+B 8:7-10:16
+  6:10-6:22 "-- comment 3" :| []
+  7:7-7:19 "-- comment 4" :| []
+AFTER:
+INSIDE:
+REST:
+
+##### transform
+BEFORE:
+B 9:5-9:13
+  8:8-8:24 "-- First comment" :| []
+AFTER:
+A 4:3-12:11
+  12:12-12:29 "-- Second comment" :| []
+INSIDE:
+REST:
+
+##### invalid-haddock-1
+BEFORE:
+AFTER:
+INSIDE:
+I 4:12-4:16
+  4:7-4:16 "-- \\** foo" :| []
+I 6:11-6:21
+  6:7-7:20 "-- \\| misplaced" :| ["--  blablabla"]
+I 9:11-9:20
+  9:7-10:20 "-- \\|misplaced" :| ["--  blablabla"]
+REST:
+
+##### empty-haddock
+BEFORE:
+B 2:8-2:12
+  1:1-1:5 "-- \\|" :| []
+B 4:5-4:9
+  3:5-3:9 "-- \\|" :| []
+B 9:1-11:7
+  8:1-8:5 "-- \\|" :| []
+B 11:3-11:7
+  10:3-10:7 "-- \\|" :| []
+AFTER:
+INSIDE:
+I 13:16-13:19
+  13:12-13:19 "{- \\^ -}" :| []
+REST:
+
+##### preceding haddock
+BEFORE:
+B 5:1-5:35
+  1:1-3:3 "{-" :| ["   Here we go.","-}"]
+AFTER:
+INSIDE:
+REST:
+
+##### explicit imports
+BEFORE:
+AFTER:
+A 2:5-2:10
+  2:11-2:17 "-- (1)" :| []
+A 3:5-3:10
+  3:11-3:17 "-- (2)" :| []
+A 4:5-4:11
+  4:12-4:18 "-- (3)" :| []
+INSIDE:
+REST:
+
+##### comments-inside
+BEFORE:
+B 2:4-2:7
+  1:8-1:12 "-- x" :| []
+B 5:13-5:16
+  4:8-4:12 "-- x" :| []
+B 9:3-9:6
+  8:3-8:7 "-- x" :| []
+AFTER:
+INSIDE:
+REST:
+

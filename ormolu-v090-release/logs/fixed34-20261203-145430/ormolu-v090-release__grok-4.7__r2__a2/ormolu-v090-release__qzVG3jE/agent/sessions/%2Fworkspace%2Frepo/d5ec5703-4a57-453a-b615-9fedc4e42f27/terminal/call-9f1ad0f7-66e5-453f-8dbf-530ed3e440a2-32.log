@@ -1,0 +1,562 @@
+==================== data/examples/declaration/data/infix-haddocks.hs ====================
+--- exp
++++ got
+@@ -18,5 +18,5 @@
+   = forall left right.
+     (Show left) =>
+-    left -- ^ before
++    left -- | before
+       :*:
+       -- | after
+
+==================== data/examples/declaration/data/unnamed-field-comment-3.hs ====================
+--- exp
++++ got
+@@ -1,5 +1 @@
+-data A
+-  = A
+-      -- | a number
+-      Int
+-      Bool
++data A = A {- | a number  -}Int Bool
+
+==================== data/examples/declaration/foreign/foreign-export.hs ====================
+--- exp
++++ got
+@@ -6,4 +6,5 @@
+     StablePtr Storage {- Storage is bad -} -> TomForegin
+ 
+-foreign export {- We can't use capi here -} ccall "dynamic"
++foreign export ccall "dynamic"
++  {- We can't use capi here -}
+   export_nullaryMeth :: (IO HRESULT) -> IO (Ptr ())
+
+==================== data/examples/declaration/foreign/foreign-import.hs ====================
+--- exp
++++ got
+@@ -16,8 +16,8 @@
+     IO Foo
+ 
+-foreign import {- We use capi here -} capi "pi.h value pi" c_pi :: CDouble
++foreign import capi "pi.h value pi" {- We use capi here -} c_pi :: CDouble
+ 
+-foreign import stdcall {- This is a bad place for a comment -} "dynamic"
+-  dyn_gluBeginSurface ::
++foreign import stdcall "dynamic"
++  {- This is a bad place for a comment -} dyn_gluBeginSurface ::
+     -- | This 'FunPtr' is extremely dangerous, beware
+     FunPtr (Ptr GLUnurbs -> IO ()) ->
+
+==================== data/examples/declaration/type-families/closed-type-family/multi-line.hs ====================
+--- exp
++++ got
+@@ -26,5 +26,4 @@
+ 
+ type family F a where
+-  F a -- foo
+-    =
++  F a = -- foo
+     a
+
+==================== data/examples/declaration/type-synonyms/multi-line.hs ====================
+--- exp
++++ got
+@@ -20,5 +20,4 @@
+     :<|> OmitDocs :> "i" :> ASomething API
+ 
+-type A -- foo
+-  =
++type A = -- foo
+   B
+
+==================== data/examples/declaration/value/function/arrow/proc-do-complex.hs ====================
+--- exp
++++ got
+@@ -16,5 +16,5 @@
+         f -- Call into f
+           ( a,
+-            c -- Tuple together arguments
++            c
+           )
+           ( b,
+@@ -30,6 +30,5 @@
+             ( z,
+               w
+-              ) -> \u ->
+-              -- Procs can have lambdas
++              ) -> \u -> -- Procs can have lambdas
+               let v =
+                     u -- Actually never used
+@@ -48,6 +47,6 @@
+               ( ( h . g
+                     -<
+-                      y -- First actual use of y
+-                )
++                      y
++                ) -- First actual use of y
+               )
+           returnA -< ()
+@@ -60,7 +59,9 @@
+               ( i
+                   + x
+-                    * y -- Just do the calculation
+-              )
++                    * y
++              ) -- Just do the calculation
+ 
+ traverseA_ f = proc (e, (xs, s)) ->
+   (| foldlA' (\() x -> do (e, (x, s)) >- f; () >- returnA) |) () xs
++
++-- Tuple together arguments
+
+==================== data/examples/declaration/value/function/arrow/proc-lambdas.hs ====================
+--- exp
++++ got
+@@ -6,5 +6,4 @@
+   proc x -> \f g h ->
+     \() ->
+-      \(Left (x, y)) ->
+-        -- Tuple value
++      \(Left (x, y)) -> -- Tuple value
+         f (g (h x)) -< y
+
+==================== data/examples/declaration/value/function/awkward-comment-0.hs ====================
+--- exp
++++ got
+@@ -1,5 +1,4 @@
+ mergeErrorReply :: ParseError -> Reply s u a -> Reply s u a
+-mergeErrorReply err1 reply -- XXX where to put it?
+-  =
++mergeErrorReply err1 reply = -- XXX where to put it?
+   case reply of
+     Ok x state err2 -> Ok x state (mergeError err1 err2)
+
+==================== data/examples/declaration/value/function/awkward-comment-1.hs ====================
+--- exp
++++ got
+@@ -2,6 +2,5 @@
+ doForeign x = x
+   where
+-    splitArg tm | (_, [_, _, l, r]) <- unApply tm -- pair, two implicits
+-      =
++    splitArg tm | (_, [_, _, l, r]) <- unApply tm = -- pair, two implicits
+       do
+         let l' = toFDesc l
+
+==================== data/examples/declaration/value/function/comprehension/transform-multi-line2.hs ====================
+--- exp
++++ got
+@@ -12,5 +12,5 @@
+     by
+       ( x
+-          + y -- Second comment
+-      )
++          + y
++      ) -- Second comment
+   ]
+
+==================== data/examples/declaration/value/function/if-with-comment-above-branches.hs ====================
+--- exp
++++ got
+@@ -1,7 +1,8 @@
+ foo =
+   if undefined
+-    -- then comment
+-    then undefined
+-    -- else comment
+-    else do
++    then -- then comment
+       undefined
++    else -- else comment
++
++    do
++      undefined
+
+==================== data/examples/declaration/value/function/if-with-comment-before-do-blocks.hs ====================
+--- exp
++++ got
+@@ -1,10 +1,10 @@
+ foo =
+   if something
+-    -- then comment
+-    then do
++    then -- then comment
++    do
+       stuff
+       stuff
+-    -- else comment
+-    else do
++    else -- else comment
++    do
+       stuff
+       stuff
+
+==================== data/examples/declaration/value/function/if-with-comment-next-to-keyword.hs ====================
+--- exp
++++ got
+@@ -1,9 +1,11 @@
+ foo =
+   if x
+-    then -- comment 1
+-    -- comment 2
++    then
++      -- comment 1
++      -- comment 2
+       foo 1 2 3
+-    else -- comment 3
+-    -- comment 4
++    else
++      -- comment 3
++      -- comment 4
+       foo
+         "here"
+
+==================== data/examples/declaration/value/function/newline-single-line-body.hs ====================
+--- exp
++++ got
+@@ -5,6 +5,5 @@
+ function' :: String -> String
+ function' s = case s of
+-  "ThisString" ->
+-    -- And a comment here is okay
++  "ThisString" -> -- And a comment here is okay
+     "Yay"
+   _ -> "Boo"
+
+==================== data/examples/declaration/value/function/parallel-comprehensions-complex.hs ====================
+--- exp
++++ got
+@@ -16,5 +16,5 @@
+       y, -- Bar 2
+     a
+-      `mod` b -- Value
++      `mod` b
+       == 0
+   | c <- -- Baz 1
+@@ -34,2 +34,4 @@
+       a + b -- Bar baz 2
+   ]
++
++-- Value
+
+==================== data/examples/import/comments-inside-imports.hs ====================
+--- exp
++++ got
+@@ -1,7 +1,6 @@
+--- x
+-
+ import qualified -- x
+   Bar
+ import qualified -- x
+   Baz
+-import Foo
++import -- x
++  Foo
+
+==================== data/examples/import/comments-per-import.hs ====================
+--- exp
++++ got
+@@ -1,4 +1,4 @@
++import Bar
++import Baz -- (2)
++import Foo -- (3)
+ -- (1)
+-import Bar -- (2)
+-import Baz -- (3)
+-import Foo
+
+==================== data/examples/import/data.hs ====================
+--- exp
++++ got
+@@ -1,3 +1,7 @@
+ module Bar (data P, T (data P), data f) where
+ 
+-import N (T (data P), data P, data f)
++import N
++  ( T (data P),
++    data P,
++    data f,
++  )
+
+==================== data/examples/import/explicit-imports-with-comments.hs ====================
+--- exp
++++ got
+@@ -1,7 +1,5 @@
+ import qualified MegaModule as M
+-  ( -- (1)
+-    -- (2)
+-    Either, -- (3)
+-    (<<<),
+-    (>>>),
++  ( Either, -- (3)
++    (<<<), -- (2)
++    (>>>), -- (1)
+   )
+
+==================== data/examples/import/merging-0.hs ====================
+--- exp
++++ got
+@@ -1,3 +1,6 @@
+ import Foo
+-import Foo (bar, foo)
++import Foo
++  ( bar,
++    foo,
++  )
+ import Foo as F
+
+==================== data/examples/import/merging-1.hs ====================
+--- exp
++++ got
+@@ -1,2 +1,5 @@
+ import "bar" Foo (bar)
+-import "foo" Foo (baz, foo)
++import "foo" Foo
++  ( baz,
++    foo,
++  )
+
+==================== data/examples/import/merging-2.hs ====================
+--- exp
++++ got
+@@ -1,2 +1,8 @@
+-import Foo hiding (bar4, foo2)
+-import qualified Foo (bar3, foo1)
++import Foo hiding
++  ( bar4,
++    foo2,
++  )
++import qualified Foo
++  ( bar3,
++    foo1,
++  )
+
+==================== data/examples/import/simple.hs ====================
+--- exp
++++ got
+@@ -1,5 +1,13 @@
+ import Data.Text
+-import Data.Text (a, b, c)
+-import Data.Text hiding (a, b, c)
++import Data.Text
++  ( a,
++    b,
++    c,
++  )
++import Data.Text hiding
++  ( a,
++    b,
++    c,
++  )
+ import qualified Data.Text (a, b, c)
+ import qualified Data.Text as T
+
+==================== data/examples/module-header/empty-haddock.hs ====================
+--- exp
++++ got
+@@ -1 +1,3 @@
++-- \|
++-- --
+ module Test where
+
+==================== data/examples/module-header/multiline-empty-comment.hs ====================
+--- exp
++++ got
+@@ -1,4 +1,5 @@
+ module Foo
+-  ( -- test
++  (
++  -- test
+   )
+ where
+
+==================== data/examples/module-header/preceding-comment-with-haddock.hs ====================
+--- exp
++++ got
+@@ -1,8 +1,8 @@
+-{-
+-   Here we go.
+--}
+-
+ -- | This is the module's Haddock.
+ module Main (main) where
+ 
+ main = return ()
++
++{-
++   Here we go.
++-}
+
+==================== data/examples/other/comment-glued-together.hs ====================
+--- exp
++++ got
+@@ -1,5 +1,5 @@
+ module Main (main) where
+ 
+--- | Foo.
++{- | Foo.  -}
+ 
+ -- Bar
+
+==================== data/examples/other/comment-style-transform.hs ====================
+--- exp
++++ got
+@@ -1,17 +1,19 @@
+--- |
+--- Module:      Data.Aeson.TH
+--- Copyright:   (c) 2011-2016 Bryan O'Sullivan
+---              (c) 2011 MailRank, Inc.
+--- License:     BSD3
+--- Stability:   experimental
+--- Portability: portable
+-module Main where
++{- |
++Module:      Data.Aeson.TH
++Copyright:   (c) 2011-2016 Bryan O'Sullivan
++(c) 2011 MailRank, Inc.
++License:     BSD3
++Stability:   experimental
++Portability: portable
++-}module Main where
+ 
+--- |
+---
+--- Here is a snippet:
+---
+--- @
+--- x = y + 2
+--- @
++{- |
++
++Here is a snippet:
++
++@
+ x = y + 2
++@
++
++-}
++x = y + 2
+
+==================== data/examples/other/comment-two-blocks.hs ====================
+--- exp
++++ got
+@@ -3,6 +3,6 @@
+   let (*) = flip (,)
+    in [ "Control" * "Monad"
+-  -- Foo
++      -- Foo
+ 
+-  -- Bar
++      -- Bar
+       ]
+
+==================== data/examples/other/empty-haddock.hs ====================
+--- exp
++++ got
+@@ -1,9 +1,15 @@
++-- \|
+ module Test
+-  ( test,
++  ( -- \|
++    test,
+   )
+ where
+ 
++-- \|
+ test ::
++  -- \|
+   test
+ 
+ data T = T
++
++{- \^ -}
+
+==================== data/examples/other/invalid-haddock-1.hs ====================
+--- exp
++++ got
+@@ -2,10 +2,14 @@
+   where
+     a ::
+-      -- \** foo
+       Int ->
+-      -- \| misplaced
+-      --  blablabla
+       Int
+-    -- \|misplaced
+-    --  blablabla
++
+     a = undefined
++
++-- \** foo
++
++-- \| misplaced
++--  blablabla
++
++-- \|misplaced
++--  blablabla
+
+==================== data/examples/other/invalid-haddock-2.hs ====================
+--- exp
++++ got
+@@ -1,9 +1,11 @@
+ test = undefined
+   where
+-    -- \| Comment
+-    -- 2nd invalid line
+     a = undefined
+ 
+-    -- \| A multiline
+-    -- \| comment
+     b = b
++
++-- \| Comment
++-- 2nd invalid line
++
++-- \| A multiline
++-- \| comment
+
+==================== data/examples/other/invalid-haddock-double-trigger.hs ====================
+--- exp
++++ got
+@@ -1,8 +1,10 @@
+ test =
+   foo
+-    -- \|| Invalid haddock, with double trigger
+-    -- \|| second line
+     + bar
+-    -- \||Invalid haddock 2, with double trigger
+-    -- \||second line
+     + baz
++
++-- \|| Invalid haddock, with double trigger
++-- \|| second line
++
++-- \||Invalid haddock 2, with double trigger
++-- \||second line
+
+==================== data/examples/declaration/value/function/infix/dollar-chains-3.hs ====================
+--- exp
++++ got
+@@ -1,11 +1,11 @@
+ ex1 =
+-  f1 $
+-    arg1 $
+-      arg2 $
+-        arg3
++  f1
++    $ arg1
++    $ arg2
++    $ arg3
+ 
+ ex3 =
+-  f1 $
+-    arg1 $
+-      arg2 $
+-        1 + 3
++  f1
++    $ arg1
++    $ arg2
++    $ 1 + 3
+
+==================== data/examples/declaration/value/function/list-notation-2.hs ====================
+

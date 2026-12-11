@@ -1,0 +1,101 @@
+  let -- Calculate position of end of patterns. This is useful when we decide
+      -- about putting certain constructions in hanging positions.
+      endOfPats = case NE.nonEmpty m_pats of
+        Nothing -> case style of
+          Function name -> Just (getLocA name)
+          _ -> Nothing
+        Just pats -> (Just . getLocA . NE.last) pats
+      hasGuards = withGuards grhssGRHSs
+      grhssSpan =
+        combineSrcSpans' $
+          getGRHSSpan . unLoc <$> grhssGRHSs
+      patGrhssSpan =
+        maybe
+          grhssSpan
+          (combineSrcSpans grhssSpan . srcLocSpan . srcSpanEnd)
+          endOfPats
+      placement =
+        case endOfPats of
+          Just spn
+            | any guardNeedsLineBreak grhssGRHSs
+                || not (onTheSameLine spn grhssSpan) ->
+                Normal
+          _ -> blockPlacement placer grhssGRHSs
+      guardNeedsLineBreak :: XRec GhcPs (GRHS GhcPs body) -> Bool
+      guardNeedsLineBreak (L _ (GRHS _ guardLStmts _)) = case guardLStmts of
+        [] -> False
+        [g] -> not . isOneLineSpan . getLocA $ g
+        _ -> True
+      p_body = do
+        let groupStyle =
+              if isCase style && hasGuards
+                then RightArrow
+                else EqualSign
+        sep
+          breakpoint
+          (located' (p_grhs' placement placer render groupStyle))
+          (NE.toList grhssGRHSs)
+      p_where = do
+        unless (eqEmptyLocalBinds grhssLocalBinds) $ do
+          breakpoint
+          txt "where"
+          breakpoint
+          inci $ p_hsLocalBinds grhssLocalBinds
+  inciIf indentBody $ do
+    unless (length grhssGRHSs > 1) $
+      case style of
+        Function _ | hasGuards -> return ()
+        Function _ -> space >> inci equals
+        PatternBind | hasGuards -> return ()
+        PatternBind -> space >> inci equals
+        s | isCase s && hasGuards -> return ()
+        _ -> space >> txt "->"
+    switchLayout [patGrhssSpan] $
+      placeHanging placement p_body
+    inci p_where
+
+p_grhs :: GroupStyle -> GRHS GhcPs (LHsExpr GhcPs) -> R ()
+p_grhs = p_grhs' Normal exprPlacement p_hsExpr
+
+p_grhs' ::
+  -- | Placement of the parent RHS construct
+  Placement ->
+  -- | How to get body placement
+  (body -> Placement) ->
+  -- | How to print body
+  (body -> R ()) ->
+  GroupStyle ->
+  GRHS GhcPs (LocatedA body) ->
+  R ()
+p_grhs' parentPlacement placer render style (GRHS _ guards body) =
+  case guards of
+    [] -> p_body
+    xs -> do
+      txt "|"
+      space
+      sitcc (sep commaDel (sitcc . located' p_stmt) xs)
+      space
+      inci $ case style of
+        EqualSign -> equals
+        RightArrow -> txt "->"
+      -- If we have a sequence of guards and it is placed in the normal way,
+      -- then we indent one level more for readability. Otherwise (all
+      -- guards are on the same line) we do not need to indent, as it would
+      -- look like double indentation without a good reason.
+      inciIf (parentPlacement == Normal) (placeHanging placement p_body)
+  where
+    placement =
+      case endOfGuards of
+        Nothing -> placer (unLoc body)
+        Just spn ->
+          if onTheSameLine spn (getLocA body)
+            then placer (unLoc body)
+            else Normal
+    endOfGuards =
+      case NE.nonEmpty guards of
+        Nothing -> Nothing
+        Just gs -> (Just . getLocA . NE.last) gs
+    p_body = located body render
+
+p_hsCmd :: HsCmd GhcPs -> R ()
+p_hsCmd = p_hsCmd' NotApplicand N

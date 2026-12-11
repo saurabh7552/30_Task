@@ -1,0 +1,42 @@
+data EpAnn ann
+  = EpAnn { entry   :: !EpaLocation
+           -- ^ Base location for the start of the syntactic element
+           -- holding the annotations.
+           , anns     :: !ann -- ^ Annotations added by the Parser
+           , comments :: !EpAnnComments
+              -- ^ Comments enclosed in the SrcSpan of the element
+              -- this `EpAnn` is attached to
+           }
+        deriving (Data, Eq, Functor)
+-- See Note [XRec and Anno in the AST]
+
+
+spanAsAnchor :: SrcSpan -> (EpaLocation' a)
+spanAsAnchor ss  = EpaSpan ss
+
+realSpanAsAnchor :: RealSrcSpan -> (EpaLocation' a)
+realSpanAsAnchor s = EpaSpan (RealSrcSpan s Strict.Nothing)
+
+noSpanAnchor :: (NoAnn a) => EpaLocation' a
+noSpanAnchor =  EpaDelta noSrcSpan (SameLine 0) noAnn
+
+-- ---------------------------------------------------------------------
+
+-- | When we are parsing we add comments that belong to a particular AST
+-- element, and print them together with the element, interleaving
+-- them into the output stream.  But when editing the AST to move
+-- fragments around it is useful to be able to first separate the
+-- comments into those occurring before the AST element and those
+-- following it.  The 'EpaCommentsBalanced' constructor is used to do
+-- this. The GHC parser will only insert the 'EpaComments' form.
+data EpAnnComments = EpaComments
+                        { priorComments :: ![LEpaComment] }
+                    | EpaCommentsBalanced
+                        { priorComments :: ![LEpaComment]
+                        , followingComments :: ![LEpaComment] }
+        deriving (Data, Eq)
+
+type LEpaComment = GenLocated NoCommentsLocation EpaComment
+
+emptyComments :: EpAnnComments
+emptyComments = EpaComments []

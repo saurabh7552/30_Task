@@ -1,0 +1,181 @@
+===== data/examples/other/invalid-haddock-1.hs =====
+test = undefined
+  where
+    a ::
+      -- \** foo
+      Int ->
+      -- \| misplaced
+      --  blablabla
+      Int
+    -- \|misplaced
+    --  blablabla
+    a = undefined
+exit:0
+===== data/examples/other/invalid-haddock-2.hs =====
+test = undefined
+  where
+    -- \| Comment
+    -- 2nd invalid line
+    a = undefined
+
+    -- \| A multiline
+    -- \| comment
+    b = b
+exit:0
+===== data/examples/other/invalid-haddock-double-trigger.hs =====
+test =
+  foo
+    -- \|| Invalid haddock, with double trigger
+    -- \|| second line
+    + bar
+    -- \||Invalid haddock 2, with double trigger
+    -- \||second line
+    + baz
+exit:0
+===== data/examples/other/comment-multiline-after.hs =====
+foo ::
+  -- | start index
+  Int ->
+  -- | length
+  Int ->
+  t a ->
+  t a
+exit:0
+===== data/examples/module-header/empty-haddock.hs =====
+-- \|
+--
+module Test where
+exit:0
+===== data/examples/declaration/data/infix-haddocks.hs =====
+{- https://github.com/tweag/ormolu/issues/758 -}
+
+data A
+  = -- | Docs for :#
+    A :# A
+
+data WithDocs
+  = forall left right.
+    (Show left) =>
+    -- | Docs for left arg
+    left
+      -- | Docs for op
+      :*:
+      -- | Docs for right arg
+      right
+
+data MixedDocs
+  = forall left right.
+    (Show left) =>
+    left -- ^ before
+      :*:
+      -- | after
+      right
+
+data DocPartial
+  = Left -- ^ left docs
+    -- on multiple
+    -- lines
+      :*:
+      Right
+  | -- | op
+    Left
+      :*:
+      Right
+  | Left
+      :*:
+      -- | right
+      Right
+  | -- | op
+    Left
+      :*:
+      Right
+  | -- | op
+    Left
+      :*:
+      Right
+
+data NoDocs
+  = Left
+      :*:
+      Right
+exit:0
+===== data/examples/declaration/type-synonyms/multi-line.hs =====
+import Servant.API
+
+type Foo a b c =
+  Bar c a b
+
+type Foo
+  a
+  b
+  c =
+  Bar c a b
+
+type Foo =
+  Bar
+    Baz
+    Quux
+
+type API =
+  "route1" :> ApiRoute1
+    :<|> "route2" :> ApiRoute2 -- comment here
+    :<|> OmitDocs :> "i" :> ASomething API
+
+type A = -- foo
+  B
+exit:0
+===== data/examples/declaration/value/function/operator-comments-2.hs =====
+x =
+  y
+    ++ f g -- commentA
+    -- commentB
+    -- commentC
+exit:0
+===== data/examples/declaration/rewrite-rule/prelude4.hs =====
+{-# RULES
+"unpack" [~1] forall a. unpackCString # a = build (unpackFoldrCString # a)
+"unpack-list" [1] forall a. unpackFoldrCString # a (:) [] = unpackCString # a
+"unpack-append" forall a n. unpackFoldrCString # a (:) n = unpackAppendCString # a n
+
+-- There's a built-in rule (in PrelRules.lhs) for
+--      unpackFoldr "foo" c (unpackFoldr "baz" c n)  =  unpackFoldr "foobaz" c n
+  #-}
+exit:0
+===== data/examples/declaration/value/other/comments-get-before-op.hs =====
+main :: IO ()
+main = do
+  migrateSchema
+    [ migration1,
+      migration1,
+      migration3
+      -- When adding migrations here, don't forget to update
+      -- 'schemaVersion' in Galley.Data
+    ]
+    `finally` Log.close
+exit:0
+===== data/examples/import/explicit-level-imports.hs =====
+{-# LANGUAGE ExplicitLevelImports #-}
+
+import A splice
+import {-# SOURCE #-} safe qualified A splice as QA hiding (a, b, c, d, e, f)
+import quote qualified B as QB
+import qualified C splice as SC
+import qualified D splice
+import Data.ByteString (e)
+import Data.ByteString.Lazy quote (d)
+import splice Data.Text (a, b, c)
+exit:0
+===== w1 =====
+f x = y
+  where -- c
+    z = x
+exit:0
+===== w2 =====
+f x = y
+  -- before
+  where
+    z = x
+exit:0
+===== data one line =====
+data A = A {- | a number -} Int Bool
+exit:0

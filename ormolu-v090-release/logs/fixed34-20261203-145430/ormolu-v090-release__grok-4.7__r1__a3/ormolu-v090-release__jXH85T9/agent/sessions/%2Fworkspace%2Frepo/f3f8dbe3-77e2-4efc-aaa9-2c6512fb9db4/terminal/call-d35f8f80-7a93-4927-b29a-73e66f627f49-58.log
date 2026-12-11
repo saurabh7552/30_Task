@@ -1,0 +1,121 @@
+              [] -> Nothing
+              err : _ ->
+                Just (fixupErrSpan (errMsgSpan err), showErr err)
+      parser = case cfgSourceType of
+        ModuleSource -> GHC.parseModule
+        SignatureSource -> GHC.parseSignature
+      r = case runParser parser dynFlags path input of
+        GHC.PFailed pstate ->
+          case pStateErrors pstate of
+            Just err -> Left err
+            Nothing -> error "PFailed does not have an error"
+        GHC.POk pstate (L _ (normalizeModule -> hsModule)) ->
+          case pStateErrors pstate of
+            -- Some parse errors (pattern/arrow syntax in expr context)
+            -- do not cause a parse error, but they are replaced with "_"
+            -- by the parser and the modified AST is propagated to the
+            -- later stages; but we fail in those cases.
+            Just err -> Left err
+            Nothing ->
+              let (stackHeader, pragmas, comments) =
+                    mkCommentStream input hsModule
+               in Right
+                    ParseResult
+                      { prParsedSource = hsModule,
+                        prSourceType = cfgSourceType,
+                        prStackHeader = stackHeader,
+                        prPragmas = pragmas,
+                        prCommentStream = comments,
+                        prExtensions = GHC.extensionFlags dynFlags,
+                        prModuleFixityMap = modFixityMap,
+                        prIndent = indent
+                      }
+  return r
+
+-- | Normalize a 'HsModule' by sorting its import\/export lists, dropping
+-- blank comments, etc.
+normalizeModule :: HsModule GhcPs -> HsModule GhcPs
+normalizeModule hsmod =
+  everywhere
+    ( mkT dropBlankTypeHaddocks
+        `extT` dropBlankDataDeclHaddocks
+        `extT` patchContext
+        `extT` patchExprContext
+    )
+    hsmod
+      { hsmodImports =
+          normalizeImports (hsmodImports hsmod),
+        hsmodDecls =
+          filter (not . isBlankDocD . unLoc) (hsmodDecls hsmod),
+        hsmodExt =
+          (hsmodExt hsmod)
+            { hsmodHaddockModHeader =
+                mfilter (not . isBlankDocString) (hsmodHaddockModHeader (hsmodExt hsmod))
+            },
+        hsmodExports =
+          (fmap . fmap) (filter (not . isBlankDocIE . unLoc)) (hsmodExports hsmod)
+      }
+  where
+    isBlankDocString = all isSpace . renderHsDocString . hsDocString . unLoc
+    isBlankDocD = \case
+      DocD _ s -> isBlankDocString $ docDeclDoc s
+      _ -> False
+    isBlankDocIE = \case
+      IEGroup _ _ s -> isBlankDocString s
+      IEDoc _ s -> isBlankDocString s
+      _ -> False
+    dropBlankTypeHaddocks = \case
+      L _ (HsDocTy _ ty s) :: LHsType GhcPs
+        | isBlankDocString s -> ty
+      a -> a
+    dropBlankDataDeclHaddocks = \case
+      ConDeclGADT {con_doc = Just s, ..} :: ConDecl GhcPs
+        | isBlankDocString s -> ConDeclGADT {con_doc = Nothing, ..}
+      ConDeclH98 {con_doc = Just s, ..} :: ConDecl GhcPs
+        | isBlankDocString s -> ConDeclH98 {con_doc = Nothing, ..}
+      a -> a
+
+    -- For constraint contexts (both in types and in expressions), normalize
+    -- parenthesis as decided in https://github.com/tweag/ormolu/issues/264.
+    patchContext :: LHsContext GhcPs -> LHsContext GhcPs
+    patchContext = fmap $ \case
+      [x@(L _ (HsParTy _ _))] -> [x]
+      [x@(L lx _)] -> [L lx (HsParTy noAnn x)]
+      xs -> xs
+    patchExprContext :: LHsExpr GhcPs -> LHsExpr GhcPs
+    patchExprContext = fmap $ \case
+      x@(HsQual _ (L _ [L _ HsPar {}]) _) -> x
+      HsQual l0 (L l1 [x@(L lx _)]) e -> HsQual l0 (L l1 [L lx (HsPar noAnn x)]) e
+      x -> x
+
+-- | Enable all language extensions that we think should be enabled by
+======= DIFF PARSE =======
+diff --git a/src/Ormolu/Diff/ParseResult.hs b/src/Ormolu/Diff/ParseResult.hs
+index c8beecc..f86acfd 100755
+--- a/src/Ormolu/Diff/ParseResult.hs
++++ b/src/Ormolu/Diff/ParseResult.hs
+@@ -15,6 +15,8 @@ import Data.ByteString (ByteString)
+ import Data.Foldable
+ import Data.Function
+ import Data.Generics
++import Data.List (sort)
++import Data.Text qualified as T
+ import GHC.Data.FastString (FastString)
+ import GHC.Hs
+ import GHC.Types.SourceText
+@@ -59,10 +61,13 @@ diffParseResult
+ 
+ diffCommentStream :: CommentStream -> CommentStream -> ParseResultDiff
+ diffCommentStream (CommentStream cs) (CommentStream cs')
+-  | commentLines cs == commentLines cs' = Same
++  -- Import sorting moves a comment together with its import, so the two
++  -- streams are compared as multisets: nothing may be dropped, duplicated
++  -- or invented. Order in the file is allowed to follow the sorted AST.
++  | sort (norm cs) == sort (norm cs') = Same
+   | otherwise = Different []
+   where
+-    commentLines = concatMap (toList . unComment . unLoc)
++    norm = fmap (T.intercalate (T.pack "\n") . toList . unComment . unLoc)
+ 
+ -- | Compare two modules for equality disregarding certain semantically
+ -- irrelevant features like exact print annotations.

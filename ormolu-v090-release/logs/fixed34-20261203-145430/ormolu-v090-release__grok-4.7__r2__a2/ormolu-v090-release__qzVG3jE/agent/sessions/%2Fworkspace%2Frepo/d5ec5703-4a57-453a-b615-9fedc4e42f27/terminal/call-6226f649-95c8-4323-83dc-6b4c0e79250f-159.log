@@ -1,0 +1,60 @@
+        breakpoint
+        inciIf indentArgs $ sitcc (sep breakpoint sitcc args)
+
+-- | Print a Haddock.
+p_hsDoc ::
+  -- | Haddock style
+  HaddockStyle ->
+  -- | Finish the doc string with a newline
+  Choice "endNewline" ->
+  -- | The 'LHsDoc' to render
+  LHsDoc GhcPs ->
+  R ()
+p_hsDoc hstyle needsNewline (L l str) = do
+  let isCommentSpan = \case
+        HaddockSpan _ _ -> True
+        CommentSpan _ -> True
+        _ -> False
+  goesAfterComment <- maybe False isCommentSpan <$> getSpanMark
+  -- Make sure the Haddock is separated by a newline from other comments.
+  when goesAfterComment newline
+  let docStringLines = splitDocString $ hsDocString str
+  forM_ (zip docStringLines (True : repeat False)) $ \(x, isFirst) -> do
+    if isFirst
+      then case hstyle of
+        Pipe -> txt "-- |"
+        Caret -> txt "-- ^"
+        Asterisk n -> txt ("-- " <> T.replicate n "*")
+        Named name -> p_hsDocName name
+      else newline >> txt "--"
+    space
+    unless (T.null x) (txt x)
+  when (Choice.isTrue needsNewline) newline
+  case l of
+    UnhelpfulSpan _ ->
+      -- It's often the case that the comment itself doesn't have a span
+      -- attached to it and instead its location can be obtained from
+      -- nearest enclosing span.
+      getEnclosingSpan >>= mapM_ (setSpanMark . HaddockSpan hstyle)
+    RealSrcSpan spn _ -> setSpanMark (HaddockSpan hstyle spn)
+
+-- | Print anchor of named doc section.
+p_hsDocName :: String -> R ()
+p_hsDocName name = txt ("-- $" <> T.pack name)
+
+p_sourceText :: SourceText -> R ()
+p_sourceText = \case
+  NoSourceText -> pure ()
+  SourceText s -> atom @FastString s
+
+p_namespaceSpec :: NamespaceSpecifier -> R ()
+p_namespaceSpec = \case
+  NoNamespaceSpecifier -> pure ()
+  TypeNamespaceSpecifier _ -> txt "type" *> space
+  DataNamespaceSpecifier _ -> txt "data" *> space
+
+p_hsMultAnn :: (mult -> R ()) -> HsMultAnnOf mult GhcPs -> R ()
+p_hsMultAnn p_mult = \case
+  HsUnannotated _ -> pure ()
+  HsLinearAnn _ -> txt "%1"
+  HsExplicitMult _ mult -> txt "%" *> p_mult mult

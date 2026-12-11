@@ -1,0 +1,191 @@
+        RequestedNothing -> RequestedSpace
+        other -> other
+    }
+
+-- | Output a newline. First time 'newline' is used after some non-'newline'
+-- output it gets inserted immediately. Second use of 'newline' does not
+-- output anything but makes sure that the next non-white space output will
+-- be prefixed by a newline. Using 'newline' more than twice in a row has no
+-- effect. Also, using 'newline' at the very beginning has no effect, this
+-- is to avoid leading whitespace.
+--
+-- Similarly to 'space', this design prevents trailing newlines and makes it
+-- hard to output more than one blank newline in a row.
+newline :: R ()
+newline = do
+  indent <- R (gets scIndent)
+  cs <- reverse <$> R (gets scPendingComments)
+  case cs of
+    [] -> newlineRaw
+    ((position, _) : _) -> do
+      case position of
+        OnTheSameLine -> space
+        OnNextLine -> newlineRaw
+      R . forM_ cs $ \(_, text) ->
+        let modRC rc =
+              rc
+                { rcIndent = indent
+                }
+            R m = do
+              unless (T.null text) $
+                spit CommentPart text
+              newlineRaw
+         in local modRC m
+      R . modify $ \sc ->
+        sc
+          { scPendingComments = []
+          }
+
+-- | Low-level newline primitive. This one always just inserts a newline, no
+-- hooks can be attached.
+newlineRaw :: R ()
+newlineRaw = R . modify $ \sc ->
+  let requestedDel = scRequestedDelimiter sc
+      builderSoFar = scBuilder sc
+   in sc
+        { scBuilder = case requestedDel of
+            AfterNewline -> builderSoFar
+            RequestedNewline -> builderSoFar
+            VeryBeginning -> builderSoFar
+            _ -> builderSoFar <> "\n",
+          scColumn = 0,
+          scIndent = 0,
+          scThisLineSpans = [],
+          scRequestedDelimiter = case scRequestedDelimiter sc of
+            AfterNewline -> RequestedNewline
+            RequestedNewline -> RequestedNewline
+            VeryBeginning -> VeryBeginning
+            _ -> AfterNewline
+        }
+
+-- | Insert a newline literal without modifying the internal state of the
+-- parser. This is to be used exceptionally, e.g. for printing multiline
+-- string literals.
+newlineLiteral :: R ()
+newlineLiteral = R . modify $ \sc ->
+  sc
+    { scBuilder = scBuilder sc <> "\n",
+      scColumn = 0,
+      scIndent = 0,
+      scThisLineSpans = [],
+      scRequestedDelimiter = AfterNewline
+    }
+
+-- | Return the source type.
+askSourceType :: R SourceType
+askSourceType = R (asks rcSourceType)
+
+-- | Retrieve the module fixity map.
+askModuleFixityMap :: R ModuleFixityMap
+askModuleFixityMap = R (asks rcModuleFixityMap)
+
+-- | Retrieve whether we should print out certain debug information while
+-- printing.
+askDebug :: R (Choice "debug")
+askDebug = R (asks (Choice.fromBool . rcDebug))
+
+inciBy :: Int -> R () -> R ()
+inciBy step (R m) = R (local modRC m)
+  where
+    modRC rc =
+      rc
+        { rcIndent = rcIndent rc + step
+        }
+
+-- | Increase indentation level by one indentation step for the inner
+-- computation. 'inci' should be used when a part of code must be more
+-- indented relative to the parts outside of 'inci' in order for the output
+-- to be valid Haskell. When layout is single-line there is no obvious
+-- effect, but with multi-line layout correct indentation levels matter.
+inci :: R () -> R ()
+inci = inciBy indentStep
+
+-- | Set indentation level for the inner computation equal to current
+-- column. This makes sure that the entire inner block is uniformly
+-- \"shifted\" to the right.
+sitcc :: R () -> R ()
+sitcc (R m) = do
+  requestedDel <- R (gets scRequestedDelimiter)
+  i <- R (asks rcIndent)
+  c <- R (gets scColumn)
+  let modRC rc =
+        rc
+          { rcIndent = max i (c + bool 0 1 (requestedDel == RequestedSpace))
+          }
+  R (local modRC m)
+
+-- | Set 'Layout' for internal computation.
+enterLayout :: Layout -> R () -> R ()
+enterLayout l (R m) = R (local modRC m)
+  where
+    modRC rc =
+      rc
+        { rcLayout = l
+        }
+
+-- | Do one or another thing depending on current 'Layout'.
+vlayout ::
+  -- | Single line
+  R a ->
+  -- | Multi line
+  R a ->
+  R a
+vlayout sline mline = do
+  l <- getLayout
+  case l of
+    SingleLine -> sline
+    MultiLine -> mline
+
+-- | Get current 'Layout'.
+getLayout :: R Layout
+getLayout = R (asks rcLayout)
+
+----------------------------------------------------------------------------
+-- Special helpers for comment placement
+
+-- | Register a comment line for outputting. It will be inserted right
+-- before next newline. When the comment goes after something else on the
+-- same line, a space will be inserted between preceding text and the
+-- comment when necessary.
+registerPendingCommentLine ::
+  -- | Comment position
+  CommentPosition ->
+  -- | 'Text' to output
+  Text ->
+  R ()
+registerPendingCommentLine position text = R $ do
+  modify $ \sc ->
+    sc
+      { scPendingComments = (position, text) : scPendingComments sc
+      }
+
+-- | Drop elements that begin before or at the same place as given
+-- 'SrcSpan'.
+trimSpanStream ::
+  -- | Reference span
+  RealSrcSpan ->
+  R ()
+trimSpanStream ref = do
+  let leRef :: RealSrcSpan -> Bool
+      leRef x = realSrcSpanStart x <= realSrcSpanStart ref
+  R . modify $ \sc ->
+    sc
+      { scSpanStream = coerce (dropWhile leRef) (scSpanStream sc)
+      }
+
+-- | Get location of next element in AST.
+nextEltSpan :: R (Maybe RealSrcSpan)
+nextEltSpan = listToMaybe . coerce <$> R (gets scSpanStream)
+
+-- | Pop a 'Comment' from the 'CommentStream' if given predicate is
+-- satisfied and there are comments in the stream.
+popComment ::
+  (LComment -> Bool) ->
+  R (Maybe LComment)
+popComment f = R $ do
+  CommentStream cstream <- gets scCommentStream
+  case cstream of
+    (x : xs) | f x -> do
+      modify $ \sc -> sc {scCommentStream = CommentStream xs}
+      return $ Just x
+    _ -> return Nothing

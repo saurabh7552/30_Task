@@ -1,0 +1,88 @@
+===== INPUT empty-haddock =====
+--- stderr comments ---
+*** COMMENT *** data/examples/module-header/empty-haddock.hs:(1,1)-(2,2) Comment False ("-- \\|" :| ["--"])
+--- stdout ---
+-- \|
+--
+module Test where
+===== OUTPUT reparse =====
+--- stderr comments ---
+*** COMMENT *** /tmp/e1.out:1:1-5 Comment False ("-- \\|" :| [])
+*** COMMENT *** /tmp/e1.out:2:1-2 Comment False ("--" :| [])
+--- stdout ---
+-- \|
+--
+module Test where
+===== INPUT invalid-haddock-1 =====
+*** COMMENT *** data/examples/other/invalid-haddock-1.hs:4:7-15 Comment False ("-- \\** foo" :| [])
+*** COMMENT *** data/examples/other/invalid-haddock-1.hs:(6,7)-(7,19) Comment False ("-- \\| misplaced" :| ["--  blablabla"])
+*** COMMENT *** data/examples/other/invalid-haddock-1.hs:(9,7)-(10,19) Comment False ("-- \\|misplaced" :| ["--  blablabla"])
+--- formatted ---
+test = undefined
+  where
+    a ::
+      -- \** foo
+      Int ->
+      -- \| misplaced
+      --  blablabla
+      Int
+    -- \|misplaced
+    --  blablabla
+    a = undefined
+===== OUTPUT invalid reparse =====
+*** COMMENT *** /tmp/i1.out:4:7-16 Comment False ("-- \\** foo" :| [])
+*** COMMENT *** /tmp/i1.out:6:7-21 Comment False ("-- \\| misplaced" :| [])
+*** COMMENT *** /tmp/i1.out:7:7-19 Comment False ("--  blablabla" :| [])
+*** COMMENT *** /tmp/i1.out:9:5-18 Comment False ("-- \\|misplaced" :| [])
+*** COMMENT *** /tmp/i1.out:10:5-17 Comment False ("--  blablabla" :| [])
+===== INPUT invalid-2 =====
+*** COMMENT *** data/examples/other/invalid-haddock-2.hs:(3,5)-(4,23) Comment False ("-- \\| Comment" :| ["-- 2nd invalid line"])
+*** COMMENT *** data/examples/other/invalid-haddock-2.hs:(7,5)-(8,16) Comment False ("-- \\| A multiline" :| ["-- \\| comment"])
+--- formatted ---
+test = undefined
+  where
+    -- \| Comment
+    -- 2nd invalid line
+    a = undefined
+
+    -- \| A multiline
+    -- \| comment
+    b = b
+===== double =====
+*** COMMENT *** data/examples/other/invalid-haddock-double-trigger.hs:(2,3)-(3,19) Comment False ("-- \\|| Invalid haddock, with double trigger" :| ["-- \\|| second line"])
+*** COMMENT *** data/examples/other/invalid-haddock-double-trigger.hs:(5,3)-(6,18) Comment False ("-- \\||Invalid haddock 2, with double trigger" :| ["-- \\||second line"])
+--- formatted ---
+test =
+  foo
+    -- \|| Invalid haddock, with double trigger
+    -- \|| second line
+    + bar
+    -- \||Invalid haddock 2, with double trigger
+    -- \||second line
+    + baz
+===== other/empty-haddock =====
+*** COMMENT *** data/examples/other/empty-haddock.hs:1:1-4 Comment False ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:3:5-8 Comment True ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:8:1-4 Comment False ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:10:3-6 Comment False ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:13:12-18 Comment True ("{- \\^ -}" :| [])
+--- formatted ---
+-- \|
+module Test
+  ( -- \|
+    test,
+  )
+where
+
+-- \|
+test ::
+  -- \|
+  test
+
+data T = T {- \^ -}
+===== reparse other empty =====
+*** COMMENT *** /tmp/o1.out:1:1-5 Comment False ("-- \\|" :| [])
+*** COMMENT *** /tmp/o1.out:3:5-9 Comment True ("-- \\|" :| [])
+*** COMMENT *** /tmp/o1.out:8:1-5 Comment False ("-- \\|" :| [])
+*** COMMENT *** /tmp/o1.out:10:3-7 Comment False ("-- \\|" :| [])
+*** COMMENT *** /tmp/o1.out:13:12-19 Comment True ("{- \\^ -}" :| [])

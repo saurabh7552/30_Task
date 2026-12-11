@@ -1,0 +1,213 @@
+    csSpans <-
+      fmap (flip RealSrcSpan Strict.Nothing . getLoc) <$> getEnclosingComments
+    switchLayout (locA t : csSpans) $
+      parens N (located t p_hsType)
+  HsIParamTy _ n t -> sitcc $ do
+    located n atom
+    space
+    txt "::"
+    breakpoint
+    inci (located t p_hsType)
+  HsStarTy _ _ -> txt "*"
+  HsKindSig _ t k -> sitcc $ do
+    located t p_hsType
+    space
+    txt "::"
+    breakpoint
+    inci (located k p_hsType)
+  HsSpliceTy _ splice -> p_hsUntypedSplice DollarSplice splice
+  HsDocTy _ t str -> do
+    p_hsDoc Pipe (With #endNewline) str
+    located t p_hsType
+  HsExplicitListTy _ p xs -> do
+    case p of
+      IsPromoted -> txt "'"
+      NotPromoted -> return ()
+    brackets N $ do
+      -- If this list is promoted and the first element starts with a single
+      -- quote, we need to put a space in between or it fails to parse.
+      case (p, xs) of
+        (IsPromoted, L _ t : _) | startsWithSingleQuote t -> space
+        _ -> return ()
+      sep commaDel (sitcc . located' p_hsType) xs
+  HsExplicitTupleTy _ p xs -> do
+    case p of
+      IsPromoted -> txt "'"
+      NotPromoted -> return ()
+    parens N $ do
+      -- If this tuple is promoted and the first element starts with a single
+      -- quote, we need to put a space in between or it fails to parse.
+      case (p, xs) of
+        (IsPromoted, L _ t : _) | startsWithSingleQuote t -> space
+        _ -> return ()
+      sep commaDel (located' p_hsType) xs
+  HsTyLit _ t ->
+    case t of
+      HsStrTy (SourceText s) _ -> p_stringLit s
+      a -> atom a
+  HsWildCardTy _ -> txt "_"
+  XHsType ext -> case ext of
+    HsCoreTy t -> atom @HsCoreTy t
+    HsBangTy _ (HsSrcBang _ u s) t -> do
+      case u of
+        SrcUnpack -> txt "{-# UNPACK #-}" >> space
+        SrcNoUnpack -> txt "{-# NOUNPACK #-}" >> space
+        NoSrcUnpack -> return ()
+      case s of
+        SrcLazy -> txt "~"
+        SrcStrict -> txt "!"
+        NoSrcStrict -> return ()
+      located t p_hsType
+    HsRecTy _ fields ->
+      p_hsConDeclRecFields fields
+  where
+    startsWithSingleQuote = \case
+      HsAppTy _ (L _ f) _ -> startsWithSingleQuote f
+      HsTyVar _ IsPromoted _ -> True
+      HsExplicitTupleTy {} -> True
+      HsExplicitListTy {} -> True
+      HsTyLit _ HsCharTy {} -> True
+      _ -> False
+    interArgBreak =
+      if multilineArgs
+        then newline
+        else breakpoint
+    p_hsTypeR = p_hsType' multilineArgs
+
+-- | Return 'True' if at least one argument in 'HsType' has a doc string
+-- attached to it.
+hasDocStrings :: HsType GhcPs -> Bool
+hasDocStrings = \case
+  HsDocTy {} -> True
+  HsFunTy _ _ (L _ x) (L _ y) -> hasDocStrings x || hasDocStrings y
+  HsForAllTy _ _ (L _ x) -> hasDocStrings x
+  HsQualTy _ _ (L _ x) -> hasDocStrings x
+  _ -> False
+
+p_hsContext :: HsContext GhcPs -> R ()
+p_hsContext = p_hsContext' p_hsType
+
+p_hsContext' :: (HasLoc (Anno a)) => (a -> R ()) -> [XRec GhcPs a] -> R ()
+p_hsContext' f = \case
+  [] -> txt "()"
+  [x] -> located x f
+  xs -> parens N $ sep commaDel (sitcc . located' f) xs
+
+class IsTyVarBndrFlag flag where
+  isInferred :: flag -> Bool
+  p_tyVarBndrFlag :: flag -> R ()
+  p_tyVarBndrFlag _ = pure ()
+
+instance IsTyVarBndrFlag () where
+  isInferred () = False
+
+instance IsTyVarBndrFlag Specificity where
+  isInferred = \case
+    InferredSpec -> True
+    SpecifiedSpec -> False
+
+instance IsTyVarBndrFlag (HsBndrVis GhcPs) where
+  isInferred _ = False
+  p_tyVarBndrFlag = \case
+======= COMMON =======
+        inci . sitcc $ do
+          name
+          space
+          p1
+      unless (null ps) . inciIf indentArgs $ do
+        breakpoint
+        sitcc (sep breakpoint sitcc ps)
+    (_, ps) -> do
+      name
+      unless (null ps) $ do
+        breakpoint
+        inciIf indentArgs $ sitcc (sep breakpoint sitcc args)
+
+-- | Print a Haddock.
+p_hsDoc ::
+  -- | Haddock style
+  HaddockStyle ->
+  -- | Finish the doc string with a newline
+  Choice "endNewline" ->
+  -- | The 'LHsDoc' to render
+  LHsDoc GhcPs ->
+  R ()
+p_hsDoc hstyle needsNewline (L l str) = do
+  let isCommentSpan = \case
+        HaddockSpan _ _ -> True
+        CommentSpan _ -> True
+        _ -> False
+  goesAfterComment <- maybe False isCommentSpan <$> getSpanMark
+  -- Make sure the Haddock is separated by a newline from other comments.
+  when goesAfterComment newline
+  let docStringLines = splitDocString $ hsDocString str
+  forM_ (zip docStringLines (True : repeat False)) $ \(x, isFirst) -> do
+    if isFirst
+      then case hstyle of
+        Pipe -> txt "-- |"
+        Caret -> txt "-- ^"
+        Asterisk n -> txt ("-- " <> T.replicate n "*")
+        Named name -> p_hsDocName name
+      else newline >> txt "--"
+    space
+    unless (T.null x) (txt x)
+  when (Choice.isTrue needsNewline) newline
+  case l of
+    UnhelpfulSpan _ ->
+      -- It's often the case that the comment itself doesn't have a span
+      -- attached to it and instead its location can be obtained from
+      -- nearest enclosing span.
+      getEnclosingSpan >>= mapM_ (setSpanMark . HaddockSpan hstyle)
+    RealSrcSpan spn _ -> setSpanMark (HaddockSpan hstyle spn)
+
+-- | Print anchor of named doc section.
+p_hsDocName :: String -> R ()
+p_hsDocName name = txt ("-- $" <> T.pack name)
+
+p_sourceText :: SourceText -> R ()
+p_sourceText = \case
+  NoSourceText -> pure ()
+  SourceText s -> atom @FastString s
+
+p_namespaceSpec :: NamespaceSpecifier -> R ()
+p_namespaceSpec = \case
+  NoNamespaceSpecifier -> pure ()
+  TypeNamespaceSpecifier _ -> txt "type" *> space
+  DataNamespaceSpecifier _ -> txt "data" *> space
+
+p_hsMultAnn :: (mult -> R ()) -> HsMultAnnOf mult GhcPs -> R ()
+p_hsMultAnn p_mult = \case
+  HsUnannotated _ -> pure ()
+  HsLinearAnn _ -> txt "%1"
+  HsExplicitMult _ mult -> txt "%" *> p_mult mult
+======= COMMENT =======
+        trigger = case mtrigger of
+          Just HsDocStringNext -> "|"
+          Just HsDocStringPrevious -> "^"
+          Just (HsDocStringNamed n) -> "$" <> T.pack n
+          Just (HsDocStringGroup k) -> T.replicate k "*"
+          Nothing -> ""
+        dashPrefix s = "--" <> spaceIfNecessary <> s
+          where
+            spaceIfNecessary = case T.uncons s of
+              Just (c, _) | c /= ' ' -> " "
+              _ -> ""
+        dropBlank :: Text -> Maybe Text
+        dropBlank s = if T.all isSpace s then Nothing else Just s
+
+-- | Remove consecutive blank lines.
+removeConseqBlanks :: NonEmpty Text -> NonEmpty Text
+removeConseqBlanks (x :| xs) = x :| go (T.null x) id xs
+  where
+    go seenBlank acc = \case
+      [] -> acc []
+      (y : ys) ->
+        if seenBlank && T.null y
+          then go True acc ys
+          else go (T.null y) (acc . (y :)) ys
+
+-- | Escape characters that can turn a line into a Haddock.
+escapeHaddockTriggers :: Text -> Text
+escapeHaddockTriggers string
+  | Just (h, _) <- T.uncons string, h `elem` ("|^*$" :: [Char]) = T.cons '\\' string
+  | otherwise = string

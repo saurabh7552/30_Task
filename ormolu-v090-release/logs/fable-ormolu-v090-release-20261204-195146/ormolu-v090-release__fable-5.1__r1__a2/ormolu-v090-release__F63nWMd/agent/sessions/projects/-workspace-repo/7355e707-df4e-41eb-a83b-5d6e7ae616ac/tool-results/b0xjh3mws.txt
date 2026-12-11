@@ -1,0 +1,973 @@
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE RecordWildCards #-}
+
+-- | A formatter for Haskell source code. This module exposes the official
+-- stable API, other modules may be not as reliable.
+module Ormolu
+  ( -- * Top-level formatting functions
+    ormolu,
+    ormoluFile,
+    ormoluStdin,
+
+    -- * Configuration
+    Config (..),
+    ColorMode (..),
+    RegionIndices (..),
+    SourceType (..),
+    defaultConfig,
+    detectSourceType,
+    refineConfig,
+    DynOption (..),
+
+    -- * Cabal info
+    CabalUtils.CabalSearchResult (..),
+    CabalUtils.CabalInfo (..),
+    CabalUtils.getCabalInfoForSourceFile,
+
+    -- * Fixity overrides and module re-exports
+    FixityOverrides,
+    defaultFixityOverrides,
+    ModuleReexports,
+    defaultModuleReexports,
+    getDotOrmoluForSourceFile,
+
+    -- * Working with exceptions
+    OrmoluException (..),
+    withPrettyOrmoluExceptions,
+  )
+where
+
+import Control.Exception
+import Control.Monad
+import Control.Monad.IO.Class (MonadIO (..))
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.IO.Utf8 qualified as T.Utf8
+import Debug.Trace
+import GHC.Driver.Errors.Types
+import GHC.Types.Error
+import GHC.Types.SrcLoc
+import GHC.Utils.Error
+import Ormolu.Config
+import Ormolu.Diff.ParseResult
+import Ormolu.Diff.Text
+import Ormolu.Exception
+import Ormolu.Fixity
+import Ormolu.Parser
+import Ormolu.Parser.CommentStream (CommentStream (..))
+import Ormolu.Parser.Result
+import Ormolu.Printer
+import Ormolu.Utils (showOutputable)
+import Ormolu.Utils.Cabal qualified as CabalUtils
+import Ormolu.Utils.Fixity (getDotOrmoluForSourceFile)
+import System.FilePath
+
+-- | Format a 'Text'.
+--
+-- The function
+--
+--     * Needs 'IO' because some functions from GHC that are necessary to
+--       setup parsing context require 'IO'. There should be no visible
+--       side-effects though.
+--     * Takes file name just to use it in parse error messages.
+--     * Throws 'OrmoluException'.
+--
+-- __NOTE__: The caller is responsible for setting the appropriate value in
+-- the 'cfgSourceType' field. Autodetection of source type won't happen
+-- here, see 'detectSourceType'.
+ormolu ::
+  (MonadIO m) =>
+  -- | Ormolu configuration
+  Config RegionIndices ->
+  -- | Location of source file
+  FilePath ->
+  -- | Input to format
+  Text ->
+  m Text
+ormolu cfgWithIndices path originalInput = do
+  let totalLines = length (T.lines originalInput)
+      cfg = regionIndicesToDeltas totalLines <$> cfgWithIndices
+      fixityMap =
+        packageFixityMap
+          (overapproximatedDependencies cfg) -- memoized on the set of dependencies
+  when (cfgDebug cfg) $ do
+    traceM $ unwords ["*** CONFIG ***", show cfg]
+  (warnings, result0) <-
+    parseModule' cfg fixityMap OrmoluParsingFailed path originalInput
+  when (cfgDebug cfg) $ do
+    forM_ warnings $ \driverMsg -> do
+      let driverMsgSDoc = formatBulleted $ diagnosticMessage defaultOpts driverMsg
+      traceM $ unwords ["*** WARNING ***", showOutputable driverMsgSDoc]
+    forM_ result0 $ \case
+      ParsedSnippet r -> do
+        let CommentStream comments = prCommentStream r
+        forM_ comments $ \(L loc comment) ->
+          traceM $ unwords ["*** COMMENT ***", showOutputable loc, show comment]
+      _ -> pure ()
+  -- We're forcing 'formattedText' here because otherwise errors (such as
+  -- messages about not-yet-supported functionality) will be thrown later
+  -- when we try to parse the rendered code back, inside of GHC monad
+  -- wrapper which will lead to error messages presenting the exceptions as
+  -- GHC bugs.
+  let !formattedText = printSnippets (cfgDebug cfg) result0
+  when (not (cfgUnsafe cfg) || cfgCheckIdempotence cfg) $ do
+    -- Parse the result of pretty-printing again and make sure that AST
+    -- is the same as AST of original snippet module span positions.
+    (_, result1) <-
+      parseModule'
+        cfg
+        fixityMap
+        OrmoluOutputParsingFailed
+        path
+        formattedText
+    unless (cfgUnsafe cfg) . liftIO $ do
+      let diff = case diffText originalInput formattedText path of
+            Nothing -> error "AST differs, yet no changes have been introduced"
+            Just x -> x
+      when (length result0 /= length result1) $
+        throwIO (OrmoluASTDiffers diff [])
+      forM_ (result0 `zip` result1) $ \case
+        (ParsedSnippet s, ParsedSnippet s') -> case diffParseResult s s' of
+          Same -> return ()
+          Different ss -> throwIO (OrmoluASTDiffers (selectSpans ss diff) ss)
+        (RawSnippet {}, RawSnippet {}) -> pure ()
+        _ -> throwIO (OrmoluASTDiffers diff [])
+    -- Try re-formatting the formatted result to check if we get exactly
+    -- the same output.
+    when (cfgCheckIdempotence cfg) . liftIO $
+      let reformattedText = printSnippets (cfgDebug cfg) result1
+       in case diffText formattedText reformattedText path of
+            Nothing -> return ()
+            Just diff -> throwIO (OrmoluNonIdempotentOutput diff)
+  return formattedText
+
+-- | Load a file and format it. The file stays intact and the rendered
+-- version is returned as 'Text'.
+--
+-- __NOTE__: The caller is responsible for setting the appropriate value in
+-- the 'cfgSourceType' field. Autodetection of source type won't happen
+-- here, see 'detectSourceType'.
+ormoluFile ::
+  (MonadIO m) =>
+  -- | Ormolu configuration
+  Config RegionIndices ->
+  -- | Location of source file
+  FilePath ->
+  -- | Resulting rendition
+  m Text
+ormoluFile cfg path =
+  liftIO (T.Utf8.readFile path) >>= ormolu cfg path
+
+-- | Read input from stdin and format it.
+--
+-- __NOTE__: The caller is responsible for setting the appropriate value in
+-- the 'cfgSourceType' field. Autodetection of source type won't happen
+-- here, see 'detectSourceType'.
+ormoluStdin ::
+  (MonadIO m) =>
+  -- | Ormolu configuration
+  Config RegionIndices ->
+  -- | Resulting rendition
+  m Text
+ormoluStdin cfg =
+  liftIO T.Utf8.getContents >>= ormolu cfg "<stdin>"
+
+-- | Refine a 'Config' by incorporating given 'SourceType', 'CabalInfo', and
+-- fixity overrides 'FixityMap'. You can use 'detectSourceType' to deduce
+-- 'SourceType' based on the file extension,
+-- 'CabalUtils.getCabalInfoForSourceFile' to obtain 'CabalInfo' and
+-- 'getFixityOverridesForSourceFile' for 'FixityMap'.
+--
+-- @since 0.5.3.0
+refineConfig ::
+  -- | Source type to use
+  SourceType ->
+  -- | Cabal info for the file, if available
+  Maybe CabalUtils.CabalInfo ->
+  -- | Fixity overrides, if available
+  Maybe FixityOverrides ->
+  -- | Module re-exports, if available
+  Maybe ModuleReexports ->
+  -- | 'Config' to refine
+  Config region ->
+  -- | Refined 'Config'
+  Config region
+refineConfig sourceType mcabalInfo mfixityOverrides mreexports rawConfig =
+  rawConfig
+    { cfgDynOptions = cfgDynOptions rawConfig ++ dynOptsFromCabal,
+      cfgFixityOverrides =
+        FixityOverrides $
+          Map.unions
+            [ unFixityOverrides fixityOverrides,
+              unFixityOverrides (cfgFixityOverrides rawConfig),
+              unFixityOverrides defaultFixityOverrides
+            ],
+      cfgModuleReexports =
+        ModuleReexports $
+          Map.unionsWith
+            (<>)
+            [ unModuleReexports reexports,
+              unModuleReexports (cfgModuleReexports rawConfig),
+              unModuleReexports defaultModuleReexports
+            ],
+      cfgDependencies =
+        Set.union (cfgDependencies rawConfig) depsFromCabal,
+      cfgSourceType = sourceType
+    }
+  where
+    fixityOverrides = fromMaybe defaultFixityOverrides mfixityOverrides
+    reexports = fromMaybe defaultModuleReexports mreexports
+    (dynOptsFromCabal, depsFromCabal) =
+      case mcabalInfo of
+        Nothing ->
+          -- If no cabal info is provided, assume base as a dependency by
+          -- default.
+          ([], defaultDependencies)
+        Just CabalUtils.CabalInfo {..} ->
+          -- It makes sense to take into account the operator info for the
+          -- package itself if we know it, as if it were its own dependency.
+          (ciDynOpts, Set.insert ciPackageName ciDependencies)
+
+----------------------------------------------------------------------------
+-- Helpers
+
+-- | A wrapper around 'parseModule'.
+parseModule' ::
+  (MonadIO m) =>
+  -- | Ormolu configuration
+  Config RegionDeltas ->
+  -- | Fixity Map for operators
+  PackageFixityMap ->
+  -- | How to obtain 'OrmoluException' to throw when parsing fails
+  (SrcSpan -> String -> OrmoluException) ->
+  -- | File name to use in errors
+  FilePath ->
+  -- | Actual input for the parser
+  Text ->
+  m (DriverMessages, [SourceSnippet])
+parseModule' cfg fixityMap mkException path str = do
+  (warnings, r) <- parseModule cfg fixityMap path str
+  case r of
+    Left (spn, err) -> liftIO $ throwIO (mkException spn err)
+    Right x -> return (warnings, x)
+
+-- | Detect 'SourceType' based on the file extension.
+detectSourceType :: FilePath -> SourceType
+detectSourceType mpath =
+  if takeExtension mpath == ".hsig"
+    then SignatureSource
+    else ModuleSource
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE ViewPatterns #-}
+{-# OPTIONS_GHC -fno-warn-orphans #-}
+
+-- | Parser for Haskell source code.
+module Ormolu.Parser
+  ( parseModule,
+    manualExts,
+  )
+where
+
+import Control.Exception
+import Control.Monad
+import Control.Monad.Except (ExceptT (..), runExceptT)
+import Control.Monad.IO.Class
+import Data.Char (isSpace)
+import Data.Functor
+import Data.Generics hiding (orElse)
+import Data.List qualified as L
+import Data.List.NonEmpty qualified as NE
+import Data.Text (Text)
+import GHC.Builtin.Names (mAIN_NAME)
+import GHC.Data.Bag (bagToList)
+import GHC.Data.EnumSet qualified as EnumSet
+import GHC.Data.FastString qualified as GHC
+import GHC.Data.Maybe (orElse)
+import GHC.Data.StringBuffer (StringBuffer)
+import GHC.Driver.Config.Parser (initParserOpts, supportedLanguagePragmas)
+import GHC.Driver.Errors.Types qualified as GHC
+import GHC.Driver.Session as GHC
+import GHC.DynFlags (baseDynFlags)
+import GHC.Hs hiding (UnicodeSyntax)
+import GHC.LanguageExtensions.Type (Extension (..))
+import GHC.Parser qualified as GHC
+import GHC.Parser.Annotation qualified as GHC
+import GHC.Parser.Header qualified as GHC
+import GHC.Parser.Lexer qualified as GHC
+import GHC.Types.Error qualified as GHC
+import GHC.Types.SourceError qualified as GHC
+import GHC.Types.SrcLoc
+import GHC.Utils.Error
+import GHC.Utils.Exception (ExceptionMonad)
+import GHC.Utils.Logger (initLogger)
+import GHC.Utils.Panic qualified as GHC
+import Ormolu.Config
+import Ormolu.Exception
+import Ormolu.Fixity hiding (packageFixityMap)
+import Ormolu.Fixity.Imports (applyModuleReexports, extractFixityImports)
+import Ormolu.Imports (normalizeImports)
+import Ormolu.Parser.CommentStream
+import Ormolu.Parser.Result
+import Ormolu.Processing.Common
+import Ormolu.Processing.Cpp (eraseCppLines)
+import Ormolu.Processing.Preprocess
+import Ormolu.Utils (incSpanLine, showOutputable, textToStringBuffer)
+
+-- | Parse a complete module from 'Text'.
+parseModule ::
+  (MonadIO m) =>
+  -- | Ormolu configuration
+  Config RegionDeltas ->
+  -- | Package fixity map
+  PackageFixityMap ->
+  -- | File name (only for source location annotations)
+  FilePath ->
+  -- | Input for parser
+  Text ->
+  m
+    ( GHC.DriverMessages,
+      Either (SrcSpan, String) [SourceSnippet]
+    )
+parseModule config@Config {..} packageFixityMap path rawInput = liftIO $ do
+  -- It's important that 'setDefaultExts' is done before
+  -- 'parsePragmasIntoDynFlags', because otherwise we might enable an
+  -- extension that was explicitly disabled in the file.
+  let baseFlags =
+        GHC.setGeneralFlag'
+          GHC.Opt_Haddock
+          (setDefaultExts baseDynFlags)
+      extraOpts = dynOptionToLocatedStr <$> cfgDynOptions
+      rawInputStringBuffer = textToStringBuffer (eraseCppLines rawInput)
+      beginningLoc =
+        mkSrcSpan
+          (mkSrcLoc (GHC.mkFastString path) 1 1)
+          (mkSrcLoc (GHC.mkFastString path) 1 1)
+  (warnings, dynFlags) <-
+    parsePragmasIntoDynFlags baseFlags extraOpts path rawInputStringBuffer >>= \case
+      Right res -> pure res
+      Left err -> throwIO (OrmoluParsingFailed beginningLoc err)
+  let cppEnabled = EnumSet.member Cpp (GHC.extensionFlags dynFlags)
+      implicitPrelude = EnumSet.member ImplicitPrelude (GHC.extensionFlags dynFlags)
+  fixityImports <-
+    parseImports dynFlags implicitPrelude path rawInputStringBuffer >>= \case
+      Right res ->
+        pure (applyModuleReexports cfgModuleReexports (extractFixityImports res))
+      Left err ->
+        throwIO (OrmoluParsingFailed beginningLoc err)
+  let modFixityMap =
+        applyFixityOverrides
+          cfgFixityOverrides
+          (moduleFixityMap packageFixityMap fixityImports)
+  snippets <- runExceptT . forM (preprocess cppEnabled cfgRegion rawInput) $ \case
+    Right region ->
+      fmap ParsedSnippet . ExceptT $
+        parseModuleSnippet (config $> region) modFixityMap dynFlags path rawInput
+    Left raw -> pure $ RawSnippet raw
+  pure (warnings, snippets)
+
+parseModuleSnippet ::
+  (MonadIO m) =>
+  Config RegionDeltas ->
+  ModuleFixityMap ->
+  DynFlags ->
+  FilePath ->
+  Text ->
+  m (Either (SrcSpan, String) ParseResult)
+parseModuleSnippet Config {..} modFixityMap dynFlags path rawInput = liftIO $ do
+  let (input, indent) = removeIndentation . linesInRegion cfgRegion $ rawInput
+  let pStateErrors pstate =
+        let errs = bagToList . GHC.getMessages $ GHC.getPsErrorMessages pstate
+            fixupErrSpan = incSpanLine (regionPrefixLength cfgRegion)
+            rateSeverity = \case
+              SevError -> 1 :: Int
+              SevWarning -> 2
+              SevIgnore -> 3
+            showErr (errMsgDiagnostic -> err) = codeMsg <> msg
+              where
+                codeMsg = case diagnosticCode err of
+                  Just code -> "[" <> showOutputable code <> "] "
+                  Nothing -> ""
+                msg =
+                  showOutputable
+                    . formatBulleted
+                    . diagnosticMessage GHC.NoDiagnosticOpts
+                    $ err
+         in case L.sortOn (rateSeverity . errMsgSeverity) errs of
+              [] -> Nothing
+              err : _ ->
+                Just (fixupErrSpan (errMsgSpan err), showErr err)
+      parser = case cfgSourceType of
+        ModuleSource -> GHC.parseModule
+        SignatureSource -> GHC.parseSignature
+      r = case runParser parser dynFlags path input of
+        GHC.PFailed pstate ->
+          case pStateErrors pstate of
+            Just err -> Left err
+            Nothing -> error "PFailed does not have an error"
+        GHC.POk pstate (L _ (normalizeModule -> hsModule)) ->
+          case pStateErrors pstate of
+            -- Some parse errors (pattern/arrow syntax in expr context)
+            -- do not cause a parse error, but they are replaced with "_"
+            -- by the parser and the modified AST is propagated to the
+            -- later stages; but we fail in those cases.
+            Just err -> Left err
+            Nothing ->
+              let (stackHeader, pragmas, comments) =
+                    mkCommentStream input hsModule
+               in Right
+                    ParseResult
+                      { prParsedSource = hsModule,
+                        prSourceType = cfgSourceType,
+                        prStackHeader = stackHeader,
+                        prPragmas = pragmas,
+                        prCommentStream = comments,
+                        prExtensions = GHC.extensionFlags dynFlags,
+                        prModuleFixityMap = modFixityMap,
+                        prIndent = indent
+                      }
+  return r
+
+-- | Normalize a 'HsModule' by sorting its import\/export lists, dropping
+-- blank comments, etc.
+normalizeModule :: HsModule GhcPs -> HsModule GhcPs
+normalizeModule hsmod =
+  everywhere
+    ( mkT dropBlankTypeHaddocks
+        `extT` dropBlankDataDeclHaddocks
+        `extT` patchContext
+        `extT` patchExprContext
+    )
+    hsmod
+      { hsmodImports =
+          normalizeImports (hsmodImports hsmod),
+        hsmodDecls =
+          filter (not . isBlankDocD . unLoc) (hsmodDecls hsmod),
+        hsmodExt =
+          (hsmodExt hsmod)
+            { hsmodHaddockModHeader =
+                mfilter (not . isBlankDocString) (hsmodHaddockModHeader (hsmodExt hsmod))
+            },
+        hsmodExports =
+          (fmap . fmap) (filter (not . isBlankDocIE . unLoc)) (hsmodExports hsmod)
+      }
+  where
+    isBlankDocString = all isSpace . renderHsDocString . hsDocString . unLoc
+    isBlankDocD = \case
+      DocD _ s -> isBlankDocString $ docDeclDoc s
+      _ -> False
+    isBlankDocIE = \case
+      IEGroup _ _ s -> isBlankDocString s
+      IEDoc _ s -> isBlankDocString s
+      _ -> False
+    dropBlankTypeHaddocks = \case
+      L _ (HsDocTy _ ty s) :: LHsType GhcPs
+        | isBlankDocString s -> ty
+      a -> a
+    dropBlankDataDeclHaddocks = \case
+      ConDeclGADT {con_doc = Just s, ..} :: ConDecl GhcPs
+        | isBlankDocString s -> ConDeclGADT {con_doc = Nothing, ..}
+      ConDeclH98 {con_doc = Just s, ..} :: ConDecl GhcPs
+        | isBlankDocString s -> ConDeclH98 {con_doc = Nothing, ..}
+      a -> a
+
+    -- For constraint contexts (both in types and in expressions), normalize
+    -- parenthesis as decided in https://github.com/tweag/ormolu/issues/264.
+    patchContext :: LHsContext GhcPs -> LHsContext GhcPs
+    patchContext = fmap $ \case
+      [x@(L _ (HsParTy _ _))] -> [x]
+      [x@(L lx _)] -> [L lx (HsParTy noAnn x)]
+      xs -> xs
+    patchExprContext :: LHsExpr GhcPs -> LHsExpr GhcPs
+    patchExprContext = fmap $ \case
+      x@(HsQual _ (L _ [L _ HsPar {}]) _) -> x
+      HsQual l0 (L l1 [x@(L lx _)]) e -> HsQual l0 (L l1 [L lx (HsPar noAnn x)]) e
+      x -> x
+
+-- | Enable all language extensions that we think should be enabled by
+-- default for ease of use.
+setDefaultExts :: DynFlags -> DynFlags
+setDefaultExts flags = L.foldl' xopt_set (lang_set flags (Just Haskell2010)) autoExts
+  where
+    autoExts = allExts L.\\ manualExts
+    allExts = [minBound .. maxBound]
+
+-- | Extensions that are not enabled automatically and should be activated
+-- by user.
+manualExts :: [Extension]
+manualExts =
+  [ Arrows, -- steals proc
+    Cpp, -- forbidden
+    BangPatterns, -- makes certain patterns with ! fail
+    PatternSynonyms, -- steals the pattern keyword
+    RecursiveDo, -- steals the rec keyword
+    StaticPointers, -- steals static keyword
+    TransformListComp, -- steals the group keyword
+    UnboxedTuples, -- breaks (#) lens operator
+    MagicHash, -- screws {-# these things #-}
+    AlternativeLayoutRule,
+    AlternativeLayoutRuleTransitional,
+    MonadComprehensions,
+    UnboxedSums,
+    UnicodeSyntax, -- gives special meanings to operators like (→)
+    TemplateHaskell, -- changes how $foo is parsed
+    TemplateHaskellQuotes, -- enables TH subset of quasi-quotes, this
+    -- apparently interferes with QuasiQuotes in
+    -- weird ways
+    ImportQualifiedPost, -- affects how Ormolu renders imports, so the
+    -- decision of enabling this style is left to the user
+    NegativeLiterals, -- with this, `- 1` and `-1` have differing AST
+    LexicalNegation, -- implies NegativeLiterals
+    LinearTypes, -- steals the (%) type operator in some cases
+    OverloadedRecordDot, -- f.g parses differently
+    OverloadedRecordUpdate, -- qualified fields are not supported
+    OverloadedLabels, -- a#b is parsed differently
+    ExtendedLiterals, -- 1#Word32 is parsed differently
+    MultilineStrings -- """""" is parsed differently
+  ]
+
+-- | Run a 'GHC.P' computation.
+runParser ::
+  -- | Computation to run
+  GHC.P a ->
+  -- | Dynamic flags
+  GHC.DynFlags ->
+  -- | Module path
+  FilePath ->
+  -- | Module contents
+  Text ->
+  -- | Parse result
+  GHC.ParseResult a
+runParser parser flags filename input = GHC.unP parser parseState
+  where
+    location = mkRealSrcLoc (GHC.mkFastString filename) 1 1
+    buffer = textToStringBuffer input
+    parseState = GHC.initParserState (initParserOpts flags) buffer location
+
+----------------------------------------------------------------------------
+-- Helpers taken from HLint
+
+-- | Detect pragmas in the given input and return them as a collection of
+-- 'DynFlags'.
+parsePragmasIntoDynFlags ::
+  -- | Pre-set 'DynFlags'
+  DynFlags ->
+  -- | Extra options (provided by user)
+  [Located String] ->
+  -- | File name (only for source location annotations)
+  FilePath ->
+  -- | Input for parser
+  StringBuffer ->
+  IO (Either String (GHC.DriverMessages, DynFlags))
+parsePragmasIntoDynFlags flags extraOpts filepath input =
+  catchGhcErrors $ do
+    let (_warnings, fileOpts) =
+          GHC.getOptions
+            (initParserOpts flags)
+            (supportedLanguagePragmas flags)
+            input
+            filepath
+    -- 'initLogger' does not have any hooks installed, so we don't get any
+    -- (unwanted) output.
+    logger <- initLogger
+    (flags', leftovers, warnings) <-
+      parseDynamicFilePragma logger flags (extraOpts <> fileOpts)
+    case NE.nonEmpty leftovers of
+      Nothing -> return ()
+      Just unrecognizedOpts ->
+        throwIO (OrmoluUnrecognizedOpts (unLoc <$> unrecognizedOpts))
+    let flags'' = flags' `gopt_set` Opt_KeepRawTokenStream
+    return $ Right (warnings, flags'')
+
+-- | Detect the collection of imports used in the given input.
+parseImports ::
+  -- | Pre-set 'DynFlags'
+  DynFlags ->
+  -- | Implicit Prelude?
+  Bool ->
+  -- | File name (only for source location annotations)
+  FilePath ->
+  -- | Input for the parser
+  StringBuffer ->
+  IO (Either String [LImportDecl GhcPs])
+parseImports flags implicitPrelude filepath input =
+  case GHC.unP GHC.parseHeader (GHC.initParserState popts input loc) of
+    GHC.PFailed pst ->
+      return $ Left (showOutputable (GHC.getPsErrorMessages pst))
+    GHC.POk pst rdr_module ->
+      return $
+        let (_warnings, errors) = GHC.getPsMessages pst
+         in if not (isEmptyMessages errors)
+              then Left (showOutputable (GHC.GhcPsMessage <$> errors))
+              else
+                let hsmod = unLoc rdr_module
+                    mmoduleName = hsmodName hsmod
+                    main_loc = srcLocSpan (mkSrcLoc (GHC.mkFastString filepath) 1 1)
+                    mod' = mmoduleName `orElse` L (GHC.noAnnSrcSpan main_loc) mAIN_NAME
+                    explicitImports = hsmodImports hsmod
+                    implicitImports =
+                      GHC.mkPrelImports (unLoc mod') main_loc implicitPrelude explicitImports
+                 in Right (explicitImports ++ implicitImports)
+  where
+    popts = initParserOpts flags
+    loc = mkRealSrcLoc (GHC.mkFastString filepath) 1 1
+
+-- | Catch and report GHC errors.
+catchGhcErrors :: (ExceptionMonad m) => m (Either String a) -> m (Either String a)
+catchGhcErrors m =
+  GHC.handleGhcException
+    reportErr
+    (GHC.handleSourceError reportErr m)
+  where
+    reportErr e = return $ Left (show e)
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE ViewPatterns #-}
+
+-- | Manipulations on import lists.
+module Ormolu.Imports
+  ( normalizeImports,
+  )
+where
+
+import Data.Bifunctor
+import Data.Char (isAlphaNum)
+import Data.Function (on)
+import Data.List (nubBy, sortBy, sortOn)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as M
+import Data.Ord (comparing)
+import GHC.Data.FastString
+import GHC.Hs
+import GHC.Hs.ImpExp as GHC
+import GHC.Types.Name.Reader
+import GHC.Types.PkgQual
+import GHC.Types.SourceText
+import GHC.Types.SrcLoc
+import Ormolu.Utils (notImplemented, showOutputable)
+
+-- | Sort and normalize imports.
+normalizeImports :: [LImportDecl GhcPs] -> [LImportDecl GhcPs]
+normalizeImports =
+  fmap snd
+    . M.toAscList
+    . M.fromListWith combineImports
+    . fmap (\x -> (importId x, g x))
+  where
+    g :: LImportDecl GhcPs -> LImportDecl GhcPs
+    g (L l ImportDecl {..}) =
+      L
+        l
+        ImportDecl
+          { ideclImportList = second (fmap normalizeLies) <$> ideclImportList,
+            ..
+          }
+
+-- | Combine two import declarations. It should be assumed that 'ImportId's
+-- are equal.
+combineImports ::
+  LImportDecl GhcPs ->
+  LImportDecl GhcPs ->
+  LImportDecl GhcPs
+combineImports (L lx ImportDecl {..}) (L _ y) =
+  L
+    lx
+    ImportDecl
+      { ideclImportList = case (ideclImportList, GHC.ideclImportList y) of
+          (Just (hiding, L l' xs), Just (_, L _ ys)) ->
+            Just (hiding, (L l' (normalizeLies (xs ++ ys))))
+          _ -> Nothing,
+        ..
+      }
+
+-- | Import id, a collection of all things that justify having a separate
+-- import entry. This is used for merging of imports. If two imports have
+-- the same 'ImportId' they can be merged.
+data ImportId = ImportId
+  { importIsPrelude :: Bool,
+    importPkgQual :: ImportPkgQual,
+    importIdName :: ModuleName,
+    importSource :: IsBootInterface,
+    importSafe :: Bool,
+    importQualified :: Bool,
+    importAs :: Maybe ModuleName,
+    importHiding :: Maybe ImportListInterpretationOrd
+  }
+  deriving (Eq, Ord)
+
+data ImportPkgQual
+  = -- | The import is not qualified by a package name.
+    NoImportPkgQual
+  | -- | The import is qualified by an external package name.
+    ImportPkgQual LexicalFastString
+  | -- | The import is qualified by the current package being built, using the
+    -- special @this@ package name.
+    ImportPkgQualThis
+  deriving stock (Eq, Ord)
+
+mkImportPkgQual :: RawPkgQual -> ImportPkgQual
+mkImportPkgQual = \case
+  NoRawPkgQual -> NoImportPkgQual
+  RawPkgQual (sl_fs -> fs)
+    | fs == mkFastString "this" -> ImportPkgQualThis
+    | otherwise -> ImportPkgQual (LexicalFastString fs)
+
+-- | 'ImportListInterpretation' does not have an 'Ord' instance.
+newtype ImportListInterpretationOrd = ImportListInterpretationOrd
+  { unImportListInterpretationOrd :: ImportListInterpretation
+  }
+  deriving stock (Eq)
+
+instance Ord ImportListInterpretationOrd where
+  compare = compare `on` toBool . unImportListInterpretationOrd
+    where
+      toBool Exactly = False
+      toBool EverythingBut = True
+
+-- | Obtain an 'ImportId' for a given import.
+importId :: LImportDecl GhcPs -> ImportId
+importId (L _ ImportDecl {..}) =
+  ImportId
+    { importIsPrelude = isPrelude,
+      importIdName = moduleName,
+      importPkgQual = mkImportPkgQual ideclPkgQual,
+      importSource = ideclSource,
+      importSafe = ideclSafe,
+      importQualified = case ideclQualified of
+        QualifiedPre -> True
+        QualifiedPost -> True
+        NotQualified -> False,
+      importAs = unLoc <$> ideclAs,
+      importHiding = ImportListInterpretationOrd . fst <$> ideclImportList
+    }
+  where
+    isPrelude = moduleNameString moduleName == "Prelude"
+    moduleName = unLoc ideclName
+
+-- | Normalize a collection of import items.
+normalizeLies :: [LIE GhcPs] -> [LIE GhcPs]
+normalizeLies = sortOn (getIewn . unLoc) . M.elems . foldl' combine M.empty
+  where
+    combine ::
+      Map IEWrappedNameOrd (LIE GhcPs) ->
+      LIE GhcPs ->
+      Map IEWrappedNameOrd (LIE GhcPs)
+    combine m (L new_l new) =
+      let wname = getIewn new
+          normalizeWNames =
+            nubBy (\x y -> compareLIewn x y == EQ) . sortBy compareLIewn
+          alter = \case
+            Nothing -> Just . L new_l $
+              case new of
+                IEThingWith x n wildcard g _ ->
+                  IEThingWith x n wildcard (normalizeWNames g) Nothing
+                other -> other
+            Just old ->
+              let f = \case
+                    IEVar _ n _ -> IEVar Nothing n Nothing
+                    IEThingAbs _ _ _ -> new
+                    IEThingAll x n _ -> IEThingAll x n Nothing
+                    IEThingWith _ n wildcard g _ ->
+                      case new of
+                        IEVar _ _ _ ->
+                          error "Ormolu.Imports broken presupposition"
+                        IEThingAbs x _ _ ->
+                          IEThingWith (x, noAnn) n wildcard g Nothing
+                        IEThingAll x n' _ ->
+                          IEThingAll x n' Nothing
+                        IEThingWith x n' wildcard' g' _ ->
+                          let combinedWildcard =
+                                case (wildcard, wildcard') of
+                                  (IEWildcard _, _) -> IEWildcard 0
+                                  (_, IEWildcard _) -> IEWildcard 0
+                                  _ -> NoIEWildcard
+                           in IEThingWith
+                                x
+                                n'
+                                combinedWildcard
+                                (normalizeWNames (g <> g'))
+                                Nothing
+                        IEModuleContents _ _ -> notImplemented "IEModuleContents"
+                        IEGroup NoExtField _ _ -> notImplemented "IEGroup"
+                        IEDoc NoExtField _ -> notImplemented "IEDoc"
+                        IEDocNamed NoExtField _ -> notImplemented "IEDocNamed"
+                    IEModuleContents _ _ -> notImplemented "IEModuleContents"
+                    IEGroup NoExtField _ _ -> notImplemented "IEGroup"
+                    IEDoc NoExtField _ -> notImplemented "IEDoc"
+                    IEDocNamed NoExtField _ -> notImplemented "IEDocNamed"
+               in Just (f <$> old)
+       in M.alter alter wname m
+
+-- | A wrapper for @'IEWrappedName' 'GhcPs'@ that allows us to define an
+-- 'Ord' instance for it.
+newtype IEWrappedNameOrd = IEWrappedNameOrd (IEWrappedName GhcPs)
+  deriving (Eq)
+
+instance Ord IEWrappedNameOrd where
+  compare (IEWrappedNameOrd x) (IEWrappedNameOrd y) = compareIewn x y
+
+-- | Project @'IEWrappedName' 'GhcPs'@ from @'IE' 'GhcPs'@.
+getIewn :: IE GhcPs -> IEWrappedNameOrd
+getIewn = \case
+  IEVar _ x _ -> IEWrappedNameOrd (unLoc x)
+  IEThingAbs _ x _ -> IEWrappedNameOrd (unLoc x)
+  IEThingAll _ x _ -> IEWrappedNameOrd (unLoc x)
+  IEThingWith _ x _ _ _ -> IEWrappedNameOrd (unLoc x)
+  IEModuleContents _ _ -> notImplemented "IEModuleContents"
+  IEGroup NoExtField _ _ -> notImplemented "IEGroup"
+  IEDoc NoExtField _ -> notImplemented "IEDoc"
+  IEDocNamed NoExtField _ -> notImplemented "IEDocNamed"
+
+-- | Like 'compareIewn' for located wrapped names.
+compareLIewn :: LIEWrappedName GhcPs -> LIEWrappedName GhcPs -> Ordering
+compareLIewn = compareIewn `on` unLoc
+
+-- | Compare two @'IEWrapppedName' 'GhcPs'@ things.
+compareIewn :: IEWrappedName GhcPs -> IEWrappedName GhcPs -> Ordering
+compareIewn = (comparing fst <> (compareRdrName `on` unLoc . snd)) `on` classify
+  where
+    classify :: IEWrappedName GhcPs -> (Int, LocatedN RdrName)
+    classify = \case
+      IEName _ x -> (0, x)
+      IEDefault _ x -> (1, x)
+      IEPattern _ x -> (2, x)
+      IEType _ x -> (3, x)
+      IEData _ x -> (4, x)
+
+compareRdrName :: RdrName -> RdrName -> Ordering
+compareRdrName x y =
+  case (getNameStr x, getNameStr y) of
+    ([], []) -> EQ
+    ((_ : _), []) -> GT
+    ([], (_ : _)) -> LT
+    ((x' : _), (y' : _)) ->
+      case (isAlphaNum x', isAlphaNum y') of
+        (False, False) -> x `compare` y
+        (True, False) -> LT
+        (False, True) -> GT
+        (True, True) -> x `compare` y
+  where
+    getNameStr = showOutputable . rdrNameOcc
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | A module for parsing of pragmas from comments.
+module Ormolu.Parser.Pragma
+  ( Pragma (..),
+    parsePragma,
+  )
+where
+
+import Data.Char (isSpace)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as T
+import GHC.Data.FastString (bytesFS, mkFastString)
+import GHC.Driver.Config.Parser (initParserOpts)
+import GHC.DynFlags (baseDynFlags)
+import GHC.Parser.Lexer qualified as L
+import GHC.Types.SrcLoc
+import Ormolu.Utils (textToStringBuffer)
+
+-- | Ormolu's representation of pragmas.
+data Pragma
+  = -- | Language pragma
+    PragmaLanguage [Text]
+  | -- | GHC options pragma
+    PragmaOptionsGHC Text
+  | -- | Haddock options pragma
+    PragmaOptionsHaddock Text
+  deriving (Show, Eq)
+
+-- | Extract a pragma from a comment if possible, or return 'Nothing'
+-- otherwise.
+parsePragma ::
+  -- | Comment to try to parse
+  Text ->
+  Maybe Pragma
+parsePragma input = do
+  contents <- T.stripSuffix "#-}" =<< T.stripPrefix "{-#" input
+  let (pragmaName, cs) = (T.break isSpace . T.dropWhile isSpace) contents
+  case T.toLower pragmaName of
+    "language" -> PragmaLanguage <$> parseExtensions cs
+    "options_ghc" -> Just $ PragmaOptionsGHC (T.strip cs)
+    "options_haddock" -> Just $ PragmaOptionsHaddock (T.strip cs)
+    _ -> Nothing
+
+-- | Assuming the input consists of a series of tokens from a language
+-- pragma, return the set of enabled extensions.
+parseExtensions :: Text -> Maybe [Text]
+parseExtensions str = tokenize str >>= go
+  where
+    go = \case
+      [L.ITconid ext] -> return [fsToText ext]
+      (L.ITconid ext : L.ITcomma : xs) -> (fsToText ext :) <$> go xs
+      _ -> Nothing
+    fsToText = T.decodeUtf8 . bytesFS
+
+-- | Tokenize a given input using GHC's lexer.
+tokenize :: Text -> Maybe [L.Token]
+tokenize input =
+  case L.unP pLexer parseState of
+    L.PFailed {} -> Nothing
+    L.POk _ x -> Just x
+  where
+    location = mkRealSrcLoc (mkFastString "") 1 1
+    buffer = textToStringBuffer input
+    parseState = L.initParserState parserOpts buffer location
+    parserOpts = initParserOpts baseDynFlags
+
+-- | Haskell lexer.
+pLexer :: L.P [L.Token]
+pLexer = go
+  where
+    go = do
+      r <- L.lexer False return
+      case unLoc r of
+        L.ITeof -> return []
+        x -> (x :) <$> go
+-- | A type for result of parsing.
+module Ormolu.Parser.Result
+  ( SourceSnippet (..),
+    ParseResult (..),
+  )
+where
+
+import Data.Text (Text)
+import GHC.Data.EnumSet (EnumSet)
+import GHC.Hs
+import GHC.LanguageExtensions.Type
+import Ormolu.Config (SourceType)
+import Ormolu.Fixity (ModuleFixityMap)
+import Ormolu.Parser.CommentStream
+import Ormolu.Parser.Pragma (Pragma)
+
+-- | Either a 'ParseResult', or a raw snippet.
+data SourceSnippet = RawSnippet Text | ParsedSnippet ParseResult
+
+-- | A collection of data that represents a parsed module in Ormolu.
+data ParseResult = ParseResult
+  { -- | Parsed module or signature
+    prParsedSource :: HsModule GhcPs,
+    -- | Either regular module or signature file
+    prSourceType :: SourceType,
+    -- | Stack header
+    prStackHeader :: Maybe LComment,
+    -- | Pragmas and the associated comments
+    prPragmas :: [([LComment], Pragma)],
+    -- | Comment stream
+    prCommentStream :: CommentStream,
+    -- | Enabled extensions
+    prExtensions :: EnumSet Extension,
+    -- | Fixity map for operators
+    prModuleFixityMap :: ModuleFixityMap,
+    -- | Indentation level, can be non-zero in case of region formatting
+    prIndent :: Int
+  }

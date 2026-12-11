@@ -1,0 +1,273 @@
+GHCi, version 9.12.4: https://www.haskell.org/ghc/  :? for help
+ghci> ghci> ghci> type AnnContext :: *
+data AnnContext
+  = AnnContext {ac_darrow :: Maybe TokDarrow,
+                ac_open :: [EpToken "("],
+                ac_close :: [EpToken ")"]}
+type AnnList :: * -> *
+data AnnList a
+  = AnnList {al_anchor :: !(Maybe EpaLocation),
+             al_brackets :: !AnnListBrackets,
+             al_semis :: [EpToken ";"],
+             al_rest :: !a,
+             al_trailing :: ![TrailingAnn]}
+type AnnListBrackets :: *
+data AnnListBrackets
+  = ListParens (EpToken "(") (EpToken ")")
+  | ListBraces (EpToken "{") (EpToken "}")
+  | ListSquare (EpToken "[") (EpToken "]")
+  | ListBanana (EpUniToken "(|" "\10631") (EpUniToken "|)" "\10632")
+  | ListNone
+type AnnListItem :: *
+data AnnListItem = AnnListItem {lann_trailing :: [TrailingAnn]}
+type AnnParen :: *
+data AnnParen
+  = AnnParens (EpToken "(") (EpToken ")")
+  | AnnParensHash (EpToken "(#") (EpToken "#)")
+  | AnnParensSquare (EpToken "[") (EpToken "]")
+type AnnPragma :: *
+data AnnPragma
+  = AnnPragma {apr_open :: EpaLocation,
+               apr_close :: EpToken "#-}",
+               apr_squares :: (EpToken "[", EpToken "]"),
+               apr_loc1 :: EpaLocation,
+               apr_loc2 :: EpaLocation,
+               apr_type :: EpToken "type",
+               apr_module :: EpToken "module"}
+type AnnSortKey :: * -> *
+data AnnSortKey tag = NoAnnSortKey | AnnSortKey [tag]
+type BindTag :: *
+data BindTag = BindTag | SigDTag
+type DeclTag :: *
+data DeclTag = ClsMethodTag | ClsSigTag | ClsAtTag | ClsAtdTag
+type EpAnn :: * -> *
+data EpAnn ann
+  = EpAnn {entry :: !EpaLocation,
+           anns :: !ann,
+           comments :: !EpAnnComments}
+type EpAnnCO :: *
+type EpAnnCO = EpAnn NoEpAnns
+type EpAnnComments :: *
+data EpAnnComments
+  = EpaComments {priorComments :: ![LEpaComment]}
+  | EpaCommentsBalanced {priorComments :: ![LEpaComment],
+                         followingComments :: ![LEpaComment]}
+type EpLayout :: *
+data EpLayout
+  = EpExplicitBraces !(EpToken "{") !(EpToken "}")
+  | EpVirtualBraces {-# UNPACK #-}Int
+  | EpNoLayout
+type role EpToken phantom
+type EpToken :: GHC.Types.Symbol -> *
+data EpToken tok = NoEpTok | EpTok !EpaLocation
+type role EpUniToken phantom phantom
+type EpUniToken :: GHC.Types.Symbol -> GHC.Types.Symbol -> *
+data EpUniToken tok utok
+  = NoEpUniTok | EpUniTok !EpaLocation !IsUnicodeSyntax
+type EpaComment :: *
+data EpaComment
+  = EpaComment {ac_tok :: EpaCommentTok, ac_prior_tok :: RealSrcSpan}
+type EpaCommentTok :: *
+data EpaCommentTok
+  = EpaDocComment GHC.Hs.DocString.HsDocString
+  | EpaDocOptions String
+  | EpaLineComment String
+  | EpaBlockComment String
+type EpaLocation :: *
+type EpaLocation = EpaLocation' [LEpaComment]
+type HasAnnotation :: * -> Constraint
+class HasAnnotation e where
+  noAnnSrcSpan :: SrcSpan -> e
+  {-# MINIMAL noAnnSrcSpan #-}
+type HasE :: *
+data HasE = HasE | NoE
+type HasLoc :: * -> Constraint
+class HasLoc a where
+  getHasLoc :: a -> SrcSpan
+  {-# MINIMAL getHasLoc #-}
+type IsUnicodeSyntax :: *
+data IsUnicodeSyntax = UnicodeSyntax | NormalSyntax
+type LEpaComment :: *
+type LEpaComment = GenLocated NoCommentsLocation EpaComment
+type LocatedA :: * -> *
+type LocatedA = GenLocated SrcSpanAnnA :: * -> *
+type LocatedAn :: * -> * -> *
+type LocatedAn an = GenLocated (EpAnn an) :: * -> *
+type LocatedC :: * -> *
+type LocatedC = GenLocated SrcSpanAnnC :: * -> *
+type LocatedE :: * -> *
+type LocatedE = GenLocated EpaLocation :: * -> *
+type LocatedL :: * -> *
+type LocatedL = GenLocated SrcSpanAnnL :: * -> *
+type LocatedLC :: * -> *
+type LocatedLC = GenLocated SrcSpanAnnLC :: * -> *
+type LocatedLI :: * -> *
+type LocatedLI = GenLocated SrcSpanAnnLI :: * -> *
+type LocatedLS :: * -> *
+type LocatedLS = GenLocated SrcSpanAnnLS :: * -> *
+type LocatedLW :: * -> *
+type LocatedLW = GenLocated SrcSpanAnnLW :: * -> *
+type LocatedN :: * -> *
+type LocatedN = GenLocated SrcSpanAnnN :: * -> *
+type LocatedP :: * -> *
+type LocatedP = GenLocated SrcSpanAnnP :: * -> *
+type NameAdornment :: *
+data NameAdornment
+  = NameParens (EpToken "(") (EpToken ")")
+  | NameParensHash (EpToken "(#") (EpToken "#)")
+  | NameBackquotes (EpToken "`") (EpToken "`")
+  | NameSquare (EpToken "[") (EpToken "]")
+  | NameNoAdornment
+type NameAnn :: *
+data NameAnn
+  = NameAnn {nann_adornment :: NameAdornment,
+             nann_name :: EpaLocation,
+             nann_trailing :: [TrailingAnn]}
+  | NameAnnCommas {nann_adornment :: NameAdornment,
+                   nann_commas :: [EpToken ","],
+                   nann_trailing :: [TrailingAnn]}
+  | NameAnnBars {nann_parensh :: (EpToken "(#", EpToken "#)"),
+                 nann_bars :: [EpToken "|"],
+                 nann_trailing :: [TrailingAnn]}
+  | NameAnnOnly {nann_adornment :: NameAdornment,
+                 nann_trailing :: [TrailingAnn]}
+  | NameAnnRArrow {nann_mopen :: Maybe (EpToken "("),
+                   nann_arrow :: TokRarrow,
+                   nann_mclose :: Maybe (EpToken ")"),
+                   nann_trailing :: [TrailingAnn]}
+  | NameAnnQuote {nann_quote :: EpToken "'",
+                  nann_quoted :: SrcSpanAnnN,
+                  nann_trailing :: [TrailingAnn]}
+  | NameAnnTrailing {nann_trailing :: [TrailingAnn]}
+type NoAnn :: * -> Constraint
+class NoAnn a where
+  noAnn :: a
+  {-# MINIMAL noAnn #-}
+type NoEpAnns :: *
+data NoEpAnns = NoEpAnns
+type SrcSpanAnnA :: *
+type SrcSpanAnnA = EpAnn AnnListItem
+type SrcSpanAnnC :: *
+type SrcSpanAnnC = EpAnn AnnContext
+type SrcSpanAnnL :: *
+type SrcSpanAnnL = EpAnn (AnnList ())
+type SrcSpanAnnLC :: *
+type SrcSpanAnnLC = EpAnn (AnnList [EpToken ","])
+type SrcSpanAnnLI :: *
+type SrcSpanAnnLI =
+  EpAnn (AnnList (EpToken "hiding", [EpToken ","]))
+type SrcSpanAnnLS :: *
+type SrcSpanAnnLS = EpAnn (AnnList ())
+type SrcSpanAnnLW :: *
+type SrcSpanAnnLW = EpAnn (AnnList (EpToken "where"))
+type SrcSpanAnnN :: *
+type SrcSpanAnnN = EpAnn NameAnn
+type SrcSpanAnnP :: *
+type SrcSpanAnnP = EpAnn AnnPragma
+type TokDarrow :: *
+type TokDarrow = EpUniToken "=>" "\8658"
+type TokDcolon :: *
+type TokDcolon = EpUniToken "::" "\8759"
+type TokForall :: *
+type TokForall = EpUniToken "forall" "\8704"
+type TokRarrow :: *
+type TokRarrow = EpUniToken "->" "\8594"
+type TrailingAnn :: *
+data TrailingAnn
+  = AddSemiAnn (EpToken ";")
+  | AddCommaAnn (EpToken ",")
+  | AddVbarAnn (EpToken "|")
+  | AddDarrowAnn TokDarrow
+addAnnsA ::
+  SrcSpanAnnA -> [TrailingAnn] -> EpAnnComments -> SrcSpanAnnA
+addCLocA ::
+  (HasLoc a, HasLoc b, HasAnnotation l) =>
+  a -> b -> c -> GenLocated l c
+addCommentsToEpAnn ::
+  NoAnn ann => EpAnn ann -> EpAnnComments -> EpAnn ann
+addTrailingAnnToA ::
+  TrailingAnn
+  -> EpAnnComments -> EpAnn AnnListItem -> EpAnn AnnListItem
+addTrailingAnnToL ::
+  TrailingAnn
+  -> EpAnnComments -> EpAnn (AnnList a) -> EpAnn (AnnList a)
+addTrailingCommaToN ::
+  EpAnn NameAnn -> EpaLocation -> EpAnn NameAnn
+combineLocsA ::
+  Semigroup a =>
+  GenLocated (EpAnn a) e1 -> GenLocated (EpAnn a) e2 -> EpAnn a
+combineSrcSpansA :: Semigroup a => EpAnn a -> EpAnn a -> EpAnn a
+comment :: RealSrcSpan -> EpAnnComments -> EpAnnCO
+emptyComments :: EpAnnComments
+epAnnComments :: EpAnn an -> EpAnnComments
+epaLocationRealSrcSpan :: EpaLocation' a -> RealSrcSpan
+epaToNoCommentsLocation :: EpaLocation -> NoCommentsLocation
+getEpTokenBufSpan :: EpToken tok -> GHC.Data.Strict.Maybe BufSpan
+getEpTokenLoc :: EpToken tok -> EpaLocation
+getEpTokenLocs :: [EpToken tok] -> [EpaLocation]
+getEpTokenSrcSpan :: EpToken tok -> SrcSpan
+getEpUniTokenLoc :: EpUniToken tok toku -> EpaLocation
+getFollowingComments :: EpAnnComments -> [LEpaComment]
+getHasLocList :: HasLoc a => [a] -> SrcSpan
+getLocA :: HasLoc a => GenLocated a e -> SrcSpan
+getLocAnn :: Located a -> SrcSpanAnnA
+l2l :: (HasLoc a, HasAnnotation b) => a -> b
+la2la ::
+  (HasLoc l, HasAnnotation l2) => GenLocated l a -> GenLocated l2 a
+listLocation :: [LocatedAn an a] -> EpaLocation
+locA :: HasLoc a => a -> SrcSpan
+mapLocA ::
+  NoAnn ann =>
+  (a -> b) -> GenLocated SrcSpan a -> GenLocated (EpAnn ann) b
+noComments :: EpAnnCO
+noCommentsToEpaLocation :: NoCommentsLocation -> EpaLocation
+noLocA :: HasAnnotation e => a -> GenLocated e a
+noSpanAnchor :: NoAnn a => EpaLocation' a
+noSrcSpanA :: HasAnnotation e => e
+noTrailingN :: SrcSpanAnnN -> SrcSpanAnnN
+placeholderRealSpan :: RealSrcSpan
+reLoc ::
+  (HasLoc (GenLocated a e), HasAnnotation b) =>
+  GenLocated a e -> GenLocated b e
+realSpanAsAnchor :: RealSrcSpan -> EpaLocation' a
+realSrcSpan :: SrcSpan -> RealSrcSpan
+setCommentsEpAnn ::
+  NoAnn ann => EpAnn ann -> EpAnnComments -> EpAnn ann
+setFollowingComments ::
+  EpAnnComments -> [LEpaComment] -> EpAnnComments
+setPriorComments :: EpAnnComments -> [LEpaComment] -> EpAnnComments
+sortLocatedA ::
+  HasLoc (EpAnn a) =>
+  [GenLocated (EpAnn a) e] -> [GenLocated (EpAnn a) e]
+spanAsAnchor :: SrcSpan -> EpaLocation' a
+srcSpan2e :: SrcSpan -> EpaLocation
+ta_location :: TrailingAnn -> EpaLocation
+transferAnnsA ::
+  SrcSpanAnnA -> SrcSpanAnnA -> (SrcSpanAnnA, SrcSpanAnnA)
+transferAnnsOnlyA ::
+  SrcSpanAnnA -> SrcSpanAnnA -> (SrcSpanAnnA, SrcSpanAnnA)
+transferCommentsOnlyA :: EpAnn a -> EpAnn b -> (EpAnn a, EpAnn b)
+transferFollowingA ::
+  SrcSpanAnnA -> SrcSpanAnnA -> (SrcSpanAnnA, SrcSpanAnnA)
+transferPriorCommentsA ::
+  SrcSpanAnnA -> SrcSpanAnnA -> (SrcSpanAnnA, SrcSpanAnnA)
+widenAnchorS :: EpaLocation -> SrcSpan -> EpaLocation
+widenAnchorT :: EpaLocation -> EpToken tok -> EpaLocation
+widenLocatedAnL :: EpAnn an -> [EpaLocation] -> EpAnn an
+widenSpanL :: SrcSpan -> [EpaLocation] -> SrcSpan
+widenSpanT :: SrcSpan -> EpToken tok -> SrcSpan
+type DeltaPos :: *
+data DeltaPos
+  = SameLine {deltaColumn :: {-# UNPACK #-}Int}
+  | DifferentLine {deltaLine :: {-# UNPACK #-}Int,
+                   deltaColumn :: {-# UNPACK #-}Int}
+type EpaLocation' :: * -> *
+data EpaLocation' a
+  = EpaSpan !SrcSpan | EpaDelta !SrcSpan !DeltaPos !a
+type NoComments :: *
+data NoComments = NoComments
+type NoCommentsLocation :: *
+type NoCommentsLocation = EpaLocation' NoComments
+deltaPos :: Int -> Int -> DeltaPos
+getDeltaLine :: DeltaPos -> Int
+ghci> Leaving GHCi.

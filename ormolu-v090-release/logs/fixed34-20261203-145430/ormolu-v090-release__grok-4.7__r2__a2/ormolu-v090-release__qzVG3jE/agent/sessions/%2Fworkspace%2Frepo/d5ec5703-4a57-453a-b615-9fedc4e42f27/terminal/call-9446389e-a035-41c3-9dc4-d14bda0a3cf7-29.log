@@ -1,0 +1,133 @@
+instance (NoAnn n, NoAnn h) => NoAnn (BracketAnn n h) where
+  noAnn = BracketNoE noAnn
+
+-- ---------------------------------------------------------------------
+
+-- API Annotations types
+
+data EpAnnHsCase = EpAnnHsCase
+      { hsCaseAnnCase :: EpToken "case"
+      , hsCaseAnnOf   :: EpToken "of"
+      } deriving Data
+
+instance NoAnn EpAnnHsCase where
+  noAnn = EpAnnHsCase noAnn noAnn
+
+data EpAnnLam = EpAnnLam
+      { epl_lambda :: EpToken "\\"      -- ^ Location of '\' keyword
+      , epl_case   :: Maybe EpaLocation -- ^ Location of 'case' or
+                                        -- 'cases' keyword, depending
+                                        -- on related 'HsLamVariant'.
+      } deriving Data
+
+instance NoAnn EpAnnLam where
+  noAnn = EpAnnLam noAnn noAnn
+
+-- Record selectors at parse time are HsVar; they convert to HsRecSel
+-- on renaming.
+type instance XRecSel              GhcPs = DataConCantHappen
+type instance XRecSel              GhcRn = NoExtField
+type instance XRecSel              GhcTc = NoExtField
+
+-- OverLabel not present in GhcTc pass; see GHC.Rename.Expr
+-- Note [Handling overloaded and rebindable constructs]
+type instance XOverLabel     GhcPs = SourceText
+type instance XOverLabel     GhcRn = SourceText
+type instance XOverLabel     GhcTc = DataConCantHappen
+
+-- ---------------------------------------------------------------------
+
+type instance XVar           (GhcPass _) = NoExtField
+
+type instance XIPVar         GhcPs = NoExtField
+type instance XIPVar         GhcRn = NoExtField
+type instance XIPVar         GhcTc = DataConCantHappen
+type instance XOverLitE      (GhcPass _) = NoExtField
+type instance XLitE          (GhcPass _) = NoExtField
+type instance XLam           (GhcPass _) = EpAnnLam
+type instance XApp           (GhcPass _) = NoExtField
+
+type instance XAppTypeE      GhcPs = EpToken "@"
+type instance XAppTypeE      GhcRn = NoExtField
+type instance XAppTypeE      GhcTc = Type
+
+-- OpApp not present in GhcTc pass; see GHC.Rename.Expr
+-- Note [Handling overloaded and rebindable constructs]
+type instance XOpApp         GhcPs = NoExtField
+type instance XOpApp         GhcRn = Fixity
+type instance XOpApp         GhcTc = DataConCantHappen
+
+-- SectionL, SectionR not present in GhcTc pass; see GHC.Rename.Expr
+-- Note [Handling overloaded and rebindable constructs]
+======= SYNDECL CON =======
+23:-- Definitions for: @SynDecl@ and @ConDecl@, @ClassDecl@,
+36:  AnnSynDecl(..),
+42:  isClassDecl, isDataDecl, isSynDecl, tcdName,
+59:  FamEqn(..), TyFamInstEqn, LTyFamInstEqn, HsFamEqnPats,
+363:type instance XSynDecl      GhcPs = AnnSynDecl
+364:type instance XSynDecl      GhcRn = NameSet -- FVs
+365:type instance XSynDecl      GhcTc = NameSet -- FVs
+423:data AnnSynDecl
+424:  = AnnSynDecl {
+431:instance NoAnn AnnSynDecl where
+432:  noAnn = AnnSynDecl noAnn noAnn noAnn noAnn
+453:tyFamInstDeclLName (TyFamInstDecl { tfid_eqn = FamEqn { feqn_tycon = ln }})
+459:tyClDeclLName (SynDecl { tcdLName = ln })   = ln
+471:    count isSynDecl      decls,  -- excluding...
+499:hsDeclHasCusk (SynDecl { tcdTyVars = tyvars, tcdRhs = rhs })
+510:    ppr (SynDecl { tcdLName = ltycon, tcdTyVars = tyvars, tcdFixity = fixity
+576:tyClDeclFlavour (SynDecl {})     = TypeSynonymFlavour
+934:type instance XCFamEqn    (GhcPass _) r = ([EpToken "("], [EpToken ")"], EpToken "=")
+935:type instance XXFamEqn    (GhcPass _) r = DataConCantHappen
+1010:ppr_fam_inst_eqn (FamEqn { feqn_tycon  = L _ tycon
+1024:                            (FamEqn { feqn_tycon  = L _ tycon
+1037:  { dfid_eqn = FamEqn { feqn_rhs = HsDataDefn { dd_cons = cons }}}
+1042:   -> HsOuterFamEqnTyVarBndrs (GhcPass p)
+1043:   -> HsFamEqnPats (GhcPass p)
+1048:   = hsep [ pprHsOuterFamEqnTyVarBndrs bndrs
+1493:type instance Anno (FamEqn p (LocatedA (HsType p))) = SrcSpanAnnA
+1496:type instance Anno (FamEqn (GhcPass p) _) = SrcSpanAnnA
+======= TYPE FAM EQN STRUCT =======
+/tmp/ghc-lib-parser-9.14.1.20251220/compiler/GHC/Hs/Decls.hs:453:tyFamInstDeclLName (TyFamInstDecl { tfid_eqn = FamEqn { feqn_tycon = ln }})
+/tmp/ghc-lib-parser-9.14.1.20251220/compiler/GHC/Hs/Decls.hs:1010:ppr_fam_inst_eqn (FamEqn { feqn_tycon  = L _ tycon
+/tmp/ghc-lib-parser-9.14.1.20251220/compiler/GHC/Hs/Decls.hs:1024:                            (FamEqn { feqn_tycon  = L _ tycon
+/tmp/ghc-lib-parser-9.14.1.20251220/compiler/GHC/Hs/Decls.hs:1037:  { dfid_eqn = FamEqn { feqn_rhs = HsDataDefn { dd_cons = cons }}}
+======= LAM fields =======
+data EpAnnLam = EpAnnLam
+      { epl_lambda :: EpToken "\\"      -- ^ Location of '\' keyword
+      , epl_case   :: Maybe EpaLocation -- ^ Location of 'case' or
+                                        -- 'cases' keyword, depending
+                                        -- on related 'HsLamVariant'.
+      } deriving Data
+
+instance NoAnn EpAnnLam where
+  noAnn = EpAnnLam noAnn noAnn
+
+-- Record selectors at parse time are HsVar; they convert to HsRecSel
+-- on renaming.
+type instance XRecSel              GhcPs = DataConCantHappen
+type instance XRecSel              GhcRn = NoExtField
+type instance XRecSel              GhcTc = NoExtField
+
+-- OverLabel not present in GhcTc pass; see GHC.Rename.Expr
+-- Note [Handling overloaded and rebindable constructs]
+type instance XOverLabel     GhcPs = SourceText
+type instance XOverLabel     GhcRn = SourceText
+type instance XOverLabel     GhcTc = DataConCantHappen
+
+-- ---------------------------------------------------------------------
+
+type instance XVar           (GhcPass _) = NoExtField
+
+type instance XIPVar         GhcPs = NoExtField
+type instance XIPVar         GhcRn = NoExtField
+type instance XIPVar         GhcTc = DataConCantHappen
+type instance XOverLitE      (GhcPass _) = NoExtField
+type instance XLitE          (GhcPass _) = NoExtField
+======= data decl =======
+34:  AnnDataDefn(..),
+390:data AnnDataDefn
+391:  = AnnDataDefn {
+405:instance NoAnn AnnDataDefn where
+406:  noAnn = AnnDataDefn noAnn noAnn noAnn noAnn noAnn noAnn noAnn noAnn noAnn noAnn noAnn
+720:type instance XCHsDataDefn    (GhcPass _) = AnnDataDefn

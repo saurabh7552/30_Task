@@ -1,0 +1,67 @@
+===== REPARSE COMMENTS =====
+*** COMMENT *** /tmp/inv1.hs:4:7-16 Comment False ("-- \\** foo" :| [])
+*** COMMENT *** /tmp/inv1.hs:6:7-21 Comment False ("-- \\| misplaced" :| [])
+*** COMMENT *** /tmp/inv1.hs:7:7-19 Comment False ("--  blablabla" :| [])
+*** COMMENT *** /tmp/inv1.hs:9:5-18 Comment False ("-- \\|misplaced" :| [])
+*** COMMENT *** /tmp/inv1.hs:10:5-17 Comment False ("--  blablabla" :| [])
+===== SAFE? =====
+exit:0
+===== HEADER =====
+*** COMMENT *** data/examples/module-header/empty-haddock.hs:(1,1)-(2,2) Comment False ("-- \\|" :| ["-- --"])
+--- reparse ---
+*** COMMENT *** /tmp/eh.hs:1:1-5 Comment False ("-- \\|" :| [])
+*** COMMENT *** /tmp/eh.hs:2:1-5 Comment False ("-- --" :| [])
+===== INVALID2 comments in =====
+*** COMMENT *** data/examples/other/invalid-haddock-2.hs:(3,5)-(4,23) Comment False ("-- \\| Comment" :| ["-- 2nd invalid line"])
+*** COMMENT *** data/examples/other/invalid-haddock-2.hs:(7,5)-(8,16) Comment False ("-- \\| A multiline" :| ["-- \\| comment"])
+===== DOUBLE in =====
+*** COMMENT *** data/examples/other/invalid-haddock-double-trigger.hs:(2,3)-(3,19) Comment False ("-- \\|| Invalid haddock, with double trigger" :| ["-- \\|| second line"])
+*** COMMENT *** data/examples/other/invalid-haddock-double-trigger.hs:(5,3)-(6,18) Comment False ("-- \\||Invalid haddock 2, with double trigger" :| ["-- \\||second line"])
+===== EMPTY other =====
+*** COMMENT *** data/examples/other/empty-haddock.hs:1:1-4 Comment False ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:3:5-8 Comment True ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:8:1-4 Comment False ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:10:3-6 Comment False ("-- \\|" :| [])
+*** COMMENT *** data/examples/other/empty-haddock.hs:13:12-18 Comment True ("{- \\^ -}" :| [])
+===== infix haddock safe diff head =====
+exit:5
+data/examples/declaration/data/infix-haddocks.hs
+@@ -1,29 +1,37 @@
+  {- https://github.com/tweag/ormolu/issues/758 -}
+
+- data A = A :# A -- ^ Docs for :#
++ data A
++   = -- | Docs for :#
++     A :# A
+
+  data WithDocs
+    = forall left right.
+-     Show left =>
+-     left -- ^ Docs for left arg
+-     :*: -- ^ Docs for op
+-     right -- ^ Docs for right arg
++     (Show left) =>
++     -- | Docs for left arg
++     left
++       -- | Docs for op
++       :*:
++       -- | Docs for right arg
++       right
+
+  data MixedDocs
+-   -- | before
+    = forall left right.
+-     Show left =>
+-     left :*: right
+-   -- ^ after
++     (Show left) =>
++     left -- | before
++       :*:
++       -- | after
++       right
+
+  data DocPartial
+    = Left -- ^ left docs
+-          -- on multiple
+-          -- lines
+-       :*: Right

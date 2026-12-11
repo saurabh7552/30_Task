@@ -1,0 +1,191 @@
+===== INPUT =====
+f x = -- note
+  rhs
+===== OUTPUT =====
+f x =
+  -- note
+  rhs
+
+----
+===== INPUT =====
+f x -- note
+  = rhs
+===== OUTPUT =====
+f x -- note
+  =
+  rhs
+
+----
+===== INPUT =====
+f x =
+  -- note
+  rhs
+===== OUTPUT =====
+f x =
+  -- note
+  rhs
+
+----
+===== INPUT =====
+b -- comment
+  -> c
+===== OUTPUT =====
+<stdin>:2:3-4
+  The GHC parser (in Haddock mode) failed:
+  [GHC-58481] parse error on input `->'
+
+----
+<stdin>
+@@ -1,4 +1,5 @@
+  foo = do
+    x
+-     -- comment
+-     $ y
++   -- comment
++   $
++     y
+
+  AST of input and AST of formatted code differ.
+    at <stdin>:(1,7)-(4,7)
+  Please, consider reporting the bug.
+  To format anyway, use --unsafe.
+---- CASE DO ----
+foo = do case x of A -> 1; B -> 2
+---- CASE DO 2 ----
+foo = do bar; case x of A -> 1; B -> 2
+---- IMPORTS ----
+-- (1)
+import Bar -- (2)
+import Baz -- (3)
+import Foo
+---- DOLLAR ----
+ex1 =
+  f1 $
+    arg1 $
+      arg2 $
+        arg3
+---- EMPTY HADDOCK ----
+module Test where
+---- BLOCK HADDOCK DATA ----
+data A
+  = A
+      -- | a number
+      Int
+      Bool
+---- DERIVING DOC ----
+data A = A
+  deriving
+    ( -- | B
+      Foo
+    )
+---- EXPORT DOC ----
+<stdin>:1:1
+  The GHC parser (in Haddock mode) failed:
+  {Resolved: ErrorWithoutFlag
+ ErrorWithoutFlag
+   parse error (possibly incorrect indentation or mismatched brackets)}
+---- QQ COMMENT ----
+{-# LANGUAGE QuasiQuotes #-}
+
+foo = [qq| hello |]
+
+-- comment
+bar = 1
+---- PRAGMA MID ----
+{-# LANGUAGE BangPatterns #-}
+
+module M where
+
+import Foo
+
+foo = 1
+---- LANG COMMENT DUP ----
+-- keep me
+{-# LANGUAGE LambdaCase #-}
+-- keep me
+{-# LANGUAGE ViewPatterns #-}
+
+module M where
+---- PRELUDE NOIMPL ----
+{-# LANGUAGE NoImplicitPrelude #-}
+
+import Data.List
+import Data.Maybe
+import Prelude
+---- LEVEL ----
+{-# LANGUAGE ExplicitLevelImports #-}
+
+import Foo (a, b, c)
+---- MERGE ----
+import Foo (bar, foo)
+---- BLANK DO ----
+foo = do
+  bar -- c
+  baz
+---- RULES BLANK ----
+{-# RULES
+"a" forall. a = b
+-- comment
+  #-}
+---- WHERE COMMENT ----
+foo = bar
+  where
+    -- c
+
+    baz = 1
+---- LAMBDA ARROW ----
+<stdin>:1:5-6
+  The GHC parser (in Haddock mode) failed:
+  [GHC-58481] parse error on input `\\'
+---- BACKSLASH MID ----
+<stdin>:6:1
+  The GHC parser (in Haddock mode) failed:
+  [GHC-58481] parse error (possibly incorrect indentation or mismatched brackets)
+---- SECTION ----
+<stdin>
+@@ -1,3 +1,2 @@
+- {- ***
+-   heading
+- -}
++ -- ***
++ --  heading
+
+  AST of input and AST of formatted code differ.
+  Please, consider reporting the bug.
+  To format anyway, use --unsafe.
+---- TRAILING BLOCK HADD ----
+f ::
+  -- | the int
+  Int ->
+  Bool
+---- ONLY COMMENTS LIST ----
+import Package3
+  (
+  )
+
+-- , import1
+---- RECORD ONLY COMMENTS ----
+<stdin>:1:12-21
+  The GHC parser (in Haddock mode) failed:
+  [GHC-77878] Unexpected type `ExampleReq'
+In the data declaration for `State'
+A data declaration should have form
+  data State a = ...
+---- LIST TRAILING COMMENTS ----
+xs =
+  [ "Control" * "Monad"
+  -- Foo
+
+  -- Bar
+  ]
+---- COMMENT INSIDE SINGLE ----
+foo = (bar {- c -} baz)
+---- COMMENT INSIDE MULTI ----
+foo =
+  ( bar, -- c
+    baz
+  )
+---- EQ COMMENT IDEMP ----
+f x =
+  -- note
+  rhs

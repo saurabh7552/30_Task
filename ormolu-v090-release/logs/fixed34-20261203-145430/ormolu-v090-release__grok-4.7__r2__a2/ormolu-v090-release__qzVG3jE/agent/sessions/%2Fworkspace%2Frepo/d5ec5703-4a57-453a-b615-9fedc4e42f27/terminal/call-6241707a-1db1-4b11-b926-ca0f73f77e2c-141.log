@@ -1,0 +1,325 @@
+src/Ormolu/Printer/Meat/Declaration/Type.hs:18:1: warning: [GHC-66111] [-Wunused-imports]
+    The import of ‘GHC.Parser.Annotation’ is redundant
+      except perhaps to import instances from ‘GHC.Parser.Annotation’
+    To import instances alone, use: import GHC.Parser.Annotation()
+   |
+18 | import GHC.Parser.Annotation (EpToken)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+src/Ormolu/Printer/Meat/Declaration/Data.hs:25:1: warning: [GHC-66111] [-Wunused-imports]
+    The import of ‘GHC.Hs.DocString’ is redundant
+      except perhaps to import instances from ‘GHC.Hs.DocString’
+    To import instances alone, use: import GHC.Hs.DocString()
+   |
+25 | import GHC.Hs.DocString (HsDocString (..))
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+src/Ormolu/Printer/Meat/Declaration/Value.hs:353:10: warning: [GHC-63397] [-Wname-shadowing]
+    This binding for ‘sep’ shadows the existing binding
+      imported from ‘Ormolu.Printer.Combinators’ at src/Ormolu/Printer/Meat/Declaration/Value.hs:40:1-33
+    |
+353 |     Just sep -> spitSeparatorComments sep (realSpan body)
+    |          ^^^
+
+src/Ormolu/Printer.hs:11:1: warning: [GHC-66111] [-Wunused-imports]
+    The qualified import of ‘Data.Text’ is redundant
+      except perhaps to import instances from ‘Data.Text’
+    To import instances alone, use: import Data.Text()
+   |
+11 | import Data.Text qualified as T
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+src/Ormolu/Printer.hs:33:14: warning: [GHC-63397] [-Wname-shadowing]
+    This binding for ‘txt’ shadows the existing binding
+      imported from ‘Ormolu.Printer.Combinators’ at src/Ormolu/Printer.hs:14:1-33
+      (and originally defined in ‘Ormolu.Printer.Internal’)
+   |
+33 |             (txt, printed) =
+   |              ^^^
+
+==================== data/examples/import/comments-per-import.hs exit 0
+--- exp
++++ got
+@@ -1,4 +1,3 @@
+--- (1)
+ import Bar -- (2)
+ import Baz -- (3)
+-import Foo
++import Foo -- (1)
+
+==================== data/examples/declaration/foreign/foreign-import.hs exit 0
+--- exp
++++ got
+@@ -17,3 +17,3 @@
+ 
+-foreign import {- We use capi here -} capi "pi.h value pi" c_pi :: CDouble
++foreign import capi "pi.h value pi" c_pi :: CDouble
+ 
+@@ -25 +25,3 @@
+     IO ()
++
++{- We use capi here -}
+
+==================== data/examples/declaration/foreign/foreign-export.hs exit 0
+--- exp
++++ got
+@@ -7,3 +7,5 @@
+ 
+-foreign export {- We can't use capi here -} ccall "dynamic"
++foreign export ccall "dynamic"
+   export_nullaryMeth :: (IO HRESULT) -> IO (Ptr ())
++
++{- We can't use capi here -}
+
+==================== data/examples/declaration/value/function/if-with-comment-next-to-keyword.hs exit 0
+MATCH old expected
+==================== data/examples/declaration/value/function/if-with-comment-above-branches.hs exit 0
+MATCH old expected
+==================== data/examples/declaration/value/function/if-with-comment-before-do-blocks.hs exit 0
+MATCH old expected
+==================== data/examples/other/invalid-haddock-1.hs exit 0
+MATCH old expected
+==================== data/examples/other/empty-haddock.hs exit 0
+--- exp
++++ got
+@@ -5,5 +5,11 @@
+ 
++-- \|
+ test ::
++  -- \|
+   test
+ 
+-data T = T
++data T = T {- \^ -}
++
++-- \|
++
++-- \|
+
+==================== data/examples/module-header/empty-haddock.hs exit 0
+--- exp
++++ got
+@@ -1 +1,4 @@
+ module Test where
++
++-- \|
++--
+
+==================== data/examples/module-header/preceding-comment-with-haddock.hs exit 0
+--- exp
++++ got
+@@ -1,5 +1 @@
+-{-
+-   Here we go.
+--}
+-
+ -- | This is the module's Haddock.
+@@ -8 +4,5 @@
+ main = return ()
++
++{-
++   Here we go.
++-}
+
+==================== data/examples/declaration/value/function/comprehension/transform-multi-line2.hs exit 0
+--- exp
++++ got
+@@ -9,3 +9,2 @@
+     then
+-      -- First comment
+       sortWith
+@@ -13,4 +12,8 @@
+       ( x
+-          + y -- Second comment
++          + y
+       )
+   ]
++
++-- First comment
++
++-- Second comment
+
+==================== data/examples/declaration/value/function/parallel-comprehensions-complex.hs exit 0
+--- exp
++++ got
+@@ -12,6 +12,6 @@
+     )
+-  | a <- -- Foo 1
+-      x, -- Foo 2
+-    b <- -- Bar 1
+-      y, -- Bar 2
++  | a <-
++      x,
++    b <-
++      y,
+     a
+@@ -19,17 +19,33 @@
+       == 0
+-  | c <- -- Baz 1
++  | c <-
+       z
+         * z -- Baz 2
+-        -- Baz 3
+-  | d <- w -- Other
+-  | e <- x * x -- Foo bar
++  | d <- w
++  | e <- x * x
+   | f <- -- Foo baz 1
+-      y + y -- Foo baz 2
+-  | h <- z + z * w ^ 2 -- Bar foo
+-  | i <- -- Bar bar 1
++      y + y
++  | h <- z + z * w ^ 2
++  | i <-
+       a
+         + b, -- Bar bar 2
+-        -- Bar bar 3
+-    j <- -- Bar baz 1
++    j <-
+       a + b -- Bar baz 2
+   ]
++
++-- Foo 1
++-- Foo 2
++-- Bar 1
++-- Bar 2
++
++-- Baz 1
++
++-- Baz 3
++-- Other
++-- Foo bar
++
++-- Foo baz 2
++-- Bar foo
++-- Bar bar 1
++
++-- Bar bar 3
++-- Bar baz 1
+
+==================== data/examples/declaration/data/unnamed-field-comment-3.hs exit 0
+--- exp
++++ got
+@@ -1,5 +1 @@
+-data A
+-  = A
+-      -- | a number
+-      Int
+-      Bool
++data A = A {- | a number -} Int Bool
+
+==================== data/examples/other/comment-glued-together.hs exit 0
+--- exp
++++ got
+@@ -2,3 +2,3 @@
+ 
+--- | Foo.
++{- | Foo. -}
+ 
+
+==================== data/examples/other/comment-style-transform.hs exit 0
+--- exp
++++ got
+@@ -1,17 +1,20 @@
+--- |
+--- Module:      Data.Aeson.TH
+--- Copyright:   (c) 2011-2016 Bryan O'Sullivan
+---              (c) 2011 MailRank, Inc.
+--- License:     BSD3
+--- Stability:   experimental
+--- Portability: portable
++{- |
++Module:      Data.Aeson.TH
++Copyright:   (c) 2011-2016 Bryan O'Sullivan
++(c) 2011 MailRank, Inc.
++License:     BSD3
++Stability:   experimental
++Portability: portable
++-}
+ module Main where
+ 
+--- |
+---
+--- Here is a snippet:
+---
+--- @
+--- x = y + 2
+--- @
++{- |
++
++Here is a snippet:
++
++@
+ x = y + 2
++@
++
++-}
++x = y + 2
+
+==================== data/examples/declaration/data/infix-haddocks.hs exit 0
+--- exp
++++ got
+@@ -19,3 +19,3 @@
+     (Show left) =>
+-    left -- ^ before
++    left -- | before
+       :*:
+
+==================== data/examples/declaration/value/function/arrow/proc-do-complex.hs exit 0
+--- exp
++++ got
+@@ -13,7 +13,6 @@
+     -> do
+-      -- Begin do
+-      (x, y) <- -- GHC parser fails if laid out over multiple lines
++      (x, y) <-
+         f -- Call into f
+           ( a,
+-            c -- Tuple together arguments
++            c
+           )
+@@ -23,3 +22,3 @@
+           -<
+-            ( b + 1, -- Funnel into arrow
++            ( b + 1,
+               d * b
+@@ -31,4 +30,3 @@
+               w
+-              ) -> \u ->
+-              -- Procs can have lambdas
++              ) -> \u -> -- Procs can have lambdas
+               let v =
+@@ -38,3 +36,2 @@
+                       -<
+-                        -- Just do the calculation
+                         (x + y * z)
+@@ -49,3 +46,3 @@
+                     -<
+-                      y -- First actual use of y
++                      y
+                 )
+@@ -61,3 +58,3 @@
+                   + x
+-                    * y -- Just do the calculation
++                    * y
+               )
+@@ -66 +63,14 @@
+   (| foldlA' (\() x -> do (e, (x, s)) >- f; () >- returnA) |) () xs
++
++-- Begin do
++-- GHC parser fails if laid out over multiple lines
++
++-- Tuple together arguments
++
++-- Funnel into arrow
++
++-- Just do the calculation
++
++-- First actual use of y
++
++-- Just do the calculation
+
+==================== data/examples/other/invalid-haddock-2.hs exit 0
+MATCH old expected
+==================== data/examples/other/invalid-haddock-double-trigger.hs exit 0
+MATCH old expected

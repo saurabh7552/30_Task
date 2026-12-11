@@ -1,0 +1,20 @@
+diff --git a/src/Ormolu/Printer/Meat/Declaration/Data.hs b/src/Ormolu/Printer/Meat/Declaration/Data.hs
+index 02ade92..56c466c 100755
+--- a/src/Ormolu/Printer/Meat/Declaration/Data.hs
++++ b/src/Ormolu/Printer/Meat/Declaration/Data.hs
+@@ -327,10 +327,11 @@ hasHaddocks :: [LConDecl GhcPs] -> Bool
+ hasHaddocks = any (f . unLoc)
+   where
+     f ConDeclH98 {..} =
+-      isJust con_doc || case con_args of
+-        PrefixCon xs -> conArgsHaveHaddocks xs
+-        _ -> False
++      maybe False (docForcesBreak . hsDocString . unLoc) con_doc
++        || case con_args of
++          PrefixCon xs -> conArgsHaveHaddocks xs
++          _ -> False
+     f _ = False
+ 
+ conArgsHaveHaddocks :: [HsConDeclField GhcPs] -> Bool
+-conArgsHaveHaddocks = any (isJust . cdf_doc)
++conArgsHaveHaddocks = any (maybe False (docForcesBreak . hsDocString . unLoc) . cdf_doc)

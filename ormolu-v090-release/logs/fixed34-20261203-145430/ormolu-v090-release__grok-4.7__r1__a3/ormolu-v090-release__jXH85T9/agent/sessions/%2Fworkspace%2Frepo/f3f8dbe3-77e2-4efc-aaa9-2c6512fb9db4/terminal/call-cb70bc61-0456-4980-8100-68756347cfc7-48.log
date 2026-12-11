@@ -1,0 +1,140 @@
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ViewPatterns #-}
+
+-- | Functions for working with comment stream.
+module Ormolu.Parser.CommentStream
+  ( -- * Comment stream
+    CommentStream (..),
+    mkCommentStream,
+
+    -- * Comment
+    LComment,
+    Comment (..),
+    unComment,
+    hasAtomsBefore,
+    isMultilineComment,
+  )
+where
+
+import Control.Monad ((<=<))
+import Data.Char (isSpace)
+import Data.Data (Data)
+import Data.Generics.Schemes
+import Data.List.NonEmpty (NonEmpty (..))
+import Data.List.NonEmpty qualified as NE
+import Data.Map.Lazy qualified as M
+import Data.Maybe
+import Data.Set qualified as S
+import Data.Text (Text)
+import Data.Text qualified as T
+import GHC.Data.Strict qualified as Strict
+import GHC.Hs (HsModule)
+import GHC.Hs.Doc
+import GHC.Hs.Extension
+import GHC.Hs.ImpExp
+import GHC.Parser.Annotation (EpAnnComments (..), getLocA)
+import GHC.Parser.Annotation qualified as GHC
+import GHC.Types.SrcLoc
+import Ormolu.Parser.Pragma
+import Ormolu.Utils (onTheSameLine)
+
+----------------------------------------------------------------------------
+-- Comment stream
+
+-- | A stream of 'RealLocated' 'Comment's in ascending order with respect to
+-- beginning of corresponding spans.
+newtype CommentStream = CommentStream [LComment]
+  deriving (Eq, Data, Semigroup, Monoid)
+
+-- | Create 'CommentStream' from 'HsModule'. The pragmas are
+-- removed from the 'CommentStream'.
+mkCommentStream ::
+  -- | Original input
+  Text ->
+  -- | Module to use for comment extraction
+  HsModule GhcPs ->
+  -- | Stack header, pragmas, and comment stream
+  ( Maybe LComment,
+    [([LComment], Pragma)],
+    CommentStream
+  )
+mkCommentStream input hsModule =
+  ( mstackHeader,
+    pragmas,
+    CommentStream comments
+  )
+  where
+    (comments, pragmas) = extractPragmas input rawComments1
+    (rawComments1, mstackHeader) = extractStackHeader rawComments0
+
+    -- We want to extract all comments except _valid_ Haddock comments
+    rawComments0 =
+      fmap (uncurry L)
+        . M.toAscList
+        . flip M.withoutKeys validHaddockCommentSpans
+        . M.fromList
+        . fmap (\(L l a) -> (l, a))
+        $ allComments
+      where
+        -- All comments, including valid and invalid Haddock comments
+        allComments =
+          mapMaybe unAnnotationComment $
+            epAnnCommentsToList =<< listify (only @EpAnnComments) hsModule
+          where
+            epAnnCommentsToList = \case
+              EpaComments cs -> cs
+              EpaCommentsBalanced pcs fcs -> pcs <> fcs
+        -- All spans of valid Haddock comments
+        validHaddockCommentSpans =
+          S.fromList
+            . mapMaybe srcSpanToRealSrcSpan
+            . mconcat
+              [ fmap getLoc . listify (only @(LHsDoc GhcPs)),
+                fmap getLocA . listify isIEDocLike
+              ]
+            $ hsModule
+          where
+            isIEDocLike :: LIE GhcPs -> Bool
+            isIEDocLike = \case
+              L _ IEGroup {} -> True
+              L _ IEDoc {} -> True
+              L _ IEDocNamed {} -> True
+              _ -> False
+    only :: a -> Bool
+    only _ = True
+
+----------------------------------------------------------------------------
+-- Comment
+
+type LComment = RealLocated Comment
+
+-- | A wrapper for a single comment. The 'Bool' indicates whether there were
+-- atoms before beginning of the comment in the original input. The
+-- 'NonEmpty' list inside contains lines of multiline comment @{- … -}@ or
+-- just single item\/line otherwise.
+data Comment = Comment Bool (NonEmpty Text)
+  deriving (Eq, Show, Data)
+
+-- | Normalize comment string. Sometimes one multi-line comment is turned
+-- into several lines for subsequent outputting with correct indentation for
+-- each line.
+mkComment ::
+  -- | Lines of original input with their indices
+  [(Int, Text)] ->
+  -- | Raw comment string
+  RealLocated Text ->
+  -- | Remaining lines of original input and the constructed 'Comment'
+  ([(Int, Text)], LComment)
+mkComment ls (L l s) = (ls', comment)
+  where
+    comment =
+      L l . Comment atomsBefore . removeConseqBlanks . fmap T.stripEnd $
+        case NE.nonEmpty (T.lines s) of
+          Nothing -> s :| []
+          Just (x :| xs) ->
+            let getIndent y =
+                  if T.all isSpace y
+                    then startIndent
+                    else T.length (T.takeWhile isSpace y)
+                n = minimum (startIndent : fmap getIndent xs)
