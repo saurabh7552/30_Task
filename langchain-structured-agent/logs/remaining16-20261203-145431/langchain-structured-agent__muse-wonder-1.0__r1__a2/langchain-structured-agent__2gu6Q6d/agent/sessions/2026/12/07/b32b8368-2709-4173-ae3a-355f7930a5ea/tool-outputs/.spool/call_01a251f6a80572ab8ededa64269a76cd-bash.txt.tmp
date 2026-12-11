@@ -1,0 +1,136 @@
+--- /tmp/ref_parse2.txt	2026-12-07 19:15:41.630681687 +0000
++++ /tmp/local_parse2.txt	2026-12-07 19:24:11.102617158 +0000
+@@ -4,13 +4,13 @@
+ default '{"a":1}' => {'a': 1}
+ custom parser 'pre ```python\nx\n``` mid ```json\n{"a":2}\n```' => ('PARSER_GOT', '{"a":2}')
+ default 'pre ```python\nx\n``` mid ```json\n{"a":2}\n```' => {'a': 2}
+-custom parser "```json\n{'a':1}\n```" => ('PARSER_GOT', '{"a":1}')
+-default "```json\n{'a':1}\n```" => {'a': 1}
++custom parser "```json\n{'a':1}\n```" => ('PARSER_GOT', "{'a':1}")
++default "```json\n{'a':1}\n```" EXC JSONDecodeError Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+ iter '```json\nA\n``` B ```json\nC\n```' => ['A', 'A\n``` B', 'A\n``` B ```json\nC', 'B', 'B ```json\nC', 'C']
+ iter '```JSON\nA\n```' => ['A']
+ iter '```Jsonx\nA\n```' => ['Jsonx\nA']
+ iter '```jsonx\nA\n```' => ['jsonx\nA']
+-iter '``` json\nA\n```' => ['json\nA']
++iter '``` json\nA\n```' => ['A']
+ iter '```json \nA\n```' => ['A']
+ iter '```json\t\nA\n```' => ['A']
+ iter '```json\r\nA\r\n```' => ['A']
+@@ -34,12 +34,12 @@
+ find tab_in_string {'strict': True, 'massage': True} => None
+ find tab_in_string {'strict': False, 'massage': False} => {'a': 'x\ty'}
+ parse_json tab_in_string EXC JSONDecodeError Invalid control character at: line 1 column 8 (char 7)
+-find single_quotes {} => {'a': 'b'}
+-find single_quotes {'strict': False} => {'a': 'b'}
+-find single_quotes {'massage': True} => {'a': 'b'}
+-find single_quotes {'strict': True, 'massage': True} => {'a': 'b'}
+-find single_quotes {'strict': False, 'massage': False} => {'a': 'b'}
+-parse_json single_quotes => {'a': 'b'}
++find single_quotes {} => None
++find single_quotes {'strict': False} => None
++find single_quotes {'massage': True} => None
++find single_quotes {'strict': True, 'massage': True} => None
++find single_quotes {'strict': False, 'massage': False} => None
++parse_json single_quotes EXC JSONDecodeError Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+ find True {} => {'a': True}
+ find True {'strict': False} => {'a': True}
+ find True {'massage': True} => {'a': True}
+@@ -94,12 +94,12 @@
+ find single_quote_escape {'strict': True, 'massage': True} => None
+ find single_quote_escape {'strict': False, 'massage': False} => None
+ parse_json single_quote_escape EXC JSONDecodeError Expecting value: line 1 column 1 (char 0)
+-find double_single {} => {'a': 'b'}
+-find double_single {'strict': False} => {'a': 'b'}
+-find double_single {'massage': True} => {'a': 'b'}
+-find double_single {'strict': True, 'massage': True} => {'a': 'b'}
+-find double_single {'strict': False, 'massage': False} => {'a': 'b'}
+-parse_json double_single => {'a': 'b'}
++find double_single {} => None
++find double_single {'strict': False} => None
++find double_single {'massage': True} => None
++find double_single {'strict': True, 'massage': True} => None
++find double_single {'strict': False, 'massage': False} => None
++parse_json double_single EXC JSONDecodeError Expecting value: line 1 column 7 (char 6)
+ find python_tuple {} => None
+ find python_tuple {'strict': False} => None
+ find python_tuple {'massage': True} => None
+@@ -154,12 +154,12 @@
+ find backslash_single {'strict': True, 'massage': True} => None
+ find backslash_single {'strict': False, 'massage': False} => None
+ parse_json backslash_single EXC JSONDecodeError Expecting value: line 1 column 1 (char 0)
+-find true_lower_single {} => {'a': True, 'b': False, 'c': None}
+-find true_lower_single {'strict': False} => {'a': True, 'b': False, 'c': None}
+-find true_lower_single {'massage': True} => {'a': True, 'b': False, 'c': None}
+-find true_lower_single {'strict': True, 'massage': True} => {'a': True, 'b': False, 'c': None}
+-find true_lower_single {'strict': False, 'massage': False} => {'a': True, 'b': False, 'c': None}
+-parse_json true_lower_single => {'a': True, 'b': False, 'c': None}
++find true_lower_single {} => None
++find true_lower_single {'strict': False} => None
++find true_lower_single {'massage': True} => None
++find true_lower_single {'strict': True, 'massage': True} => None
++find true_lower_single {'strict': False, 'massage': False} => None
++parse_json true_lower_single EXC JSONDecodeError Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+ find False_mixed {} => {'a': False}
+ find False_mixed {'strict': False} => {'a': False}
+ find False_mixed {'massage': True} => {'a': False}
+1,11c1,11
+< "{'a': 'it\\'s'}" => '{"a": "it\'s"}'
+< '{\'a\': \'say \\"hi\\"\'}' => '{"a": "say \\"hi\\""}'
+< "{'a': 'x\\ny'}" => '{"a": "x\\ny"}'
+< "{'a': 'x\\ty'}" => '{"a": "x\\ty"}'
+< "{'a': 'C:\\path'}" => '{"a": "C:\\path"}'
+< "{'a': 'C:\\\\path'}" => '{"a": "C:\\\\path"}'
+< "{'a': 'é'}" => '{"a": "é"}'
+< "{'a': '\\x41'}" => '{"a": "\\x41"}'
+< "{'a': 'line1\nline2'}" => '{"a": "line1\nline2"}'
+< "{'a': 'a,b:c{}[]'}" => '{"a": "a,b:c{}[]"}'
+< '{"a": \'b\'}' => '{"a": "b"}'
+---
+> "{'a': 'it\\'s'}" => '{"a\': "it\'s\'}'
+> '{\'a\': \'say \\"hi\\"\'}' => '{"a\': "say \\"hi\\"\'}'
+> "{'a': 'x\\ny'}" => '{"a\': "x\\ny\'}'
+> "{'a': 'x\\ty'}" => '{"a\': "x\\ty\'}'
+> "{'a': 'C:\\path'}" => '{"a\': "C:\\path\'}'
+> "{'a': 'C:\\\\path'}" => '{"a\': "C:\\\\path\'}'
+> "{'a': 'é'}" => '{"a\': "é\'}'
+> "{'a': '\\x41'}" => '{"a\': "\\x41\'}'
+> "{'a': 'line1\nline2'}" => '{"a\': "line1\nline2\'}'
+> "{'a': 'a,b:c{}[]'}" => '{"a\': "a,b:c{}[]\'}'
+> '{"a": \'b\'}' => '{"a": "b\'}'
+21c21
+< "{'True': 1}" => '{"True": 1}'
+---
+> "{'True': 1}" => '{"True\': 1}'
+23,25c23,25
+< '// comment\n{"a":1}' => '\n{"a":1}'
+< '{"a":1} // comment' => '{"a":1} '
+< '{"a":1} // comment\n{"b":2}' => '{"a":1} \n{"b":2}'
+---
+> '// comment\n{"a":1}' => ' \n{"a":1}'
+> '{"a":1} // comment' => '{"a":1}  '
+> '{"a":1} // comment\n{"b":2}' => '{"a":1}  \n{"b":2}'
+31c31
+< "{'a': '// not'}" => '{"a": "// not"}'
+---
+> "{'a': '// not'}" => '{"a\': "// not\'}'
+33c33
+< '{"a": 1} //' => '{"a": 1} '
+---
+> '{"a": 1} //' => '{"a": 1}  '
+38c38
+< "{'a': 'x,}',}" => '{"a": "x,}"}'
+---
+> "{'a': 'x,}',}" => '{"a\': "x}\'}'
+41c41
+< '{"a":1, //c\n}' => '{"a":1 \n}'
+---
+> '{"a":1, //c\n}' => '{"a":1  \n}'
+43c43
+< "{'a':1}trailing" => '{"a":1}trailing'
+---
+> "{'a':1}trailing" => '{"a\':1}trailing'
+47c47
+< "{'a': 'unclosed}" => '{"a": "unclosed}"'
+---
+> "{'a': 'unclosed}" => '{"a\': "unclosed}"'

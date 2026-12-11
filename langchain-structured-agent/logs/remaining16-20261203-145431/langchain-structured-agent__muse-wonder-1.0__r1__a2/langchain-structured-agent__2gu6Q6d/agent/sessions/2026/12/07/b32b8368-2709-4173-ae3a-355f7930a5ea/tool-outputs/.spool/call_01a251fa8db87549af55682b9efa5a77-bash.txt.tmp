@@ -1,0 +1,73 @@
+4:## Structured StructuredChatOutputParser
+37:## StructuredRetries StructuredChatOutputParserWithRetries
+72:## Chat ChatOutputParser
+105:## ConvoChat ConvoOutputParser
+140:## JSONAgent JSONAgentOutputParser
+173:## ReActJson ReActJsonSingleInputOutputParser
+206:## SimpleJson SimpleJsonOutputParser
+239:## Conv
+276:## MRKL
+313:## ReActSingle
+350:## SelfAsk
+387:## XML
+     1	{"in": "```json\n{\"action\":\"foo\",\"action_input\":{\"k\":\"v\"}}\n```", "out": {"kind": "action", "tool": "foo", "input": {"k": "v"}, "log": "```json\n{\"action\":\"foo\",\"action_input\":{\"k\":\"v\"}}\n```"}}
+     2	{"in": "```json\n{\"action\":\"foo\",\"action_input\":[\"a\"]}\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n{\"action\":\"foo\",\"action_input\":[\"a\"]}\n```", "obs": null, "llm_output": null, "send": false}}
+     3	{"in": "Action: foo\nAction Input: bar", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: Action: foo\nAction Input: bar", "obs": null, "llm_output": null, "send": false}}
+     4	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"say \"hi\"\"}\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n{\"action\":\"foo\",\"action_input\":\"say \"hi\"\"}\n```", "obs": null, "llm_output": null, "send": false}}
+     5	
+     6	## ConvoChat ConvoOutputParser
+     7	format_instructions: 'RESPONSE FORMAT INSTRUCTIONS\n----------------------------\n\nWhen responding to me, please output a response in one of two formats:\n\n**Option 1:**\nUse this if you want the human to use a tool.\nMarkdown code snippet formatted in the following schema:\n\n```json\n{{{{\n    "action": string, \\\\ The action to take. Must be one of {tool_names}\n    "action_input": string \\\\ The input to the action\n}}}}\n```\n\n**Option #2:**\nUse this if you want to respond directly to the human. Markdown code snippet formatted in the following schema:\n\n```json\n{{{{\n    "action": "Final Answer",\n    "action_input": string \\\\ You should put what you want to return to use here\n}}}}\n```'
+     8	{"in": "{\"action\":\"foo\",\"action_input\":\"bar\"}", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "{\"action\":\"foo\",\"action_input\":\"bar\"}"}}
+     9	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    10	{"in": "```JSON\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```JSON\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    11	{"in": "```json\r\n{\"action\":\"foo\",\"action_input\":\"bar\"}\r\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\r\n{\"action\":\"foo\",\"action_input\":\"bar\"}\r\n```"}}
+    12	{"in": "pre ```python\nprint(1)\n``` mid ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` post", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "pre ```python\nprint(1)\n``` mid ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` post"}}
+    13	{"in": "pre ```\n{\"x\":1}\n``` then ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "pre ```\n{\"x\":1}\n``` then ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    14	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` then ```json\n{\"action\":\"baz\",\"action_input\":\"qux\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` then ```json\n{\"action\":\"baz\",\"action_input\":\"qux\"}\n```"}}
+    15	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"a ``` b\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "a ``` b", "log": "```json\n{\"action\":\"foo\",\"action_input\":\"a ``` b\"}\n```"}}
+    16	{"in": "```json\n{'action': 'foo', 'action_input': 'bar'}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{'action': 'foo', 'action_input': 'bar'}\n```"}}
+    17	{"in": "```json\n{\"action\":\"foo\",\"action_input\":True,}\n```", "out": {"kind": "action", "tool": "foo", "input": "True", "log": "```json\n{\"action\":\"foo\",\"action_input\":True,}\n```"}}
+    18	{"in": "```json\n{action: \"foo\", action_input: \"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{action: \"foo\", action_input: \"bar\"}\n```"}}
+    19	{"in": "```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"}]\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"}]\n```", "obs": null, "llm_output": null, "send": false}}
+    20	{"in": "```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"},{\"action\":\"x\",\"action_input\":\"y\"}]\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"},{\"action\":\"x\",\"action_input\":\"y\"}]\n```", "obs": null, "llm_output": null, "send": false}}Got multiple action responses: [{'action': 'foo', 'action_input': 'bar'}]
+    21	Got multiple action responses: [{'action': 'foo', 'action_input': 'bar'}, {'action': 'x', 'action_input': 'y'}]
+    22	
+    23	{"in": "```json\n{\"action\":\"Final Answer\",\"action_input\":\"done\"}\n```", "out": {"kind": "finish", "vals": {"output": "done"}, "log": "```json\n{\"action\":\"Final Answer\",\"action_input\":\"done\"}\n```"}}
+    24	{"in": "{\"action\":\"Final Answer\",\"action_input\":\"done\"}", "out": {"kind": "finish", "vals": {"output": "done"}, "log": "{\"action\":\"Final Answer\",\"action_input\":\"done\"}"}}
+    25	{"in": "Thought: x\nAction:\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "Thought: x\nAction:\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    26	{"in": "Thought: x\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```\nFinal Answer: done", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "Thought: x\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```\nFinal Answer: done"}}
+    27	{"in": "Final Answer: done", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: Final Answer: done", "obs": null, "llm_output": null, "send": false}}
+    28	{"in": "Thought: hi\nFinal Answer: done", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: Thought: hi\nFinal Answer: done", "obs": null, "llm_output": null, "send": false}}
+    29	{"in": "```json\n{\"action\":\"foo\"}\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n{\"action\":\"foo\"}\n```", "obs": null, "llm_output": null, "send": false}}
+    30	{"in": "```json\n{\"foo\":1}\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n{\"foo\":1}\n```", "obs": null, "llm_output": null, "send": false}}
+    31	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}", "obs": null, "llm_output": null, "send": false}}
+    32	{"in": "no json", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: no json", "obs": null, "llm_output": null, "send": false}}
+    33	{"in": "", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ", "obs": null, "llm_output": null, "send": false}}
+    34	{"in": "```json\nnot json\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\nnot json\n```", "obs": null, "llm_output": null, "send": false}}
+    35	{"in": "```json\n{\"action\":123,\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "123", "input": "bar", "log": "```json\n{\"action\":123,\"action_input\":\"bar\"}\n```"}}
+    36	{"in": "```json\n{\"action\":\"foo\",\"action_input\":{\"k\":\"v\"}}\n```", "out": {"kind": "action", "tool": "foo", "input": {"k": "v"}, "log": "```json\n{\"action\":\"foo\",\"action_input\":{\"k\":\"v\"}}\n```"}}
+    37	{"in": "```json\n{\"action\":\"foo\",\"action_input\":[\"a\"]}\n```", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: ```json\n{\"action\":\"foo\",\"action_input\":[\"a\"]}\n```", "obs": null, "llm_output": null, "send": false}}
+    38	{"in": "Action: foo\nAction Input: bar", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: Action: foo\nAction Input: bar", "obs": null, "llm_output": null, "send": false}}
+    39	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"say \"hi\"\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "say \"hi\"", "log": "```json\n{\"action\":\"foo\",\"action_input\":\"say \"hi\"\"}\n```"}}
+    40	
+    41	## JSONAgent JSONAgentOutputParser
+    42	format_instructions EXC NotImplementedError
+    43	{"in": "{\"action\":\"foo\",\"action_input\":\"bar\"}", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "{\"action\":\"foo\",\"action_input\":\"bar\"}"}}
+    44	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    45	{"in": "```JSON\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```JSON\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    46	{"in": "```json\r\n{\"action\":\"foo\",\"action_input\":\"bar\"}\r\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\r\n{\"action\":\"foo\",\"action_input\":\"bar\"}\r\n```"}}
+    47	{"in": "pre ```python\nprint(1)\n``` mid ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` post", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "pre ```python\nprint(1)\n``` mid ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` post"}}
+    48	{"in": "pre ```\n{\"x\":1}\n``` then ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "pre ```\n{\"x\":1}\n``` then ```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    49	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` then ```json\n{\"action\":\"baz\",\"action_input\":\"qux\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n``` then ```json\n{\"action\":\"baz\",\"action_input\":\"qux\"}\n```"}}
+    50	{"in": "```json\n{\"action\":\"foo\",\"action_input\":\"a ``` b\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "a ``` b", "log": "```json\n{\"action\":\"foo\",\"action_input\":\"a ``` b\"}\n```"}}
+    51	{"in": "```json\n{'action': 'foo', 'action_input': 'bar'}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{'action': 'foo', 'action_input': 'bar'}\n```"}}
+    52	{"in": "```json\n{\"action\":\"foo\",\"action_input\":True,}\n```", "out": {"kind": "action", "tool": "foo", "input": "True", "log": "```json\n{\"action\":\"foo\",\"action_input\":True,}\n```"}}
+    53	{"in": "```json\n{action: \"foo\", action_input: \"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n{action: \"foo\", action_input: \"bar\"}\n```"}}
+    54	{"in": "```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"}]\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"}]\n```"}}
+    55	{"in": "```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"},{\"action\":\"x\",\"action_input\":\"y\"}]\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "```json\n[{\"action\":\"foo\",\"action_input\":\"bar\"},{\"action\":\"x\",\"action_input\":\"y\"}]\n```"}}
+    56	{"in": "```json\n{\"action\":\"Final Answer\",\"action_input\":\"done\"}\n```", "out": {"kind": "finish", "vals": {"output": "done"}, "log": "```json\n{\"action\":\"Final Answer\",\"action_input\":\"done\"}\n```"}}
+    57	{"in": "{\"action\":\"Final Answer\",\"action_input\":\"done\"}", "out": {"kind": "finish", "vals": {"output": "done"}, "log": "{\"action\":\"Final Answer\",\"action_input\":\"done\"}"}}
+    58	{"in": "Thought: x\nAction:\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "Thought: x\nAction:\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```"}}
+    59	{"in": "Thought: x\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```\nFinal Answer: done", "out": {"kind": "action", "tool": "foo", "input": "bar", "log": "Thought: x\n```json\n{\"action\":\"foo\",\"action_input\":\"bar\"}\n```\nFinal Answer: done"}}
+    60	{"in": "Final Answer: done", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: Final Answer: done", "obs": null, "llm_output": null, "send": false}}
+    61	{"in": "Thought: hi\nFinal Answer: done", "out": {"exc": "OutputParserException", "msg": "Could not parse LLM output: Thought: hi\nFinal Answer: done", "obs": null, "llm_output": null, "send": false}}

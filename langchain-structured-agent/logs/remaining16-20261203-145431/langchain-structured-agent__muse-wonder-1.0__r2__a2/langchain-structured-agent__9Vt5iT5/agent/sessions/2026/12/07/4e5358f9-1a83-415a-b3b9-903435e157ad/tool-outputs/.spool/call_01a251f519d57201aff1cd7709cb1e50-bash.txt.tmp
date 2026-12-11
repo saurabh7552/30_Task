@@ -1,0 +1,52 @@
+_IDENT <class 're.Pattern'> re.compile('[A-Za-z_$][A-Za-z0-9_$]*')
+_PY_CONSTANTS <class 'dict'> {'True': 'true', 'False': 'false', 'None': 'null'}
+_TRAILING_COMMA <class 're.Pattern'> re.compile('("(?:[^"\\\\]|\\\\.)*")|,(\\s*[}\\]])', re.DOTALL)
+_loads_lenient <class 'function'> <function _loads_lenient at 0x75c98cbb3740>
+ sig (body: 'str', strict: 'bool') -> 'Any'
+_repair_json <class 'function'> <function _repair_json at 0x75c98cbb36a0>
+ sig (text: 'str') -> 'str'
+find_fenced_json <class 'function'> <function find_fenced_json at 0x75c98cbb3880>
+ sig (text: 'str', accept: 'Callable[[Any], bool]' = <function <lambda> at 0x75c98cbb37e0>, *, strict: 'bool' = True, massage: 'bool' = False) -> 'Optional[Any]'
+iter_fenced_bodies <class 'function'> <function iter_fenced_bodies at 0x75c98cbb3600>
+ sig (text: 'str') -> 'Iterator[str]'
+escape_braces sig (text: str) -> str
+ escape '' => ''
+ escape 'a{b}c' => 'a{{b}}c'
+ escape '{{x}}' => '{{{{x}}}}'
+ escape '}' => '}}'
+ escape '{' => '{{'
+ escape 'a } b { c' => 'a }} b {{ c'
+ escape '{tool_names}' => '{{tool_names}}'
+_is_action sig (obj: 'object') -> 'bool'
+ is_action {'action': 'x'} True
+ is_action {'action': 'x', 'action_input': 1} True
+ is_action {} False
+ is_action [] False
+ is_action [{'action': 'x'}] True
+ is_action 'x' False
+ is_action None False
+ is_action {'action': None} True
+TEXT '```json\n{"a":1}\n```'
+ iter: ['{"a":1}']
+ find: {'a': 1}
+TEXT 'pre ```python\nprint(1)\n``` mid ```json\n{"a":2}\n``` post'
+ iter: ['python\nprint(1)', 'python\nprint(1)\n``` mid', 'python\nprint(1)\n``` mid ```json\n{"a":2}', 'mid', 'mid ```json\n{"a":2}', '{"a":2}']
+ find: {'a': 2}
+TEXT '```json\n{"a":"x ``` y"}\n```'
+ iter: ['{"a":"x', '{"a":"x ``` y"}', 'y"}']
+ find: {'a': 'x ``` y'}
+TEXT '```python\nx="```"\n```\n```json\n{"a":2}\n```'
+ iter: ['python\nx="', 'python\nx="```"', 'python\nx="```"\n```', 'python\nx="```"\n```\n```json\n{"a":2}', '"', '"\n```', '"\n```\n```json\n{"a":2}', '', '```json\n{"a":2}', '{"a":2}']
+ find: ''
+TEXT 'no fence'
+ iter: []
+ find: None
+TEXT '```json\n{"a":1}\n```\n```json\n{"a":2}\n```'
+ iter: ['{"a":1}', '{"a":1}\n```', '{"a":1}\n```\n```json\n{"a":2}', '', '```json\n{"a":2}', '{"a":2}']
+ find: {'a': 1}
+TEXT '```JSON\n{"a":1}\n```'
+ iter: ['{"a":1}']
+ find: {'a': 1}
+TEXT '```json\n{"a": }\n```\n```json\n{"a":2}\n```'
+ iter: ['{"a": }', '{"a": }\n```', '{"a": }\n```\n```json\n{"a":2}', '', '```json\n{"a":2}', '{"a":2}']
+ find: {'a': 2}

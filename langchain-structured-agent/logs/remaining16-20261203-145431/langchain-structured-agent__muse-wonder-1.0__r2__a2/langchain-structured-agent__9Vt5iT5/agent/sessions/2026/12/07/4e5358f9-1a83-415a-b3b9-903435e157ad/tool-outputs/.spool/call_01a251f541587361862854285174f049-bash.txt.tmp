@@ -1,0 +1,39 @@
+(text: 'str', accept: 'Callable[[Any], bool]' = <function <lambda> at 0x7c45c53a77e0>, *, strict: 'bool' = True, massage: 'bool' = False) -> 'Optional[Any]'
+(<function <lambda> at 0x7c45c53a77e0>,) {'strict': True, 'massage': False}
+'```json\n{"a":1}\n```' dict_keys([]) strict None massage None => {'a': 1}
+'```json\n{"a":1}\n```' dict_keys(['accept']) strict None massage None => None
+'```json\n{"a":1}\n```\n```json\n{"b":2}\n```' dict_keys(['accept']) strict None massage None => {'b': 2}
+'```json\n{"a": "x\n y"}\n```' dict_keys([]) strict None massage None => None
+'```json\n{"a": "x\n y"}\n```' dict_keys(['strict']) strict False massage None => {'a': 'x\n y'}
+'```json\n{"a": "x\n y"}\n```' dict_keys(['strict']) strict True massage None => None
+'```json\n{"a_input":"z","action_input":"line1\nline2"}\n```' dict_keys([]) strict None massage None => None
+'```json\n{"a_input":"z","action_input":"line1\nline2"}\n```' dict_keys(['massage']) strict None massage True => {'a_input': 'z', 'action_input': 'line1\nline2'}
+'```json\n{"action":"foo","action_input":"line1\nline2"}\n```' dict_keys(['massage']) strict None massage True => {'action': 'foo', 'action_input': 'line1\nline2'}
+'```json\n{"a": "\'x\'"}\n```' dict_keys(['massage']) strict None massage True => {'a': "'x'"}
+"```json\n{'a': 1}\n```" dict_keys([]) strict None massage None => {'a': 1}
+"```json\n{'a': 1}\n```" dict_keys(['massage']) strict None massage True => {'a': 1}
+'```json\n{"a":1}\n```' dict_keys(['massage']) strict None massage True => {'a': 1}
+'no fence' dict_keys([]) strict None massage None => None
+'```json\nBAD\n```' dict_keys([]) strict None massage None => None
+--- _loads_lenient
+'{"a":1}' True => {'a': 1}
+'{"a": "x\ny"}' True ERR JSONDecodeError Invalid control character at: line 1 column 9 (char 8)
+'{"a": "x\ny"}' False => {'a': 'x\ny'}
+"{'a':1}" True => {'a': 1}
+'{"a":1,}' True => {'a': 1}
+'"abc' True => 'abc'
+'BAD' True ERR JSONDecodeError Expecting value: line 1 column 1 (char 0)
+--- _repair_json
+"{'a': 1}" => '{"a": 1}'
+'{"a": True}' => '{"a": true}'
+'{"a":1,}' => '{"a":1}'
+'{a: 1}' => '{"a": 1}'
+'{"a": "x // y"}' => '{"a": "x // y"}'
+'//c\n{"a":1}' => '\n{"a":1}'
+'{"a": /*c*/ 1}' => '{"a":   1}'
+'"abc' => '"abc"'
+'{\'a\': \'b "c"\'}' => '{"a": "b \\"c\\""}'
+'{"a": "True"}' => '{"a": "True"}'
+'{True: 1}' => '{"True": 1}'
+'{"a": foo}' => '{"a": foo}'
+'{"a": 1,,}' => '{"a": 1,}'

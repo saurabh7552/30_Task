@@ -1,0 +1,375 @@
+diff --git a/langchain/agents/chat/output_parser.py b/langchain/agents/chat/output_parser.py
+index 6ef7a15..b866c0e 100644
+--- a/langchain/agents/chat/output_parser.py
++++ b/langchain/agents/chat/output_parser.py
+@@ -4,6 +4,7 @@ from typing import Union
+ 
+ from langchain.agents.agent import AgentOutputParser
+ from langchain.agents.chat.prompt import FORMAT_INSTRUCTIONS
++from langchain.output_parsers.json import find_fenced_json
+ from langchain.schema import AgentAction, AgentFinish, OutputParserException
+ 
+ FINAL_ANSWER_ACTION = "Final Answer:"
+@@ -12,21 +13,27 @@ FINAL_ANSWER_ACTION = "Final Answer:"
+ class ChatOutputParser(AgentOutputParser):
+     """Output parser for the chat agent."""
+ 
++    format_instructions: str = FORMAT_INSTRUCTIONS
++    """Instructions describing how the model should format its reply."""
+     pattern = re.compile(r"^.*?`{3}(?:json)?\n(.*?)`{3}.*?$", re.DOTALL)
+     """Regex pattern to parse the output."""
+ 
+     def get_format_instructions(self) -> str:
+-        return FORMAT_INSTRUCTIONS
++        return self.format_instructions
+ 
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         includes_answer = FINAL_ANSWER_ACTION in text
+         try:
+-            found = self.pattern.search(text)
+-            if not found:
+-                # Fast fail to parse Final Answer.
+-                raise ValueError("action not found")
+-            action = found.group(1)
+-            response = json.loads(action.strip())
++            response = find_fenced_json(
++                text, lambda obj: isinstance(obj, dict) and "action" in obj
++            )
++            if response is None:
++                found = self.pattern.search(text)
++                if not found:
++                    # Fast fail to parse Final Answer.
++                    raise ValueError("action not found")
++                action = found.group(1)
++                response = json.loads(action.strip())
+             includes_action = "action" in response
+             if includes_answer and includes_action:
+                 raise OutputParserException(
+diff --git a/langchain/agents/conversational/output_parser.py b/langchain/agents/conversational/output_parser.py
+index c07297d..d8a4a7b 100644
+--- a/langchain/agents/conversational/output_parser.py
++++ b/langchain/agents/conversational/output_parser.py
+@@ -11,9 +11,11 @@ class ConvoOutputParser(AgentOutputParser):
+ 
+     ai_prefix: str = "AI"
+     """Prefix to use before AI output."""
++    format_instructions: str = FORMAT_INSTRUCTIONS
++    """Instructions describing how the model should format its reply."""
+ 
+     def get_format_instructions(self) -> str:
+-        return FORMAT_INSTRUCTIONS
++        return self.format_instructions
+ 
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         if f"{self.ai_prefix}:" in text:
+diff --git a/langchain/agents/conversational_chat/output_parser.py b/langchain/agents/conversational_chat/output_parser.py
+index 6a200af..b36e81c 100644
+--- a/langchain/agents/conversational_chat/output_parser.py
++++ b/langchain/agents/conversational_chat/output_parser.py
+@@ -4,7 +4,7 @@ from typing import Union
+ 
+ from langchain.agents import AgentOutputParser
+ from langchain.agents.conversational_chat.prompt import FORMAT_INSTRUCTIONS
+-from langchain.output_parsers.json import parse_json_markdown
++from langchain.output_parsers.json import find_fenced_json, parse_json_markdown
+ from langchain.schema import AgentAction, AgentFinish, OutputParserException
+ 
+ 
+@@ -12,9 +12,12 @@ from langchain.schema import AgentAction, AgentFinish, OutputParserException
+ class ConvoOutputParser(AgentOutputParser):
+     """Output parser for the conversational agent."""
+ 
++    format_instructions: str = FORMAT_INSTRUCTIONS
++    """Instructions describing how the model should format its reply."""
++
+     def get_format_instructions(self) -> str:
+         """Returns formatting instructions for the given output parser."""
+-        return FORMAT_INSTRUCTIONS
++        return self.format_instructions
+ 
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         """Attempts to parse the given text into an AgentAction or AgentFinish.
+@@ -23,9 +26,18 @@ class ConvoOutputParser(AgentOutputParser):
+              OutputParserException if parsing fails.
+         """
+         try:
+-            # Attempt to parse the text into a structured format (assumed to be JSON
+-            # stored as markdown)
+-            response = parse_json_markdown(text)
++            # Prefer a fenced JSON object that already has both required keys.
++            response = find_fenced_json(
++                text,
++                lambda obj: isinstance(obj, dict)
++                and "action" in obj
++                and "action_input" in obj,
++                massage=True,
++            )
++            if response is None:
++                # Attempt to parse the text into a structured format (assumed to be JSON
++                # stored as markdown)
++                response = parse_json_markdown(text)
+ 
+             # If the response contains an 'action' and 'action_input'
+             if "action" in response and "action_input" in response:
+diff --git a/langchain/agents/mrkl/output_parser.py b/langchain/agents/mrkl/output_parser.py
+index 60b1f58..44a6bdf 100644
+--- a/langchain/agents/mrkl/output_parser.py
++++ b/langchain/agents/mrkl/output_parser.py
+@@ -20,8 +20,11 @@ FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE = (
+ class MRKLOutputParser(AgentOutputParser):
+     """MRKL Output parser for the chat agent."""
+ 
++    format_instructions: str = FORMAT_INSTRUCTIONS
++    """Instructions describing how the model should format its reply."""
++
+     def get_format_instructions(self) -> str:
+-        return FORMAT_INSTRUCTIONS
++        return self.format_instructions
+ 
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         includes_answer = FINAL_ANSWER_ACTION in text
+diff --git a/langchain/agents/output_parsers/json.py b/langchain/agents/output_parsers/json.py
+index c237cc8..cd2f716 100644
+--- a/langchain/agents/output_parsers/json.py
++++ b/langchain/agents/output_parsers/json.py
+@@ -4,12 +4,18 @@ import logging
+ from typing import Union
+ 
+ from langchain.agents.agent import AgentOutputParser
+-from langchain.output_parsers.json import parse_json_markdown
++from langchain.output_parsers.json import find_fenced_json, parse_json_markdown
+ from langchain.schema import AgentAction, AgentFinish, OutputParserException
+ 
+ logger = logging.getLogger(__name__)
+ 
+ 
++def _is_action(obj: object) -> bool:
++    if isinstance(obj, list):
++        obj = obj[0] if obj else None
++    return isinstance(obj, dict) and "action" in obj
++
++
+ class JSONAgentOutputParser(AgentOutputParser):
+     """Parses tool invocations and final answers in JSON format.
+ 
+@@ -40,7 +46,9 @@ class JSONAgentOutputParser(AgentOutputParser):
+ 
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         try:
+-            response = parse_json_markdown(text)
++            response = find_fenced_json(text, _is_action, massage=True)
++            if response is None:
++                response = parse_json_markdown(text)
+             if isinstance(response, list):
+                 # gpt turbo frequently ignores the directive to emit a single action
+                 logger.warning("Got multiple action responses: %s", response)
+@@ -48,9 +56,10 @@ class JSONAgentOutputParser(AgentOutputParser):
+             if response["action"] == "Final Answer":
+                 return AgentFinish({"output": response["action_input"]}, text)
+             else:
+-                return AgentAction(
+-                    response["action"], response.get("action_input", {}), text
+-                )
++                action_input = response.get("action_input", {})
++                if action_input is None:
++                    action_input = {}
++                return AgentAction(response["action"], action_input, text)
+         except Exception as e:
+             raise OutputParserException(f"Could not parse LLM output: {text}") from e
+ 
+diff --git a/langchain/agents/output_parsers/react_json_single_input.py b/langchain/agents/output_parsers/react_json_single_input.py
+index 8878d5a..5ce56b9 100644
+--- a/langchain/agents/output_parsers/react_json_single_input.py
++++ b/langchain/agents/output_parsers/react_json_single_input.py
+@@ -4,6 +4,7 @@ from typing import Union
+ 
+ from langchain.agents.agent import AgentOutputParser
+ from langchain.agents.chat.prompt import FORMAT_INSTRUCTIONS
++from langchain.output_parsers.json import find_fenced_json
+ from langchain.schema import AgentAction, AgentFinish, OutputParserException
+ 
+ FINAL_ANSWER_ACTION = "Final Answer:"
+@@ -40,7 +41,7 @@ class ReActJsonSingleInputOutputParser(AgentOutputParser):
+ 
+     """
+ 
+-    pattern = re.compile(r"^.*?`{3}(?:json)?\n(.*?)`{3}.*?$", re.DOTALL)
++    pattern = re.compile(r"^.*?`{3}(?:json)?\n?(.*?)`{3}.*?$", re.DOTALL)
+     """Regex pattern to parse the output."""
+ 
+     def get_format_instructions(self) -> str:
+@@ -49,12 +50,16 @@ class ReActJsonSingleInputOutputParser(AgentOutputParser):
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         includes_answer = FINAL_ANSWER_ACTION in text
+         try:
+-            found = self.pattern.search(text)
+-            if not found:
+-                # Fast fail to parse Final Answer.
+-                raise ValueError("action not found")
+-            action = found.group(1)
+-            response = json.loads(action.strip())
++            response = find_fenced_json(
++                text, lambda obj: isinstance(obj, dict) and "action" in obj
++            )
++            if response is None:
++                found = self.pattern.search(text)
++                if not found:
++                    # Fast fail to parse Final Answer.
++                    raise ValueError("action not found")
++                action = found.group(1)
++                response = json.loads(action.strip())
+             includes_action = "action" in response
+             if includes_answer and includes_action:
+                 raise OutputParserException(
+diff --git a/langchain/agents/structured_chat/base.py b/langchain/agents/structured_chat/base.py
+index d325e34..2bd543f 100644
+--- a/langchain/agents/structured_chat/base.py
++++ b/langchain/agents/structured_chat/base.py
+@@ -1,11 +1,12 @@
+-import re
+ from typing import Any, List, Optional, Sequence, Tuple
+ 
+ from langchain.agents.agent import Agent, AgentOutputParser
+ from langchain.agents.structured_chat.output_parser import (
++    StructuredChatOutputParser,
+     StructuredChatOutputParserWithRetries,
+ )
+ from langchain.agents.structured_chat.prompt import FORMAT_INSTRUCTIONS, PREFIX, SUFFIX
++from langchain.agents.utils import escape_braces
+ from langchain.callbacks.base import BaseCallbackManager
+ from langchain.chains.llm import LLMChain
+ from langchain.prompts.chat import (
+@@ -60,9 +61,33 @@ class StructuredChatAgent(Agent):
+ 
+     @classmethod
+     def _get_default_output_parser(
+-        cls, llm: Optional[BaseLanguageModel] = None, **kwargs: Any
++        cls,
++        llm: Optional[BaseLanguageModel] = None,
++        format_instructions: Optional[str] = None,
++        **kwargs: Any,
+     ) -> AgentOutputParser:
+-        return StructuredChatOutputParserWithRetries.from_llm(llm=llm)
++        base_parser = None
++        if format_instructions is not None:
++            base_parser = StructuredChatOutputParser(
++                format_instructions=format_instructions
++            )
++        return StructuredChatOutputParserWithRetries.from_llm(
++            llm=llm, base_parser=base_parser
++        )
++
++    @classmethod
++    def _render_format_instructions(
++        cls, format_instructions: str, tools: Sequence[BaseTool]
++    ) -> str:
++        """Fill tool names and turn doubled braces into a readable repair prompt."""
++        tool_names = ", ".join([escape_braces(tool.name) for tool in tools])
++        rendered = format_instructions.format(tool_names=tool_names)
++        try:
++            # A second format turns ``{{`` / ``}}`` into literal braces. If the
++            # result still contains format fields, keep the once-rendered text.
++            return rendered.format()
++        except (KeyError, IndexError, ValueError):
++            return rendered
+ 
+     @property
+     def _stop(self) -> List[str]:
+@@ -81,10 +106,13 @@ class StructuredChatAgent(Agent):
+     ) -> BasePromptTemplate:
+         tool_strings = []
+         for tool in tools:
+-            args_schema = re.sub("}", "}}}}", re.sub("{", "{{{{", str(tool.args)))
+-            tool_strings.append(f"{tool.name}: {tool.description}, args: {args_schema}")
++            args_schema = escape_braces(str(tool.args))
++            tool_strings.append(
++                f"{escape_braces(tool.name)}: {escape_braces(tool.description)}, "
++                f"args: {args_schema}"
++            )
+         formatted_tools = "\n".join(tool_strings)
+-        tool_names = ", ".join([tool.name for tool in tools])
++        tool_names = ", ".join([escape_braces(tool.name) for tool in tools])
+         format_instructions = format_instructions.format(tool_names=tool_names)
+         template = "\n\n".join([prefix, formatted_tools, format_instructions, suffix])
+         if input_variables is None:
+@@ -129,7 +157,15 @@ class StructuredChatAgent(Agent):
+             callback_manager=callback_manager,
+         )
+         tool_names = [tool.name for tool in tools]
+-        _output_parser = output_parser or cls._get_default_output_parser(llm=llm)
++        if output_parser is not None:
++            _output_parser = output_parser
++        else:
++            _output_parser = cls._get_default_output_parser(
++                llm=llm,
++                format_instructions=cls._render_format_instructions(
++                    format_instructions, tools
++                ),
++            )
+         return cls(
+             llm_chain=llm_chain,
+             allowed_tools=tool_names,
+diff --git a/langchain/agents/structured_chat/output_parser.py b/langchain/agents/structured_chat/output_parser.py
+index ab5d449..15a1e79 100644
+--- a/langchain/agents/structured_chat/output_parser.py
++++ b/langchain/agents/structured_chat/output_parser.py
+@@ -8,6 +8,7 @@ from typing import Optional, Union
+ from langchain.agents.agent import AgentOutputParser
+ from langchain.agents.structured_chat.prompt import FORMAT_INSTRUCTIONS
+ from langchain.output_parsers import OutputFixingParser
++from langchain.output_parsers.json import find_fenced_json
+ from langchain.pydantic_v1 import Field
+ from langchain.schema import AgentAction, AgentFinish, OutputParserException
+ from langchain.schema.language_model import BaseLanguageModel
+@@ -18,16 +19,28 @@ logger = logging.getLogger(__name__)
+ class StructuredChatOutputParser(AgentOutputParser):
+     """Output parser for the structured chat agent."""
+ 
++    format_instructions: str = FORMAT_INSTRUCTIONS
++    """Format instructions returned to a model that must repair its reply."""
+     pattern = re.compile(r"```(?:json\s+)?(\W.*?)```", re.DOTALL)
+ 
+     def get_format_instructions(self) -> str:
+-        return FORMAT_INSTRUCTIONS
++        return self.format_instructions
++
++    @staticmethod
++    def _is_action(obj: object) -> bool:
++        if isinstance(obj, list):
++            obj = obj[0] if obj else None
++        return isinstance(obj, dict) and "action" in obj
+ 
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         try:
++            found = find_fenced_json(text, self._is_action, strict=False)
+             action_match = self.pattern.search(text)
+-            if action_match is not None:
+-                response = json.loads(action_match.group(1).strip(), strict=False)
++            if found is not None or action_match is not None:
++                if found is None:
++                    response = json.loads(action_match.group(1).strip(), strict=False)
++                else:
++                    response = found
+                 if isinstance(response, list):
+                     # gpt turbo frequently ignores the directive to emit a single action
+                     logger.warning("Got multiple action responses: %s", response)
+@@ -57,7 +70,7 @@ class StructuredChatOutputParserWithRetries(AgentOutputParser):
+     """The output fixing parser to use."""
+ 
+     def get_format_instructions(self) -> str:
+-        return FORMAT_INSTRUCTIONS
++        return self.base_parser.get_format_instructions()
+ 
+     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
+         try:
+@@ -82,7 +95,9 @@ class StructuredChatOutputParserWithRetries(AgentOutputParser):
+             output_fixing_parser = OutputFixingParser.from_llm(
+                 llm=llm, parser=base_parser
+             )
+-            return cls(output_fixing_parser=output_fixing_parser)
++            return cls(
++                base_parser=base_parser, output_fixing_parser=output_fixing_parser
++            )
+         elif base_parser is not None:
+             return cls(base_parser=base_parser)
+         else:

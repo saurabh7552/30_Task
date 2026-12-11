@@ -1,0 +1,50 @@
+=== REF ===
+(json_string: 'str', *, parser: 'Callable[[str], Any]' = <function loads at 0x73f759ce31a0>) -> 'dict'
+OK '```json\n{"a": 1}\n```' -> {'a': 1}
+OK '```JSON\n{"a": 1}\n```' -> {'a': 1}
+OK '```Json\n{"a": 1}\n```' -> {'a': 1}
+OK '```json\r\n{"a": 1}\r\n```' -> {'a': 1}
+OK '```JSON\r\n{"a": 1}\r\n```' -> {'a': 1}
+OK 'Text ```json\n{"a": 1}\n``` trailing ```other```' -> {'a': 1}
+OK '```python\nx=1\n```\n```json\n{"a": 2}\n```' -> {'a': 2}
+OK '```json\n{"a": 2}\n```\n```json\n{"b": 3}\n```' -> {'a': 2}
+OK '```\n{"a": 1}\n```' -> {'a': 1}
+OK '```JSON \n{"a": 1}\n```' -> {'a': 1}
+FAIL '```jsonfoo\n{"a": 1}\n```' -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+OK '{"a": 1}' -> {'a': 1}
+OK '```json\n{"x": "a ``` inside"}\n```' -> {'x': 'a ``` inside'}
+OK 'prefix ```json\n{"a": 1} ``` suffix ```json\n{"b": 2} ```' -> {'a': 1}
+=== REPO ===
+(json_string: 'str', *, parser: 'Callable[[str], Any]' = <function loads at 0x75a3480f49a0>) -> 'dict'
+OK '```json\n{"a": 1}\n```' -> {'a': 1}
+FAIL '```JSON\n{"a": 1}\n```' -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+FAIL '```Json\n{"a": 1}\n```' -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+OK '```json\r\n{"a": 1}\r\n```' -> {'a': 1}
+FAIL '```JSON\r\n{"a": 1}\r\n```' -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+FAIL 'Text ```json\n{"a": 1}\n``` trailing ```other```' -> JSONDecodeError: Extra data: line 2 column 1 (char 9)
+FAIL '```python\nx=1\n```\n```json\n{"a": 2}\n```' -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+FAIL '```json\n{"a": 2}\n```\n```json\n{"b": 3}\n```' -> JSONDecodeError: Extra data: line 2 column 1 (char 9)
+OK '```\n{"a": 1}\n```' -> {'a': 1}
+FAIL '```JSON \n{"a": 1}\n```' -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+FAIL '```jsonfoo\n{"a": 1}\n```' -> JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+OK '{"a": 1}' -> {'a': 1}
+OK '```json\n{"x": "a ``` inside"}\n```' -> {'x': 'a ``` inside'}
+FAIL 'prefix ```json\n{"a": 1} ``` suffix ```json\n{"b": 2} ```' -> JSONDecodeError: Extra data: line 1 column 10 (char 9)
+=== REF fence2 ===
+find (text: 'str', accept: 'Callable[[Any], bool]' = <function <lambda> at 0x78c2743d77e0>, *, strict: 'bool' = True, massage: 'bool' = False) -> 'Optional[Any]'
+iter (text: 'str') -> 'Iterator[str]'
+bodies '```json\n{"a": 1}\n```' -> ['{"a": 1}']
+find '```json\n{"a": 1}\n```' -> {'a': 1}
+bodies 'Text ```python\nx\n``` then ```json\n{"a": 1}\n```' -> ['python\nx', 'python\nx\n``` then', 'python\nx\n``` then ```json\n{"a": 1}', 'then', 'then ```json\n{"a": 1}', '{"a": 1}']
+find 'Text ```python\nx\n``` then ```json\n{"a": 1}\n```' -> {'a': 1}
+bodies '```json\n{"a": 1}\n```\n```json\n{"b": 2}\n```' -> ['{"a": 1}', '{"a": 1}\n```', '{"a": 1}\n```\n```json\n{"b": 2}', '', '```json\n{"b": 2}', '{"b": 2}']
+find '```json\n{"a": 1}\n```\n```json\n{"b": 2}\n```' -> {'a': 1}
+bodies '```json\n{"x": "a ``` inside"}\n``` end' -> ['{"x": "a', '{"x": "a ``` inside"}', 'inside"}']
+find '```json\n{"x": "a ``` inside"}\n``` end' -> {'x': 'a ``` inside'}
+bodies '```JSON\n{"a": 1}\n```' -> ['{"a": 1}']
+find '```JSON\n{"a": 1}\n```' -> {'a': 1}
+=== REPO fence2 (should fail import) ===
+Traceback (most recent call last):
+  File "/tmp/probe_fence2.py", line 2, in <module>
+    from langchain.output_parsers.json import find_fenced_json, iter_fenced_bodies
+ImportError: cannot import name 'find_fenced_json' from 'langchain.output_parsers.json' (/workspace/repo/langchain/output_parsers/json.py)

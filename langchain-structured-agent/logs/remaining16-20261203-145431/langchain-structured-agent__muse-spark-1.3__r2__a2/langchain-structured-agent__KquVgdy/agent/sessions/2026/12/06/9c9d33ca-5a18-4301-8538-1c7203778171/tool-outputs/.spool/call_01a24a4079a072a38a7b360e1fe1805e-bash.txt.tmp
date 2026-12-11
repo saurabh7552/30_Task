@@ -1,0 +1,215 @@
+Fix methods: ['Config', 'InputType', 'OutputType', 'abatch', 'ainvoke', 'aparse', 'aparse_result', 'astream', 'astream_log', 'atransform', 'batch', 'bind', 'config_schema', 'config_specs', 'configurable_alternatives', 'configurable_fields', 'construct', 'copy', 'dict', 'from_llm', 'from_orm', 'get_format_instructions', 'get_input_schema', 'get_lc_namespace', 'get_output_schema', 'input_schema', 'invoke', 'is_lc_serializable', 'json', 'lc_attributes', 'lc_id', 'lc_secrets', 'map', 'output_schema', 'parse', 'parse_file', 'parse_obj', 'parse_raw', 'parse_result', 'parse_with_prompt', 'schema', 'schema_json', 'stream', 'to_json', 'to_json_not_implemented', 'transform', 'update_forward_refs', 'validate', 'with_config', 'with_fallbacks', 'with_listeners', 'with_retry', 'with_types']
+init sig: (self, **kwargs: Any) -> None
+fields: ['parser', 'retry_chain', 'max_retries']
+ 26           0 RESUME                   0
+
+ 27           2 LOAD_CONST               1 (0)
+              4 STORE_FAST               2 (retries)
+
+ 28           6 LOAD_FAST                2 (retries)
+              8 LOAD_FAST                0 (self)
+             10 LOAD_ATTR                0 (max_retries)
+             20 COMPARE_OP               1 (<=)
+             26 POP_JUMP_FORWARD_IF_FALSE   144 (to 316)
+
+ 29     >>   28 NOP
+
+ 30          30 LOAD_FAST                0 (self)
+             32 LOAD_ATTR                1 (parser)
+             42 LOAD_METHOD              2 (parse)
+             64 LOAD_FAST                1 (completion)
+             66 PRECALL                  1
+             70 CALL                     1
+             80 RETURN_VALUE
+        >>   82 PUSH_EXC_INFO
+
+ 31          84 LOAD_GLOBAL              6 (OutputParserException)
+             96 CHECK_EXC_MATCH
+             98 POP_JUMP_FORWARD_IF_FALSE    93 (to 286)
+            100 STORE_FAST               3 (e)
+
+ 32         102 LOAD_FAST                2 (retries)
+            104 LOAD_FAST                0 (self)
+            106 LOAD_ATTR                0 (max_retries)
+            116 COMPARE_OP               2 (==)
+            122 POP_JUMP_FORWARD_IF_FALSE     2 (to 128)
+
+ 33         124 LOAD_FAST                3 (e)
+            126 RAISE_VARARGS            1
+
+ 35     >>  128 LOAD_FAST                2 (retries)
+            130 LOAD_CONST               2 (1)
+            132 BINARY_OP               13 (+=)
+            136 STORE_FAST               2 (retries)
+
+ 36         138 LOAD_FAST                0 (self)
+            140 LOAD_ATTR                4 (retry_chain)
+            150 LOAD_METHOD              5 (run)
+            172 LOAD_FAST                0 (self)
+            174 LOAD_ATTR                1 (parser)
+            184 LOAD_METHOD              6 (get_format_instructions)
+            206 PRECALL                  0
+            210 CALL                     0
+            220 LOAD_FAST                1 (completion)
+            222 LOAD_GLOBAL             15 (NULL + repr)
+            234 LOAD_FAST                3 (e)
+            236 PRECALL                  1
+            240 CALL                     1
+            250 KW_NAMES                 3
+            252 PRECALL                  3
+            256 CALL                     3
+            266 STORE_FAST               1 (completion)
+            268 POP_EXCEPT
+            270 LOAD_CONST               0 (None)
+            272 STORE_FAST               3 (e)
+            274 DELETE_FAST              3 (e)
+            276 JUMP_FORWARD             8 (to 294)
+        >>  278 LOAD_CONST               0 (None)
+            280 STORE_FAST               3 (e)
+            282 DELETE_FAST              3 (e)
+            284 RERAISE                  1
+
+ 31     >>  286 RERAISE                  0
+        >>  288 COPY                     3
+            290 POP_EXCEPT
+            292 RERAISE                  1
+
+ 28     >>  294 LOAD_FAST                2 (retries)
+            296 LOAD_FAST                0 (self)
+            298 LOAD_ATTR                0 (max_retries)
+            308 COMPARE_OP               1 (<=)
+            314 POP_JUMP_BACKWARD_IF_TRUE   144 (to 28)
+
+ 37     >>  316 LOAD_GLOBAL              7 (NULL + OutputParserException)
+            328 LOAD_CONST               4 ('Failed to parse')
+            330 PRECALL                  1
+            334 CALL                     1
+            344 RAISE_VARARGS            1
+ExceptionTable:
+  30 to 78 -> 82 [0]
+  82 to 100 -> 288 [1] lasti
+  102 to 266 -> 278 [1] lasti
+  278 to 286 -> 288 [1] lasti
+---from_llm---
+ 20           0 RESUME                   0
+
+ 22           2 LOAD_CONST               1 (0)
+              4 LOAD_CONST               2 (('LLMChain',))
+              6 IMPORT_NAME              0 (langchain.chains.llm)
+              8 IMPORT_FROM              1 (LLMChain)
+             10 STORE_FAST               5 (LLMChain)
+             12 POP_TOP
+
+ 23          14 PUSH_NULL
+             16 LOAD_FAST                5 (LLMChain)
+             18 LOAD_FAST                1 (llm)
+             20 LOAD_FAST                3 (prompt)
+             22 KW_NAMES                 3
+             24 PRECALL                  2
+             28 CALL                     2
+             38 STORE_FAST               6 (chain)
+
+ 24          40 PUSH_NULL
+             42 LOAD_FAST                0 (cls)
+             44 LOAD_FAST                2 (parser)
+             46 LOAD_FAST                6 (chain)
+             48 LOAD_FAST                4 (max_retries)
+             50 KW_NAMES                 4
+             52 PRECALL                  3
+             56 CALL                     3
+             66 RETURN_VALUE
+===REPO FIX PARSE===
+from __future__ import annotations
+
+from typing import Any, TypeVar
+
+from langchain.output_parsers.prompts import NAIVE_FIX_PROMPT
+from langchain.schema import BaseOutputParser, BasePromptTemplate, OutputParserException
+from langchain.schema.language_model import BaseLanguageModel
+
+T = TypeVar("T")
+
+
+class OutputFixingParser(BaseOutputParser[T]):
+    """Wraps a parser and tries to fix parsing errors."""
+
+    @classmethod
+    def is_lc_serializable(cls) -> bool:
+        return True
+
+    parser: BaseOutputParser[T]
+    """The parser to use to parse the output."""
+    # Should be an LLMChain but we want to avoid top-level imports from langchain.chains
+    retry_chain: Any
+    """The LLMChain to use to retry the completion."""
+    max_retries: int = 1
+    """The maximum number of times to retry the parse."""
+
+    @classmethod
+    def from_llm(
+        cls,
+        llm: BaseLanguageModel,
+        parser: BaseOutputParser[T],
+        prompt: BasePromptTemplate = NAIVE_FIX_PROMPT,
+        max_retries: int = 1,
+    ) -> OutputFixingParser[T]:
+        """Create an OutputFixingParser from a language model and a parser.
+
+        Args:
+            llm: llm to use for fixing
+            parser: parser to use for parsing
+            prompt: prompt to use for fixing
+            max_retries: Maximum number of retries to parse.
+
+        Returns:
+            OutputFixingParser
+        """
+        from langchain.chains.llm import LLMChain
+
+        chain = LLMChain(llm=llm, prompt=prompt)
+        return cls(parser=parser, retry_chain=chain, max_retries=max_retries)
+
+    def parse(self, completion: str) -> T:
+        retries = 0
+
+        while retries <= self.max_retries:
+            try:
+                return self.parser.parse(completion)
+            except OutputParserException as e:
+                if retries == self.max_retries:
+                    raise e
+                else:
+                    retries += 1
+                    completion = self.retry_chain.run(
+                        instructions=self.parser.get_format_instructions(),
+                        completion=completion,
+                        error=repr(e),
+                    )
+
+        raise OutputParserException("Failed to parse")
+
+    async def aparse(self, completion: str) -> T:
+        retries = 0
+
+        while retries <= self.max_retries:
+            try:
+                return await self.parser.aparse(completion)
+            except OutputParserException as e:
+                if retries == self.max_retries:
+                    raise e
+                else:
+                    retries += 1
+                    completion = await self.retry_chain.arun(
+                        instructions=self.parser.get_format_instructions(),
+                        completion=completion,
+                        error=repr(e),
+                    )
+
+        raise OutputParserException("Failed to parse")
+
+    def get_format_instructions(self) -> str:
+        return self.parser.get_format_instructions()
+
+    @property
+    def _type(self) -> str:
+        return "output_fixing"

@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from typing import Any, List
+
+from langchain.output_parsers.format_instructions import (
+    STRUCTURED_FORMAT_INSTRUCTIONS,
+    STRUCTURED_FORMAT_SIMPLE_INSTRUCTIONS,
+)
+from langchain.output_parsers.json import parse_and_check_json_markdown
+from langchain.pydantic_v1 import BaseModel
+from langchain.schema import BaseOutputParser
+
+line_template = '\t"{name}": {type}  // {description}'
+
+
+class ResponseSchema(BaseModel):
+    """A schema for a response from a structured output parser."""
+
+    name: str
+    """The name of the schema."""
+    description: str
+    """The description of the schema."""
+    type: str = "string"
+    """The type of the response."""
+
+
+def _get_sub_string(schema: ResponseSchema) -> str:
+    return line_template.format(
+        name=schema.name, description=schema.description, type=schema.type
+    )
+
+
+class StructuredOutputParser(BaseOutputParser):
+    """Parse the output of an LLM call to a structured output."""
+
+    response_schemas: List[ResponseSchema]
+    """The schemas for the response."""
+
+    @classmethod
+    def from_response_schemas(
+        cls, response_schemas: List[ResponseSchema]
+    ) -> StructuredOutputParser:
+        return cls(response_schemas=response_schemas)
+
+    def get_format_instructions(self, only_json: bool = False) -> str:
+        """Get format instructions for the output parser.
+
+        example:
+        ```python
+        from langchain.output_parsers.structured import (
+            StructuredOutputParser, ResponseSchema
+        )
+
+        response_schemas = [
+            ResponseSchema(
+                name="foo",
+                description="a list of strings",
+                type="List[string]"
+                ),
+            ResponseSchema(
+                name="bar",
+                description="a string",
+                type="string"
+                ),
+        ]
+
+        parser = StructuredOutputParser.from_response_schemas(response_schemas)
+
+        print(parser.get_format_instructions())
+
+        output:
+        # The output should be a Markdown code snippet formatted in the following
+        # schema, including the leading and trailing "```json" and "```":
+        #
+        # ```json
+        # {
+        #     "foo": List[string]  // a list of strings
+        #     "bar": string  // a string
+        # }
+        # ```
+
+        Args:
+            only_json (bool): If True, only the json in the Markdown code snippet
+                will be returned, without the introducing text. Defaults to False.
+        """
+        schema_str = "\n".join(
+            [_get_sub_string(schema) for schema in self.response_schemas]
+        )
+        if only_json:
+            return STRUCTURED_FORMAT_SIMPLE_INSTRUCTIONS.format(format=schema_str)
+        else:
+            return STRUCTURED_FORMAT_INSTRUCTIONS.format(format=schema_str)
+
+    def parse(self, text: str) -> Any:
+        expected_keys = [rs.name for rs in self.response_schemas]
+        return parse_and_check_json_markdown(text, expected_keys)
+
+    @property
+    def _type(self) -> str:
+        return "structured"
+=== executor probe ===
+fields: ['memory', 'callbacks', 'callback_manager', 'verbose', 'tags', 'metadata', 'agent', 'tools', 'return_intermediate_steps', 'max_iterations', 'max_execution_time', 'early_stopping_method', 'handle_parsing_errors', 'trim_intermediate_steps']
+['Config', 'InputType', 'OutputType', 'abatch', 'acall', 'ainvoke', 'apply', 'arun', 'astream', 'astream_log', 'atransform', 'batch', 'bind', 'config_schema', 'config_specs', 'configurable_alternatives', 'configurable_fields', 'construct', 'copy', 'dict', 'from_agent_and_tools', 'from_orm', 'get_input_schema', 'get_lc_namespace', 'get_output_schema', 'input_keys', 'input_schema', 'invoke', 'is_lc_serializable', 'iter']
+[]
+_call (self, inputs: 'Dict[str, str]', run_manager: 'Optional[CallbackManagerForChainRun]' = None) -> 'Dict[str, Any]'
+ code names: ('tools', 'get_color_mapping', 'time', '_should_continue', '_take_next_step', 'isinstance', 'AgentFinish', '_return', 'extend', 'len', '_get_tool_return', 'agent', 'return_stopped_response', 'early_stopping_method')
+_acall (self, inputs: 'Dict[str, str]', run_manager: 'Optional[AsyncCallbackManagerForChainRun]' = None) -> 'Dict[str, str]'
+ code names: ('tools', 'get_color_mapping', 'time', 'asyncio_timeout', 'max_execution_time', '_should_continue', '_atake_next_step', 'isinstance', 'AgentFinish', '_areturn', 'extend', 'len', '_get_tool_return', 'agent', 'return_stopped_response', 'early_stopping_method', 'TimeoutError')
+acall (self, inputs: Union[Dict[str, Any], Any], return_only_outputs: bool = False, callbacks: Union[List[langchain.schema.callbacks.base.BaseCallbackHandler], langchain.schema.callbacks.base.BaseCallbackManager, NoneType] = None, *, tags: Optional[List[str]] = None, metadata: Optional[Dict[str, Any]] = None, run_name: Optional[str] = None, include_run_info: bool = False) -> Dict[str, Any]
+ code names: ('prep_inputs', 'AsyncCallbackManager', 'configure', 'callbacks', 'verbose', 'tags', 'metadata', 'inspect', 'signature', '_acall', 'parameters', 'get', 'on_chain_start', 'dumpd', 'BaseException', 'on_chain_error', 'on_chain_end', 'prep_outputs', 'RunInfo', 'run_id')
+_take_next_step (self, name_to_tool_map: 'Dict[str, BaseTool]', color_mapping: 'Dict[str, str]', inputs: 'Dict[str, str]', intermediate_steps: 'List[Tuple[AgentAction, str]]', run_manager: 'Optional[CallbackManagerForChainRun]' = None) -> 'Union[AgentFinish, List[Tuple[AgentAction, str]]]'
+ code names: ('_prepare_intermediate_steps', 'agent', 'plan', 'get_child', 'OutputParserException', 'isinstance', 'handle_parsing_errors', 'bool', 'ValueError', 'str', 'send_to_llm', 'observation', 'llm_output', 'callable', 'AgentAction', 'on_agent_action', 'tool_run_logging_kwargs', 'ExceptionTool', 'run', 'tool_input')
+_atake_next_step (self, name_to_tool_map: 'Dict[str, BaseTool]', color_mapping: 'Dict[str, str]', inputs: 'Dict[str, str]', intermediate_steps: 'List[Tuple[AgentAction, str]]', run_manager: 'Optional[AsyncCallbackManagerForChainRun]' = None) -> 'Union[AgentFinish, List[Tuple[AgentAction, str]]]'
+ code names: ('_prepare_intermediate_steps', 'agent', 'aplan', 'get_child', 'OutputParserException', 'isinstance', 'handle_parsing_errors', 'bool', 'ValueError', 'str', 'send_to_llm', 'observation', 'llm_output', 'callable', 'AgentAction', 'tool_run_logging_kwargs', 'ExceptionTool', 'arun', 'tool_input', 'verbose')

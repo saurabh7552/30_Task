@@ -1,0 +1,61 @@
+12:def initialize_agent(
+13-    tools: Sequence[BaseTool],
+14-    llm: BaseLanguageModel,
+15-    agent: Optional[AgentType] = None,
+16-    callback_manager: Optional[BaseCallbackManager] = None,
+17-    agent_path: Optional[str] = None,
+18-    agent_kwargs: Optional[dict] = None,
+19-    *,
+20-    tags: Optional[Sequence[str]] = None,
+21-    **kwargs: Any,
+22-) -> AgentExecutor:
+23-    """Load an agent executor given tools and LLM.
+24-
+25-    Args:
+26-        tools: List of tools this agent has access to.
+27-        llm: Language model to use as the agent.
+28-        agent: Agent type to use. If None and agent_path is also None, will default to
+29-            AgentType.ZERO_SHOT_REACT_DESCRIPTION.
+30-        callback_manager: CallbackManager to use. Global callback manager is used if
+31-            not provided. Defaults to None.
+32-        agent_path: Path to serialized agent to use.
+33-        agent_kwargs: Additional keyword arguments to pass to the underlying agent
+34-        tags: Tags to apply to the traced runs.
+35-        **kwargs: Additional keyword arguments passed to the agent executor
+36-
+37-    Returns:
+38-        An agent executor
+39-    """
+40-    tags_ = list(tags) if tags else []
+41-    if agent is None and agent_path is None:
+42-        agent = AgentType.ZERO_SHOT_REACT_DESCRIPTION
+43-    if agent is not None and agent_path is not None:
+44-        raise ValueError(
+45-            "Both `agent` and `agent_path` are specified, "
+46-            "but at most only one should be."
+47-        )
+48-    if agent is not None:
+49-        if agent not in AGENT_TO_CLASS:
+50-            raise ValueError(
+51-                f"Got unknown agent type: {agent}. "
+52-                f"Valid types are: {AGENT_TO_CLASS.keys()}."
+53-            )
+54-        tags_.append(agent.value if isinstance(agent, AgentType) else agent)
+55-        agent_cls = AGENT_TO_CLASS[agent]
+56-        agent_kwargs = agent_kwargs or {}
+57-        agent_obj = agent_cls.from_llm_and_tools(
+58-            llm, tools, callback_manager=callback_manager, **agent_kwargs
+59-        )
+60-    elif agent_path is not None:
+61-        agent_obj = load_agent(
+62-            agent_path, llm=llm, tools=tools, callback_manager=callback_manager
+63-        )
+64-        try:
+65-            # TODO: Add tags from the serialized object directly.
+66-            tags_.append(agent_obj._agent_type)
+67-        except NotImplementedError:
+68-            pass
+69-    else:
+70-        raise ValueError(
+71-            "Somehow both `agent` and `agent_path` are None, "
+72-            "this should never happen."

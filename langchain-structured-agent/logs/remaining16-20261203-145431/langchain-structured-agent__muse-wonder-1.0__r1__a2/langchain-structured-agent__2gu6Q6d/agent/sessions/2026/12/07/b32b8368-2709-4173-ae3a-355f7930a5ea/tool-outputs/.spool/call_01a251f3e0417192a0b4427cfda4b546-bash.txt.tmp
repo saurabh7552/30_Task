@@ -1,0 +1,45 @@
+_PY_CONSTANTS {'True': 'true', 'False': 'false', 'None': 'null'}
+_IDENT re.compile('[A-Za-z_$][A-Za-z0-9_$]*')
+_TRAILING_COMMA re.compile('("(?:[^"\\\\]|\\\\.)*")|,(\\s*[}\\]])', re.DOTALL)
+'{"a": True}' repair-> '{"a": true}'
+ lenient-> {'a': True}
+ lenient strictFalse-> {'a': True}
+"{'a': 'b'}" repair-> '{"a": "b"}'
+ lenient-> {'a': 'b'}
+ lenient strictFalse-> {'a': 'b'}
+'{a: 1}' repair-> '{"a": 1}'
+ lenient-> {'a': 1}
+ lenient strictFalse-> {'a': 1}
+'{"a":1,}' repair-> '{"a":1}'
+ lenient-> {'a': 1}
+ lenient strictFalse-> {'a': 1}
+'{"a":1} // hi' repair-> '{"a":1} '
+ lenient-> {'a': 1}
+ lenient strictFalse-> {'a': 1}
+'{/*x*/"a":1}' repair-> '{ "a":1}'
+ lenient-> {'a': 1}
+ lenient strictFalse-> {'a': 1}
+'{"a": undefined}' repair-> '{"a": undefined}'
+ lenient EXC JSONDecodeError Expecting value: line 1 column 7 (char 6)
+ lenientF EXC JSONDecodeError Expecting value: line 1 column 7 (char 6)
+'{"a": "True"}' repair-> '{"a": "True"}'
+ lenient-> {'a': 'True'}
+ lenient strictFalse-> {'a': 'True'}
+"{'a':'it\\'s'}" repair-> '{"a":"it\'s"}'
+ lenient-> {'a': "it's"}
+ lenient strictFalse-> {'a': "it's"}
+'{"a":1} extra' repair-> '{"a":1} extra'
+ lenient EXC JSONDecodeError Extra data: line 1 column 9 (char 8)
+ lenientF EXC JSONDecodeError Extra data: line 1 column 9 (char 8)
+'[1,2,]' repair-> '[1,2]'
+ lenient-> [1, 2]
+ lenient strictFalse-> [1, 2]
+'{"a": None, "b": False}' repair-> '{"a": null, "b": false}'
+ lenient-> {'a': None, 'b': False}
+ lenient strictFalse-> {'a': None, 'b': False}
+'not json' repair-> 'not json'
+ lenient EXC JSONDecodeError Expecting value: line 1 column 1 (char 0)
+ lenientF EXC JSONDecodeError Expecting value: line 1 column 1 (char 0)
+'{"a":1}' repair-> '{"a":1}'
+ lenient-> {'a': 1}
+ lenient strictFalse-> {'a': 1}

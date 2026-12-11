@@ -1,0 +1,114 @@
+=== REF ===
+REPAIR "{'a': 1}" -> '{"a": 1}'
+  loads -> {'a': 1}
+REPAIR '{"a": 1,}' -> '{"a": 1}'
+  loads -> {'a': 1}
+REPAIR '{"a": True}' -> '{"a": true}'
+  loads -> {'a': True}
+REPAIR '{"a": None}' -> '{"a": null}'
+  loads -> {'a': None}
+REPAIR '{"a": undefined}' -> '{"a": undefined}'
+  loads FAIL JSONDecodeError
+REPAIR '{a: 1}' -> '{"a": 1}'
+  loads -> {'a': 1}
+REPAIR '{"a": 1, "b": 2,}' -> '{"a": 1, "b": 2}'
+  loads -> {'a': 1, 'b': 2}
+REPAIR '{"a": /* comment */ 1}' -> '{"a":   1}'
+  loads -> {'a': 1}
+REPAIR '{"a": 1 // comment\n}' -> '{"a": 1 \n}'
+  loads -> {'a': 1}
+REPAIR "{'a': 'it\\'s'}" -> '{"a": "it\'s"}'
+  loads -> {'a': "it's"}
+REPAIR '{"x": "a ``` inside"}' -> '{"x": "a ``` inside"}'
+  loads -> {'x': 'a ``` inside'}
+REPAIR "{a: 'hi', b: None,}" -> '{"a": "hi", "b": null}'
+  loads -> {'a': 'hi', 'b': None}
+REPAIR '{"a": NaN}' -> '{"a": NaN}'
+  loads -> {'a': nan}
+REPAIR '{"a": [1, 2,]}' -> '{"a": [1, 2]}'
+  loads -> {'a': [1, 2]}
+REPAIR "{'a': True, 'b': False, 'c': None}" -> '{"a": true, "b": false, "c": null}'
+  loads -> {'a': True, 'b': False, 'c': None}
+REPAIR '{"a": "he\\"llo"}' -> '{"a": "he\\"llo"}'
+  loads -> {'a': 'he"llo'}
+REPAIR "'single'" -> '"single"'
+  loads -> 'single'
+REPAIR '"double"' -> '"double"'
+  loads -> 'double'
+REPAIR '{unquoted: 1}' -> '{"unquoted": 1}'
+  loads -> {'unquoted': 1}
+REPAIR '{"a": 1, /* c */ "b": 2}' -> '{"a": 1,   "b": 2}'
+  loads -> {'a': 1, 'b': 2}
+REPAIR '{"a":1}// trailing' -> '{"a":1}'
+  loads -> {'a': 1}
+REPAIR '{\'a\': \'b"c\'}' -> '{"a": "b\\"c"}'
+  loads -> {'a': 'b"c'}
+REPAIR '{"a": "line\nbreak"}' -> '{"a": "line\nbreak"}'
+  loads FAIL JSONDecodeError
+FENCED '```json\n{"a": 1}\n```' bodies=['{"a": 1}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED '```JSON\n{"a": 1}\n```' bodies=['{"a": 1}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED 'Text ```python\nx\n``` then ```json\n{"a": 1}\n```' bodies=['python\nx', 'python\nx\n``` then', 'python\nx\n``` then ```json\n{"a": 1}', 'then', 'then ```json\n{"a": 1}', '{"a": 1}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED '```json\n{"a": 1}\n```\n```json\n{"b": 2}\n```' bodies=['{"a": 1}', '{"a": 1}\n```', '{"a": 1}\n```\n```json\n{"b": 2}', '', '```json\n{"b": 2}', '{"b": 2}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED '```json\n{"x": "a ``` inside"}\n``` end' bodies=['{"x": "a', '{"x": "a ``` inside"}', 'inside"}'] find={'x': 'a ``` inside'}
+ parse: {'x': 'a ``` inside'}
+=== REPO ===
+REPAIR "{'a': 1}" -> '{"a": 1}'
+  loads -> {'a': 1}
+REPAIR '{"a": 1,}' -> '{"a": 1}'
+  loads -> {'a': 1}
+REPAIR '{"a": True}' -> '{"a": true}'
+  loads -> {'a': True}
+REPAIR '{"a": None}' -> '{"a": null}'
+  loads -> {'a': None}
+REPAIR '{"a": undefined}' -> '{"a": undefined}'
+  loads FAIL JSONDecodeError
+REPAIR '{a: 1}' -> '{"a": 1}'
+  loads -> {'a': 1}
+REPAIR '{"a": 1, "b": 2,}' -> '{"a": 1, "b": 2}'
+  loads -> {'a': 1, 'b': 2}
+REPAIR '{"a": /* comment */ 1}' -> '{"a":   1}'
+  loads -> {'a': 1}
+REPAIR '{"a": 1 // comment\n}' -> '{"a": 1 \n}'
+  loads -> {'a': 1}
+REPAIR "{'a': 'it\\'s'}" -> '{"a": "it\'s"}'
+  loads -> {'a': "it's"}
+REPAIR '{"x": "a ``` inside"}' -> '{"x": "a ``` inside"}'
+  loads -> {'x': 'a ``` inside'}
+REPAIR "{a: 'hi', b: None,}" -> '{"a": "hi", "b": null}'
+  loads -> {'a': 'hi', 'b': None}
+REPAIR '{"a": NaN}' -> '{"a": NaN}'
+  loads -> {'a': nan}
+REPAIR '{"a": [1, 2,]}' -> '{"a": [1, 2]}'
+  loads -> {'a': [1, 2]}
+REPAIR "{'a': True, 'b': False, 'c': None}" -> '{"a": true, "b": false, "c": null}'
+  loads -> {'a': True, 'b': False, 'c': None}
+REPAIR '{"a": "he\\"llo"}' -> '{"a": "he\\"llo"}'
+  loads -> {'a': 'he"llo'}
+REPAIR "'single'" -> '"single"'
+  loads -> 'single'
+REPAIR '"double"' -> '"double"'
+  loads -> 'double'
+REPAIR '{unquoted: 1}' -> '{"unquoted": 1}'
+  loads -> {'unquoted': 1}
+REPAIR '{"a": 1, /* c */ "b": 2}' -> '{"a": 1,   "b": 2}'
+  loads -> {'a': 1, 'b': 2}
+REPAIR '{"a":1}// trailing' -> '{"a":1}'
+  loads -> {'a': 1}
+REPAIR '{\'a\': \'b"c\'}' -> '{"a": "b\\"c"}'
+  loads -> {'a': 'b"c'}
+REPAIR '{"a": "line\nbreak"}' -> '{"a": "line\nbreak"}'
+  loads FAIL JSONDecodeError
+FENCED '```json\n{"a": 1}\n```' bodies=['{"a": 1}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED '```JSON\n{"a": 1}\n```' bodies=['{"a": 1}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED 'Text ```python\nx\n``` then ```json\n{"a": 1}\n```' bodies=['python\nx', 'python\nx\n``` then', 'python\nx\n``` then ```json\n{"a": 1}', 'then', 'then ```json\n{"a": 1}', '{"a": 1}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED '```json\n{"a": 1}\n```\n```json\n{"b": 2}\n```' bodies=['{"a": 1}', '{"a": 1}\n```', '{"a": 1}\n```\n```json\n{"b": 2}', '', '```json\n{"b": 2}', '{"b": 2}'] find={'a': 1}
+ parse: {'a': 1}
+FENCED '```json\n{"x": "a ``` inside"}\n``` end' bodies=['{"x": "a', '{"x": "a ``` inside"}', 'inside"}'] find={'x': 'a ``` inside'}
+ parse: {'x': 'a ``` inside'}

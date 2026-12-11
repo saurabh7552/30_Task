@@ -1,0 +1,281 @@
+---parse_and_check---
+154           0 RESUME                   0
+
+155           2 NOP
+
+156           4 LOAD_GLOBAL              1 (NULL + parse_json_markdown)
+             16 LOAD_FAST                0 (text)
+             18 PRECALL                  1
+             22 CALL                     1
+             32 STORE_FAST               2 (json_obj)
+             34 JUMP_FORWARD            41 (to 118)
+        >>   36 PUSH_EXC_INFO
+
+157          38 LOAD_GLOBAL              2 (json)
+             50 LOAD_ATTR                2 (JSONDecodeError)
+             60 CHECK_EXC_MATCH
+             62 POP_JUMP_FORWARD_IF_FALSE    23 (to 110)
+             64 STORE_FAST               3 (e)
+
+158          66 LOAD_GLOBAL              7 (NULL + OutputParserException)
+             78 LOAD_CONST               1 ('Got invalid JSON object. Error: ')
+             80 LOAD_FAST                3 (e)
+             82 FORMAT_VALUE             0
+             84 BUILD_STRING             2
+             86 PRECALL                  1
+             90 CALL                     1
+            100 RAISE_VARARGS            1
+        >>  102 LOAD_CONST               0 (None)
+            104 STORE_FAST               3 (e)
+            106 DELETE_FAST              3 (e)
+            108 RERAISE                  1
+
+157     >>  110 RERAISE                  0
+        >>  112 COPY                     3
+            114 POP_EXCEPT
+            116 RERAISE                  1
+
+159     >>  118 LOAD_FAST                1 (expected_keys)
+            120 GET_ITER
+        >>  122 FOR_ITER                27 (to 178)
+            124 STORE_FAST               4 (key)
+
+160         126 LOAD_FAST                4 (key)
+            128 LOAD_FAST                2 (json_obj)
+            130 CONTAINS_OP              1
+            132 POP_JUMP_FORWARD_IF_FALSE    21 (to 176)
+
+161         134 LOAD_GLOBAL              7 (NULL + OutputParserException)
+            146 LOAD_CONST               2 ('Got invalid return object. Expected key `')
+            148 LOAD_FAST                4 (key)
+            150 FORMAT_VALUE             0
+            152 LOAD_CONST               3 ('` to be present, but got ')
+            154 LOAD_FAST                2 (json_obj)
+            156 FORMAT_VALUE             0
+            158 BUILD_STRING             4
+            160 PRECALL                  1
+            164 CALL                     1
+            174 RAISE_VARARGS            1
+
+160     >>  176 JUMP_BACKWARD           28 (to 122)
+
+162     >>  178 LOAD_FAST                2 (json_obj)
+            180 RETURN_VALUE
+ExceptionTable:
+  4 to 32 -> 36 [0]
+  36 to 64 -> 112 [1] lasti
+  66 to 100 -> 102 [1] lasti
+  102 to 110 -> 112 [1] lasti
+---parse_partial---
+ 23           0 RESUME                   0
+
+ 24           2 NOP
+
+ 25           4 LOAD_GLOBAL              1 (NULL + json)
+             16 LOAD_ATTR                1 (loads)
+             26 LOAD_FAST                0 (s)
+             28 LOAD_FAST                1 (strict)
+             30 KW_NAMES                 1
+             32 PRECALL                  2
+             36 CALL                     2
+             46 RETURN_VALUE
+        >>   48 PUSH_EXC_INFO
+
+ 26          50 LOAD_GLOBAL              0 (json)
+             62 LOAD_ATTR                2 (JSONDecodeError)
+             72 CHECK_EXC_MATCH
+             74 POP_JUMP_FORWARD_IF_FALSE     3 (to 82)
+             76 POP_TOP
+
+ 27          78 POP_EXCEPT
+             80 JUMP_FORWARD             4 (to 90)
+
+ 26     >>   82 RERAISE                  0
+        >>   84 COPY                     3
+             86 POP_EXCEPT
+             88 RERAISE                  1
+
+ 28     >>   90 LOAD_CONST               2 ('')
+             92 STORE_FAST               2 (new_s)
+
+ 29          94 BUILD_LIST               0
+             96 STORE_FAST               3 (stack)
+
+ 30          98 LOAD_CONST               3 (False)
+            100 STORE_FAST               4 (is_inside_string)
+
+ 31         102 LOAD_CONST               3 (False)
+            104 STORE_FAST               5 (escaped)
+
+ 32         106 LOAD_FAST                0 (s)
+            108 GET_ITER
+        >>  110 FOR_ITER               161 (to 434)
+            112 STORE_FAST               6 (char)
+
+ 33         114 LOAD_FAST                4 (is_inside_string)
+            116 POP_JUMP_FORWARD_IF_FALSE    35 (to 188)
+
+ 34         118 LOAD_FAST                6 (char)
+            120 LOAD_CONST               4 ('"')
+            122 COMPARE_OP               2 (==)
+            128 POP_JUMP_FORWARD_IF_FALSE     5 (to 140)
+            130 LOAD_FAST                5 (escaped)
+            132 POP_JUMP_FORWARD_IF_TRUE     3 (to 140)
+
+ 35         134 LOAD_CONST               3 (False)
+            136 STORE_FAST               4 (is_inside_string)
+            138 JUMP_FORWARD           141 (to 422)
+
+ 36     >>  140 LOAD_FAST                6 (char)
+            142 LOAD_CONST               5 ('\n')
+            144 COMPARE_OP               2 (==)
+            150 POP_JUMP_FORWARD_IF_FALSE     5 (to 162)
+            152 LOAD_FAST                5 (escaped)
+            154 POP_JUMP_FORWARD_IF_TRUE     3 (to 162)
+
+ 37         156 LOAD_CONST               6 ('\\n')
+            158 STORE_FAST               6 (char)
+            160 JUMP_FORWARD           130 (to 422)
+
+ 38     >>  162 LOAD_FAST                6 (char)
+            164 LOAD_CONST               7 ('\\')
+            166 COMPARE_OP               2 (==)
+            172 POP_JUMP_FORWARD_IF_FALSE     4 (to 182)
+
+ 39         174 LOAD_FAST                5 (escaped)
+            176 UNARY_NOT
+            178 STORE_FAST               5 (escaped)
+            180 JUMP_FORWARD           120 (to 422)
+
+ 41     >>  182 LOAD_CONST               3 (False)
+            184 STORE_FAST               5 (escaped)
+            186 JUMP_FORWARD           117 (to 422)
+
+ 42     >>  188 LOAD_FAST                6 (char)
+            190 LOAD_CONST               4 ('"')
+            192 COMPARE_OP               2 (==)
+            198 POP_JUMP_FORWARD_IF_FALSE     5 (to 210)
+
+ 43         200 LOAD_CONST               8 (True)
+            202 STORE_FAST               4 (is_inside_string)
+
+ 44         204 LOAD_CONST               3 (False)
+            206 STORE_FAST               5 (escaped)
+            208 JUMP_FORWARD           106 (to 422)
+
+ 45     >>  210 LOAD_FAST                6 (char)
+            212 LOAD_CONST               9 ('{')
+            214 COMPARE_OP               2 (==)
+            220 POP_JUMP_FORWARD_IF_FALSE    22 (to 266)
+
+ 46         222 LOAD_FAST                3 (stack)
+            224 LOAD_METHOD              3 (append)
+            246 LOAD_CONST              10 ('}')
+            248 PRECALL                  1
+            252 CALL                     1
+            262 POP_TOP
+            264 JUMP_FORWARD            78 (to 422)
+
+ 47     >>  266 LOAD_FAST                6 (char)
+            268 LOAD_CONST              11 ('[')
+            270 COMPARE_OP               2 (==)
+            276 POP_JUMP_FORWARD_IF_FALSE    22 (to 322)
+
+ 48         278 LOAD_FAST                3 (stack)
+            280 LOAD_METHOD              3 (append)
+            302 LOAD_CONST              12 (']')
+            304 PRECALL                  1
+            308 CALL                     1
+            318 POP_TOP
+            320 JUMP_FORWARD            50 (to 422)
+
+ 49     >>  322 LOAD_FAST                6 (char)
+            324 LOAD_CONST              10 ('}')
+            326 COMPARE_OP               2 (==)
+            332 POP_JUMP_FORWARD_IF_TRUE     6 (to 346)
+            334 LOAD_FAST                6 (char)
+            336 LOAD_CONST              12 (']')
+            338 COMPARE_OP               2 (==)
+            344 POP_JUMP_FORWARD_IF_FALSE    38 (to 422)
+
+ 50     >>  346 LOAD_FAST                3 (stack)
+            348 POP_JUMP_FORWARD_IF_FALSE    33 (to 416)
+            350 LOAD_FAST                3 (stack)
+            352 LOAD_CONST              13 (-1)
+            354 BINARY_SUBSCR
+            364 LOAD_FAST                6 (char)
+            366 COMPARE_OP               2 (==)
+            372 POP_JUMP_FORWARD_IF_FALSE    21 (to 416)
+
+ 51         374 LOAD_FAST                3 (stack)
+            376 LOAD_METHOD              4 (pop)
+            398 PRECALL                  0
+            402 CALL                     0
+            412 POP_TOP
+            414 JUMP_FORWARD             3 (to 422)
+
+ 53     >>  416 POP_TOP
+            418 LOAD_CONST               0 (None)
+            420 RETURN_VALUE
+
+ 54     >>  422 LOAD_FAST                2 (new_s)
+            424 LOAD_FAST                6 (char)
+            426 BINARY_OP               13 (+=)
+            430 STORE_FAST               2 (new_s)
+            432 JUMP_BACKWARD          162 (to 110)
+
+ 55     >>  434 LOAD_FAST                4 (is_inside_string)
+            436 POP_JUMP_FORWARD_IF_FALSE     5 (to 448)
+
+ 56         438 LOAD_FAST                2 (new_s)
+            440 LOAD_CONST               4 ('"')
+            442 BINARY_OP               13 (+=)
+            446 STORE_FAST               2 (new_s)
+
+ 57     >>  448 LOAD_GLOBAL             11 (NULL + reversed)
+            460 LOAD_FAST                3 (stack)
+            462 PRECALL                  1
+            466 CALL                     1
+            476 GET_ITER
+        >>  478 FOR_ITER                 7 (to 494)
+            480 STORE_FAST               7 (closing_char)
+
+ 58         482 LOAD_FAST                2 (new_s)
+            484 LOAD_FAST                7 (closing_char)
+            486 BINARY_OP               13 (+=)
+            490 STORE_FAST               2 (new_s)
+            492 JUMP_BACKWARD            8 (to 478)
+
+ 59     >>  494 NOP
+
+ 60         496 LOAD_GLOBAL              1 (NULL + json)
+            508 LOAD_ATTR                1 (loads)
+            518 LOAD_FAST                2 (new_s)
+            520 LOAD_FAST                1 (strict)
+            522 KW_NAMES                 1
+            524 PRECALL                  2
+            528 CALL                     2
+            538 RETURN_VALUE
+        >>  540 PUSH_EXC_INFO
+
+ 61         542 LOAD_GLOBAL              0 (json)
+            554 LOAD_ATTR                2 (JSONDecodeError)
+            564 CHECK_EXC_MATCH
+            566 POP_JUMP_FORWARD_IF_FALSE     4 (to 576)
+            568 POP_TOP
+
+ 62         570 POP_EXCEPT
+            572 LOAD_CONST               0 (None)
+            574 RETURN_VALUE
+
+ 61     >>  576 RERAISE                  0
+        >>  578 COPY                     3
+            580 POP_EXCEPT
+            582 RERAISE                  1
+ExceptionTable:
+  4 to 44 -> 48 [0]
+  48 to 76 -> 84 [1] lasti
+  82 to 82 -> 84 [1] lasti
+  496 to 536 -> 540 [0]
+  540 to 568 -> 578 [1] lasti
+  576 to 576 -> 578 [1] lasti

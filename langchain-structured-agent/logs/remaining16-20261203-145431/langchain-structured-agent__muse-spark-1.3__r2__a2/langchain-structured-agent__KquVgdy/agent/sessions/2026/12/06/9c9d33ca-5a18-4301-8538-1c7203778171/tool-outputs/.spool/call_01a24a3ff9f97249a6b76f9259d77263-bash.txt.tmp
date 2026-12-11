@@ -1,0 +1,154 @@
+SCOP fields: {'format_instructions': ModelField(name='format_instructions', type=str, required=False, default='Use a json blob to specify a tool by providing an action key (tool name) and an action_input key (tool input).\n\nValid "action" values: "Final Answer" or {tool_names}\n\nProvide only ONE action per $JSON_BLOB, as shown:\n\n```\n{{{{\n  "action": $TOOL_NAME,\n  "action_input": $INPUT\n}}}}\n```\n\nFollow this format:\n\nQuestion: input question to answer\nThought: consider previous and subsequent steps\nAction:\n```\n$JSON_BLOB\n```\nObservation: action result\n... (repeat Thought/Action/Observation N times)\nThought: I know what to respond\nAction:\n```\n{{{{\n  "action": "Final Answer",\n  "action_input": "Final response to human"\n}}}}\n```'), 'pattern': ModelField(name='pattern', type=Pattern, required=False, default=re.compile('```(?:json\\s+)?(\\W.*?)```', re.DOTALL))}
+Use a json blob to specify a tool by providing an action key (tool name) and an action_input key (tool input).
+
+Valid "action" values: "Final Answer" or {tool_names}
+
+Provide only ONE action per $JSON
+pattern default: re.compile('```(?:json\\s+)?(\\W.*?)```', re.DOTALL)
+---SCOP parse dis---
+ 29           0 RESUME                   0
+
+ 30           2 NOP
+
+ 31           4 LOAD_GLOBAL              1 (NULL + find_fenced_json)
+             16 LOAD_FAST                1 (text)
+             18 LOAD_FAST                0 (self)
+             20 LOAD_ATTR                1 (_is_action)
+             30 LOAD_CONST               1 (False)
+             32 KW_NAMES                 2
+             34 PRECALL                  3
+             38 CALL                     3
+             48 STORE_FAST               2 (found)
+
+ 32          50 LOAD_FAST                0 (self)
+             52 LOAD_ATTR                2 (pattern)
+             62 LOAD_METHOD              3 (search)
+             84 LOAD_FAST                1 (text)
+             86 PRECALL                  1
+             90 CALL                     1
+            100 STORE_FAST               3 (action_match)
+
+ 33         102 LOAD_FAST                2 (found)
+            104 POP_JUMP_FORWARD_IF_NOT_NONE     2 (to 110)
+            106 LOAD_FAST                3 (action_match)
+            108 POP_JUMP_FORWARD_IF_NONE   199 (to 508)
+
+ 34     >>  110 LOAD_FAST                2 (found)
+            112 POP_JUMP_FORWARD_IF_NONE     3 (to 120)
+
+ 35         114 LOAD_FAST                2 (found)
+            116 STORE_FAST               4 (response)
+            118 JUMP_FORWARD            59 (to 238)
+
+ 37     >>  120 LOAD_GLOBAL              9 (NULL + json)
+            132 LOAD_ATTR                5 (loads)
+            142 LOAD_FAST                3 (action_match)
+            144 LOAD_METHOD              6 (group)
+            166 LOAD_CONST               3 (1)
+            168 PRECALL                  1
+            172 CALL                     1
+            182 LOAD_METHOD              7 (strip)
+            204 PRECALL                  0
+            208 CALL                     0
+            218 LOAD_CONST               1 (False)
+            220 KW_NAMES                 2
+            222 PRECALL                  2
+            226 CALL                     2
+            236 STORE_FAST               4 (response)
+
+ 38     >>  238 LOAD_GLOBAL             17 (NULL + isinstance)
+            250 LOAD_FAST                4 (response)
+            252 LOAD_GLOBAL             18 (list)
+            264 PRECALL                  2
+            268 CALL                     2
+            278 POP_JUMP_FORWARD_IF_FALSE    35 (to 350)
+
+ 39         280 LOAD_GLOBAL             20 (logger)
+            292 LOAD_METHOD             11 (warning)
+            314 LOAD_CONST               4 ('Got multiple action responses: %s')
+            316 LOAD_FAST                4 (response)
+            318 PRECALL                  2
+            322 CALL                     2
+            332 POP_TOP
+
+ 40         334 LOAD_FAST                4 (response)
+            336 LOAD_CONST               5 (0)
+            338 BINARY_SUBSCR
+            348 STORE_FAST               4 (response)
+
+ 41     >>  350 LOAD_FAST                4 (response)
+            352 LOAD_CONST               6 ('action')
+            354 BINARY_SUBSCR
+            364 LOAD_CONST               7 ('Final Answer')
+            366 COMPARE_OP               2 (==)
+            372 POP_JUMP_FORWARD_IF_FALSE    24 (to 422)
+
+ 42         374 LOAD_GLOBAL             25 (NULL + AgentFinish)
+            386 LOAD_CONST               8 ('output')
+            388 LOAD_FAST                4 (response)
+            390 LOAD_CONST               9 ('action_input')
+            392 BINARY_SUBSCR
+            402 BUILD_MAP                1
+            404 LOAD_FAST                1 (text)
+            406 PRECALL                  2
+            410 CALL                     2
+            420 RETURN_VALUE
+
+ 44     >>  422 LOAD_GLOBAL             27 (NULL + AgentAction)
+            434 LOAD_FAST                4 (response)
+            436 LOAD_CONST               6 ('action')
+            438 BINARY_SUBSCR
+            448 LOAD_FAST                4 (response)
+            450 LOAD_METHOD             14 (get)
+            472 LOAD_CONST               9 ('action_input')
+            474 BUILD_MAP                0
+            476 PRECALL                  2
+            480 CALL                     2
+            490 LOAD_FAST                1 (text)
+            492 PRECALL                  3
+            496 CALL                     3
+            506 RETURN_VALUE
+
+ 46     >>  508 LOAD_GLOBAL             25 (NULL + AgentFinish)
+            520 LOAD_CONST               8 ('output')
+            522 LOAD_FAST                1 (text)
+            524 BUILD_MAP                1
+            526 LOAD_FAST                1 (text)
+            528 PRECALL                  2
+            532 CALL                     2
+            542 RETURN_VALUE
+        >>  544 PUSH_EXC_INFO
+
+ 47         546 LOAD_GLOBAL             30 (Exception)
+            558 CHECK_EXC_MATCH
+            560 POP_JUMP_FORWARD_IF_FALSE    24 (to 610)
+            562 STORE_FAST               5 (e)
+
+ 48         564 LOAD_GLOBAL             33 (NULL + OutputParserException)
+            576 LOAD_CONST              10 ('Could not parse LLM output: ')
+            578 LOAD_FAST                1 (text)
+            580 FORMAT_VALUE             0
+            582 BUILD_STRING             2
+            584 PRECALL                  1
+            588 CALL                     1
+            598 LOAD_FAST                5 (e)
+            600 RAISE_VARARGS            2
+        >>  602 LOAD_CONST               0 (None)
+            604 STORE_FAST               5 (e)
+            606 DELETE_FAST              5 (e)
+            608 RERAISE                  1
+
+ 47     >>  610 RERAISE                  0
+        >>  612 COPY                     3
+            614 POP_EXCEPT
+            616 RERAISE                  1
+ExceptionTable:
+  4 to 418 -> 544 [0]
+  422 to 504 -> 544 [0]
+  508 to 540 -> 544 [0]
+  544 to 562 -> 612 [1] lasti
+  564 to 600 -> 602 [1] lasti
+  602 to 610 -> 612 [1] lasti
+---SCOP init?---
+(self) -> 'str'
+'Use a json blob to specify a tool by providing an action key (tool name) and an action_input key (tool input).\n\nValid "action" values: "Final Answer" or {tool_names}\n\nProvide only ONE action per $JSON_BLOB, as shown:\n\n```\n{{{{\n  "action": $TOOL_NAME,\n  "action_input": $INPUT\n}}}}\n```\n\nFollow this format:\n\nQuestion: input question to answer\nThought: consider previous and subsequent steps\nAction:\n```\n$JSON_BLOB\n```\nObservation: action result\n... (repeat Thought/Action/Observation N times)\nThought: I know what to respond\nAction:\n```\n{{{{\n  "action": "Final Answer",\n  "action_input": "Final response to human"\n}}}}\n```'

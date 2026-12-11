@@ -1,0 +1,170 @@
+diff --git a/langchain/agents/agent.py b/langchain/agents/agent.py
+index 48de6b1..b6c29ef 100644
+--- a/langchain/agents/agent.py
++++ b/langchain/agents/agent.py
+@@ -44,7 +44,7 @@ from langchain.schema import (
+     OutputParserException,
+ )
+ from langchain.schema.language_model import BaseLanguageModel
+-from langchain.schema.messages import BaseMessage
++from langchain.schema.messages import BaseMessage, HumanMessage
+ from langchain.schema.runnable import Runnable
+ from langchain.tools.base import BaseTool
+ from langchain.utilities.asyncio import asyncio_timeout
+@@ -755,17 +755,16 @@ class Agent(BaseSingleActionAgent):
+                 {"output": "Agent stopped due to iteration limit or time limit."}, ""
+             )
+         elif early_stopping_method == "generate":
+-            # Generate does one final forward pass
+-            thoughts = ""
+-            for action, observation in intermediate_steps:
+-                thoughts += action.log
+-                thoughts += (
+-                    f"\n{self.observation_prefix}{observation}\n{self.llm_prefix}"
+-                )
+-            # Adding to the previous steps, we now tell the LLM to make a final pred
+-            thoughts += (
+-                "\n\nI now need to return a final answer based on the previous steps:"
++            # Generate does one final forward pass. Chat agents build the scratchpad
++            # as messages; string agents keep the usual text scratchpad.
++            thoughts = self._construct_scratchpad(intermediate_steps)
++            final_request = (
++                "I now need to return a final answer based on the previous steps:"
+             )
++            if isinstance(thoughts, str):
++                thoughts += "\n\n" + final_request
++            else:
++                thoughts = [*thoughts, HumanMessage(content=final_request)]
+             new_inputs = {"agent_scratchpad": thoughts, "stop": self._stop}
+             full_inputs = {**kwargs, **new_inputs}
+             full_output = self.llm_chain.predict(**full_inputs)
+diff --git a/langchain/agents/chat/base.py b/langchain/agents/chat/base.py
+index dfe97b2..1f28eba 100644
+--- a/langchain/agents/chat/base.py
++++ b/langchain/agents/chat/base.py
+@@ -8,7 +8,7 @@ from langchain.agents.chat.prompt import (
+     SYSTEM_MESSAGE_PREFIX,
+     SYSTEM_MESSAGE_SUFFIX,
+ )
+-from langchain.agents.utils import validate_tools_single_input
++from langchain.agents.utils import escape_braces, validate_tools_single_input
+ from langchain.callbacks.base import BaseCallbackManager
+ from langchain.chains.llm import LLMChain
+ from langchain.prompts.chat import (
+@@ -76,8 +76,13 @@ class ChatAgent(Agent):
+         format_instructions: str = FORMAT_INSTRUCTIONS,
+         input_variables: Optional[List[str]] = None,
+     ) -> BasePromptTemplate:
+-        tool_strings = "\n".join([f"{tool.name}: {tool.description}" for tool in tools])
+-        tool_names = ", ".join([tool.name for tool in tools])
++        tool_strings = "\n".join(
++            [
++                f"{escape_braces(tool.name)}: {escape_braces(tool.description)}"
++                for tool in tools
++            ]
++        )
++        tool_names = ", ".join([escape_braces(tool.name) for tool in tools])
+         format_instructions = format_instructions.format(tool_names=tool_names)
+         template = "\n\n".join(
+             [
+diff --git a/langchain/agents/conversational/base.py b/langchain/agents/conversational/base.py
+index ab5f041..992fdca 100644
+--- a/langchain/agents/conversational/base.py
++++ b/langchain/agents/conversational/base.py
+@@ -7,7 +7,7 @@ from langchain.agents.agent import Agent, AgentOutputParser
+ from langchain.agents.agent_types import AgentType
+ from langchain.agents.conversational.output_parser import ConvoOutputParser
+ from langchain.agents.conversational.prompt import FORMAT_INSTRUCTIONS, PREFIX, SUFFIX
+-from langchain.agents.utils import validate_tools_single_input
++from langchain.agents.utils import escape_braces, validate_tools_single_input
+ from langchain.callbacks.base import BaseCallbackManager
+ from langchain.chains import LLMChain
+ from langchain.prompts import PromptTemplate
+@@ -71,9 +71,12 @@ class ConversationalAgent(Agent):
+             A PromptTemplate with the template assembled from the pieces here.
+         """
+         tool_strings = "\n".join(
+-            [f"> {tool.name}: {tool.description}" for tool in tools]
++            [
++                f"> {escape_braces(tool.name)}: {escape_braces(tool.description)}"
++                for tool in tools
++            ]
+         )
+-        tool_names = ", ".join([tool.name for tool in tools])
++        tool_names = ", ".join([escape_braces(tool.name) for tool in tools])
+         format_instructions = format_instructions.format(
+             tool_names=tool_names, ai_prefix=ai_prefix, human_prefix=human_prefix
+         )
+diff --git a/langchain/agents/conversational_chat/base.py b/langchain/agents/conversational_chat/base.py
+index 5b99593..2c20551 100644
+--- a/langchain/agents/conversational_chat/base.py
++++ b/langchain/agents/conversational_chat/base.py
+@@ -10,7 +10,7 @@ from langchain.agents.conversational_chat.prompt import (
+     SUFFIX,
+     TEMPLATE_TOOL_RESPONSE,
+ )
+-from langchain.agents.utils import validate_tools_single_input
++from langchain.agents.utils import escape_braces, validate_tools_single_input
+ from langchain.callbacks.base import BaseCallbackManager
+ from langchain.chains import LLMChain
+ from langchain.prompts.chat import (
+@@ -65,9 +65,12 @@ class ConversationalChatAgent(Agent):
+         output_parser: Optional[BaseOutputParser] = None,
+     ) -> BasePromptTemplate:
+         tool_strings = "\n".join(
+-            [f"> {tool.name}: {tool.description}" for tool in tools]
++            [
++                f"> {escape_braces(tool.name)}: {escape_braces(tool.description)}"
++                for tool in tools
++            ]
+         )
+-        tool_names = ", ".join([tool.name for tool in tools])
++        tool_names = ", ".join([escape_braces(tool.name) for tool in tools])
+         _output_parser = output_parser or cls._get_default_output_parser()
+         format_instructions = human_message.format(
+             format_instructions=_output_parser.get_format_instructions()
+diff --git a/langchain/agents/mrkl/base.py b/langchain/agents/mrkl/base.py
+index 177291c..e25d9d3 100644
+--- a/langchain/agents/mrkl/base.py
++++ b/langchain/agents/mrkl/base.py
+@@ -8,7 +8,7 @@ from langchain.agents.agent_types import AgentType
+ from langchain.agents.mrkl.output_parser import MRKLOutputParser
+ from langchain.agents.mrkl.prompt import FORMAT_INSTRUCTIONS, PREFIX, SUFFIX
+ from langchain.agents.tools import Tool
+-from langchain.agents.utils import validate_tools_single_input
++from langchain.agents.utils import escape_braces, validate_tools_single_input
+ from langchain.callbacks.base import BaseCallbackManager
+ from langchain.chains import LLMChain
+ from langchain.prompts import PromptTemplate
+@@ -76,8 +76,13 @@ class ZeroShotAgent(Agent):
+         Returns:
+             A PromptTemplate with the template assembled from the pieces here.
+         """
+-        tool_strings = "\n".join([f"{tool.name}: {tool.description}" for tool in tools])
+-        tool_names = ", ".join([tool.name for tool in tools])
++        tool_strings = "\n".join(
++            [
++                f"{escape_braces(tool.name)}: {escape_braces(tool.description)}"
++                for tool in tools
++            ]
++        )
++        tool_names = ", ".join([escape_braces(tool.name) for tool in tools])
+         format_instructions = format_instructions.format(tool_names=tool_names)
+         template = "\n\n".join([prefix, tool_strings, format_instructions, suffix])
+         if input_variables is None:
+diff --git a/langchain/agents/utils.py b/langchain/agents/utils.py
+index 5e85245..dca9ece 100644
+--- a/langchain/agents/utils.py
++++ b/langchain/agents/utils.py
+@@ -3,6 +3,11 @@ from typing import Sequence
+ from langchain.tools.base import BaseTool
+ 
+ 
++def escape_braces(text: str) -> str:
++    """Double curly braces so prompt templates keep them literal."""
++    return text.replace("{", "{{").replace("}", "}}")
++
++
+ def validate_tools_single_input(class_name: str, tools: Sequence[BaseTool]) -> None:
+     """Validate tools for single input."""
+     for tool in tools:
