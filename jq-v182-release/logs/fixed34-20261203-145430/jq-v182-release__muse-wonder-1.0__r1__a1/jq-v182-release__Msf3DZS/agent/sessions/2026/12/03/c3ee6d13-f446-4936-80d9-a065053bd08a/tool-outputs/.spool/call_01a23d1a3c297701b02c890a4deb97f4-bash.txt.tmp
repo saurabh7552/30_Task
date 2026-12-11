@@ -1,0 +1,40 @@
+1214:args2obj(jv args)
+1215-{
+1216-  if (jv_get_kind(args) == JV_KIND_OBJECT)
+1217-    return args;
+1218-  assert(jv_get_kind(args) == JV_KIND_ARRAY);
+1219-  jv r = jv_object();
+1220-  jv kk = jv_string("name");
+1221-  jv vk = jv_string("value");
+1222-  jv_array_foreach(args, i, v)
+1223-    r = jv_object_set(r, jv_object_get(jv_copy(v), kk), jv_object_get(v, vk));
+1224-  jv_free(args);
+1225-  jv_free(kk);
+1226-  jv_free(vk);
+1227-  return r;
+1228-}
+1229-
+1230-int jq_compile_args(jq_state *jq, const char* str, jv args) {
+1231-  jv_nomem_handler(jq->nomem_handler, jq->nomem_handler_data);
+1232-  assert(jv_get_kind(args) == JV_KIND_ARRAY || jv_get_kind(args) == JV_KIND_OBJECT);
+1233-  struct locfile* locations;
+1234-  locations = locfile_init(jq, "<top-level>", str, strlen(str));
+1235-  block program;
+1236-  jq_reset(jq);
+1237-  if (jq->bc) {
+1238-    bytecode_free(jq->bc);
+1239-    jq->bc = 0;
+--
+1245:      nerrors = block_compile(program, &jq->bc, locations, args2obj(args));
+1246-    }
+1247-  } else
+1248-    jv_free(args);
+1249-  if (nerrors)
+1250-    jq_report_error(jq, jv_string_fmt("jq: %d compile %s", nerrors, nerrors > 1 ? "errors" : "error"));
+1251-  if (jq->bc)
+1252-    jq->bc = optimize(jq->bc);
+1253-  locfile_free(locations);
+1254-  return jq->bc != NULL;
+1255-}
+1256-
+1257-int jq_compile(jq_state *jq, const char* str) {

@@ -1,0 +1,89 @@
+	linux-vdso.so.1 (0x00007ffc2fff9000)
+	libasan.so.8 => /lib/x86_64-linux-gnu/libasan.so.8 (0x00007039d68d4000)
+	libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007039d67f4000)
+	libonig.so.5 => /lib/x86_64-linux-gnu/libonig.so.5 (0x00007039d675d000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007039d657b000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007039d655b000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007039d704b000)
+EXIT:1
+Test #3: 'null' at line number 16
+Test #4: '1' at line number 20
+Test #5: '-1' at line number 25
+Test #6: '{}' at line number 31
+Test #7: '[]' at line number 35
+Test #8: '{x: -1}' at line number 39
+Test #9: '.' at line number 46
+Test #10: '"Aa\r\n\t\b\f\u03bc"' at line number 52
+Test #11: '.' at line number 56
+Test #12: '"inter\("pol" + "ation")"' at line number 60
+Test #13: '@text,@json,([1,.]|@csv,@tsv),@html,@uri,@sh,(@base64|.,@base64d)' at line number 64
+Test #14: '@base64' at line number 77
+Test #15: '@base64d' at line number 81
+Test #16: '@uri' at line number 85
+Test #17: '@html "<b>\(.)</b>"' at line number 89
+Test #18: '[.[]|tojson|fromjson]' at line number 93
+Test #19: '{a: 1}' at line number 101
+Test #20: '{a,b,(.d):.a,e:.b}' at line number 105
+Test #21: '{"a",b,"a$\(1+1)"}' at line number 109
+Test #22: '{(0):1}' at line number 114
+---ERR---
+    #13 0x5f3d5c1cded2 in jq_testsuite src/jq_test.c:39
+    #14 0x5f3d5c1c1fd0 in main src/main.c:645
+    #15 0x7994b0472249 in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58
+
+previously allocated by thread T0 here:
+    #0 0x7994b08669cf in __interceptor_malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:69
+    #1 0x5f3d5c1d975f in jv_mem_alloc src/jv_alloc.c:141
+    #2 0x5f3d5c1cee5e in jvp_string_alloc src/jv.c:1222
+    #3 0x5f3d5c1d05fb in jvp_string_append src/jv.c:1327
+    #4 0x5f3d5c1d58a3 in jv_string_append_buf src/jv.c:1692
+    #5 0x5f3d5c1ed958 in put_buf src/jv_print.c:72
+    #6 0x5f3d5c1ed9b1 in put_str src/jv_print.c:102
+    #7 0x5f3d5c1eda2b in put_token src/jv_print.c:110
+    #8 0x5f3d5c1ee5b8 in jv_dump_term src/jv_print.c:244
+    #9 0x5f3d5c1ef439 in jv_dump_string src/jv_print.c:390
+    #10 0x5f3d5c1ef4dc in jv_dump_string_trunc src/jv_print.c:398
+    #11 0x5f3d5c201ca2 in check_object_key src/parser.y:179
+    #12 0x5f3d5c20a4ea in yyparse src/parser.y:1014
+    #13 0x5f3d5c20b90b in jq_parse src/parser.y:1038
+    #14 0x5f3d5c1f282a in load_program src/linker.c:445
+    #15 0x5f3d5c1ca2d9 in jq_compile_args src/execute.c:1257
+    #16 0x5f3d5c1ca693 in jq_compile src/execute.c:1274
+    #17 0x5f3d5c1cd221 in run_jq_tests src/jq_test.c:136
+    #18 0x5f3d5c1cded2 in jq_testsuite src/jq_test.c:39
+    #19 0x5f3d5c1c1fd0 in main src/main.c:645
+    #20 0x7994b0472249 in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58
+
+SUMMARY: AddressSanitizer: heap-use-after-free ../../../../src/libsanitizer/sanitizer_common/sanitizer_common_interceptors.inc:827 in __interceptor_memcpy
+Shadow bytes around the buggy address:
+  0x0c0c7fffb500: fd fd fd fa fa fa fa fa fd fd fd fd fd fd fd fa
+  0x0c0c7fffb510: fa fa fa fa fd fd fd fd fd fd fd fa fa fa fa fa
+  0x0c0c7fffb520: fd fd fd fd fd fd fd fa fa fa fa fa fd fd fd fd
+  0x0c0c7fffb530: fd fd fd fa fa fa fa fa fd fd fd fd fd fd fd fa
+  0x0c0c7fffb540: fa fa fa fa fd fd fd fd fd fd fd fa fa fa fa fa
+=>0x0c0c7fffb550: 00 00 00 00 00 00 00 00 fa fa fa fa fd fd[fd]fd
+  0x0c0c7fffb560: fd fd fd fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x0c0c7fffb570: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x0c0c7fffb580: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x0c0c7fffb590: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x0c0c7fffb5a0: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==22685==ABORTING

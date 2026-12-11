@@ -1,0 +1,582 @@
+diff --git a/Makefile.am b/Makefile.am
+index 76e35df..4b29093 100755
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -135,7 +135,7 @@ endif
+ 
+ ### Tests (make check)
+ 
+-TESTS = tests/mantest tests/jqtest tests/shtest tests/utf8test tests/base64test
++TESTS = tests/mantest tests/jqtest tests/shtest tests/utf8test tests/base64test tests/uritest
+ if !WIN32
+ TESTS += tests/optionaltest
+ endif
+diff --git a/src/execute.c b/src/execute.c
+index 9ef8368..71ce61b 100755
+--- a/src/execute.c
++++ b/src/execute.c
+@@ -499,7 +499,7 @@ jv jq_next(jq_state *jq) {
+         stack_push(jq, jv_object_set(objv, k, v));
+         stack_push(jq, stktop);
+       } else {
+-        char errbuf[15];
++        char errbuf[30];
+         set_error(jq, jv_invalid_with_msg(jv_string_fmt("Cannot use %s (%s) as object key",
+                                                         jv_kind_name(jv_get_kind(k)),
+                                                         jv_dump_string_trunc(jv_copy(k), errbuf, sizeof(errbuf)))));
+@@ -685,7 +685,7 @@ jv jq_next(jq_state *jq) {
+       jv k = stack_pop(jq);
+       // detect invalid path expression like path(reverse | .a)
+       if (!path_intact(jq, jv_copy(t))) {
+-        char keybuf[15];
++        char keybuf[30];
+         char objbuf[30];
+         jv msg = jv_string_fmt(
+             "Invalid path expression near attempt to access element %s of %s",
+@@ -694,10 +694,25 @@ jv jq_next(jq_state *jq) {
+         set_error(jq, jv_invalid_with_msg(msg));
+         goto do_backtrack;
+       }
++      jv_kind tkind = jv_get_kind(t);
++      jv_kind kkind = jv_get_kind(k);
++      int slice = kkind == JV_KIND_OBJECT &&
++                  (tkind == JV_KIND_ARRAY || tkind == JV_KIND_STRING);
+       jv v = jv_get(t, jv_copy(k));
+       if (jv_is_valid(v)) {
+         path_append(jq, k, jv_copy(v));
+         stack_push(jq, v);
++      } else if (opcode == INDEX && !slice) {
++        /* Always include the key's type and a truncated JSON value.
++           Slice errors keep the message from jv_get. */
++        char errbuf[30];
++        jv_free(v);
++        set_error(jq, jv_invalid_with_msg(jv_string_fmt(
++            "Cannot index %s with %s (%s)",
++            jv_kind_name(tkind),
++            jv_kind_name(kkind),
++            jv_dump_string_trunc(k, errbuf, sizeof(errbuf)))));
++        goto do_backtrack;
+       } else {
+         jv_free(k);
+         if (opcode == INDEX)
+@@ -771,7 +786,7 @@ jv jq_next(jq_state *jq) {
+       } else {
+         assert(opcode == EACH || opcode == EACH_OPT);
+         if (opcode == EACH) {
+-          char errbuf[15];
++          char errbuf[30];
+           set_error(jq,
+                     jv_invalid_with_msg(jv_string_fmt("Cannot iterate over %s (%s)",
+                                                       jv_kind_name(jv_get_kind(container)),
+@@ -1217,13 +1232,14 @@ args2obj(jv args)
+     return args;
+   assert(jv_get_kind(args) == JV_KIND_ARRAY);
+   jv r = jv_object();
+-  jv kk = jv_string("name");
+-  jv vk = jv_string("value");
+-  jv_array_foreach(args, i, v)
+-    r = jv_object_set(r, jv_object_get(jv_copy(v), kk), jv_object_get(v, vk));
++  jv_array_foreach(args, i, v) {
++    /* Evaluate key and value separately. A single call expression can
++       free v in the second jv_object_get before the first uses it. */
++    jv key = jv_object_get(jv_copy(v), jv_string("name"));
++    jv val = jv_object_get(v, jv_string("value"));
++    r = jv_object_set(r, key, val);
++  }
+   jv_free(args);
+-  jv_free(kk);
+-  jv_free(vk);
+   return r;
+ }
+ 
+diff --git a/src/linker.c b/src/linker.c
+index e7d1024..12363a3 100755
+--- a/src/linker.c
++++ b/src/linker.c
+@@ -24,8 +24,19 @@
+ struct lib_loading_state {
+   char **names;
+   block *defs;
++  int *pending; /* 1 = in progress, 0 = loaded, -1 = failed */
+   uint64_t ct;
+ };
++
++static void lib_state_push(struct lib_loading_state *s, const char *name, block def, int pend) {
++  uint64_t idx = s->ct++;
++  s->names = jv_mem_realloc(s->names, s->ct * sizeof(char *));
++  s->defs = jv_mem_realloc(s->defs, s->ct * sizeof(block));
++  s->pending = jv_mem_realloc(s->pending, s->ct * sizeof(int));
++  s->names[idx] = strdup(name);
++  s->defs[idx] = def;
++  s->pending[idx] = pend;
++}
+ static int load_library(jq_state *jq, jv lib_path,
+                         int is_data, int raw, int optional,
+                         const char *as, block *out_block,
+@@ -93,6 +104,11 @@ static jv build_lib_search_chain(jq_state *jq, jv search_path, jv jq_origin, jv
+ // in between).
+ static jv validate_relpath(jv name) {
+   const char *s = jv_string_value(name);
++  if (strlen(s) != (size_t)jv_string_length_bytes(jv_copy(name))) {
++    jv res = jv_invalid_with_msg(jv_string("module name contains an embedded NUL"));
++    jv_free(name);
++    return res;
++  }
+   if (strchr(s, '\\')) {
+     jv res = jv_invalid_with_msg(jv_string_fmt("Modules must be named by relative paths using '/', not '\\' (%s)", s));
+     jv_free(name);
+@@ -303,7 +319,20 @@ static int process_dependencies(jq_state *jq, jv jq_origin, jv lib_origin, block
+           break;
+       }
+ 
+-      if (state_idx < lib_state->ct) { // Found
++      if (state_idx < lib_state->ct && lib_state->pending[state_idx] > 0) {
++        jq_report_error(jq, jv_string_fmt("jq: error: circular import of %s",
++                                          jv_string_value(resolved)));
++        jv_free(resolved);
++        jv_free(as);
++        jv_free(deps);
++        jv_free(jq_origin);
++        jv_free(lib_origin);
++        return nerrors + 1;
++      } else if (state_idx < lib_state->ct && lib_state->pending[state_idx] < 0) {
++        /* A previous import failed. Do not bind that block again. */
++        jv_free(resolved);
++        nerrors++;
++      } else if (state_idx < lib_state->ct) { // Found
+         jv_free(resolved);
+         // Bind the library to the program
+         bk = block_bind_library(lib_state->defs[state_idx], bk, OP_IS_CALL_PSEUDO, as_str);
+@@ -337,7 +366,6 @@ static int load_library(jq_state *jq, jv lib_path, int is_data, int raw, int opt
+     data = jv_load_file(jv_string_value(lib_path), 0);
+   else
+     data = jv_load_file(jv_string_value(lib_path), 1);
+-  int state_idx;
+   if (!jv_is_valid(data)) {
+     program = gen_noop();
+     if (!optional) {
+@@ -352,25 +380,29 @@ static int load_library(jq_state *jq, jv lib_path, int is_data, int raw, int opt
+   } else if (is_data) {
+     // import "foo" as $bar;
+     program = gen_const_global(jv_copy(data), as);
++    lib_state_push(lib_state, jv_string_value(lib_path), program, 0);
+   } else {
+     // import "foo" as bar;
+     src = locfile_init(jq, jv_string_value(lib_path), jv_string_value(data), jv_string_length_bytes(jv_copy(data)));
+     nerrors += jq_parse_library(src, &program);
+     locfile_free(src);
+     if (nerrors == 0) {
++      /* Record the module before dependencies so A→B→A is not recursive. */
++      lib_state_push(lib_state, jv_string_value(lib_path), gen_noop(), 1);
++      uint64_t state_idx = lib_state->ct - 1;
+       char *lib_origin = strdup(jv_string_value(lib_path));
+       nerrors += process_dependencies(jq, jq_get_jq_origin(jq),
+                                       jv_string(dirname(lib_origin)),
+                                       &program, lib_state);
+       free(lib_origin);
+       program = block_bind_self(program, OP_IS_CALL_PSEUDO);
++      lib_state->defs[state_idx] = program;
++      lib_state->pending[state_idx] = nerrors ? -1 : 0;
++    } else {
++      /* Keep the failed block for cleanup, but do not let a later import bind it. */
++      lib_state_push(lib_state, jv_string_value(lib_path), program, -1);
+     }
+   }
+-  state_idx = lib_state->ct++;
+-  lib_state->names = jv_mem_realloc(lib_state->names, lib_state->ct * sizeof(const char *));
+-  lib_state->defs = jv_mem_realloc(lib_state->defs, lib_state->ct * sizeof(block));
+-  lib_state->names[state_idx] = strdup(jv_string_value(lib_path));
+-  lib_state->defs[state_idx] = program;
+ out:
+   *out_block = program;
+   jv_free(lib_path);
+@@ -409,7 +441,7 @@ jv load_module_meta(jq_state *jq, jv mod_relpath) {
+ int load_program(jq_state *jq, struct locfile* src, block *out_block) {
+   int nerrors = 0;
+   block program;
+-  struct lib_loading_state lib_state = {0,0,0};
++  struct lib_loading_state lib_state = {0,0,0,0};
+   nerrors = jq_parse(src, &program);
+   if (nerrors)
+     return nerrors;
+@@ -441,6 +473,7 @@ int load_program(jq_state *jq, struct locfile* src, block *out_block) {
+   }
+   free(lib_state.names);
+   free(lib_state.defs);
++  free(lib_state.pending);
+   if (nerrors)
+     block_free(program);
+   else
+diff --git a/src/main.c b/src/main.c
+index 43586c4..3e8d64e 100755
+--- a/src/main.c
++++ b/src/main.c
+@@ -121,7 +121,7 @@ static void usage(int code, int keep_it_short) {
+ 
+ static void die() {
+   fprintf(stderr, "Use %s --help for help with command-line options,\n", progname);
+-  fprintf(stderr, "or see the jq manpage, or online docs  at https://jqlang.github.io/jq\n");
++  fprintf(stderr, "or see the jq manpage, or online docs at https://jqlang.github.io/jq\n");
+   exit(2);
+ }
+ 
+@@ -147,6 +147,12 @@ static int isoption(const char* text, char shortopt, const char* longopt, size_t
+   return 0;
+ }
+ 
++static void add_lib_search_path(jv *lib_search_paths, const char *dir) {
++  if (jv_get_kind(*lib_search_paths) == JV_KIND_NULL)
++    *lib_search_paths = jv_array();
++  *lib_search_paths = jv_array_append(*lib_search_paths, jq_realpath(jv_string(dir)));
++}
++
+ enum {
+   SLURP                 = 1,
+   RAW_INPUT             = 2,
+@@ -359,9 +365,8 @@ int main(int argc, char* argv[]) {
+   int further_args_are_json = 0;
+   int args_done = 0;
+   int jq_flags = 0;
+-  size_t short_opts = 0;
+   jv lib_search_paths = jv_null();
+-  for (int i=1; i<argc; i++, short_opts = 0) {
++  for (int i=1; i<argc; i++) {
+     if (args_done || !isoptish(argv[i])) {
+       if (!program) {
+         program = argv[i];
+@@ -380,53 +385,97 @@ int main(int argc, char* argv[]) {
+       }
+     } else if (!strcmp(argv[i], "--")) {
+       args_done = 1;
++    } else if (argv[i][1] != '-') {
++      /* Short cluster, left to right. -L consumes the rest of the cluster
++         (or the next argv). Other flags do not. */
++      for (int j = 1; argv[i][j] != '\0'; j++) {
++        switch (argv[i][j]) {
++        case 's': options |= SLURP; break;
++        case 'r': options |= RAW_OUTPUT; break;
++        case 'j': options |= RAW_OUTPUT | RAW_NO_LF; break;
++        case 'c':
++          dumpopts &= ~(JV_PRINT_TAB | JV_PRINT_INDENT_FLAGS(7));
++          break;
++        case 'C': options |= COLOR_OUTPUT; break;
++        case 'M': options |= NO_COLOR_OUTPUT; break;
++        case 'a': options |= ASCII_OUTPUT; break;
++        case 'S': options |= SORTED_OUTPUT; break;
++        case 'R': options |= RAW_INPUT; break;
++        case 'n': options |= PROVIDE_NULL; break;
++        case 'f': options |= FROM_FILE; break;
++        case 'b':
++#ifdef WIN32
++          fflush(stdout);
++          fflush(stderr);
++          _setmode(fileno(stdin),  _O_BINARY);
++          _setmode(fileno(stdout), _O_BINARY);
++          _setmode(fileno(stderr), _O_BINARY);
++#endif
++          break;
++        case 'e': options |= EXIT_STATUS; break;
++        case 'h': usage(0, 0); break;
++        case 'V':
++          printf("jq-%s\n", JQ_VERSION);
++          ret = JQ_OK;
++          goto out;
++        case 'L':
++          if (argv[i][j+1] != '\0') {
++            add_lib_search_path(&lib_search_paths, argv[i] + j + 1);
++            j = (int)strlen(argv[i]) - 1;
++          } else if (i >= argc - 1) {
++            fprintf(stderr, "-L takes a parameter: (e.g. -L /search/path or -L/search/path)\n");
++            die();
++          } else {
++            add_lib_search_path(&lib_search_paths, argv[++i]);
++          }
++          break;
++        default:
++          fprintf(stderr, "%s: Unknown option %s\n", progname, argv[i]);
++          die();
++        }
++      }
+     } else {
+-      if (argv[i][1] == 'L') {
+-        if (jv_get_kind(lib_search_paths) == JV_KIND_NULL)
+-          lib_search_paths = jv_array();
+-        if (argv[i][2] != 0) { // -Lname (faster check than strlen)
+-            lib_search_paths = jv_array_append(lib_search_paths, jq_realpath(jv_string(argv[i]+2)));
+-        } else if (i >= argc - 1) {
++      size_t short_opts = 0;
++      if (isoption(argv[i], 0, "library-path", &short_opts)) {
++        if (i >= argc - 1) {
+           fprintf(stderr, "-L takes a parameter: (e.g. -L /search/path or -L/search/path)\n");
+           die();
+-        } else {
+-          lib_search_paths = jv_array_append(lib_search_paths, jq_realpath(jv_string(argv[i+1])));
+-          i++;
+         }
++        add_lib_search_path(&lib_search_paths, argv[i+1]);
++        i++;
+         continue;
+       }
+-
+       if (isoption(argv[i], 's', "slurp", &short_opts)) {
+         options |= SLURP;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'r', "raw-output", &short_opts)) {
+         options |= RAW_OUTPUT;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 0, "raw-output0", &short_opts)) {
+         options |= RAW_OUTPUT | RAW_NO_LF | RAW_OUTPUT0;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'j', "join-output", &short_opts)) {
+         options |= RAW_OUTPUT | RAW_NO_LF;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'c', "compact-output", &short_opts)) {
+         dumpopts &= ~(JV_PRINT_TAB | JV_PRINT_INDENT_FLAGS(7));
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'C', "color-output", &short_opts)) {
+         options |= COLOR_OUTPUT;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'M', "monochrome-output", &short_opts)) {
+         options |= NO_COLOR_OUTPUT;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'a', "ascii-output", &short_opts)) {
+         options |= ASCII_OUTPUT;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 0, "unbuffered", &short_opts)) {
+         options |= UNBUFFERED_OUTPUT;
+@@ -434,19 +483,19 @@ int main(int argc, char* argv[]) {
+       }
+       if (isoption(argv[i], 'S', "sort-keys", &short_opts)) {
+         options |= SORTED_OUTPUT;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'R', "raw-input", &short_opts)) {
+         options |= RAW_INPUT;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'n', "null-input", &short_opts)) {
+         options |= PROVIDE_NULL;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'f', "from-file", &short_opts)) {
+         options |= FROM_FILE;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i], 'b', "binary", &short_opts)) {
+ #ifdef WIN32
+@@ -455,8 +504,8 @@ int main(int argc, char* argv[]) {
+         _setmode(fileno(stdin),  _O_BINARY);
+         _setmode(fileno(stdout), _O_BINARY);
+         _setmode(fileno(stderr), _O_BINARY);
+-        if (!short_opts) continue;
+ #endif
++        continue;
+       }
+       if (isoption(argv[i], 0, "tab", &short_opts)) {
+         dumpopts &= ~JV_PRINT_INDENT_FLAGS(7);
+@@ -468,12 +517,15 @@ int main(int argc, char* argv[]) {
+           fprintf(stderr, "%s: --indent takes one parameter\n", progname);
+           die();
+         }
+-        dumpopts &= ~(JV_PRINT_TAB | JV_PRINT_INDENT_FLAGS(7));
+-        int indent = atoi(argv[i+1]);
+-        if (indent < -1 || indent > 7) {
++        char *end = NULL;
++        errno = 0;
++        long indent = strtol(argv[i+1], &end, 10);
++        if (argv[i+1][0] == '\0' || end == argv[i+1] || *end != '\0' ||
++            errno == ERANGE || indent < -1 || indent > 7) {
+           fprintf(stderr, "%s: --indent takes a number between -1 and 7\n", progname);
+           die();
+         }
++        dumpopts &= ~(JV_PRINT_TAB | JV_PRINT_INDENT_FLAGS(7));
+         dumpopts |= JV_PRINT_INDENT_FLAGS(indent);
+         i++;
+         continue;
+@@ -492,7 +544,7 @@ int main(int argc, char* argv[]) {
+       }
+       if (isoption(argv[i], 'e', "exit-status", &short_opts)) {
+         options |= EXIT_STATUS;
+-        if (!short_opts) continue;
++        continue;
+       }
+       // FIXME: For --arg* we should check that the varname is acceptable
+       if (isoption(argv[i], 0, "args", &short_opts)) {
+@@ -564,7 +616,7 @@ int main(int argc, char* argv[]) {
+       }
+       if (isoption(argv[i],  0,  "debug-trace=all", &short_opts)) {
+         jq_flags |= JQ_DEBUG_TRACE_ALL;
+-        if (!short_opts) continue;
++        continue;
+       }
+       if (isoption(argv[i],  0,  "debug-trace", &short_opts)) {
+         jq_flags |= JQ_DEBUG_TRACE;
+@@ -572,7 +624,6 @@ int main(int argc, char* argv[]) {
+       }
+       if (isoption(argv[i], 'h', "help", &short_opts)) {
+         usage(0, 0);
+-        if (!short_opts) continue;
+       }
+       if (isoption(argv[i], 'V', "version", &short_opts)) {
+         printf("jq-%s\n", JQ_VERSION);
+@@ -594,11 +645,8 @@ int main(int argc, char* argv[]) {
+         goto out;
+       }
+ 
+-      // check for unknown options... if this argument was a short option
+-      if (strlen(argv[i]) != short_opts + 1) {
+-        fprintf(stderr, "%s: Unknown option %s\n", progname, argv[i]);
+-        die();
+-      }
++      fprintf(stderr, "%s: Unknown option %s\n", progname, argv[i]);
++      die();
+     }
+   }
+ 
+@@ -674,6 +722,14 @@ int main(int argc, char* argv[]) {
+       data = jv_invalid_get_msg(data);
+       fprintf(stderr, "%s: %s\n", progname, jv_string_value(data));
+       jv_free(data);
++      free(program_origin);
++      ret = JQ_ERROR_SYSTEM;
++      goto out;
++    }
++    if (strlen(jv_string_value(data)) != (size_t)jv_string_length_bytes(jv_copy(data))) {
++      fprintf(stderr, "jq: program file contains a NUL byte\n");
++      jv_free(data);
++      free(program_origin);
+       ret = JQ_ERROR_SYSTEM;
+       goto out;
+     }
+diff --git a/src/util.c b/src/util.c
+index de44fa6..c992134 100755
+--- a/src/util.c
++++ b/src/util.c
+@@ -65,6 +65,7 @@ void *alloca (size_t);
+ #include "util.h"
+ #include "jq.h"
+ #include "jv_alloc.h"
++#include "jv_unicode.h"
+ 
+ #ifdef WIN32
+ FILE *fopen(const char *fname, const char *mode) {
+@@ -190,6 +191,9 @@ struct jq_util_input_state {
+   jv slurped;
+   char buf[4096];
+   size_t buf_valid_len;
++  /* Incomplete trailing UTF-8 from a raw read that was not EOF. */
++  char utf8_carry[4];
++  int utf8_carry_len;
+   jv current_filename;
+   size_t current_line;
+ };
+@@ -296,15 +300,35 @@ static int jq_util_input_read_more(jq_util_input_state *state) {
+   state->buf_valid_len = 0;
+   if (state->current_input) {
+     char *res;
+-    memset(state->buf, 0xff, sizeof(state->buf));
++    int off = 0;
++
++    /* Raw input only: prepend a split multi-byte sequence. Leave room
++       so fgets can still NUL-terminate. */
++    if (state->parser == NULL && state->utf8_carry_len > 0) {
++      off = state->utf8_carry_len;
++      if (off > (int)sizeof(state->buf) - 2)
++        off = (int)sizeof(state->buf) - 2;
++      memcpy(state->buf, state->utf8_carry, off);
++      state->utf8_carry_len = 0;
++    }
++    memset(state->buf + off, 0xff, sizeof(state->buf) - off);
+ 
+-    while (!(res = fgets(state->buf, sizeof(state->buf), state->current_input)) &&
++    while (!(res = fgets(state->buf + off, (int)sizeof(state->buf) - off, state->current_input)) &&
+            ferror(state->current_input) && errno == EINTR)
+       clearerr(state->current_input);
+     if (res == NULL) {
+-      state->buf[0] = 0;
+-      if (ferror(state->current_input))
++      if (ferror(state->current_input)) {
+         state->failures++;
++        state->buf[0] = 0;
++        state->buf_valid_len = 0;
++      } else if (off > 0) {
++        /* EOF: the carried bytes are a genuinely incomplete sequence. */
++        state->buf[off] = 0;
++        state->buf_valid_len = (size_t)off;
++      } else {
++        state->buf[0] = 0;
++        state->buf_valid_len = 0;
++      }
+     } else {
+       const char *p = memchr(state->buf, '\n', sizeof(state->buf));
+ 
+@@ -342,6 +366,24 @@ static int jq_util_input_read_more(jq_util_input_state *state) {
+       } else {
+         state->buf_valid_len = (p - state->buf) + 1;
+       }
++
++      /* Hold an incomplete trailing UTF-8 sequence for the next read
++         unless this is EOF (feof) or a JSON parser buffer. */
++      if (state->parser == NULL && state->buf_valid_len > 0 &&
++          !feof(state->current_input) && !ferror(state->current_input)) {
++        int missing = 0;
++        const char *tail = jvp_utf8_backtrack(
++            state->buf + state->buf_valid_len - 1, state->buf, &missing);
++        if (tail != NULL && missing > 0) {
++          size_t tlen = (size_t)((state->buf + state->buf_valid_len) - tail);
++          if (tlen > 0 && tlen <= sizeof(state->utf8_carry)) {
++            memcpy(state->utf8_carry, tail, tlen);
++            state->utf8_carry_len = (int)tlen;
++            state->buf_valid_len -= tlen;
++            state->buf[state->buf_valid_len] = 0;
++          }
++        }
++      }
+     }
+   }
+   return state->curr_file == state->nfiles &&
+@@ -444,6 +486,24 @@ jv jq_util_input_next_input(jq_util_input_state *state) {
+     }
+   } while (!is_last || has_more);
+ 
++  /* --slurp --stream: the last read can leave an event queued in the
++     parser (or a number held until a non-partial buffer). Pull those
++     without reading more input. Non-stream slurp gets nothing extra
++     once the value has already been taken. */
++  if (state->parser != NULL && jv_is_valid(state->slurped) &&
++      jv_parser_remaining(state->parser) == 0) {
++    jv_parser_set_buf(state->parser, "", 0, 0);
++    jv extra;
++    while (jv_is_valid((extra = jv_parser_next(state->parser))))
++      state->slurped = jv_array_append(state->slurped, extra);
++    if (jv_invalid_has_msg(jv_copy(extra))) {
++      jv_free(state->slurped);
++      state->slurped = jv_invalid();
++      return extra;
++    }
++    jv_free(extra);
++  }
++
+   if (jv_is_valid(state->slurped)) {
+     value = state->slurped;
+     state->slurped = jv_invalid();

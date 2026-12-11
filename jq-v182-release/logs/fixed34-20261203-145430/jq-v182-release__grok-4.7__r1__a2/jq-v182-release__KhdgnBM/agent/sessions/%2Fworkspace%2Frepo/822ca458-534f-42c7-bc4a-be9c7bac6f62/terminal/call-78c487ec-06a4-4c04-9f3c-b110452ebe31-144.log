@@ -1,0 +1,47 @@
+38- 
+39- 
+40- %type <blk> Exp Term
+41- %type <blk> MkDict MkDictPair ExpD
+42- %type <blk> ElseBody
+43- %type <blk> String QQString
+44: %type <blk> FuncDef FuncDefs
+45-@@ -123,36 +134,61 @@ struct lexer_param;
+46- %type <blk> Param Params Arg Args
+47- %type <blk> Patterns RepPatterns Pattern ArrayPats ObjPats ObjPat
+48- %type <literal> Keyword
+49- %type <literal> StringStart
+50- %{
+--
+131-         jv_dump_string_trunc(block_const(k), errbuf, sizeof(errbuf)));
+132-   }
+133-   return jv_invalid();
+134- }
+135- 
+136- static block gen_index(block obj, block key) {
+137:@@ -295,21 +331,21 @@ Module Imports FuncDefs {
+138- }
+139- 
+140- Module:
+141- %empty {
+142-   $$ = gen_noop();
+143- } |
+--
+155-   } else {
+156-     $$ = gen_module($2);
+157-   }
+158- }
+159- 
+160- Imports:
+161:@@ -328,50 +364,31 @@ FuncDef FuncDefs {
+162-   $$ = block_join($1, $2);
+163- }
+164- 
+165- Exp:
+166: FuncDef Exp %prec FUNCDEF {
+167:   $$ = block_bind_referenced($1, $2, OP_IS_CALL_PSEUDO);
+168- } |
+169- 
+170--Term "as" Patterns '|' Exp {
+171-+Exp "as" Patterns '|' Exp {
+172-   $$ = gen_destructure($1, $3, $5);
+173- } |

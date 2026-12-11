@@ -1,0 +1,83 @@
+diff --git a/src/locfile.c b/src/locfile.c
+index 2a4f18e..dfcd31e 100755
+--- a/src/locfile.c
++++ b/src/locfile.c
+@@ -48,9 +48,11 @@ void locfile_free(struct locfile* l) {
+ }
+ 
+ int locfile_get_line(struct locfile* l, int pos) {
+-  assert(pos < l->length);
++  /* pos == length is EOF (syntax error at the end of the query). */
++  if (pos < 0) pos = 0;
++  if (pos > l->length) pos = l->length;
+   int line = 1;
+-  while (l->linemap[line] <= pos) line++;   // == if pos at start (before, never ==, because pos never on \n)
++  while (line < l->nlines && l->linemap[line] <= pos) line++;
+   assert(line-1 < l->nlines);
+   return line-1;
+ }
+@@ -63,13 +65,6 @@ static int locfile_line_length(struct locfile* l, int line) {
+ void locfile_locate(struct locfile* l, location loc, const char* fmt, ...) {
+   va_list fmtargs;
+   va_start(fmtargs, fmt);
+-  int startline;
+-  int offset;
+-
+-  if (loc.start != -1) {
+-    startline = locfile_get_line(l, loc.start);
+-    offset = l->linemap[startline];
+-  }
+ 
+   jv m1 = jv_string_vfmt(fmt, fmtargs);
+   va_end(fmtargs);
+@@ -77,16 +72,44 @@ void locfile_locate(struct locfile* l, location loc, const char* fmt, ...) {
+     jq_report_error(l->jq, m1);
+     return;
+   }
+-  if (loc.start == -1) {
++  if (loc.start < 0) {
+     jq_report_error(l->jq, jv_string_fmt("jq: error: %s\n<unknown location>", jv_string_value(m1)));
+     jv_free(m1);
+     return;
+   }
+-  jv m2 = jv_string_fmt("%s at %s, line %d:\n%.*s%*s", jv_string_value(m1),
+-                        jv_string_value(l->fname), startline + 1,
+-                        locfile_line_length(l, startline), l->data + offset,
+-                        loc.start - offset, "");
++  if (loc.start > l->length) loc.start = l->length;
++  if (loc.end < loc.start) loc.end = loc.start;
++  if (loc.end > l->length) loc.end = l->length;
++
++  /* A caret at EOF past the last byte still belongs to the last line,
++     unless the program ends in a newline (the empty line that follows). */
++  int pos = loc.start;
++  if (pos == l->length && pos > 0 && l->data[pos - 1] != '\n')
++    pos = l->length - 1;
++  int startline = locfile_get_line(l, pos);
++  int offset = l->linemap[startline];
++  const char *line_start = l->data + offset;
++  int line_len = locfile_line_length(l, startline);
++  if (line_len > 0 && line_start[line_len - 1] == '\r')
++    line_len--;
++  int col = loc.start - offset;
++  if (col < 0) col = 0;
++  if (col > line_len) col = line_len;
++  int caret_n = loc.end - loc.start;
++  if (caret_n < 1) caret_n = 1;
++  if (col + caret_n > line_len) {
++    int avail = line_len - col;
++    caret_n = avail > 0 ? avail : 1;
++  }
++  char *carets = jv_mem_alloc((size_t)caret_n + 1);
++  memset(carets, '^', (size_t)caret_n);
++  carets[caret_n] = 0;
++  jv m2 = jv_string_fmt("%s at %s, line %d, column %d:\n    %.*s\n    %*s%s",
++                        jv_string_value(m1),
++                        jv_string_value(l->fname), startline + 1, col + 1,
++                        line_len, line_start,
++                        col, "", carets);
++  jv_mem_free(carets);
+   jv_free(m1);
+   jq_report_error(l->jq, m2);
+-  return;
+ }

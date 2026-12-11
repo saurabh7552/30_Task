@@ -1,0 +1,45 @@
+1860:static jv merge_rec_depth(jv a, jv b, int depth) {
+1861-  if (depth > 10000) {
+1862-    jv_free(a); jv_free(b);
+1863-    return jv_invalid_with_msg(jv_string("Object merge too deep"));
+1864-  }
+1865-  jv_object_foreach(b, k, v) {
+1866-    jv elem = jv_object_get(jv_copy(a), jv_copy(k));
+1867-    if (jv_is_valid(elem) &&
+1868-        JVP_HAS_KIND(elem, JV_KIND_OBJECT) &&
+1869-        JVP_HAS_KIND(v, JV_KIND_OBJECT)) {
+1870:      jv merged = merge_rec_depth(elem, v, depth+1);
+1871-      if (!jv_is_valid(merged)) {
+1872-        jv_free(k);
+1873-        jv_free(a);
+1874-        jv_free(b);
+1875-        return merged;
+1876-      }
+1877-      a = jv_object_set(a, k, merged);
+1878-    } else {
+1879-      jv_free(elem);
+1880-      a = jv_object_set(a, k, v);
+1881-    }
+1882-  }
+1883-  jv_free(b);
+1884-  return a;
+1885-}
+1886-jv jv_object_merge_recursive(jv a, jv b) {
+1887-  assert(JVP_HAS_KIND(a, JV_KIND_OBJECT));
+1888-  assert(JVP_HAS_KIND(b, JV_KIND_OBJECT));
+1889:  return merge_rec_depth(a, b, 0);
+1890-}
+1891-
+1892-/*
+1893- * Object iteration (internal helpers)
+1894- */
+1895-
+1896-enum { ITER_FINISHED = -2 };
+1897-
+1898-int jv_object_iter_valid(jv object, int i) {
+1899-  return i != ITER_FINISHED;
+1900-}
+1901-
+1902-int jv_object_iter(jv object) {
+1903-  assert(JVP_HAS_KIND(object, JV_KIND_OBJECT));
+1904-  return jv_object_iter_next(object, -1);

@@ -1,0 +1,141 @@
+
+static jv f_nan(jq_state *jq, jv input) {
+  jv_free(input);
+  return jv_number(NAN);
+}
+
+static jv f_error(jq_state *jq, jv input) {
+  return jv_invalid_with_msg(input);
+}
+
+// FIXME Should autoconf check for this!
+#ifndef WIN32
+extern char **environ;
+#endif
+
+static jv f_env(jq_state *jq, jv input) {
+  jv_free(input);
+  jv env = jv_object();
+  const char *var, *val;
+  for (char **e = environ; *e != NULL; e++) {
+    var = e[0];
+    val = strchr(e[0], '=');
+    if (val == NULL)
+      env = jv_object_set(env, jv_string(var), jv_null());
+    else if (var - val < INT_MAX)
+      env = jv_object_set(env, jv_string_sized(var, val - var), jv_string(val + 1));
+  }
+  return env;
+}
+
+static jv f_halt(jq_state *jq, jv input) {
+  jv_free(input);
+  jq_halt(jq, jv_invalid(), jv_invalid());
+  return jv_true();
+}
+
+static jv f_halt_error(jq_state *jq, jv input, jv a) {
+  if (jv_get_kind(a) != JV_KIND_NUMBER) {
+    jv_free(a);
+    return type_error(input, "halt_error/1: number required");
+  }
+  jq_halt(jq, a, input);
+  return jv_true();
+}
+
+static jv f_get_search_list(jq_state *jq, jv input) {
+  jv_free(input);
+  return jq_get_lib_dirs(jq);
+}
+
+static jv f_get_prog_origin(jq_state *jq, jv input) {
+  jv_free(input);
+  return jq_get_prog_origin(jq);
+}
+
+static jv f_get_jq_origin(jq_state *jq, jv input) {
+  jv_free(input);
+  return jq_get_jq_origin(jq);
+}
+
+static jv f_string_split(jq_state *jq, jv a, jv b) {
+  if (jv_get_kind(a) != JV_KIND_STRING || jv_get_kind(b) != JV_KIND_STRING) {
+    return ret_error2(a, b, jv_string("split input and separator must be strings"));
+  }
+  return jv_string_split(a, b);
+}
+
+static jv f_string_explode(jq_state *jq, jv a) {
+  if (jv_get_kind(a) != JV_KIND_STRING) {
+    return ret_error(a, jv_string("explode input must be a string"));
+  }
+  return jv_string_explode(a);
+}
+
+static jv f_string_indexes(jq_state *jq, jv a, jv b) {
+  return jv_string_indexes(a, b);
+}
+
+static jv f_string_implode(jq_state *jq, jv a) {
+  if (jv_get_kind(a) != JV_KIND_ARRAY) {
+    return ret_error(a, jv_string("implode input must be an array"));
+  }
+
+  int len = jv_array_length(jv_copy(a));
+  jv s = jv_string_empty(len);
+
+  for (int i = 0; i < len; i++) {
+    jv n = jv_array_get(jv_copy(a), i);
+    if (jv_get_kind(n) != JV_KIND_NUMBER || jvp_number_is_nan(n)) {
+      jv_free(a);
+      jv_free(s);
+      return type_error(n, "can't be imploded, unicode codepoint needs to be numeric");
+    }
+
+    int nv = jv_number_value(n);
+    jv_free(n);
+    // outside codepoint range or in utf16 surrogate pair range
+    if (nv < 0 || nv > 0x10FFFF || (nv >= 0xD800 && nv <= 0xDFFF))
+      nv = 0xFFFD; // U+FFFD REPLACEMENT CHARACTER
+    s = jv_string_append_codepoint(s, nv);
+  }
+
+  jv_free(a);
+  return s;
+}
+
+static jv f_setpath(jq_state *jq, jv a, jv b, jv c) { return jv_setpath(a, b, c); }
+extern jv _jq_path_append(jq_state *, jv, jv, jv);
+static jv f_getpath(jq_state *jq, jv a, jv b) {
+  return _jq_path_append(jq, a, b, jv_getpath(jv_copy(a), jv_copy(b)));
+}
+static jv f_delpaths(jq_state *jq, jv a, jv b) { return jv_delpaths(a, b); }
+static jv f_has(jq_state *jq, jv a, jv b) { return jv_has(a, b); }
+
+static jv f_modulemeta(jq_state *jq, jv a) {
+  if (jv_get_kind(a) != JV_KIND_STRING) {
+    return ret_error(a, jv_string("modulemeta input module name must be a string"));
+  }
+  return load_module_meta(jq, a);
+}
+
+static jv f_input(jq_state *jq, jv input) {
+  jv_free(input);
+  jq_input_cb cb;
+  void *data;
+  jq_get_input_cb(jq, &cb, &data);
+  if (cb == NULL)
+    return jv_invalid_with_msg(jv_string("break"));
+  jv v = cb(jq, data);
+  if (jv_is_valid(v) || jv_invalid_has_msg(jv_copy(v)))
+    return v;
+  return jv_invalid_with_msg(jv_string("break"));
+}
+
+static jv f_debug(jq_state *jq, jv input) {
+  jq_msg_cb cb;
+  void *data;
+  jq_get_debug_cb(jq, &cb, &data);
+  if (cb != NULL)
+    cb(data, jv_copy(input));
+  return input;

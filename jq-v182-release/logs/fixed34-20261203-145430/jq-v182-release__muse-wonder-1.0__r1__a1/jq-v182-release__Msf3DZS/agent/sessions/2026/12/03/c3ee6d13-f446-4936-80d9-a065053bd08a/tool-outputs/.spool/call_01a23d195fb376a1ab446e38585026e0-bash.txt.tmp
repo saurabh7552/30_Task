@@ -1,0 +1,86 @@
+exit:0
+ $mingw && locales=$(locale -a); then
+  { l=$(grep -Ev '^(C|LANG|POSIX|en)' | grep -Ei '\.utf-?8$' | head -n1) ;} \
+<<EOF
+$locales
+EOF
+  if [ -z "$l" ]; then
+    echo "WARNING: Not testing localization"
+  else
+    date=$(LC_ALL=$l date +'%a %d %b %Y at %H:%M:%S')
+    if ! LC_ALL=$l $JQ -nR --arg date "$date" '$date|strptime("%a %d %b %Y at %H:%M:%S")'; then
+      echo "jq does not honor LC_ALL environment variable"
+      exit 1
+    fi
+  fi
+fi
++ false
++ false
++ locale -a
++ locales=C
+C.utf8
+POSIX
++ grep -Ev ^(C|LANG|POSIX|en)
++ grep -Ei \.utf-?8$
++ head -n1
++ l=
++ [ -z  ]
++ echo WARNING: Not testing localization
+WARNING: Not testing localization
+
+# Comments!
+if ! x=$($JQ -n '123 # comment') || [ "$x" != 123 ]; then
+  echo 'comment did not work'
+  exit 1
+fi
++ /workspace/repo/jq -b -n 123 # comment
++ x=123
++ [ 123 != 123 ]
+
+cr=$(printf \\r)
++ printf \r
++ cr=
+if ! x=$($JQ -n "1 # foo$cr + 2") || [ "$x" != 1 ]; then
+  echo 'regression: carriage return terminates comment'
+  exit 1
+fi
++ /workspace/repo/jq -b -n 1 # foo + 2
++ x=1
++ [ 1 != 1 ]
+
+# CVE-2023-50268: No stack overflow comparing a nan with a large payload
+$VALGRIND $Q $JQ '1 != .' <<\EOF >/dev/null
+Nan4000
+EOF
++ /workspace/repo/jq -b 1 != .
+
+# Allow passing the inline jq script before -- #2919
+if ! r=$($JQ --args -rn -- '$ARGS.positional[0]' bar) || [ "$r" != bar ]; then
+    echo "passing the inline script after -- didn't work"
+    exit 1
+fi
++ /workspace/repo/jq -b --args -rn -- $ARGS.positional[0] bar
++ r=bar
++ [ bar != bar ]
+if ! r=$($JQ --args -rn 1 -- '$ARGS.positional[0]' bar) || [ "$r" != 1 ]; then
+    echo "passing the inline script before -- didn't work"
+    exit 1
+fi
++ /workspace/repo/jq -b --args -rn 1 -- $ARGS.positional[0] bar
++ r=1
++ [ 1 != 1 ]
+
+# CVE-2023-50246: No heap overflow for '-10E-1000000001'
+$VALGRIND $Q $JQ . <<\NUM
+-10E-1000000001
+NUM
++ /workspace/repo/jq -b .
+-1.0E-1000000000
+
+exit 0
++ exit 0
++ clean
++ true
++ [ -n /tmp/jq7gJMJ7 ]
++ rm -rf /tmp/jq7gJMJ7
+PASS tests/shtest (exit status: 0)

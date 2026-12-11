@@ -1,0 +1,260 @@
+diff --git a/src/jv.c b/src/jv.c
+index e23d8ec..48b1409 100755
+--- a/src/jv.c
++++ b/src/jv.c
+@@ -40,12 +40,49 @@
+ #include <limits.h>
+ #include <math.h>
+ #include <float.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <time.h>
++#if defined(__linux__)
++#include <sys/random.h>
++#define JVP_HAVE_GETRANDOM 1
++#endif
+ 
+ #include "jv_alloc.h"
+ #include "jv.h"
+ #include "jv_unicode.h"
+ #include "util.h"
+ 
++/* Maximum number of elements in an array or object (CVE-2024-23337). */
++#define JV_MAX_ARRAY_SIZE (1 << 29)
++
++static int jv_depth_err = JV_DEPTH_ERR_NONE;
++
++void jvp_depth_error_set(int code) {
++  if (jv_depth_err == JV_DEPTH_ERR_NONE)
++    jv_depth_err = code;
++}
++
++/* Returns 1 if the operation must stop. Does not clear the flag.
++   Container values at depth >= JV_DEPTH_LIMIT record errcode.
++   Scalars and strings are allowed at any depth (a 10000-level
++   structure is depths 0..9999). */
++int jvp_depth_check(int depth, int is_container, int errcode) {
++  if (jv_depth_err)
++    return 1;
++  if (is_container && depth >= JV_DEPTH_LIMIT) {
++    jv_depth_err = errcode;
++    return 1;
++  }
++  return 0;
++}
++
++int jv_depth_error_report(void) {
++  int r = jv_depth_err;
++  jv_depth_err = JV_DEPTH_ERR_NONE;
++  return r;
++}
++
+ /*
+  * Internal refcounting helpers
+  */
+@@ -561,10 +598,13 @@ static decNumber* jvp_dec_number_ptr(jv j) {
+   return &(((jvp_literal_number*)j.u.ptr)->num_decimal);
+ }
+ 
+-static jvp_literal_number* jvp_literal_number_alloc(unsigned literal_length) {
+-
+-  /* The number of units needed is ceil(DECNUMDIGITS/DECDPUN)         */
+-  int units = ((literal_length+DECDPUN-1)/DECDPUN);
++static jvp_literal_number* jvp_literal_number_alloc(size_t literal_length) {
++  /* The number of units needed is ceil(literal_length/DECDPUN). */
++  if (literal_length > SIZE_MAX - (size_t)(DECDPUN - 1))
++    return NULL;
++  size_t units = (literal_length + (size_t)(DECDPUN - 1)) / (size_t)DECDPUN;
++  if (units > (SIZE_MAX - sizeof(jvp_literal_number)) / sizeof(decNumberUnit))
++    return NULL;
+ 
+   jvp_literal_number* n = jv_mem_alloc(
+     sizeof(jvp_literal_number)
+@@ -574,9 +614,41 @@ static jvp_literal_number* jvp_literal_number_alloc(unsigned literal_length) {
+   return n;
+ }
+ 
++static int jvp_literal_count_digits(const char *literal) {
++  size_t i = 0;
++  int in_exp = 0;
++  uint64_t digits = 0;
++  if (literal[0] == '+' || literal[0] == '-')
++    i++;
++  for (; literal[i]; i++) {
++    char c = literal[i];
++    if (!in_exp && (c == 'e' || c == 'E')) {
++      in_exp = 1;
++      continue;
++    }
++    if (c >= '0' && c <= '9') {
++      if (!in_exp) {
++        digits++;
++        if (digits > (uint64_t)DEC_MAX_DIGITS)
++          return 0;
++      }
++    }
++  }
++  return 1;
++}
++
+ static jv jvp_literal_number_new(const char * literal) {
++  size_t literal_length;
++
++  if (literal == NULL || literal[0] == '\'')
++    return JV_INVALID;
++  if (!jvp_literal_count_digits(literal))
++    return JV_INVALID;
+ 
+-  jvp_literal_number * n = jvp_literal_number_alloc(strlen(literal));
++  literal_length = strlen(literal);
++  jvp_literal_number * n = jvp_literal_number_alloc(literal_length);
++  if (n == NULL)
++    return JV_INVALID;
+ 
+   n->refcnt = JV_REFCNT_INIT;
+   n->literal_data = NULL;
+@@ -590,6 +662,13 @@ static jv jvp_literal_number_new(const char * literal) {
+     return JV_INVALID;
+   }
+ 
++  /* Reject NaN payloads (NaN123). Bare NaN / -NaN still parse. */
++  if (decNumberIsNaN(&n->num_decimal) &&
++      strcmp(literal, "NaN") != 0 && strcmp(literal, "-NaN") != 0) {
++    jv_mem_free(n);
++    return JV_INVALID;
++  }
++
+   jv r = {JVP_FLAGS_NUMBER_LITERAL, 0, 0, JV_NUMBER_SIZE_INIT, {&n->refcnt}};
+   return r;
+ }
+@@ -798,7 +877,11 @@ static jvp_array* jvp_array_ptr(jv a) {
+ }
+ 
+ static jvp_array* jvp_array_alloc(unsigned size) {
+-  jvp_array* a = jv_mem_alloc(sizeof(jvp_array) + sizeof(jv) * size);
++  if ((size_t)size > (SIZE_MAX - sizeof(jvp_array)) / sizeof(jv)) {
++    fprintf(stderr, "jq: error: array too large\n");
++    abort();
++  }
++  jvp_array* a = jv_mem_alloc(sizeof(jvp_array) + sizeof(jv) * (size_t)size);
+   a->refcnt.count = 1;
+   a->length = 0;
+   a->alloc_length = size;
+@@ -814,6 +897,8 @@ static void jvp_array_free(jv a) {
+   assert(JVP_HAS_KIND(a, JV_KIND_ARRAY));
+   if (jvp_refcnt_dec(a.u.ptr)) {
+     jvp_array* array = jvp_array_ptr(a);
++    /* Push children. Nested jv_free calls only enqueue while an
++       outer jv_free is already draining the worklist. */
+     for (int i=0; i<array->length; i++) {
+       jv_free(array->elements[i]);
+     }
+@@ -842,11 +927,33 @@ static jv* jvp_array_read(jv a, int i) {
+   }
+ }
+ 
++/* Round n*3/2 without signed overflow. Result is in (0, JV_MAX_ARRAY_SIZE]. */
++static int jvp_array_round_up(int n) {
++  if (n < 0 || n > JV_MAX_ARRAY_SIZE)
++    return -1;
++  if (n > INT_MAX / 3)
++    return n;
++  int rounded = (n * 3) / 2;
++  if (rounded < n || rounded > JV_MAX_ARRAY_SIZE)
++    return n;
++  return rounded;
++}
++
+ static jv* jvp_array_write(jv* a, int i) {
+   assert(i >= 0);
++  /* Public jv_array_set rejects indexes >= JV_MAX_ARRAY_SIZE. */
++  if (i >= JV_MAX_ARRAY_SIZE) {
++    assert(0 && "array index too large");
++    abort();
++  }
+   jvp_array* array = jvp_array_ptr(*a);
+ 
+-  int pos = i + jvp_array_offset(*a);
++  int off = jvp_array_offset(*a);
++  if (i > INT_MAX - off) {
++    assert(0 && "array index too large");
++    abort();
++  }
++  int pos = i + off;
+   if (pos < array->alloc_length && jvp_refcnt_unshared(a->u.ptr)) {
+     // use existing array space
+     for (int j = array->length; j <= pos; j++) {
+@@ -857,8 +964,21 @@ static jv* jvp_array_write(jv* a, int i) {
+     return &array->elements[pos];
+   } else {
+     // allocate a new array
+-    int new_length = imax(i + 1, jvp_array_length(*a));
+-    jvp_array* new_array = jvp_array_alloc(ARRAY_SIZE_ROUND_UP(new_length));
++    int curlen = jvp_array_length(*a);
++    int new_length = curlen;
++    if (i >= curlen) {
++      if (i >= INT_MAX) {
++        assert(0 && "array index too large");
++        abort();
++      }
++      new_length = i + 1;
++    }
++    int allocsz = jvp_array_round_up(new_length);
++    if (allocsz < new_length) {
++      assert(0 && "array index too large");
++      abort();
++    }
++    jvp_array* new_array = jvp_array_alloc((unsigned)allocsz);
+     int j;
+     for (j = 0; j < jvp_array_length(*a); j++) {
+       new_array->elements[j] =
+@@ -875,15 +995,17 @@ static jv* jvp_array_write(jv* a, int i) {
+   }
+ }
+ 
+-static int jvp_array_equal(jv a, jv b) {
++static int jvp_equal_rec(jv a, jv b, int depth);
++
++static int jvp_array_equal(jv a, jv b, int depth) {
+   if (jvp_array_length(a) != jvp_array_length(b))
+     return 0;
+   if (jvp_array_ptr(a) == jvp_array_ptr(b) &&
+       jvp_array_offset(a) == jvp_array_offset(b))
+     return 1;
+   for (int i=0; i<jvp_array_length(a); i++) {
+-    if (!jv_equal(jv_copy(*jvp_array_read(a, i)),
+-                  jv_copy(*jvp_array_read(b, i))))
++    if (!jvp_equal_rec(jv_copy(*jvp_array_read(a, i)),
++                       jv_copy(*jvp_array_read(b, i)), depth + 1))
+       return 0;
+   }
+   return 1;
+@@ -901,12 +1023,14 @@ static void jvp_clamp_slice_params(int len, int *pstart, int *pend)
+ }
+ 
+ 
+-static int jvp_array_contains(jv a, jv b) {
++static int jvp_contains_rec(jv a, jv b, int depth);
++
++static int jvp_array_contains(jv a, jv b, int depth) {
+   int r = 1;
+   jv_array_foreach(b, bi, belem) {
+     int ri = 0;
+     jv_array_foreach(a, ai, aelem) {
+-      if (jv_contains(aelem, jv_copy(belem))) {
++      if (jvp_contains_rec(aelem, jv_copy(belem), depth + 1)) {
+         ri = 1;
+         break;
+       }
+@@ -992,6 +1116,11 @@ jv jv_array_set(jv j, int idx, jv val) {
+     jv_free(val);
+     return jv_invalid_with_msg(jv_string("Out of bounds negative array index"));
+   }
++  if (idx >= JV_MAX_ARRAY_SIZE) {
++    jv_free(j);
++    jv_free(val);
++    return jv_invalid_with_msg(jv_string("Array index too large"));
++  }
+   // copy/free of val,j coalesced
+   jv* slot = jvp_array_write(&j, idx);
+   jv_free(*slot);
