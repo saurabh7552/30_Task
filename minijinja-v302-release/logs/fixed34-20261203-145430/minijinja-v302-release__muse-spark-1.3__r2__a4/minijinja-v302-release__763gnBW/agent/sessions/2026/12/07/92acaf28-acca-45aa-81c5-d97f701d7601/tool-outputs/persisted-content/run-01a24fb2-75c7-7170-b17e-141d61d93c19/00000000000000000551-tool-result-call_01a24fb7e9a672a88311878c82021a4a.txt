@@ -1,0 +1,121 @@
+Read text file `/workspace/repo/minijinja/src/vm/mod.rs`.
+(1039 line(s) above)
+1040|        }
+1041|    }
+1042|
+1043|    fn push_loop(
+1044|        &self,
+1045|        state: &mut State<'_, 'env>,
+1046|        iterable: Value,
+1047|        flags: u8,
+1048|        pc: u32,
+1049|        current_recursion_jump: Option<(u32, bool)>,
+1050|    ) -> Result<(), Error> {
+1051|        let iter = ok!(state
+1052|            .undefined_behavior()
+1053|            .try_iter(iterable)
+1054|            .map_err(|mut err| {
+1055|                if let Some((jump_instr, _)) = current_recursion_jump {
+1056|                    // When a recursion error happens, we need to process the error at both the
+1057|                    // recursion call site and the loop definition.  This is because the error
+1058|                    // happens at the recursion call site, but the loop definition is where the
+1059|                    // recursion is defined.  This helps provide a more helpful error message.
+1060|                    // For better reporting we basically turn this around.  jump_pc - 1 is the
+1061|                    // location of FastRecurse or CallFunction.
+1062|                    process_err(&mut err, pc, state);
+1063|                    let mut call_err = Error::new(
+1064|                        ErrorKind::InvalidOperation,
+1065|                        "cannot recurse because of non-iterable value",
+1066|                    );
+1067|                    process_err(&mut call_err, jump_instr - 1, state);
+1068|                    call_err.with_source(err)
+1069|                } else {
+1070|                    err
+1071|                }
+1072|            }));
+1073|        let depth = state
+1074|            .ctx
+1075|            .current_loop()
+1076|            .filter(|x| x.object.recurse_jump_target.is_some())
+1077|            .map_or(0, |x| x.object.depth + 1);
+1078|        state.ctx.push_frame(Frame {
+1079|            current_loop: Some(LoopState::new(
+1080|                iter,
+1081|                depth,
+1082|                flags & LOOP_FLAG_WITH_LOOP_VAR != 0,
+1083|                (flags & LOOP_FLAG_RECURSIVE != 0).then_some(pc),
+1084|                current_recursion_jump,
+1085|            )),
+1086|            ..Frame::default()
+1087|        })
+1088|    }
+1089|
+1090|    fn unpack_list(&self, stack: &mut Stack, count: usize) -> Result<(), Error> {
+1091|        let top = stack.pop();
+1092|        let iter = ok!(top
+1093|            .as_object()
+1094|            .and_then(|x| x.try_iter())
+1095|            .ok_or_else(|| Error::new(ErrorKind::CannotUnpack, "value is not iterable")));
+1096|
+1097|        let mut n = 0;
+1098|        for item in iter {
+1099|            stack.push(item);
+1100|            n += 1;
+1101|        }
+1102|
+1103|        if n == count {
+1104|            stack.reverse_top(n);
+1105|            Ok(())
+1106|        } else {
+1107|            Err(Error::new(
+1108|                ErrorKind::CannotUnpack,
+1109|                format!("sequence of wrong length (expected {count}, got {n})",),
+1110|            ))
+1111|        }
+1112|    }
+1113|
+1114|    #[cfg(feature = "macros")]
+1115|    fn build_macro(
+1116|        &self,
+1117|        stack: &mut Stack,
+1118|        state: &mut State,
+1119|        offset: u32,
+1120|        name: &str,
+1121|        flags: u8,
+1122|    ) {
+1123|        use crate::{compiler::instructions::MACRO_CALLER, vm::macro_object::Macro};
+1124|
+1125|        let arg_spec = stack.pop().try_iter().unwrap().collect();
+1126|        let closure = stack.pop();
+1127|        let macro_ref_id = state.macros.len();
+1128|        Arc::make_mut(&mut state.macros).push((state.instructions, offset));
+1129|        stack.push(Value::from_object(Macro {
+1130|            name: Value::from(name),
+1131|            arg_spec,
+1132|            macro_ref_id,
+1133|            state_id: state.id,
+1134|            closure,
+1135|            caller_reference: (flags & MACRO_CALLER) != 0,
+1136|        }));
+1137|    }
+1138|}
+1139|
+1140|#[inline(never)]
+1141|#[cold]
+1142|fn process_err(err: &mut Error, pc: u32, state: &State) {
+1143|    // only attach line information if the error does not have line info yet.
+1144|    if err.line().is_none() {
+1145|        if let Some(span) = state.instructions.get_span(pc) {
+1146|            err.set_filename_and_span(state.instructions.name(), span);
+1147|        } else if let Some(lineno) = state.instructions.get_line(pc) {
+1148|            err.set_filename_and_line(state.instructions.name(), lineno);
+1149|        }
+1150|    }
+1151|    // only attach debug info if we don't have one yet and we are in debug mode.
+1152|    #[cfg(feature = "debug")]
+1153|    {
+1154|        if state.env().debug() && err.debug_info().is_none() {
+1155|            err.attach_debug_info(state.make_debug_info(pc, state.instructions));
+1156|        }
+1157|    }
+1158|}

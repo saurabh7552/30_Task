@@ -1,0 +1,93 @@
+Read text file `/workspace/repo/minijinja/src/value/mod.rs`.
+(1529 line(s) above)
+1530|                        let self_clone = self_clone.clone();
+1531|                        (0..l).rev().map(move |idx| {
+1532|                            self_clone.get_value(&Value::from(idx)).unwrap_or_default()
+1533|                        })
+1534|                    }))
+1535|                }
+1536|                Enumerator::Iter(iter) => {
+1537|                    let mut v = iter.collect::<Vec<_>>();
+1538|                    v.reverse();
+1539|                    Some(Value::make_object_iterable(v, move |v| {
+1540|                        Box::new(v.iter().cloned())
+1541|                    }))
+1542|                }
+1543|                Enumerator::KeyValueIter(iter) => {
+1544|                    let mut v = if let ObjectRepr::Map = o.repr() {
+1545|                        iter.map(|(k, _)| k).collect::<Vec<_>>()
+1546|                    } else {
+1547|                        iter.map(|(k, v)| [k, v].into()).collect::<Vec<_>>()
+1548|                    };
+1549|                    v.reverse();
+1550|                    Some(Value::make_object_iterable(v, move |v| {
+1551|                        Box::new(v.iter().cloned())
+1552|                    }))
+1553|                }
+1554|                Enumerator::RevIter(rev_iter) => {
+1555|                    let for_restart = self.clone();
+1556|                    let iter = Mutex::new(Some(rev_iter));
+1557|                    Some(Value::make_iterable(move || {
+1558|                        if let Some(iter) = iter.lock().unwrap().take() {
+1559|                            Box::new(iter) as Box<dyn Iterator<Item = Value> + Send + Sync>
+1560|                        } else {
+1561|                            match for_restart.reverse().and_then(|x| x.try_iter()) {
+1562|                                Ok(iterable) => Box::new(iterable)
+1563|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1564|                                Err(err) => Box::new(Some(Value::from(err)).into_iter())
+1565|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1566|                            }
+1567|                        }
+1568|                    }))
+1569|                }
+1570|                Enumerator::RevKeyValueIter(rev_iter) => {
+1571|                    let for_restart = self.clone();
+1572|                    let iter = Mutex::new(Some(rev_iter));
+1573|                    let repr = o.repr();
+1574|                    Some(Value::make_iterable(move || {
+1575|                        if let Some(iter) = iter.lock().unwrap().take() {
+1576|                            if let ObjectRepr::Map = repr {
+1577|                                Box::new(iter.map(|(k, _)| k))
+1578|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>
+1579|                            } else {
+1580|                                Box::new(iter.map(|(k, v)| [k, v].into()))
+1581|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>
+1582|                            }
+1583|                        } else {
+1584|                            match for_restart.reverse().and_then(|x| x.try_iter()) {
+1585|                                Ok(iterable) => Box::new(iterable)
+1586|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1587|                                Err(err) => Box::new(Some(Value::from(err)).into_iter())
+1588|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1589|                            }
+1590|                        }
+1591|                    }))
+1592|                }
+1593|                Enumerator::Str(s) => Some(Value::make_iterable(move || s.iter().rev().copied())),
+1594|                Enumerator::Values(mut v) => {
+1595|                    v.reverse();
+1596|                    Some(Value::make_object_iterable(v, move |v| {
+1597|                        Box::new(v.iter().cloned())
+1598|                    }))
+1599|                }
+1600|            },
+1601|            _ => None,
+1602|        }
+1603|        .ok_or_else(|| {
+1604|            Error::new(
+1605|                ErrorKind::InvalidOperation,
+1606|                format!("cannot reverse values of type {}", self.kind()),
+1607|            )
+1608|        })
+1609|    }
+1610|
+1611|    /// Returns some reference to the boxed object if it is of type `T`, or None if it isn’t.
+1612|    ///
+1613|    /// This is basically the "reverse" of [`from_object`](Self::from_object)
+1614|    /// and [`from_dyn_object`](Self::from_dyn_object). It's also a shortcut for
+1615|    /// [`downcast_ref`](DynObject::downcast_ref) on the return value of
+1616|    /// [`as_object`](Self::as_object).
+1617|    ///
+1618|    /// # Example
+1619|    ///
+(more lines below)

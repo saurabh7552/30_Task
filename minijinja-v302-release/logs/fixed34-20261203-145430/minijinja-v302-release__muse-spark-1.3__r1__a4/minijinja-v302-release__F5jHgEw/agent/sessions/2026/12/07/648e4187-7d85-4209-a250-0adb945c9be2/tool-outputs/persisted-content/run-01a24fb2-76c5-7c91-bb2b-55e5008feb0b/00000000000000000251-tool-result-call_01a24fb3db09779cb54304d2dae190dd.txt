@@ -1,0 +1,502 @@
+Read text file `/workspace/repo/minijinja/src/utils.rs`.
+1|use std::char::decode_utf16;
+2|use std::cmp::Ordering;
+3|use std::collections::BTreeMap;
+4|use std::fmt;
+5|use std::iter::{once, repeat};
+6|use std::str::Chars;
+7|use std::sync::OnceLock;
+8|
+9|use crate::error::{Error, ErrorKind};
+10|use crate::value::{StringType, UndefinedType, Value, ValueIter, ValueKind, ValueRepr};
+11|use crate::Output;
+12|
+13|/// internal marker to seal up some trait methods
+14|pub struct SealedMarker;
+15|
+16|pub fn memchr(haystack: &[u8], needle: u8) -> Option<usize> {
+17|    haystack.iter().position(|&x| x == needle)
+18|}
+19|
+20|pub fn memstr(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+21|    haystack
+22|        .windows(needle.len())
+23|        .position(|window| window == needle)
+24|}
+25|
+26|/// Helper for dealing with untrusted size hints.
+27|#[inline(always)]
+28|pub(crate) fn untrusted_size_hint(value: usize) -> usize {
+29|    value.min(1024)
+30|}
+31|
+32|const SMALL_INT_FORMAT_CACHE_LIMIT: usize = 256;
+33|
+34|#[inline(always)]
+35|fn small_u64_format(value: u64) -> Option<&'static str> {
+36|    static CACHE: OnceLock<Vec<Box<str>>> = OnceLock::new();
+37|
+38|    if value >= SMALL_INT_FORMAT_CACHE_LIMIT as u64 {
+39|        return None;
+40|    }
+41|
+42|    let cache = CACHE.get_or_init(|| {
+43|        (0..SMALL_INT_FORMAT_CACHE_LIMIT)
+44|            .map(|n| n.to_string().into_boxed_str())
+45|            .collect::<Vec<_>>()
+46|    });
+47|    Some(cache[value as usize].as_ref())
+48|}
+49|
+50|#[inline(always)]
+51|fn is_ascii_integer_str(s: &str) -> bool {
+52|    let bytes = s.as_bytes();
+53|    if bytes.is_empty() {
+54|        return false;
+55|    }
+56|
+57|    let (first, rest) = bytes.split_first().unwrap();
+58|    if *first == b'-' {
+59|        !rest.is_empty() && rest.iter().all(|b| b.is_ascii_digit())
+60|    } else {
+61|        first.is_ascii_digit() && rest.iter().all(|b| b.is_ascii_digit())
+62|    }
+63|}
+64|
+65|#[inline(always)]
+66|fn needs_html_escaping(s: &str) -> bool {
+67|    for &b in s.as_bytes() {
+68|        if b.wrapping_sub(b'"') <= b'>' - b'"'
+69|            && matches!(b, b'<' | b'>' | b'&' | b'"' | b'\'' | b'/')
+70|        {
+71|            return true;
+72|        }
+73|    }
+74|    false
+75|}
+76|
+77|fn write_with_html_escaping(out: &mut Output, value: &Value) -> fmt::Result {
+78|    match value.0 {
+79|        ValueRepr::U64(v) => {
+80|            return match small_u64_format(v) {
+81|                Some(s) => out.write_str(s),
+82|                None => write!(out, "{v}"),
+83|            }
+84|        }
+85|        ValueRepr::I64(v) if v >= 0 => {
+86|            return match small_u64_format(v as u64) {
+87|                Some(s) => out.write_str(s),
+88|                None => write!(out, "{v}"),
+89|            }
+90|        }
+91|        ValueRepr::I64(v) => return write!(out, "{v}"),
+92|        ValueRepr::Bool(v) => {
+93|            return out.write_str(if v { "True" } else { "False" });
+94|        }
+95|        _ => {}
+96|    }
+97|
+98|    if let ValueRepr::SmallStr(ref s) = value.0 {
+99|        let s = s.as_str();
+100|        if is_ascii_integer_str(s) {
+101|            return out.write_str(s);
+102|        }
+103|    }
+104|
+105|    if let Some(s) = value.as_str() {
+106|        if !needs_html_escaping(s) {
+107|            out.write_str(s)
+108|        } else {
+109|            write!(out, "{}", HtmlEscape(s))
+110|        }
+111|    } else if matches!(
+112|        value.kind(),
+113|        ValueKind::Undefined | ValueKind::None | ValueKind::Bool | ValueKind::Number
+114|    ) {
+115|        write!(out, "{value}")
+116|    } else {
+117|        write!(out, "{}", HtmlEscape(&value.to_string()))
+118|    }
+119|}
+120|
+121|#[cold]
+122|fn invalid_autoescape(name: &str) -> Result<(), Error> {
+123|    Err(Error::new(
+124|        ErrorKind::InvalidOperation,
+125|        format!("Default formatter does not know how to format to custom format '{name}'"),
+126|    ))
+127|}
+128|
+129|#[cfg(feature = "json")]
+130|fn json_escape_write(out: &mut Output, value: &Value) -> Result<(), Error> {
+131|    let value = ok!(serde_json::to_string(&value).map_err(|err| {
+132|        Error::new(ErrorKind::BadSerialization, "unable to format to JSON").with_source(err)
+133|    }));
+134|    write!(out, "{value}").map_err(Error::from)
+135|}
+136|
+137|#[inline(always)]
+138|pub fn write_escaped(
+139|    out: &mut Output,
+140|    auto_escape: AutoEscape,
+141|    value: &Value,
+142|) -> Result<(), Error> {
+143|    // string strings bypass all of this
+144|    if let ValueRepr::String(ref s, StringType::Safe) = value.0 {
+145|        return out.write_str(s).map_err(Error::from);
+146|    }
+147|
+148|    match auto_escape {
+149|        AutoEscape::None => write!(out, "{value}").map_err(Error::from),
+150|        AutoEscape::Html => write_with_html_escaping(out, value).map_err(Error::from),
+151|        #[cfg(feature = "json")]
+152|        AutoEscape::Json => json_escape_write(out, value),
+153|        AutoEscape::Custom(name) => invalid_autoescape(name),
+154|    }
+155|}
+156|/// Controls the autoescaping behavior.
+157|///
+158|/// For more information see
+159|/// [`set_auto_escape_callback`](crate::Environment::set_auto_escape_callback).
+160|#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+161|#[non_exhaustive]
+162|pub enum AutoEscape {
+163|    /// Do not apply auto escaping.
+164|    None,
+165|    /// Use HTML auto escaping rules.
+166|    ///
+167|    /// Any value will be converted into a string and the following characters
+168|    /// will be escaped in ways compatible to XML and HTML: `<`, `>`, `&`, `"`,
+169|    /// `'`, and `/`.
+170|    Html,
+171|    /// Use escaping rules suitable for JSON/JavaScript or YAML.
+172|    ///
+173|    /// Any value effectively ends up being serialized to JSON upon printing.  The
+174|    /// serialized values will be compatible with JavaScript and YAML as well.
+175|    #[cfg(feature = "json")]
+176|    #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
+177|    Json,
+178|    /// A custom auto escape format.
+179|    ///
+180|    /// The default formatter does not know how to deal with a custom escaping
+181|    /// format and would error.  The use of these requires a custom formatter.
+182|    /// See [`set_formatter`](crate::Environment::set_formatter).
+183|    Custom(&'static str),
+184|}
+185|
+186|/// Defines the behavior of undefined values in the engine.
+187|///
+188|/// At present there are three types of behaviors available which mirror the
+189|/// behaviors that Jinja2 provides out of the box and an extra option called
+190|/// `SemiStrict` which is a slightly less strict undefined.
+191|#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+192|#[non_exhaustive]
+193|pub enum UndefinedBehavior {
+194|    /// The default, somewhat lenient undefined behavior.
+195|    ///
+196|    /// * **printing:** allowed (returns empty string)
+197|    /// * **iteration:** allowed (returns empty array)
+198|    /// * **attribute access of undefined values:** fails
+199|    /// * **if true:** allowed (is considered false)
+200|    #[default]
+201|    Lenient,
+202|    /// Like `Lenient`, but also allows chaining of undefined lookups.
+203|    ///
+204|    /// * **printing:** allowed (returns empty string)
+205|    /// * **iteration:** allowed (returns empty array)
+206|    /// * **attribute access of undefined values:** allowed (returns [`undefined`](Value::UNDEFINED))
+207|    /// * **if true:** allowed (is considered false)
+208|    Chainable,
+209|    /// Like strict, but does not error when the undefined is checked for truthyness.
+210|    ///
+211|    /// * **printing:** fails
+212|    /// * **iteration:** fails
+213|    /// * **attribute access of undefined values:** fails
+214|    /// * **string coercion in filters/functions:** fails
+215|    /// * **if true:** allowed (is considered false)
+216|    SemiStrict,
+217|    /// Complains very quickly about undefined values.
+218|    ///
+219|    /// * **printing:** fails
+220|    /// * **iteration:** fails
+221|    /// * **attribute access of undefined values:** fails
+222|    /// * **string coercion in filters/functions:** fails
+223|    /// * **if true:** fails
+224|    Strict,
+225|}
+226|
+227|impl UndefinedBehavior {
+228|    /// Utility method used in the engine to determine what to do when an undefined is
+229|    /// encountered.
+230|    ///
+231|    /// The flag indicates if this is the first or second level of undefined value.  The
+232|    /// parent value is passed too.
+233|    pub(crate) fn handle_undefined(self, parent_was_undefined: bool) -> Result<Value, Error> {
+234|        match (self, parent_was_undefined) {
+235|            (UndefinedBehavior::Lenient, false)
+236|            | (UndefinedBehavior::Strict, false)
+237|            | (UndefinedBehavior::SemiStrict, false)
+238|            | (UndefinedBehavior::Chainable, _) => Ok(Value::UNDEFINED),
+239|            (UndefinedBehavior::Lenient, true)
+240|            | (UndefinedBehavior::Strict, true)
+241|            | (UndefinedBehavior::SemiStrict, true) => Err(Error::from(ErrorKind::UndefinedError)),
+242|        }
+243|    }
+244|
+245|    /// Utility method to check if something is true.
+246|    ///
+247|    /// This fails only for strict undefined values.
+248|    #[inline]
+249|    pub(crate) fn is_true(self, value: &Value) -> Result<bool, Error> {
+250|        match (self, &value.0) {
+251|            // silent undefined doesn't error, even in strict mode
+252|            (UndefinedBehavior::Strict, &ValueRepr::Undefined(UndefinedType::Default)) => {
+253|                Err(Error::from(ErrorKind::UndefinedError))
+254|            }
+255|            _ => Ok(value.is_true()),
+256|        }
+257|    }
+258|
+259|    /// Tries to iterate over a value while handling the undefined value.
+260|    ///
+261|    /// If the value is undefined, then iteration fails if the behavior is set to strict,
+262|    /// otherwise it succeeds with an empty iteration.  This is also internally used in the
+263|    /// engine to convert values to lists.
+264|    #[inline]
+265|    pub(crate) fn try_iter(self, value: Value) -> Result<ValueIter, Error> {
+266|        self.assert_iterable(&value).and_then(|_| value.try_iter())
+267|    }
+268|
+269|    /// Are we strict on iteration?
+270|    #[inline]
+271|    pub(crate) fn assert_iterable(self, value: &Value) -> Result<(), Error> {
+272|        match (self, &value.0) {
+273|            // silent undefined doesn't error, even in strict mode
+274|            (
+275|                UndefinedBehavior::Strict | UndefinedBehavior::SemiStrict,
+276|                &ValueRepr::Undefined(UndefinedType::Default),
+277|            ) => Err(Error::from(ErrorKind::UndefinedError)),
+278|            _ => Ok(()),
+279|        }
+280|    }
+281|
+282|    /// Checks that undefined cannot be coerced into a concrete type (e.g. string).
+283|    ///
+284|    /// This is called when an undefined value is passed to a filter or function
+285|    /// argument that expects a concrete type.  Filters that explicitly handle
+286|    /// undefined values (such as `default`) avoid this by using `&Value` as
+287|    /// their first argument instead of a concrete type like `String`.
+288|    #[inline]
+289|    pub(crate) fn assert_value_not_undefined(self, value: &Value) -> Result<(), Error> {
+290|        match (self, &value.0) {
+291|            // silent undefined never errors
+292|            (
+293|                UndefinedBehavior::Strict | UndefinedBehavior::SemiStrict,
+294|                &ValueRepr::Undefined(UndefinedType::Default),
+295|            ) => Err(Error::from(ErrorKind::UndefinedError)),
+296|            _ => Ok(()),
+297|        }
+298|    }
+299|}
+300|
+301|/// Helper to HTML escape a string.
+302|pub struct HtmlEscape<'a>(pub &'a str);
+303|
+304|impl fmt::Display for HtmlEscape<'_> {
+305|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+306|        #[cfg(feature = "v_htmlescape")]
+307|        {
+308|            fmt::Display::fmt(&v_htmlescape::escape(self.0), f)
+309|        }
+310|        // this is taken from askama-escape
+311|        #[cfg(not(feature = "v_htmlescape"))]
+312|        {
+313|            let bytes = self.0.as_bytes();
+314|            let mut start = 0;
+315|
+316|            for (i, b) in bytes.iter().enumerate() {
+317|                macro_rules! escaping_body {
+318|                    ($quote:expr) => {{
+319|                        if start < i {
+320|                            // SAFETY: this is safe because we only push valid utf-8 bytes over
+321|                            ok!(f.write_str(unsafe {
+322|                                std::str::from_utf8_unchecked(&bytes[start..i])
+323|                            }));
+324|                        }
+325|                        ok!(f.write_str($quote));
+326|                        start = i + 1;
+327|                    }};
+328|                }
+329|                if b.wrapping_sub(b'"') <= b'>' - b'"' {
+330|                    match *b {
+331|                        b'<' => escaping_body!("&lt;"),
+332|                        b'>' => escaping_body!("&gt;"),
+333|                        b'&' => escaping_body!("&amp;"),
+334|                        b'"' => escaping_body!("&quot;"),
+335|                        b'\'' => escaping_body!("&#x27;"),
+336|                        b'/' => escaping_body!("&#x2f;"),
+337|                        _ => (),
+338|                    }
+339|                }
+340|            }
+341|
+342|            if start < bytes.len() {
+343|                // SAFETY: this is safe because we only push valid utf-8 bytes over
+344|                f.write_str(unsafe { std::str::from_utf8_unchecked(&bytes[start..]) })
+345|            } else {
+346|                Ok(())
+347|            }
+348|        }
+349|    }
+350|}
+351|
+352|struct Unescaper {
+353|    out: String,
+354|    pending_surrogate: u16,
+355|}
+356|
+357|impl Unescaper {
+358|    fn unescape(mut self, s: &str) -> Result<String, Error> {
+359|        let mut char_iter = s.chars();
+360|
+361|        while let Some(c) = char_iter.next() {
+362|            if c == '\\' {
+363|                match char_iter.next() {
+364|                    None => return Err(ErrorKind::BadEscape.into()),
+365|                    Some(d) => match d {
+366|                        '"' | '\\' | '/' | '\'' => ok!(self.push_char(d)),
+367|                        'b' => ok!(self.push_char('\x08')),
+368|                        'f' => ok!(self.push_char('\x0C')),
+369|                        'n' => ok!(self.push_char('\n')),
+370|                        'r' => ok!(self.push_char('\r')),
+371|                        't' => ok!(self.push_char('\t')),
+372|                        'u' => {
+373|                            let val = ok!(self.parse_u16(&mut char_iter));
+374|                            ok!(self.push_u16(val));
+375|                        }
+376|                        'x' => {
+377|                            let val = ok!(self.parse_hex_byte(&mut char_iter));
+378|                            ok!(self.push_char(val as char));
+379|                        }
+380|                        '0'..='7' => {
+381|                            let val = ok!(self.parse_octal_byte(d, &mut char_iter));
+382|                            ok!(self.push_char(val as char));
+383|                        }
+384|                        _ => {
+385|                            ok!(self.push_char('\\'));
+386|                            ok!(self.push_char(d));
+387|                        }
+388|                    },
+389|                }
+390|            } else {
+391|                ok!(self.push_char(c));
+392|            }
+393|        }
+394|
+395|        if self.pending_surrogate != 0 {
+396|            Err(ErrorKind::BadEscape.into())
+397|        } else {
+398|            Ok(self.out)
+399|        }
+400|    }
+401|
+402|    fn parse_u16(&self, chars: &mut Chars) -> Result<u16, Error> {
+403|        let hexnum = chars.chain(repeat('\0')).take(4).collect::<String>();
+404|        u16::from_str_radix(&hexnum, 16).map_err(|_| ErrorKind::BadEscape.into())
+405|    }
+406|
+407|    fn parse_hex_byte(&self, chars: &mut Chars) -> Result<u8, Error> {
+408|        let hexnum = chars.take(2).collect::<String>();
+409|        if hexnum.len() != 2 {
+410|            return Err(ErrorKind::BadEscape.into());
+411|        }
+412|        u8::from_str_radix(&hexnum, 16).map_err(|_| ErrorKind::BadEscape.into())
+413|    }
+414|
+415|    fn parse_octal_byte(&self, first_digit: char, chars: &mut Chars) -> Result<u8, Error> {
+416|        let mut octal_str = String::new();
+417|        octal_str.push(first_digit);
+418|
+419|        // Collect up to 2 more octal digits (0-7)
+420|        for _ in 0..2 {
+421|            let next_char = chars.as_str().chars().next();
+422|            if let Some(c) = next_char {
+423|                if ('0'..='7').contains(&c) {
+424|                    octal_str.push(c);
+425|                    chars.next(); // consume the character
+426|                } else {
+427|                    break;
+428|                }
+429|            } else {
+430|                break;
+431|            }
+432|        }
+433|
+434|        u8::from_str_radix(&octal_str, 8).map_err(|_| ErrorKind::BadEscape.into())
+435|    }
+436|
+437|    fn push_u16(&mut self, c: u16) -> Result<(), Error> {
+438|        match (self.pending_surrogate, (0xD800..=0xDFFF).contains(&c)) {
+439|            (0, false) => match decode_utf16(once(c)).next() {
+440|                Some(Ok(c)) => self.out.push(c),
+441|                _ => return Err(ErrorKind::BadEscape.into()),
+442|            },
+443|            (_, false) => return Err(ErrorKind::BadEscape.into()),
+444|            (0, true) => self.pending_surrogate = c,
+445|            (prev, true) => match decode_utf16(once(prev).chain(once(c))).next() {
+446|                Some(Ok(c)) => {
+447|                    self.out.push(c);
+448|                    self.pending_surrogate = 0;
+449|                }
+450|                _ => return Err(ErrorKind::BadEscape.into()),
+451|            },
+452|        }
+453|        Ok(())
+454|    }
+455|
+456|    fn push_char(&mut self, c: char) -> Result<(), Error> {
+457|        if self.pending_surrogate != 0 {
+458|            Err(ErrorKind::BadEscape.into())
+459|        } else {
+460|            self.out.push(c);
+461|            Ok(())
+462|        }
+463|    }
+464|}
+465|
+466|/// Un-escape a string, following Jinja-compatible string escape rules.
+467|pub fn unescape(s: &str) -> Result<String, Error> {
+468|    Unescaper {
+469|        out: String::new(),
+470|        pending_surrogate: 0,
+471|    }
+472|    .unescape(s)
+473|}
+474|
+475|pub struct BTreeMapKeysDebug<'a, K: fmt::Debug, V>(pub &'a BTreeMap<K, V>);
+476|
+477|impl<K: fmt::Debug, V> fmt::Debug for BTreeMapKeysDebug<'_, K, V> {
+478|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+479|        f.debug_list().entries(self.0.iter().map(|x| x.0)).finish()
+480|    }
+481|}
+482|
+483|#[cfg(feature = "builtins")]
+484|pub fn splitn_whitespace(s: &str, maxsplits: usize) -> impl Iterator<Item = &str> + '_ {
+485|    let mut splits = 1;
+486|    let mut skip_ws = true;
+487|    let mut split_start = None;
+488|    let mut last_split_end = 0;
+489|    let mut chars = s.char_indices();
+490|
+491|    std::iter::from_fn(move || {
+492|        for (idx, c) in chars.by_ref() {
+493|            if splits >= maxsplits && !skip_ws {
+494|                continue;
+495|            } else if c.is_whitespace() {
+496|                if let Some(old) = split_start {
+497|                    let rv = &s[old..idx];
+498|                    split_start = None;
+499|                    last_split_end = idx;
+500|                    splits += 1;
+(more lines below)

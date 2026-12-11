@@ -1,0 +1,79 @@
+edited
+changed lines: lines 289-319
+--- original
++++ updated
+@@
+-    /// Formats the object for stringification.
+-    ///
+-    /// The default implementation is specific to the behavior of
+-    /// [`repr`](Self::repr) and usually does not need modification.
+-    fn render(self: &Arc<Self>, f: &mut fmt::Formatter<'_>) -> fmt::Result
+-    where
+-        Self: Sized + 'static,
+-    {
+-        match self.repr() {
+-            ObjectRepr::Map => {
+-                let mut dbg = f.debug_map();
+-                for (key, value) in self.try_iter_pairs().into_iter().flatten() {
+-                    dbg.entry(&key, &value);
+-                }
+-                dbg.finish()
+-            }
+-            // for either sequences or iterables, a length is needed, otherwise we
+-            // don't want to risk iteration during printing and fall back to the
+-            // debug print.
+-            ObjectRepr::Seq | ObjectRepr::Iterable if self.enumerator_len().is_some() => {
+-                let mut dbg = f.debug_list();
+-                for value in self.try_iter().into_iter().flatten() {
+-                    dbg.entry(&value);
+-                }
+-                dbg.finish()
+-            }
+-            _ => {
+-                write!(f, "{self:?}")
+-            }
+-        }
+-    }
++    /// Formats the object for stringification.
++    ///
++    /// The default implementation is specific to the behavior of
++    /// [`repr`](Self::repr) and usually does not need modification.
++    fn render(self: &Arc<Self>, f: &mut fmt::Formatter<'_>) -> fmt::Result
++    where
++        Self: Sized + 'static,
++    {
++        match self.repr() {
++            ObjectRepr::Map => {
++                let mut first = true;
++                f.write_str("{")?;
++                for (key, value) in self.try_iter_pairs().into_iter().flatten() {
++                    if !first {
++                        f.write_str(", ")?;
++                    }
++                    first = false;
++                    write_repr_value(f, &key)?;
++                    f.write_str(": ")?;
++                    write_repr_value(f, &value)?;
++                }
++                f.write_str("}")
++            }
++            // for either sequences or iterables, a length is needed, otherwise we
++            // don't want to risk iteration during printing and fall back to the
++            // debug print.
++            ObjectRepr::Seq | ObjectRepr::Iterable if self.enumerator_len().is_some() => {
++                let mut first = true;
++                f.write_str("[")?;
++                for value in self.try_iter().into_iter().flatten() {
++                    if !first {
++                        f.write_str(", ")?;
++                    }
++                    first = false;
++                    write_repr_value(f, &value)?;
++                }
++                f.write_str("]")
++            }
++            _ => {
++                write!(f, "{self:?}")
++            }
++        }
++    }

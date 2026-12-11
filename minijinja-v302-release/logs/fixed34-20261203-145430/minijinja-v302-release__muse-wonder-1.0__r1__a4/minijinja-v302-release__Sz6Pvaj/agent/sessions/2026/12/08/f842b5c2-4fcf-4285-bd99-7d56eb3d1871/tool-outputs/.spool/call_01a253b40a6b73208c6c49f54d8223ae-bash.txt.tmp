@@ -1,0 +1,46 @@
+ok
+519:                    ctx_ok!(self.unpack_list(&mut stack, *count));
+520-                }
+521-                Instruction::UnpackLists(count) => {
+522-                    let lists = Vec::from_iter((0..*count).map(|_| stack.pop()));
+523-                    let mut len = 0;
+524-                    for list in lists.into_iter().rev() {
+525-                        for item in ctx_ok!(list.try_iter()) {
+526-                            stack.push(item);
+527-                            len += 1;
+528-                        }
+529-                    }
+530-                    stack.push(Value::from(len));
+531-                }
+532-                Instruction::Add => func_binop!(add),
+533-                Instruction::Sub => func_binop!(sub),
+534-                Instruction::Mul => func_binop!(mul),
+535-                Instruction::Div => func_binop!(div),
+536-                Instruction::IntDiv => func_binop!(int_div),
+537-                Instruction::Rem => func_binop!(rem),
+538-                Instruction::Pow => func_binop!(pow),
+539-                Instruction::Eq => op_binop!(==),
+540-                Instruction::Ne => op_binop!(!=),
+541-                Instruction::Gt => op_binop!(>),
+542-                Instruction::Gte => op_binop!(>=),
+543-                Instruction::Lt => op_binop!(<),
+544-                Instruction::Lte => op_binop!(<=),
+545-                Instruction::Not => {
+546-                    a = stack.pop();
+547-                    stack.push(Value::from(!ctx_ok!(undefined_behavior.is_true(&a))));
+548-                }
+549-                Instruction::StringConcat => {
+--
+1175:    fn unpack_list(&self, stack: &mut Stack, count: usize) -> Result<(), Error> {
+1176-        let top = stack.pop();
+1177-        let iter = ok!(top
+1178-            .as_object()
+1179-            .and_then(|x| x.try_iter())
+1180-            .ok_or_else(|| Error::new(ErrorKind::CannotUnpack, "value is not iterable")));
+1181-
+1182-        let mut n = 0;
+1183-        for item in iter {
+1184-            stack.push(item);
+1185-            n += 1;
+1186-        }
+1187-

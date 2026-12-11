@@ -1,0 +1,223 @@
+Read text file `/workspace/repo/minijinja/src/template.rs`.
+(185 line(s) above)
+186|        self._render(Value::from_serialize(&ctx)).map(|x| x.0)
+187|    }
+188|
+189|    /// Like [`render`](Self::render) but also return the evaluated [`State`].
+190|    ///
+191|    /// This can be used to inspect the [`State`] of the template post evaluation
+192|    /// for instance to get fuel consumption numbers or to access globally set
+193|    /// variables.
+194|    ///
+195|    /// ```
+196|    /// # use minijinja::{Environment, context, value::Value};
+197|    /// # let mut env = Environment::new();
+198|    /// let tmpl = env.template_from_str("{% set x = 42 %}Hello {{ what }}!").unwrap();
+199|    /// let (rv, state) = tmpl.render_and_return_state(context!{ what => "World" }).unwrap();
+200|    /// assert_eq!(rv, "Hello World!");
+201|    /// assert_eq!(state.lookup("x"), Some(Value::from(42)));
+202|    /// ```
+203|    ///
+204|    /// **Note on values:** The [`Value`] type implements `Serialize` and can be
+205|    /// efficiently passed to render.  It does not undergo actual serialization.
+206|    #[deprecated(since = "2.18.0", note = "use render_captured instead")]
+207|    pub fn render_and_return_state<S: Serialize>(
+208|        &self,
+209|        ctx: S,
+210|    ) -> Result<(String, State<'_, 'env>), Error> {
+211|        // reduce total amount of code falling under mono morphization into
+212|        // this function, and share the rest in _render.
+213|        self._render(Value::from_serialize(&ctx))
+214|    }
+215|
+216|    /// Like [`render`](Self::render) but also returns the evaluated [`State`]
+217|    /// while keeping the template alive with the returned state.
+218|    ///
+219|    /// This is primarily useful when working with temporary template handles,
+220|    /// as the resulting [`State`] can continue to be used through the returned
+221|    /// wrapper.
+222|    ///
+223|    /// ```
+224|    /// # use minijinja::{Environment, value::Value};
+225|    /// let env = Environment::new();
+226|    /// let rendered = env
+227|    ///     .template_from_str("{% set x = 42 %}")
+228|    ///     .unwrap()
+229|    ///     .render_captured(())
+230|    ///     .unwrap();
+231|    /// assert_eq!(rendered.output(), "");
+232|    /// assert_eq!(rendered.state().lookup("x"), Some(Value::from(42)));
+233|    /// ```
+234|    pub fn render_captured<S: Serialize>(&self, ctx: S) -> Result<Captured<'source>, Error> {
+235|        self.clone()
+236|            ._capture_state(Value::from_serialize(&ctx), true)
+237|    }
+238|
+239|    /// Like [`render`](Self::render) but writes to an [`io::Write`] and keeps
+240|    /// the template alive with the returned state.
+241|    ///
+242|    /// This is useful when working with temporary template handles and
+243|    /// the state needs to be inspected afterwards.  The [`output`](Captured::output)
+244|    /// of the returned [`Captured`] will be an empty string since the
+245|    /// output was written to the provided writer.
+246|    ///
+247|    /// ```
+248|    /// # use minijinja::{Environment, context};
+249|    /// let env = Environment::new();
+250|    /// let mut buf = Vec::new();
+251|    /// let captured = env
+252|    ///     .template_from_str("{% set x = 42 %}Hello!")
+253|    ///     .unwrap()
+254|    ///     .render_captured_to((), &mut buf)
+255|    ///     .unwrap();
+256|    /// assert_eq!(std::str::from_utf8(&buf).unwrap(), "Hello!");
+257|    /// assert_eq!(captured.output(), "");
+258|    /// ```
+259|    pub fn render_captured_to<S: Serialize, W: io::Write>(
+260|        &self,
+261|        ctx: S,
+262|        w: W,
+263|    ) -> Result<Captured<'source>, Error> {
+264|        let root = Value::from_serialize(&ctx);
+265|        let w = std::cell::RefCell::new(WriteWrapper { w, err: None });
+266|        self.clone()
+267|            ._capture_state_with_output(root, &w)
+268|            .map_err(|err| w.into_inner().take_err(err))
+269|    }
+270|
+271|    fn _render(&self, root: Value) -> Result<(String, State<'_, 'env>), Error> {
+272|        let mut rv = String::with_capacity(self.compiled.buffer_size_hint);
+273|        self._eval(root, &mut Output::new(&mut rv))
+274|            .map(|(_, state)| (rv, state))
+275|    }
+276|
+277|    fn _capture_state(self, root: Value, capture_output: bool) -> Result<Captured<'source>, Error> {
+278|        let this: Template<'source, 'source> = self;
+279|        let cell = ok!(CapturedCell::try_new(
+280|            this,
+281|            move |template| -> Result<CapturedData<'_>, Error> {
+282|                let mut output = if capture_output {
+283|                    String::with_capacity(template.compiled.buffer_size_hint)
+284|                } else {
+285|                    String::new()
+286|                };
+287|                let (_, state) = if capture_output {
+288|                    ok!(template._eval(root, &mut Output::new(&mut output)))
+289|                } else {
+290|                    ok!(template._eval(root, &mut Output::null()))
+291|                };
+292|                Ok(CapturedData { output, state })
+293|            }
+294|        ));
+295|        Ok(Captured { cell })
+296|    }
+297|
+298|    fn _capture_state_with_output<W: io::Write>(
+299|        self,
+300|        root: Value,
+301|        w: &RefCell<WriteWrapper<W>>,
+302|    ) -> Result<Captured<'source>, Error> {
+303|        let this: Template<'source, 'source> = self;
+304|        let cell = ok!(CapturedCell::try_new(
+305|            this,
+306|            move |template| -> Result<CapturedData<'_>, Error> {
+307|                let (_, state) = ok!(template._eval(root, &mut Output::new(&mut *w.borrow_mut())));
+308|                Ok(CapturedData {
+309|                    output: String::new(),
+310|                    state,
+311|                })
+312|            }
+313|        ));
+314|        Ok(Captured { cell })
+315|    }
+316|
+317|    /// Renders the template into an [`io::Write`].
+318|    ///
+319|    /// This works exactly like [`render`](Self::render), but writes the template
+320|    /// into an [`io::Write`] as it is evaluated.
+321|    ///
+322|    /// ```
+323|    /// # use minijinja::{Environment, context};
+324|    /// # let mut env = Environment::new();
+325|    /// # env.add_template("hello", "Hello {{ name }}!").unwrap();
+326|    /// use std::io::stdout;
+327|    ///
+328|    /// let tmpl = env.get_template("hello").unwrap();
+329|    /// tmpl.render_to_write(context!(name => "John"), &mut stdout()).unwrap();
+330|    /// ```
+331|    ///
+332|    /// **Note on values:** The [`Value`] type implements `Serialize` and can be
+333|    /// efficiently passed to render.  It does not undergo actual serialization.
+334|    #[deprecated(since = "2.18.0", note = "use render_captured_to instead")]
+335|    pub fn render_to_write<S: Serialize, W: io::Write>(
+336|        &self,
+337|        ctx: S,
+338|        w: W,
+339|    ) -> Result<State<'_, 'env>, Error> {
+340|        let mut wrapper = WriteWrapper { w, err: None };
+341|        self._eval(Value::from_serialize(&ctx), &mut Output::new(&mut wrapper))
+342|            .map(|(_, state)| state)
+343|            .map_err(|err| wrapper.take_err(err))
+344|    }
+345|
+346|    /// Evaluates the template into a [`State`].
+347|    ///
+348|    /// This evaluates the template, discards the output and returns the final
+349|    /// `State` for introspection.  From there global variables or blocks
+350|    /// can be accessed.  What this does is quite similar to how the engine
+351|    /// internally works with templates that are extended or imported from.
+352|    ///
+353|    /// ```
+354|    /// # use minijinja::{Environment, context};
+355|    /// # fn test() -> Result<(), minijinja::Error> {
+356|    /// # let mut env = Environment::new();
+357|    /// # env.add_template("hello", "")?;
+358|    /// let tmpl = env.get_template("hello")?;
+359|    /// let state = tmpl.eval_to_state(context!(name => "John"))?;
+360|    /// println!("{:?}", state.exports());
+361|    /// # Ok(()) }
+362|    /// ```
+363|    ///
+364|    /// If you also want to render, use [`render_captured`](Self::render_captured).
+365|    ///
+366|    /// For more information see [`State`].
+367|    #[deprecated(since = "2.18.0", note = "use render_captured instead")]
+368|    pub fn eval_to_state<S: Serialize>(&self, ctx: S) -> Result<State<'_, 'env>, Error> {
+369|        let root = Value::from_serialize(&ctx);
+370|        let mut out = Output::null();
+371|        let vm = Vm::new(self.env);
+372|        let state = ok!(vm.eval(
+373|            &self.compiled.instructions,
+374|            root,
+375|            &self.compiled.blocks,
+376|            &mut out,
+377|            self.compiled.initial_auto_escape,
+378|        ))
+379|        .1;
+380|        Ok(state)
+381|    }
+382|
+383|    fn _eval(
+384|        &self,
+385|        root: Value,
+386|        out: &mut Output,
+387|    ) -> Result<(Option<Value>, State<'_, 'env>), Error> {
+388|        Vm::new(self.env).eval(
+389|            &self.compiled.instructions,
+390|            root,
+391|            &self.compiled.blocks,
+392|            out,
+393|            self.compiled.initial_auto_escape,
+394|        )
+395|    }
+396|
+397|    /// Returns a set of all undeclared variables in the template.
+398|    ///
+399|    /// This returns a set of all variables that might be looked up
+400|    /// at runtime by the template.  Since this runs a static
+401|    /// analysis, the actual control flow is not considered.  This
+402|    /// also cannot take into account what happens due to includes,
+403|    /// imports or extending.  If `nested` is set to `true`, then also
+404|    /// nested trivial attribute lookups are considered and returned.
+405|    ///
+(more lines below)

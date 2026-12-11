@@ -1,0 +1,77 @@
+pub fn join(
+        state: &mut State,
+        value: &Value,
+        joiner: Option<StringInput<'_>>,
+    ) -> Result<Value, Error> {
+        fn join_plain(iter: impl Iterator<Item = Value>, joiner: &str) -> String {
+            let mut output = String::new();
+            for (idx, item) in iter.enumerate() {
+                if idx > 0 {
+                    output.push_str(joiner);
+                }
+                if let Some(string) = item.as_str() {
+                    output.push_str(string);
+                } else {
+                    write!(output, "{item}").ok();
+                }
+            }
+            output
+        }
+
+        fn join_safe(
+            state: &mut State,
+            iter: impl Iterator<Item = Value>,
+            joiner: &str,
+        ) -> Result<String, Error> {
+            let mut output = String::new();
+            for (idx, item) in iter.enumerate() {
+                if idx > 0 {
+                    output.push_str(joiner);
+                }
+                if item.is_safe() {
+                    output.push_str(item.as_str().unwrap());
+                } else {
+                    output.push_str(&ok!(state.format(item)));
+                }
+            }
+            Ok(output)
+        }
+
+        let joiner_str = joiner.as_ref().map(StringInput::as_str).unwrap_or_default();
+        let iter = ok!(value.try_iter().map_err(|err| {
+            Error::new(
+                ErrorKind::InvalidOperation,
+                format!("cannot join value of type {}", value.kind()),
+            )
+            .with_source(err)
+        }));
+
+        if matches!(state.auto_escape(), AutoEscape::None) {
+            return Ok(Value::from(join_plain(iter, joiner_str)));
+        }
+
+        if joiner.as_ref().is_some_and(StringInput::is_safe) {
+            return Ok(Value::from_safe_string(ok!(join_safe(
+                state, iter, joiner_str
+            ))));
+        }
+
+        // A plain joiner only becomes safe if at least one item is safe.  This
+        // is the one case where the iterable must be inspected before output.
+        let items = iter.collect::<Vec<_>>();
+        if items.iter().any(Value::is_safe) {
+            let joiner = match joiner.as_ref() {
+                Some(joiner) => ok!(joiner.format(state)),
+                None => Cow::Borrowed(""),
+            };
+            Ok(Value::from_safe_string(ok!(join_safe(
+                state,
+                items.into_iter(),
+                &joiner
+            ))))
+        } else {
+            Ok(Value::from(join_plain(items.into_iter(), joiner_str)))
+        }
+    }
+
+    /// Spl

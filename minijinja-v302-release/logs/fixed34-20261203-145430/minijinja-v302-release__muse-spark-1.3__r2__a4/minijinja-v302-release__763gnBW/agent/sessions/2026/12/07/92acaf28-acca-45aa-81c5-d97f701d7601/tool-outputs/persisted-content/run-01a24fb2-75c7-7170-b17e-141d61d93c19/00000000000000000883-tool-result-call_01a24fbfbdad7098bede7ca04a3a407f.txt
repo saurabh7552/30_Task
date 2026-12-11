@@ -1,0 +1,243 @@
+Read text file `/workspace/repo/minijinja/src/vm/mod.rs`.
+(599 line(s) above)
+600|                Instruction::PushAutoEscape => {
+601|                    a = stack.pop();
+602|                    auto_escape_stack.push(state.auto_escape.get());
+603|                    state
+604|                        .auto_escape
+605|                        .set(ctx_ok!(self.derive_auto_escape(a, initial_auto_escape)));
+606|                }
+607|                Instruction::PopAutoEscape => {
+608|                    state.auto_escape.set(auto_escape_stack.pop().unwrap());
+609|                }
+610|                Instruction::BeginCapture(mode) => {
+611|                    out.begin_capture(*mode);
+612|                }
+613|                Instruction::EndCapture => {
+614|                    stack.push(out.end_capture(state.auto_escape.get()));
+615|                }
+616|                Instruction::ApplyFilter(name, arg_count, local_id) => {
+617|                    let normalized_name = normalize_filter_test_name(name);
+618|                    let filter =
+619|                        ctx_ok!(get_or_lookup_local(&mut loaded_filters, *local_id, || {
+620|                            state.env().get_filter(normalized_name.as_ref())
+621|                        })
+622|                        .ok_or_else(|| {
+623|                            Error::new(
+624|                                ErrorKind::UnknownFilter,
+625|                                format!("filter {} is unknown", normalized_name.as_ref()),
+626|                            )
+627|                        }));
+628|                    let args = stack.get_call_args(*arg_count);
+629|                    let arg_count = args.len();
+630|                    a = ctx_ok!(filter.call(state, args));
+631|                    stack.drop_top(arg_count);
+632|                    stack.push(a);
+633|                }
+634|                Instruction::PerformTest(name, arg_count, local_id) => {
+635|                    let normalized_name = normalize_filter_test_name(name);
+636|                    let test = ctx_ok!(get_or_lookup_local(&mut loaded_tests, *local_id, || {
+637|                        state.env().get_test(normalized_name.as_ref())
+638|                    })
+639|                    .ok_or_else(|| {
+640|                        Error::new(
+641|                            ErrorKind::UnknownTest,
+642|                            format!("test {} is unknown", normalized_name.as_ref()),
+643|                        )
+644|                    }));
+645|                    let args = stack.get_call_args(*arg_count);
+646|                    let arg_count = args.len();
+647|                    a = ctx_ok!(test.call(state, args));
+648|                    stack.drop_top(arg_count);
+649|                    stack.push(Value::from(a.is_true()));
+650|                }
+651|                Instruction::CallFunction(name, arg_count) => {
+652|                    let args = stack.get_call_args(*arg_count);
+653|                    // super is a special function reserved for super-ing into blocks.
+654|                    let rv = if *name == "super" {
+655|                        if !args.is_empty() {
+656|                            bail!(Error::new(
+657|                                ErrorKind::InvalidOperation,
+658|                                "super() takes no arguments",
+659|                            ));
+660|                        }
+661|                        ctx_ok!(self.perform_super(state, out, true))
+662|                    } else if let Some(func) = state.lookup(name) {
+663|                        // calling loops is a special operation that starts the recursion process.
+664|                        // this bypasses the actual `call` implementation which would just fail
+665|                        // with an error.
+666|                        if let Some(loop_object) = func.downcast_object_ref::<Loop>() {
+667|                            if args.len() != 1 {
+668|                                bail!(Error::new(
+669|                                    ErrorKind::InvalidOperation,
+670|                                    "loop() takes one argument"
+671|                                ));
+672|                            }
+673|                            recurse_loop!(true, loop_object);
+674|                        } else {
+675|                            ctx_ok!(func.call(state, args))
+676|                        }
+677|                    } else {
+678|                        bail!(Error::new(
+679|                            ErrorKind::UnknownFunction,
+680|                            format!("{name} is unknown"),
+681|                        ));
+682|                    };
+683|                    let arg_count = args.len();
+684|                    stack.drop_top(arg_count);
+685|                    stack.push(rv);
+686|                }
+687|                Instruction::CallMethod(name, arg_count) => {
+688|                    let args = stack.get_call_args(*arg_count);
+689|                    let arg_count = args.len();
+690|                    a = ctx_ok!(args[0].call_method(state, name, &args[1..]));
+691|                    stack.drop_top(arg_count);
+692|                    stack.push(a);
+693|                }
+694|                Instruction::CallObject(arg_count) => {
+695|                    let args = stack.get_call_args(*arg_count);
+696|                    let arg_count = args.len();
+697|                    a = ctx_ok!(args[0].call(state, &args[1..]));
+698|                    stack.drop_top(arg_count);
+699|                    stack.push(a);
+700|                }
+701|                Instruction::DupTop => {
+702|                    stack.push(stack.peek().clone());
+703|                }
+704|                Instruction::DiscardTop => {
+705|                    stack.pop();
+706|                }
+707|                Instruction::FastSuper => {
+708|                    ctx_ok!(self.perform_super(state, out, false));
+709|                }
+710|                Instruction::FastRecurse => match state.ctx.current_loop() {
+711|                    Some(l) => recurse_loop!(false, &l.object),
+712|                    None => bail!(Error::new(ErrorKind::UnknownFunction, "loop is unknown")),
+713|                },
+714|                // Explanation on the behavior of `LoadBlocks` and rendering of
+715|                // inherited templates:
+716|                //
+717|                // MiniJinja inherits the behavior from Jinja2 where extending
+718|                // loads the blocks (`LoadBlocks`) and the rest of the template
+719|                // keeps executing but with output disabled, only at the end the
+720|                // parent template is then invoked.  This has the effect that
+721|                // you can still set variables or declare macros and that they
+722|                // become visible in the blocks.
+723|                //
+724|                // This behavior has a few downsides.  First of all what happens
+725|                // in the parent template overrides what happens in the child.
+726|                // For instance if you declare a macro named `foo` after `{%
+727|                // extends %}` and then a variable with that named is also set
+728|                // in the parent template, then you won't be able to call that
+729|                // macro in the body.
+730|                //
+731|                // The reason for this is that blocks unlike macros do not have
+732|                // closures in Jinja2/MiniJinja.
+733|                //
+734|                // However for the common case this is convenient because it
+735|                // lets you put some imports there and for as long as you do not
+736|                // create name clashes this works fine.
+737|                #[cfg(feature = "multi_template")]
+738|                Instruction::LoadBlocks => {
+739|                    a = stack.pop();
+740|                    if parent_instructions.is_some() {
+741|                        bail!(Error::new(
+742|                            ErrorKind::InvalidOperation,
+743|                            "tried to extend a second time in a template"
+744|                        ));
+745|                    }
+746|                    parent_instructions = Some(ctx_ok!(self.load_blocks(a, state)));
+747|                    out.begin_capture(CaptureMode::Discard);
+748|                }
+749|                #[cfg(feature = "multi_template")]
+750|                Instruction::Include(ignore_missing) => {
+751|                    a = stack.pop();
+752|                    ctx_ok!(self.perform_include(a, state, out, *ignore_missing));
+753|                }
+754|                #[cfg(feature = "multi_template")]
+755|                Instruction::ExportLocals => {
+756|                    let captured = stack.pop();
+757|                    let locals = state.ctx.current_locals_mut();
+758|                    let mut values = value_map_with_capacity(locals.len());
+759|                    for (key, value) in locals.iter() {
+760|                        values.insert(Value::from(*key), value.clone());
+761|                    }
+762|                    stack.push(Value::from_object(crate::vm::module_object::Module::new(
+763|                        values, captured,
+764|                    )));
+765|                }
+766|                #[cfg(feature = "multi_template")]
+767|                Instruction::CallBlock(name) => {
+768|                    if parent_instructions.is_none() && !out.is_discarding() {
+769|                        ctx_ok!(self.call_block(name, state, out));
+770|                    }
+771|                }
+772|                #[cfg(feature = "macros")]
+773|                Instruction::BuildMacro(name, offset, flags) => {
+774|                    self.build_macro(&mut stack, state, *offset, name, *flags);
+775|                }
+776|                #[cfg(feature = "macros")]
+777|                Instruction::Return => break,
+778|                #[cfg(feature = "macros")]
+779|                Instruction::Enclose(name) => {
+780|                    // the first time we enclose a value, we need to create a closure
+781|                    // and store it on the context, and add it to the closure tracker
+782|                    // for cycle breaking.
+783|                    if state.ctx.closure().is_none() {
+784|                        let closure = Arc::new(Closure::default());
+785|                        state.closure_tracker.track_closure(closure.clone());
+786|                        state.ctx.reset_closure(Some(closure));
+787|                    }
+788|                    state.ctx.enclose(name);
+789|                }
+790|                #[cfg(feature = "macros")]
+791|                Instruction::GetClosure => {
+792|                    stack.push(
+793|                        state
+794|                            .ctx
+795|                            .closure()
+796|                            .map_or(Value::UNDEFINED, |x| Value::from_dyn_object(x.clone())),
+797|                    );
+798|                }
+799|            }
+800|            pc += 1;
+801|        }
+802|
+803|        Ok(stack.try_pop())
+804|    }
+805|
+806|    fn merge_kwargs(&self, values: Vec<Value>) -> Result<Value, Error> {
+807|        let mut rv = ValueMap::new();
+808|        for value in values {
+809|            ok!(self.env.undefined_behavior().assert_iterable(&value));
+810|            let iter = ok!(value
+811|                .as_object()
+812|                .filter(|x| x.repr() == ObjectRepr::Map)
+813|                .and_then(|x| x.try_iter_pairs())
+814|                .ok_or_else(|| {
+815|                    Error::new(
+816|                        ErrorKind::InvalidOperation,
+817|                        format!(
+818|                            "attempted to apply keyword arguments from non map (got {})",
+819|                            value.kind()
+820|                        ),
+821|                    )
+822|                }));
+823|            for (key, value) in iter {
+824|                rv.insert(key, value);
+825|            }
+826|        }
+827|        Ok(Kwargs::wrap(rv))
+828|    }
+829|
+830|    #[cfg(feature = "multi_template")]
+831|    fn perform_include(
+832|        &self,
+833|        name: Value,
+834|        state: &mut State<'_, 'env>,
+835|        out: &mut Output,
+836|        ignore_missing: bool,
+837|    ) -> Result<(), Error> {
+838|        let obj = name.as_object();
+839|        let choices = obj
+(more lines below)

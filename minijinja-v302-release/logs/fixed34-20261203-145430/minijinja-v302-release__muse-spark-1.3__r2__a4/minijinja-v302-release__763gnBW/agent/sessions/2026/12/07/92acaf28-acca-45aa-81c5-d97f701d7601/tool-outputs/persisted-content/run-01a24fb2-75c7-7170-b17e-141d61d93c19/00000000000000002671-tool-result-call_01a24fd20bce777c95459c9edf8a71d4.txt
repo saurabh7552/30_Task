@@ -1,0 +1,149 @@
+Read text file `/workspace/repo/minijinja/src/vm/macro_object.rs`.
+1|use std::collections::BTreeSet;
+2|use std::fmt;
+3|use std::sync::Arc;
+4|
+5|use crate::error::{Error, ErrorKind};
+6|use crate::output::Output;
+7|use crate::utils::AutoEscape;
+8|use crate::value::{Enumerator, Kwargs, Object, Value};
+9|use crate::vm::state::State;
+10|use crate::vm::Vm;
+11|
+12|pub(crate) struct Macro {
+13|    pub name: Value,
+14|    pub arg_spec: Vec<Value>,
+15|    // because values need to be 'static, we can't hold a reference to the
+16|    // instructions that declared the macro.  Instead of that we place the
+17|    // reference to the macro instruction (and the jump offset) in the
+18|    // state under `state.macros`.
+19|    pub macro_ref_id: usize,
+20|    pub state_id: isize,
+21|    pub closure: Value,
+22|    pub caller_reference: bool,
+23|}
+24|
+25|impl fmt::Debug for Macro {
+26|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+27|        write!(f, "<macro {}>", self.name)
+28|    }
+29|}
+30|
+31|impl Object for Macro {
+32|    fn enumerate(self: &Arc<Self>) -> Enumerator {
+33|        Enumerator::Str(&["name", "arguments", "caller"])
+34|    }
+35|
+36|    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+37|        Some(match some!(key.as_str()) {
+38|            "name" => self.name.clone(),
+39|            "arguments" => Value::from_iter(self.arg_spec.iter().cloned()),
+40|            "caller" => Value::from(self.caller_reference),
+41|            _ => return None,
+42|        })
+43|    }
+44|
+45|    fn call(self: &Arc<Self>, state: &State<'_, '_>, args: &[Value]) -> Result<Value, Error> {
+46|        // we can only call macros that point to loaded template state.
+47|        if state.id != self.state_id {
+48|            return Err(Error::new(
+49|                ErrorKind::InvalidOperation,
+50|                "cannot call this macro. template state went away.",
+51|            ));
+52|        }
+53|
+54|        let (args, kwargs) = match args.last() {
+55|            Some(last) => match Kwargs::extract(last) {
+56|                Some(kwargs) => (&args[..args.len() - 1], Some(kwargs)),
+57|                None => (args, None),
+58|            },
+59|            _ => (args, None),
+60|        };
+61|
+62|        if args.len() > self.arg_spec.len() {
+63|            return Err(Error::from(ErrorKind::TooManyArguments));
+64|        }
+65|
+66|        let mut kwargs_used = BTreeSet::new();
+67|        let mut arg_values = Vec::with_capacity(self.arg_spec.len());
+68|        for (idx, name) in self.arg_spec.iter().enumerate() {
+69|            let name = match name.as_str() {
+70|                Some(name) => name,
+71|                None => {
+72|                    arg_values.push(Value::UNDEFINED);
+73|                    continue;
+74|                }
+75|            };
+76|            let kwarg: Option<&Value> = match kwargs {
+77|                Some(ref kwargs) => kwargs.get(name).ok(),
+78|                _ => None,
+79|            };
+80|            arg_values.push(match (args.get(idx), kwarg) {
+81|                (Some(_), Some(_)) => {
+82|                    return Err(Error::new(
+83|                        ErrorKind::TooManyArguments,
+84|                        format!("duplicate argument `{name}`"),
+85|                    ))
+86|                }
+87|                (Some(arg), None) => arg.clone(),
+88|                (None, Some(kwarg)) => {
+89|                    kwargs_used.insert(name as &str);
+90|                    kwarg.clone()
+91|                }
+92|                (None, None) => Value::UNDEFINED,
+93|            });
+94|        }
+95|
+96|        let caller = if self.caller_reference {
+97|            kwargs_used.insert("caller");
+98|            Some(
+99|                kwargs
+100|                    .as_ref()
+101|                    .and_then(|x| x.get("caller").ok())
+102|                    .unwrap_or(Value::UNDEFINED),
+103|            )
+104|        } else {
+105|            None
+106|        };
+107|
+108|        if let Some(kwargs) = kwargs {
+109|            for key in kwargs.values.keys().filter_map(|x| x.as_str()) {
+110|                if !kwargs_used.contains(key) {
+111|                    return Err(Error::new(
+112|                        ErrorKind::TooManyArguments,
+113|                        format!("unknown keyword argument `{key}`"),
+114|                    ));
+115|                }
+116|            }
+117|        }
+118|
+119|        let vm = Vm::new(state.env());
+120|        let mut rv = String::new();
+121|
+122|        // This requires some explanation here.  Because we get the state as
+123|        // &State and not &mut State we are required to create a new state in
+124|        // eval_macro.  This is unfortunate but makes the calling interface more
+125|        // convenient for the rest of the system.  Because macros cannot return
+126|        // anything other than strings (most importantly they) can't return
+127|        // other macros this is however not an issue, as modifications in the
+128|        // macro cannot leak out.
+129|        ok!(vm.eval_macro(
+130|            state,
+131|            self.macro_ref_id,
+132|            &mut Output::new(&mut rv),
+133|            self.closure.clone(),
+134|            caller,
+135|            arg_values
+136|        ));
+137|
+138|        Ok(if !matches!(state.auto_escape(), AutoEscape::None) {
+139|            Value::from_safe_string(rv)
+140|        } else {
+141|            Value::from(rv)
+142|        })
+143|    }
+144|
+145|    fn render(self: &Arc<Self>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+146|        write!(f, "<macro {}>", self.name)
+147|    }
+148|}

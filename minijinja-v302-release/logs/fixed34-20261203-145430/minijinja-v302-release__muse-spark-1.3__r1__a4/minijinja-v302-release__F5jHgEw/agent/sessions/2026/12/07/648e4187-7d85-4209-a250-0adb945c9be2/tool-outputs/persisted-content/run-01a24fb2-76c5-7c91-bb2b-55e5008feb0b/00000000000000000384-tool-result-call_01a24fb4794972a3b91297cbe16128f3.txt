@@ -1,0 +1,330 @@
+Read text file `/workspace/repo/minijinja/src/macros.rs`.
+1|// `ok!` and `some!` are less bloaty alternatives to the standard library's try operator (`?`).
+2|// Since we do not need type conversions in this crate we can fall back to much easier match
+3|// patterns that compile faster and produce less bloaty code.
+4|
+5|macro_rules! ok {
+6|    ($expr:expr) => {
+7|        match $expr {
+8|            Ok(val) => val,
+9|            Err(err) => return Err(err),
+10|        }
+11|    };
+12|}
+13|
+14|macro_rules! some {
+15|    ($expr:expr) => {
+16|        match $expr {
+17|            Some(val) => val,
+18|            None => return None,
+19|        }
+20|    };
+21|}
+22|
+23|/// Hidden utility module for the [`context!`](crate::context!) macro.
+24|#[doc(hidden)]
+25|pub mod __context {
+26|    use crate::value::{StaticKeyMap, Value};
+27|    use crate::Environment;
+28|    use std::rc::Rc;
+29|
+30|    #[inline(always)]
+31|    pub fn make() -> Vec<(&'static str, Value)> {
+32|        Vec::new()
+33|    }
+34|
+35|    #[inline(always)]
+36|    pub fn add(ctx: &mut Vec<(&'static str, Value)>, key: &'static str, value: Value) {
+37|        if let Some((_, old_value)) = ctx.iter_mut().find(|(map_key, _)| *map_key == key) {
+38|            *old_value = value;
+39|        } else {
+40|            ctx.push((key, value));
+41|        }
+42|    }
+43|
+44|    #[inline(always)]
+45|    pub fn build(ctx: Vec<(&'static str, Value)>) -> Value {
+46|        Value::from_object(StaticKeyMap(ctx))
+47|    }
+48|
+49|    pub fn thread_local_env() -> Rc<Environment<'static>> {
+50|        thread_local! {
+51|            static ENV: Rc<Environment<'static>> = Rc::new(Environment::new());
+52|        }
+53|        ENV.with(|x| x.clone())
+54|    }
+55|}
+56|
+57|/// Creates a template context from keys and values or merging in another value.
+58|///
+59|/// ```rust
+60|/// # use minijinja::context;
+61|/// let ctx = context!{
+62|///     name => "Peter",
+63|///     location => "World",
+64|/// };
+65|/// ```
+66|///
+67|/// Alternatively if the variable name matches the key name it can
+68|/// be omitted:
+69|///
+70|/// ```rust
+71|/// # use minijinja::context;
+72|/// let name = "Peter";
+73|/// let ctx = context!{ name };
+74|/// ```
+75|///
+76|/// The return value is a [`Value`](crate::value::Value).
+77|///
+78|/// Note that [`context!`](crate::context!) can also be used recursively if you need to
+79|/// create nested objects:
+80|///
+81|/// ```rust
+82|/// # use minijinja::context;
+83|/// let ctx = context! {
+84|///     nav => vec![
+85|///         context!(path => "/", title => "Index"),
+86|///         context!(path => "/downloads", title => "Downloads"),
+87|///         context!(path => "/faq", title => "FAQ"),
+88|///     ]
+89|/// };
+90|/// ```
+91|///
+92|/// Additionally the macro supports a second syntax that can merge other
+93|/// contexts or values.  In that case one or more values need to be
+94|/// passed with a leading `..` operator.  This is useful to supply extra
+95|/// values into render in a common place.  The order of precedence is
+96|/// left to right:
+97|///
+98|/// ```rust
+99|/// # use minijinja::context;
+100|/// let ctx = context! { a => "A" };
+101|/// let ctx = context! { ..ctx, ..context! {
+102|///     b => "B"
+103|/// }};
+104|///
+105|/// // or
+106|///
+107|/// let ctx = context! {
+108|///     a => "A",
+109|///     ..context! {
+110|///         b => "B"
+111|///     }
+112|/// };
+113|/// ```
+114|///
+115|/// The merge works with an value, not just values created by the `context!`
+116|/// macro and is performed lazy.  This means it also works with dynamic
+117|/// [`Object`](crate::value::Object)s.  The merge uses the underlying
+118|/// [`merge_maps`](crate::value::merge_maps) function.
+119|///
+120|/// # Note on Conversions
+121|///
+122|/// This macro uses [`Value::from_serialize`](crate::Value::from_serialize)
+123|/// for conversions.
+124|///
+125|/// This macro currently does not move passed values.  Future versions of
+126|/// MiniJinja are going to change the move behavior and it's recommended to not
+127|/// depend on this implicit reference behavior.  You should thus pass values
+128|/// with `&value` if you intend on still being able to reference them
+129|/// after the macro invocation.
+130|#[macro_export]
+131|macro_rules! context {
+132|    () => {
+133|        $crate::__context::build($crate::__context::make())
+134|    };
+135|    (
+136|        $($key:ident $(=> $value:expr)?),*
+137|        $(, .. $ctx:expr),* $(,)?
+138|    ) => {{
+139|        let mut ctx = $crate::__context::make();
+140|        $(
+141|            $crate::__context_pair!(ctx, $key $(=> $value)?);
+142|        )*
+143|        let ctx = $crate::__context::build(ctx);
+144|        let merge_ctx = [
+145|            $(
+146|                $crate::value::Value::from($ctx),
+147|            )*
+148|        ];
+149|        if merge_ctx.is_empty() {
+150|            ctx
+151|        } else {
+152|            $crate::value::merge_maps(
+153|                merge_ctx.into_iter().rev().chain(::std::iter::once(ctx)))
+154|        }
+155|    }};
+156|    (
+157|        $(.. $ctx:expr),* $(,)?
+158|    ) => {{
+159|        $crate::value::merge_maps([
+160|            $(
+161|                $crate::value::Value::from($ctx),
+162|            )*
+163|        ].into_iter().rev())
+164|    }};
+165|}
+166|
+167|#[macro_export]
+168|#[doc(hidden)]
+169|macro_rules! __context_pair {
+170|    ($ctx:ident, $key:ident) => {{
+171|        $crate::__context_pair!($ctx, $key => $key);
+172|    }};
+173|    ($ctx:ident, $key:ident => $value:literal) => {
+174|        $crate::__context::add(&mut $ctx, stringify!($key), $crate::value::Value::from($value));
+175|    };
+176|    ($ctx:ident, $key:ident => context! { $($inner:tt)* }) => {
+177|        $crate::__context::add(&mut $ctx, stringify!($key), $crate::context! { $($inner)* });
+178|    };
+179|    ($ctx:ident, $key:ident => context!($($inner:tt)*)) => {
+180|        $crate::__context::add(&mut $ctx, stringify!($key), $crate::context!($($inner)*));
+181|    };
+182|    ($ctx:ident, $key:ident => $value:expr) => {
+183|        $crate::__context::add(
+184|            &mut $ctx,
+185|            stringify!($key),
+186|            $crate::value::Value::from_serialize(&$value),
+187|        );
+188|    };
+189|}
+190|
+191|/// An utility macro to create arguments for function calls.
+192|///
+193|/// This creates a slice of values on the stack which can be
+194|/// passed to [`call`](crate::value::Value::call),
+195|/// [`call_method`](crate::value::Value::call_method),
+196|/// [`apply_filter`](crate::State::apply_filter),
+197|/// [`perform_test`](crate::State::perform_test) or similar
+198|/// APIs that take slices of values.
+199|///
+200|/// It supports both positional and keyword arguments.
+201|/// To mark a parameter as keyword argument define it as
+202|/// `name => value`, otherwise just use `value`.
+203|///
+204|/// ```
+205|/// # use minijinja::{value::Value, args, Environment};
+206|/// # let env = Environment::default();
+207|/// # let state = &env.empty_state();
+208|/// # let value = Value::from(());
+209|/// value.call(state, args!(1, 2, foo => "bar"));
+210|/// ```
+211|///
+212|/// Note that this like [`context!`](crate::context) goes through
+213|/// [`Value::from_serialize`](crate::value::Value::from_serialize).
+214|#[macro_export]
+215|macro_rules! args {
+216|    () => { &[][..] as &[$crate::value::Value] };
+217|    ($($arg:tt)*) => { $crate::__args_helper!(branch [[$($arg)*]], [$($arg)*]) };
+218|}
+219|
+220|/// Utility macro for `args!`
+221|#[macro_export]
+222|#[doc(hidden)]
+223|macro_rules! __args_helper {
+224|    // branch helper between `args` and `kwargs`.
+225|    //
+226|    // It analyzes the first bracket enclosed tt bundle to see if kwargs are
+227|    // used.  If yes, it uses `kwargs` to handle the second tt
+228|    // bundle, otherwise it uses `args`.
+229|    (branch [[]], $args:tt) => { $crate::__args_helper!(args $args) };
+230|    (branch [[$n:ident => $e:expr]], $args:tt) => { $crate::__args_helper!(kwargs $args) };
+231|    (branch [[$n:ident => $e:expr, $($r:tt)*]], $args:tt) => { $crate::__args_helper!(kwargs $args) };
+232|    (branch [[$e:expr]], $args:tt) => { $crate::__args_helper!(args $args) };
+233|    (branch [[$e:expr, $($rest:tt)*]], $args:tt) => { $crate::__args_helper!(branch [[$($rest)*]], $args) };
+234|
+235|    // creates args on the stack
+236|    (args [$($arg:tt)*]) => {&{
+237|        let mut args = Vec::<$crate::value::Value>::new();
+238|        $crate::__args_helper!(peel args, args, false, [$($arg)*]);
+239|        args
+240|    }[..]};
+241|
+242|    // creates args with kwargs on the stack
+243|    (kwargs [$($arg:tt)*]) => {&{
+244|        let mut args = Vec::<$crate::value::Value>::new();
+245|        let mut kwargs = Vec::<(&str, $crate::value::Value)>::new();
+246|        $crate::__args_helper!(peel args, kwargs, false, [$($arg)*]);
+247|        args.push($crate::value::Kwargs::from_iter(kwargs.into_iter()).into());
+248|        args
+249|    }[..]};
+250|
+251|    // Peels a single argument from the arguments and stuffs them into
+252|    // `$args` or `$kwargs` depending on type.
+253|    (peel $args:ident, $kwargs:ident, $has_kwargs:ident, []) => {};
+254|    (peel $args:ident, $kwargs:ident, $has_kwargs:ident, [$name:ident => $expr:expr]) => {
+255|        $kwargs.push((stringify!($name), $crate::value::Value::from_serialize(&$expr)));
+256|    };
+257|    (peel $args:ident, $kwargs:ident, $has_kwargs:ident, [$name:ident => $expr:expr, $($rest:tt)*]) => {
+258|        $kwargs.push((stringify!($name), $crate::value::Value::from_serialize(&$expr)));
+259|        $crate::__args_helper!(peel $args, $kwargs, true, [$($rest)*]);
+260|    };
+261|    (peel $args:ident, $kwargs:ident, false, [$expr:expr]) => {
+262|        $args.push($crate::value::Value::from_serialize(&$expr));
+263|    };
+264|    (peel $args:ident, $kwargs:ident, false, [$expr:expr, $($rest:tt)*]) => {
+265|        $args.push($crate::value::Value::from_serialize(&$expr));
+266|        $crate::__args_helper!(peel $args, $kwargs, false, [$($rest)*]);
+267|    };
+268|}
+269|
+270|/// A macro similar to [`format!`] but that uses MiniJinja for rendering.
+271|///
+272|/// This can be used to quickly render a MiniJinja template into a string
+273|/// without having to create an environment first which can be useful in
+274|/// some situations.  Note however that the template is re-parsed every
+275|/// time the [`render!`](crate::render) macro is called which is potentially
+276|/// slow.
+277|///
+278|/// There are two forms for this macro.  The default form takes template
+279|/// source and context variables, the extended form also lets you provide
+280|/// a custom environment that should be used rather than a default one.
+281|/// The context variables are passed the same way as with the
+282|/// [`context!`](crate::context) macro.
+283|///
+284|/// # Example
+285|///
+286|/// Passing context explicitly:
+287|///
+288|/// ```
+289|/// # use minijinja::render;
+290|/// println!("{}", render!("Hello {{ name }}!", name => "World"));
+291|/// ```
+292|///
+293|/// Passing variables with the default name:
+294|///
+295|/// ```
+296|/// # use minijinja::render;
+297|/// let name = "World";
+298|/// println!("{}", render!("Hello {{ name }}!", name));
+299|/// ```
+300|///
+301|/// Passing an explicit environment:
+302|///
+303|/// ```
+304|/// # use minijinja::{Environment, render};
+305|/// let env = Environment::new();
+306|/// println!("{}", render!(in env, "Hello {{ name }}!", name => "World"));
+307|/// ```
+308|///
+309|/// # Panics
+310|///
+311|/// This macro panics if the format string is an invalid template or the
+312|/// template evaluation failed.
+313|#[macro_export]
+314|macro_rules! render {
+315|    (
+316|        in $env:expr,
+317|        $tmpl:expr
+318|        $(, $key:ident $(=> $value:expr)?)* $(,)?
+319|    ) => {
+320|        ($env).render_str($tmpl, $crate::context! { $($key $(=> $value)? ,)* })
+321|            .expect("failed to render expression")
+322|    };
+323|    (
+324|        $tmpl:expr
+325|        $(, $key:ident $(=> $value:expr)?)* $(,)?
+326|    ) => {
+327|        $crate::render!(in $crate::__context::thread_local_env(), $tmpl, $($key $(=> $value)? ,)*)
+328|    }
+329|}

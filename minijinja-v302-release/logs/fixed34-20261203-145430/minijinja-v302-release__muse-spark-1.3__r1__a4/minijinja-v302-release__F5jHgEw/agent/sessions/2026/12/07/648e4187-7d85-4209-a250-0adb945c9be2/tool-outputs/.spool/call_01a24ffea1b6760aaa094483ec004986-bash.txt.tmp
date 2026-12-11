@@ -1,0 +1,61 @@
+762:impl<'a> StringInput<'a> {
+763-    /// Coerces a value into a string while retaining its safety provenance.
+764-    ///
+765-    /// This applies the state's undefined behavior in the same way as automatic
+766-    /// string argument conversion.
+767-    pub fn new(state: &State, value: &'a Value) -> Result<Self, Error> {
+768-        ok!(state.undefined_behavior().assert_value_not_undefined(value));
+769-        Self::from_value(value)
+770-    }
+771-
+772-    fn from_value(value: &'a Value) -> Result<Self, Error> {
+773-        Ok(StringInput {
+774-            value: ok!(value_to_string_cow(value)),
+775-            safe: value.is_safe(),
+776-        })
+777-    }
+778-
+779-    /// Returns the coerced string.
+780-    pub fn as_str(&self) -> &str {
+781-        &self.value
+782-    }
+783-
+784-    /// Returns `true` if the original value was marked safe.
+785-    pub fn is_safe(&self) -> bool {
+786-        self.safe
+787-    }
+788-
+789-    /// Formats the string for insertion into a safe result.
+790-    ///
+791-    /// Safe inputs are returned unchanged.  Other inputs are escaped in the
+792-    /// same way as the [`escape`](crate::filters::escape) filter.
+793-    pub fn format(&self, state: &mut State) -> Result<Cow<'_, str>, Error> {
+794-        if self.safe {
+795-            Ok(Cow::Borrowed(self.as_str()))
+796-        } else {
+797-            Ok(Cow::Owned(
+798-                crate::filters::escape(state, &Value::from(self.as_str()))?
+799-                    .as_str()
+800-                    .unwrap()
+801-                    .to_string(),
+802-            ))
+803-        }
+804-    }
+805-
+806-    /// Wraps a derived string while preserving the input's safety.
+807-    ///
+808-    /// This should only be used when the output is derived entirely from this
+809-    /// input and does not introduce other potentially unsafe content.
+810-    pub fn preserve_safety(&self, value: String) -> Value {
+811-        if self.safe {
+812-            Value::from_safe_string(value)
+813-        } else {
+814-            Value::from(value)
+815-        }
+816-    }
+817-}
+818-
+819-impl<'a> ArgType<'a> for StringInput<'_> {
+820-    type Output = StringInput<'a>;
+821-
+822-    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {

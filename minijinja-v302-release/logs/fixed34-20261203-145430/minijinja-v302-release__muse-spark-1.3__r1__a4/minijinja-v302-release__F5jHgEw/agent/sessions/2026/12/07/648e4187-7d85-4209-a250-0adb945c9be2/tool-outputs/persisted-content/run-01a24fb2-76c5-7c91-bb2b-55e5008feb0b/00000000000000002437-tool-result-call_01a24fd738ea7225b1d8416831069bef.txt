@@ -1,0 +1,101 @@
+edited
+changed lines: lines 224-279
+--- original
++++ updated
+@@
+-    pub fn set_loader<F>(&mut self, f: F)
+-    where
+-        F: Fn(&str) -> Result<Option<String>, Error> + Send + Sync + 'static,
+-    {
+-        self.templates.set_loader(f);
+-    }
+-
+-    /// Preserve the trailing newline when rendering templates.
+-    ///
+-    /// The default is `false`, which causes a single newline, if present, to be
+-    /// stripped from the end of the template.
+-    ///
+-    /// This setting is used whenever a template is loaded into the environment.
+-    /// Changing it at a later point only affects future templates loaded.
+-    pub fn set_keep_trailing_newline(&mut self, yes: bool) {
+-        self.templates
+-            .template_config
+-            .ws_config
+-            .keep_trailing_newline = yes;
+-    }
+-
+-    /// Returns the value of the trailing newline preservation flag.
+-    pub fn keep_trailing_newline(&self) -> bool {
+-        self.templates
+-            .template_config
+-            .ws_config
+-            .keep_trailing_newline
+-    }
+-
+-    /// Remove the first newline after a block.
+-    ///
+-    /// If this is set to `true` then the first newline after a block is removed
+-    /// (block, not variable tag!). Defaults to `false`.
+-    pub fn set_trim_blocks(&mut self, yes: bool) {
+-        self.templates.template_config.ws_config.trim_blocks = yes;
+-    }
+-
+-    /// Returns the value of the trim blocks flag.
+-    pub fn trim_blocks(&self) -> bool {
+-        self.templates.template_config.ws_config.trim_blocks
+-    }
+-
+-    /// Remove leading spaces and tabs from the start of a line to a block.
+-    ///
+-    /// If this is set to `true` then leading spaces and tabs from the start of a line
+-    /// to the block tag are removed.
+-    pub fn set_lstrip_blocks(&mut self, yes: bool) {
+-        self.templates.template_config.ws_config.lstrip_blocks = yes;
+-    }
+-
+-    /// Returns the value of the lstrip blocks flag.
+-    pub fn lstrip_blocks(&self) -> bool {
+-        self.templates.template_config.ws_config.lstrip_blocks
+-    }
+-
+-    /// Removes a template by name.
++    pub fn set_loader<F, S>(&mut self, f: F)
++    where
++        F: Fn(&str) -> Result<Option<S>, Error> + Send + Sync + 'static,
++        S: Into<crate::TemplateSource>,
++    {
++        self.templates.set_loader(f);
++    }
++
++    /// Enables or disables automatic reloading of templates.
++    ///
++    /// When enabled (the default), templates that were loaded through a
++    /// loader which returns a [`TemplateSource`](crate::TemplateSource) with
++    /// an up-to-date check are reloaded individually when the check reports
++    /// them as outdated.  For instance [`path_loader`](crate::path_loader)
++    /// attaches a check based on the file's modification time and size, so
++    /// templates are reloaded when they change on disk.
++    ///
++    /// Every template lookup performs the check; to restore the old behavior
++    /// of loading each template only once, disable auto reloading (for
++    /// instance outside of debug builds):
++    ///
++    /// ```
++    /// # use minijinja::Environment;
++    /// # fn create_env() -> Environment<'static> {
++    /// let mut env = Environment::new();
++    /// # env.set_loader(minijinja::path_loader("templates"));
++    /// env.set_auto_reload(cfg!(debug_assertions));
++    /// # env
++    /// # }
++    /// ```
++    pub fn set_auto_reload(&mut self, yes: bool) {
++        self.templates.set_auto_reload(yes);
++    }
++
++    /// Returns the value of the auto reload flag.
++    pub fn auto_reload(&self) -> bool {
++        self.templates.auto_reload()
++    }
++
++    /// Removes a template by name.

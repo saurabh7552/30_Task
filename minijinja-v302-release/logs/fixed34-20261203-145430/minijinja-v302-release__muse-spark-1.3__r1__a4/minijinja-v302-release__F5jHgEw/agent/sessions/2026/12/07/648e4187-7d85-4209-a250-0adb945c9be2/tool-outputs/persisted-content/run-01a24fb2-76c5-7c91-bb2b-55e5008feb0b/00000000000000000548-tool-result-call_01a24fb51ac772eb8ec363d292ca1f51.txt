@@ -1,0 +1,218 @@
+Read text file `/workspace/repo/minijinja/src/value/merge_object.rs`.
+1|use std::collections::BTreeSet;
+2|use std::fmt;
+3|use std::sync::Arc;
+4|
+5|use crate::value::ops::LenIterWrap;
+6|use crate::value::{Enumerator, Object, ObjectExt, ObjectRepr, Value, ValueKind};
+7|
+8|/// Dictionary merging behavior - create custom object with lookup capability
+9|#[derive(Debug)]
+10|pub struct MergeDict {
+11|    values: Box<[Value]>,
+12|}
+13|
+14|impl MergeDict {
+15|    pub fn new(values: Vec<Value>) -> Self {
+16|        Self {
+17|            values: values.into_boxed_slice(),
+18|        }
+19|    }
+20|}
+21|
+22|impl Object for MergeDict {
+23|    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+24|        // Look up key in reverse order (last matching dict wins)
+25|        for value in self.values.iter().rev() {
+26|            if let Ok(v) = value.get_item(key) {
+27|                if !v.is_undefined() {
+28|                    return Some(v);
+29|                }
+30|            }
+31|        }
+32|        None
+33|    }
+34|
+35|    fn enumerate(self: &Arc<Self>) -> Enumerator {
+36|        // Collect all keys from all dictionaries (only include maps)
+37|        let keys: BTreeSet<Value> = self
+38|            .values
+39|            .iter()
+40|            .filter(|x| x.kind() == ValueKind::Map)
+41|            .filter_map(|v| v.try_iter().ok())
+42|            .flatten()
+43|            .collect();
+44|        Enumerator::Iter(Box::new(keys.into_iter()))
+45|    }
+46|}
+47|
+48|/// List merging behavior - calculate total length for size hint
+49|pub struct MergeSeq {
+50|    values: Box<[Value]>,
+51|    total_len: Option<usize>,
+52|    repr: ObjectRepr,
+53|    depth: usize,
+54|}
+55|
+56|impl fmt::Debug for MergeSeq {
+57|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+58|        f.debug_struct("<iterator>").finish()
+59|    }
+60|}
+61|
+62|impl MergeSeq {
+63|    pub(crate) const MAX_DEPTH: usize = 32;
+64|
+65|    pub fn new(values: Vec<Value>) -> Self {
+66|        Self::with_repr(values, ObjectRepr::Seq)
+67|    }
+68|
+69|    pub(crate) fn new_iterable(values: Vec<Value>) -> Self {
+70|        Self::with_repr(values, ObjectRepr::Iterable)
+71|    }
+72|
+73|    fn with_repr(mut values: Vec<Value>, repr: ObjectRepr) -> Self {
+74|        let mut depth = Self::depth_for_values(&values);
+75|        if depth > Self::MAX_DEPTH {
+76|            let mut flattened = Vec::new();
+77|            for value in values.iter() {
+78|                Self::push_flattened_value(value, &mut flattened);
+79|            }
+80|            values = flattened;
+81|            depth = Self::depth_for_values(&values);
+82|        }
+83|
+84|        Self {
+85|            total_len: values.iter().map(|v| v.len()).sum(),
+86|            values: values.into_boxed_slice(),
+87|            repr,
+88|            depth,
+89|        }
+90|    }
+91|
+92|    pub(crate) fn depth_for_values(values: &[Value]) -> usize {
+93|        values
+94|            .iter()
+95|            .filter_map(|value| value.downcast_object_ref::<Self>())
+96|            .map(|seq| seq.depth)
+97|            .max()
+98|            .unwrap_or(0)
+99|            .saturating_add(1)
+100|    }
+101|
+102|    fn push_flattened_value(value: &Value, values: &mut Vec<Value>) {
+103|        let mut pending = vec![value.clone()];
+104|        while let Some(value) = pending.pop() {
+105|            if let Some(seq) = value.downcast_object_ref::<Self>() {
+106|                pending.extend(seq.values.iter().rev().cloned());
+107|            } else {
+108|                values.push(value);
+109|            }
+110|        }
+111|    }
+112|}
+113|
+114|impl Object for MergeSeq {
+115|    fn repr(self: &Arc<Self>) -> ObjectRepr {
+116|        self.repr
+117|    }
+118|
+119|    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+120|        if self.repr != ObjectRepr::Seq {
+121|            return None;
+122|        }
+123|
+124|        if let Some(idx) = key.as_usize() {
+125|            let mut current_idx = 0;
+126|            for value in self.values.iter() {
+127|                let len = value.len().unwrap_or(0);
+128|                if idx < current_idx + len {
+129|                    return value.get_item(&Value::from(idx - current_idx)).ok();
+130|                }
+131|                current_idx += len;
+132|            }
+133|        }
+134|        None
+135|    }
+136|
+137|    fn enumerate(self: &Arc<Self>) -> Enumerator {
+138|        self.mapped_enumerator(|this| {
+139|            let iter = this.values.iter().flat_map(|v| match v.try_iter() {
+140|                Ok(iter) => Box::new(iter) as Box<dyn Iterator<Item = Value> + Send + Sync>,
+141|                Err(err) => Box::new(Some(Value::from(err)).into_iter())
+142|                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+143|            });
+144|            if let Some(total_len) = this.total_len {
+145|                Box::new(LenIterWrap(total_len, iter))
+146|            } else {
+147|                Box::new(iter)
+148|            }
+149|        })
+150|    }
+151|}
+152|
+153|/// Utility function to merge multiple maps into a single one.
+154|///
+155|/// If values are passed that are not maps, they are for the most part ignored.
+156|/// They cannot be enumerated, but attribute lookups can still work.   That's
+157|/// because [`get_value`](crate::value::Object::get_value) is forwarded through
+158|/// to all objects.
+159|///
+160|/// This is the operation the [`context!`](crate::context) macro uses behind
+161|/// the scenes.  The merge is done lazily which means that any dynamic object
+162|/// that behaves like a map can be used here.  Note though that the order of
+163|/// this function is inverse to what the macro does.
+164|///
+165|/// ```
+166|/// use minijinja::{context, value::merge_maps};
+167|///
+168|/// let ctx1 = context!{
+169|///     name => "John",
+170|///     age => 30
+171|/// };
+172|///
+173|/// let ctx2 = context!{
+174|///     location => "New York",
+175|///     age => 25  // This will be overridden by ctx1's value
+176|/// };
+177|///
+178|/// let merged = merge_maps([ctx1, ctx2]);
+179|/// ```
+180|pub fn merge_maps<I, V>(iter: I) -> Value
+181|where
+182|    I: IntoIterator<Item = V>,
+183|    V: Into<Value>,
+184|{
+185|    let sources: Vec<Value> = iter.into_iter().map(Into::into).collect();
+186|    // if we only have a single source, we can use it directly to avoid making
+187|    // an unnecessary indirection.
+188|    if sources.len() == 1 {
+189|        sources[0].clone()
+190|    } else {
+191|        Value::from_object(MergeDict::new(sources))
+192|    }
+193|}
+194|
+195|#[test]
+196|fn test_merge_object() {
+197|    use std::collections::BTreeMap;
+198|
+199|    let o = merge_maps([Value::from("abc"), Value::from(vec![1, 2, 3])]);
+200|    assert_eq!(o, Value::from(BTreeMap::<String, String>::new()));
+201|
+202|    let mut map1 = BTreeMap::new();
+203|    map1.insert("a", 1);
+204|    map1.insert("b", 2);
+205|
+206|    let mut map2 = BTreeMap::new();
+207|    map2.insert("b", 3);
+208|    map2.insert("c", 4);
+209|
+210|    let merged = merge_maps([Value::from(map1), Value::from(map2)]);
+211|
+212|    // Check that the merged object contains all keys with expected values
+213|    // The value from the latter map should be used when keys overlap
+214|    assert_eq!(merged.get_attr("a").unwrap(), Value::from(1));
+215|    assert_eq!(merged.get_attr("b").unwrap(), Value::from(3)); // Takes value from map2
+216|    assert_eq!(merged.get_attr("c").unwrap(), Value::from(4));
+217|}

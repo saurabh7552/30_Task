@@ -1,0 +1,642 @@
+Read text file `/workspace/repo/minijinja/src/filters.rs`.
+1|//! Filter functions and abstractions.
+2|//!
+3|//! MiniJinja inherits from Jinja2 the concept of filter functions.  These are functions
+4|//! which are applied to values to modify them.  For example the expression `{{ 42|filter(23) }}`
+5|//! invokes the filter `filter` with the arguments `42` and `23`.
+6|//!
+7|//! MiniJinja comes with some built-in filters that are listed below. To create a
+8|//! custom filter write a function that takes at least a value, then registers it
+9|//! with [`add_filter`](crate::Environment::add_filter).
+10|//!
+11|//! # Using Filters
+12|//!
+13|//! Using filters in templates is possible in all places an expression is permitted.
+14|//! This means they are not just used for printing but also are useful for iteration
+15|//! or similar situations.
+16|//!
+17|//! Motivating example:
+18|//!
+19|//! ```jinja
+20|//! <dl>
+21|//! {% for key, value in config|items %}
+22|//!   <dt>{{ key }}
+23|//!   <dd><pre>{{ value|tojson }}</pre>
+24|//! {% endfor %}
+25|//! </dl>
+26|//! ```
+27|//!
+28|//! # Custom Filters
+29|//!
+30|//! A custom filter is just a simple function which accepts its inputs
+31|//! as parameters and then returns a new value.  For instance the following
+32|//! shows a filter which takes an input value and replaces whitespace with
+33|//! dashes and converts it to lowercase:
+34|//!
+35|//! ```
+36|//! # use minijinja::Environment;
+37|//! # let mut env = Environment::new();
+38|//! fn slugify(value: String) -> String {
+39|//!     value.to_lowercase().split_whitespace().collect::<Vec<_>>().join("-")
+40|//! }
+41|//!
+42|//! env.add_filter("slugify", slugify);
+43|//! ```
+44|//!
+45|//! MiniJinja will perform the necessary conversions automatically.  For more
+46|//! information see the [`Function`](crate::functions::Function) trait.
+47|//!
+48|//! Filters which transform strings and need to preserve the input's escaping
+49|//! safety can use [`StringInput`](crate::value::StringInput) as their argument
+50|//! type.  It retains the safety provenance that conversion to [`String`] would
+51|//! otherwise discard.
+52|//!
+53|//! # Accessing State
+54|//!
+55|//! In some cases it can be necessary to access the execution [`State`].  Since a borrowed
+56|//! state implements [`ArgType`](crate::value::ArgType) it's possible to add a
+57|//! parameter that holds the state.  For instance the following filter appends
+58|//! the current template name to the string:
+59|//!
+60|//! ```
+61|//! # use minijinja::Environment;
+62|//! # let mut env = Environment::new();
+63|//! use minijinja::{Value, State};
+64|//!
+65|//! fn append_template(state: &State, value: &Value) -> String {
+66|//!     format!("{}-{}", value, state.name())
+67|//! }
+68|//!
+69|//! env.add_filter("append_template", append_template);
+70|//! ```
+71|//!
+72|//! # Filter configuration
+73|//!
+74|//! The recommended pattern for filters to change their behavior is to leverage global
+75|//! variables in the template.  For instance take a filter that performs date formatting.
+76|//! You might want to change the default time format format on a per-template basis
+77|//! without having to update every filter invocation.  In this case the recommended
+78|//! pattern is to reserve upper case variables and look them up in the filter:
+79|//!
+80|//! ```
+81|//! # use minijinja::Environment;
+82|//! # let mut env = Environment::new();
+83|//! # fn format_unix_timestamp(_: f64, _: &str) -> String { "".into() }
+84|//! use minijinja::State;
+85|//!
+86|//! fn timeformat(state: &State, ts: f64) -> String {
+87|//!     let configured_format = state.lookup("TIME_FORMAT");
+88|//!     let format = configured_format
+89|//!         .as_ref()
+90|//!         .and_then(|x| x.as_str())
+91|//!         .unwrap_or("HH:MM:SS");
+92|//!     format_unix_timestamp(ts, format)
+93|//! }
+94|//!
+95|//! env.add_filter("timeformat", timeformat);
+96|//! ```
+97|//!
+98|//! This then later lets a user override the default either by using
+99|//! [`add_global`](crate::Environment::add_global) or by passing it with the
+100|//! [`context!`] macro or similar.
+101|//!
+102|//! ```
+103|//! # use minijinja::context;
+104|//! # let other_variables = context!{};
+105|//! let ctx = context! {
+106|//!     TIME_FORMAT => "HH:MM",
+107|//!     ..other_variables
+108|//! };
+109|//! ```
+110|//!
+111|//! # Built-in Filters
+112|//!
+113|//! When the `builtins` feature is enabled a range of built-in filters are
+114|//! automatically added to the environment.  These are also all provided in
+115|//! this module.  Note though that these functions are not to be
+116|//! called from Rust code as their exact interface (arguments and return types)
+117|//! might change from one MiniJinja version to another.
+118|//!
+119|//! Some additional filters are available in the
+120|//! [`minijinja-contrib`](https://crates.io/crates/minijinja-contrib) crate.
+121|use crate::error::Error;
+122|use crate::utils::write_escaped;
+123|use crate::value::Value;
+124|use crate::vm::State;
+125|use crate::{AutoEscape, Output};
+126|
+127|/// Deprecated alias
+128|#[deprecated = "Use the minijinja::functions::Function instead"]
+129|#[doc(hidden)]
+130|pub use crate::functions::Function as Filter;
+131|
+132|/// Marks a value as safe.  This converts it into a string.
+133|///
+134|/// When a value is marked as safe, no further auto escaping will take place.
+135|pub fn safe(v: String) -> Value {
+136|    Value::from_safe_string(v)
+137|}
+138|
+139|/// Escapes a string.  By default to HTML.
+140|///
+141|/// By default this filter is also registered under the alias `e`.  Note that
+142|/// this filter escapes with the format that is native to the format or HTML
+143|/// otherwise.  This means that if the auto escape setting is set to
+144|/// `Json` for instance then this filter will serialize to JSON instead.
+145|pub fn escape(state: &State, v: &Value) -> Result<Value, Error> {
+146|    if v.is_safe() {
+147|        return Ok(v.clone());
+148|    }
+149|
+150|    // this tries to use the escaping flag of the current scope, then
+151|    // of the initial state and if that is also not set it falls back
+152|    // to HTML.
+153|    let auto_escape = match state.auto_escape() {
+154|        AutoEscape::None => match state.env().initial_auto_escape(state.name()) {
+155|            AutoEscape::None => AutoEscape::Html,
+156|            other => other,
+157|        },
+158|        other => other,
+159|    };
+160|    let mut rv = match v.as_str() {
+161|        Some(s) => String::with_capacity(s.len()),
+162|        None => String::new(),
+163|    };
+164|    let mut out = Output::new(&mut rv);
+165|    if matches!(auto_escape, AutoEscape::Custom(_)) {
+166|        // The formatter reads the escape mode from state, so temporarily
+167|        // override it to ensure |e honors the computed escape mode even when
+168|        // auto-escape is disabled in the current scope. The default formatter
+169|        // also errors on custom auto-escape formats, so we must route through
+170|        // the environment formatter here.
+171|        ok!(state.with_auto_escape(auto_escape, |state| {
+172|            state.env().format(v, state, &mut out)
+173|        }));
+174|    } else {
+175|        ok!(write_escaped(&mut out, auto_escape, v));
+176|    }
+177|    Ok(Value::from_safe_string(rv))
+178|}
+179|
+180|#[cfg(feature = "builtins")]
+181|mod builtins {
+182|    use super::*;
+183|
+184|    use crate::error::ErrorKind;
+185|    use crate::format_utils::{format_filter, format_printf_with, FormatConversion, FormatStyle};
+186|    use crate::utils::{safe_sort, splitn_whitespace};
+187|    use crate::value::merge_object::{MergeDict, MergeSeq};
+188|    use crate::value::ops::{self, as_f64, LenIterWrap};
+189|    use crate::value::{
+190|        Enumerator, Kwargs, Object, ObjectRepr, Rest, StringInput, ValueKind, ValueRepr,
+191|    };
+192|    use std::borrow::Cow;
+193|    use std::cmp::Ordering;
+194|    use std::fmt::Write;
+195|    use std::mem;
+196|    use std::sync::Arc;
+197|
+198|    /// Converts a value to uppercase.
+199|    ///
+200|    /// ```jinja
+201|    /// <h1>{{ chapter.title|upper }}</h1>
+202|    /// ```
+203|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+204|    pub fn upper(value: StringInput<'_>) -> Value {
+205|        let output = value.as_str().to_uppercase();
+206|        value.preserve_safety(output)
+207|    }
+208|
+209|    /// Converts a value to lowercase.
+210|    ///
+211|    /// ```jinja
+212|    /// <h1>{{ chapter.title|lower }}</h1>
+213|    /// ```
+214|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+215|    pub fn lower(value: StringInput<'_>) -> Value {
+216|        let output = value.as_str().to_lowercase();
+217|        value.preserve_safety(output)
+218|    }
+219|
+220|    /// Converts a value to title case.
+221|    ///
+222|    /// ```jinja
+223|    /// <h1>{{ chapter.title|title }}</h1>
+224|    /// ```
+225|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+226|    pub fn title(v: Cow<'_, str>) -> String {
+227|        let mut rv = String::new();
+228|        let mut capitalize = true;
+229|        for c in v.chars() {
+230|            if c.is_ascii_punctuation() || c.is_whitespace() {
+231|                rv.push(c);
+232|                capitalize = true;
+233|            } else if capitalize {
+234|                write!(rv, "{}", c.to_uppercase()).unwrap();
+235|                capitalize = false;
+236|            } else {
+237|                write!(rv, "{}", c.to_lowercase()).unwrap();
+238|            }
+239|        }
+240|        rv
+241|    }
+242|
+243|    /// Convert the string with all its characters lowercased
+244|    /// apart from the first char which is uppercased.
+245|    ///
+246|    /// ```jinja
+247|    /// <h1>{{ chapter.title|capitalize }}</h1>
+248|    /// ```
+249|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+250|    pub fn capitalize(value: StringInput<'_>) -> Value {
+251|        let mut chars = value.as_str().chars();
+252|        let output = match chars.next() {
+253|            None => String::new(),
+254|            Some(first) => {
+255|                first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()
+256|            }
+257|        };
+258|        value.preserve_safety(output)
+259|    }
+260|
+261|    /// Does a string replace.
+262|    ///
+263|    /// It replaces all occurrences of the first parameter with the second.
+264|    ///
+265|    /// ```jinja
+266|    /// {{ "Hello World"|replace("Hello", "Goodbye") }}
+267|    ///   -> Goodbye World
+268|    /// ```
+269|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+270|    pub fn replace(
+271|        state: &State,
+272|        value: StringInput<'_>,
+273|        from: StringInput<'_>,
+274|        to: StringInput<'_>,
+275|    ) -> Result<Value, Error> {
+276|        let safety_aware = !matches!(state.auto_escape(), AutoEscape::None)
+277|            && (value.is_safe() || from.is_safe() || to.is_safe());
+278|
+279|        if safety_aware {
+280|            let output = value
+281|                .format(state)?
+282|                .replace(from.as_str(), &to.format(state)?);
+283|            Ok(Value::from_safe_string(output))
+284|        } else {
+285|            Ok(Value::from(
+286|                value.as_str().replace(from.as_str(), to.as_str()),
+287|            ))
+288|        }
+289|    }
+290|
+291|    /// Returns the "length" of the value
+292|    ///
+293|    /// By default this filter is also registered under the alias `count`.
+294|    ///
+295|    /// ```jinja
+296|    /// <p>Search results: {{ results|length }}
+297|    /// ```
+298|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+299|    pub fn length(v: &Value) -> Result<usize, Error> {
+300|        v.len().ok_or_else(|| {
+301|            Error::new(
+302|                ErrorKind::InvalidOperation,
+303|                format!("cannot calculate length of value of type {}", v.kind()),
+304|            )
+305|        })
+306|    }
+307|
+308|    fn cmp_helper(a: &Value, b: &Value, case_sensitive: bool, reverse: bool) -> Ordering {
+309|        let ordering = if !case_sensitive {
+310|            if let (Some(a), Some(b)) = (a.as_str(), b.as_str()) {
+311|                #[cfg(feature = "unicode")]
+312|                {
+313|                    unicase::UniCase::new(a).cmp(&unicase::UniCase::new(b))
+314|                }
+315|                #[cfg(not(feature = "unicode"))]
+316|                {
+317|                    a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())
+318|                }
+319|            } else {
+320|                a.cmp(b)
+321|            }
+322|        } else {
+323|            a.cmp(b)
+324|        };
+325|
+326|        if reverse {
+327|            ordering.reverse()
+328|        } else {
+329|            ordering
+330|        }
+331|    }
+332|
+333|    /// Dict sorting functionality.
+334|    ///
+335|    /// This filter works like `|items` but sorts the pairs by key first.
+336|    ///
+337|    /// The filter accepts a few keyword arguments:
+338|    ///
+339|    /// * `case_sensitive`: set to `true` to make the sorting of strings case sensitive.
+340|    /// * `by`: set to `"value"` to sort by value. Defaults to `"key"`.
+341|    /// * `reverse`: set to `true` to sort in reverse.
+342|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+343|    pub fn dictsort(v: &Value, kwargs: Kwargs) -> Result<Value, Error> {
+344|        if v.kind() != ValueKind::Map {
+345|            return Err(Error::new(
+346|                ErrorKind::InvalidOperation,
+347|                "cannot convert value into pair list",
+348|            ));
+349|        }
+350|
+351|        let by_value = matches!(ok!(kwargs.get("by")), Some("value"));
+352|        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
+353|        let reverse = ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false);
+354|        let mut rv: Vec<_> = if let Some(iter) = v.as_object().and_then(|v| v.try_iter_pairs()) {
+355|            iter.collect()
+356|        } else {
+357|            ok!(v.try_iter())
+358|                .map(|key| (key.clone(), v.get_item(&key).unwrap_or(Value::UNDEFINED)))
+359|                .collect()
+360|        };
+361|        safe_sort(&mut rv, |a, b| {
+362|            let (a, b) = if by_value { (&a.1, &b.1) } else { (&a.0, &b.0) };
+363|            cmp_helper(a, b, case_sensitive, reverse)
+364|        })?;
+365|        kwargs.assert_all_used()?;
+366|        Ok(rv.into_iter().map(|(k, v)| Value::from([k, v])).collect())
+367|    }
+368|
+369|    /// Returns an iterable of pairs (items) from a mapping.
+370|    ///
+371|    /// This can be used to iterate over keys and values of a mapping
+372|    /// at once.  Note that this will use the original order of the map
+373|    /// which is typically arbitrary unless the `preserve_order` feature
+374|    /// is used in which case the original order of the map is retained.
+375|    /// It's generally better to use `|dictsort` which sorts the map by
+376|    /// key before iterating.
+377|    ///
+378|    /// ```jinja
+379|    /// <dl>
+380|    /// {% for key, value in my_dict|items %}
+381|    ///   <dt>{{ key }}
+382|    ///   <dd>{{ value }}
+383|    /// {% endfor %}
+384|    /// </dl>
+385|    /// ```
+386|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+387|    pub fn items(v: &Value) -> Result<Value, Error> {
+388|        if v.kind() == ValueKind::Map {
+389|            Ok(Value::make_object_iterable(v.clone(), |v| {
+390|                match v.as_object().and_then(|v| v.try_iter_pairs()) {
+391|                    Some(iter) => Box::new(iter.map(|(key, value)| Value::from([key, value]))),
+392|                    None => Box::new(
+393|                        // this really should not happen unless the object changes it's shape
+394|                        // after the initial check
+395|                        Some(Value::from(Error::new(
+396|                            ErrorKind::InvalidOperation,
+397|                            format!("{} is not iterable", v.kind()),
+398|                        )))
+399|                        .into_iter(),
+400|                    ),
+401|                }
+402|            }))
+403|        } else {
+404|            Err(Error::new(
+405|                ErrorKind::InvalidOperation,
+406|                "cannot convert value into pairs",
+407|            ))
+408|        }
+409|    }
+410|
+411|    /// Reverses an iterable or string
+412|    ///
+413|    /// ```jinja
+414|    /// {% for user in users|reverse %}
+415|    ///   <li>{{ user.name }}
+416|    /// {% endfor %}
+417|    /// ```
+418|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+419|    pub fn reverse(value: &Value) -> Result<Value, Error> {
+420|        if value.kind() == ValueKind::String {
+421|            let string = value.as_str().unwrap();
+422|            let output = string.chars().rev().collect::<String>();
+423|            if value.is_safe() {
+424|                Ok(Value::from_safe_string(output))
+425|            } else {
+426|                Ok(Value::from(output))
+427|            }
+428|        } else {
+429|            value.reverse()
+430|        }
+431|    }
+432|
+433|    /// Trims a string.
+434|    ///
+435|    /// By default, it trims leading and trailing whitespaces:
+436|    ///
+437|    /// ```jinja
+438|    /// {{ "  non-space characters  " | trim }} -> "non-space characters"
+439|    /// ```
+440|    ///
+441|    /// You can also remove a character sequence.  All the prefixes and suffixes
+442|    /// matching the sequence are removed:
+443|    ///
+444|    /// ```jinja
+445|    /// {{ "1212foo12bar1212" | trim("12") }} -> "foo12bar"
+446|    /// ```
+447|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+448|    pub fn trim(value: StringInput<'_>, chars: Option<Cow<'_, str>>) -> Value {
+449|        let output = match chars {
+450|            Some(chars) => {
+451|                let chars = chars.chars().collect::<Vec<_>>();
+452|                value.as_str().trim_matches(&chars[..]).to_string()
+453|            }
+454|            None => value.as_str().trim().to_string(),
+455|        };
+456|        value.preserve_safety(output)
+457|    }
+458|
+459|    /// Joins a sequence by a character
+460|    ///
+461|    /// ```jinja
+462|    /// {{ "Foo Bar Baz" | join(", ") }} -> foo, bar, baz
+463|    /// ```
+464|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+465|    pub fn join(
+466|        state: &State,
+467|        value: &Value,
+468|        joiner: Option<StringInput<'_>>,
+469|    ) -> Result<Value, Error> {
+470|        fn join_plain(iter: impl Iterator<Item = Value>, joiner: &str) -> String {
+471|            let mut output = String::new();
+472|            for (idx, item) in iter.enumerate() {
+473|                if idx > 0 {
+474|                    output.push_str(joiner);
+475|                }
+476|                if let Some(string) = item.as_str() {
+477|                    output.push_str(string);
+478|                } else {
+479|                    write!(output, "{item}").ok();
+480|                }
+481|            }
+482|            output
+483|        }
+484|
+485|        fn join_safe(
+486|            state: &State,
+487|            iter: impl Iterator<Item = Value>,
+488|            joiner: &str,
+489|        ) -> Result<String, Error> {
+490|            let mut output = String::new();
+491|            for (idx, item) in iter.enumerate() {
+492|                if idx > 0 {
+493|                    output.push_str(joiner);
+494|                }
+495|                if item.is_safe() {
+496|                    output.push_str(item.as_str().unwrap());
+497|                } else {
+498|                    output.push_str(&ok!(state.format(item)));
+499|                }
+500|            }
+501|            Ok(output)
+502|        }
+503|
+504|        let joiner_str = joiner.as_ref().map(StringInput::as_str).unwrap_or_default();
+505|        let iter = ok!(value.try_iter().map_err(|err| {
+506|            Error::new(
+507|                ErrorKind::InvalidOperation,
+508|                format!("cannot join value of type {}", value.kind()),
+509|            )
+510|            .with_source(err)
+511|        }));
+512|
+513|        if matches!(state.auto_escape(), AutoEscape::None) {
+514|            return Ok(Value::from(join_plain(iter, joiner_str)));
+515|        }
+516|
+517|        if joiner.as_ref().is_some_and(StringInput::is_safe) {
+518|            return Ok(Value::from_safe_string(ok!(join_safe(
+519|                state, iter, joiner_str
+520|            ))));
+521|        }
+522|
+523|        // A plain joiner only becomes safe if at least one item is safe.  This
+524|        // is the one case where the iterable must be inspected before output.
+525|        let items = iter.collect::<Vec<_>>();
+526|        if items.iter().any(Value::is_safe) {
+527|            let joiner = match joiner.as_ref() {
+528|                Some(joiner) => ok!(joiner.format(state)),
+529|                None => Cow::Borrowed(""),
+530|            };
+531|            Ok(Value::from_safe_string(ok!(join_safe(
+532|                state,
+533|                items.into_iter(),
+534|                &joiner
+535|            ))))
+536|        } else {
+537|            Ok(Value::from(join_plain(items.into_iter(), joiner_str)))
+538|        }
+539|    }
+540|
+541|    /// Split a string into its substrings, using `split` as the separator string.
+542|    ///
+543|    /// If `split` is not provided or `none` the string is split at all whitespace
+544|    /// characters and multiple spaces and empty strings will be removed from the
+545|    /// result.
+546|    ///
+547|    /// The `maxsplits` parameter defines the maximum number of splits
+548|    /// (starting from the left).  Note that this follows Python conventions
+549|    /// rather than Rust ones so `1` means one split and two resulting items.
+550|    ///
+551|    /// ```jinja
+552|    /// {{ "hello world"|split }}
+553|    ///     -> ["hello", "world"]
+554|    ///
+555|    /// {{ "c,s,v"|split(",") }}
+556|    ///     -> ["c", "s", "v"]
+557|    /// ```
+558|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+559|    pub fn split(
+560|        value: &Value,
+561|        split: Option<Arc<str>>,
+562|        maxsplits: Option<i64>,
+563|    ) -> Result<Value, Error> {
+564|        let string = Arc::<str>::try_from(value.clone())?;
+565|        let maxsplits = maxsplits.and_then(|x| if x >= 0 { Some(x as usize + 1) } else { None });
+566|        let preserve_safety = value.kind() == ValueKind::String && value.is_safe();
+567|        let wrap = |item: &str| {
+568|            if preserve_safety {
+569|                Value::from_safe_string(item.to_string())
+570|            } else {
+571|                Value::from(item)
+572|            }
+573|        };
+574|
+575|        // Materialize into a sequence (like `lines`) so negative indexing and
+576|        // slicing work, e.g. `("1.2.3"|split("."))[-1]`.
+577|        Ok(match (split, maxsplits) {
+578|            (None, None) => Value::from_iter(string.split_whitespace().map(wrap)),
+579|            (Some(sep), None) => Value::from_iter(string.split(sep.as_ref()).map(wrap)),
+580|            (None, Some(n)) => Value::from_iter(splitn_whitespace(&string, n).map(wrap)),
+581|            (Some(sep), Some(n)) => Value::from_iter(string.splitn(n, sep.as_ref()).map(wrap)),
+582|        })
+583|    }
+584|
+585|    /// Splits a string into lines.
+586|    ///
+587|    /// The newline character is removed in the process and not retained.  This
+588|    /// function supports both Windows and UNIX style newlines.
+589|    ///
+590|    /// ```jinja
+591|    /// {{ "foo\nbar\nbaz"|lines }}
+592|    ///     -> ["foo", "bar", "baz"]
+593|    /// ```
+594|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+595|    pub fn lines(value: &Value) -> Result<Value, Error> {
+596|        let string = Arc::<str>::try_from(value.clone())?;
+597|        let preserve_safety = value.kind() == ValueKind::String && value.is_safe();
+598|        Ok(Value::from_iter(string.lines().map(|line| {
+599|            if preserve_safety {
+600|                Value::from_safe_string(line.to_string())
+601|            } else {
+602|                Value::from(line)
+603|            }
+604|        })))
+605|    }
+606|
+607|    /// If the value is undefined it will return the passed default value,
+608|    /// otherwise the value of the variable:
+609|    ///
+610|    /// ```jinja
+611|    /// <p>{{ my_variable|default("my_variable was not defined") }}</p>
+612|    /// ```
+613|    ///
+614|    /// Setting the optional second parameter to `true` will also treat falsy
+615|    /// values as undefined, e.g. empty strings:
+616|    ///
+617|    /// ```jinja
+618|    /// <p>{{ ""|default("string was empty", true) }}</p>
+619|    /// ```
+620|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+621|    pub fn default(state: &State, value: &Value, args: Rest<Value>) -> Result<Value, Error> {
+622|        if args.len() > 2 {
+623|            return Err(Error::from(ErrorKind::TooManyArguments));
+624|        }
+625|
+626|        let other = args.first().cloned().unwrap_or_else(|| Value::from(""));
+627|        let lax = if let Some(lax) = args.get(1) {
+628|            ok!(state.undefined_behavior().is_true(lax))
+629|        } else {
+630|            false
+631|        };
+632|
+633|        if value.is_undefined() || (lax && !value.is_true()) {
+634|            Ok(other)
+635|        } else {
+636|            Ok(value.clone())
+637|        }
+638|    }
+639|
+640|    /// Returns the absolute value of a number.
+(more lines below)

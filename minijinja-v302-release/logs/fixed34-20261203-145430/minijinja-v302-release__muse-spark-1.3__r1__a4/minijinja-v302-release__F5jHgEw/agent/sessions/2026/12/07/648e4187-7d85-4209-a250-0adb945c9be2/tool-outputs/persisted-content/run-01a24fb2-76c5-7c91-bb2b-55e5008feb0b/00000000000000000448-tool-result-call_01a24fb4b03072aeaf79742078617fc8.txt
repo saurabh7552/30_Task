@@ -1,0 +1,503 @@
+Read text file `/workspace/repo/minijinja/src/compiler/codegen.rs`.
+(551 line(s) above)
+552|        self.push_span(if_cond.expr.span());
+553|        self.compile_expr(&if_cond.expr);
+554|        self.start_if();
+555|        self.pop_span();
+556|        for node in &if_cond.true_body {
+557|            self.compile_stmt(node);
+558|        }
+559|        if !if_cond.false_body.is_empty() {
+560|            self.start_else();
+561|            for node in &if_cond.false_body {
+562|                self.compile_stmt(node);
+563|            }
+564|        }
+565|        self.end_if();
+566|    }
+567|
+568|    fn compile_emit_expr(&mut self, expr: &ast::Spanned<ast::EmitExpr<'source>>) {
+569|        if let ast::Expr::Call(call) = &expr.expr {
+570|            self.set_line_from_span(expr.expr.span());
+571|            match call.identify_call() {
+572|                ast::CallType::Function(name) => {
+573|                    if name == "super" && call.args.is_empty() {
+574|                        self.add_with_span(Instruction::FastSuper, call.span());
+575|                        return;
+576|                    } else if name == "loop" && call.args.len() == 1 {
+577|                        self.compile_call_args(std::slice::from_ref(&call.args[0]), 0, None);
+578|                        self.add_with_span(Instruction::FastRecurse, call.span());
+579|                        return;
+580|                    }
+581|                }
+582|                #[cfg(feature = "multi_template")]
+583|                ast::CallType::Block(name) => {
+584|                    self.add(Instruction::CallBlock(name));
+585|                    return;
+586|                }
+587|                _ => {}
+588|            }
+589|        }
+590|        self.push_span(expr.expr.span());
+591|        self.compile_expr(&expr.expr);
+592|        self.add(Instruction::Emit);
+593|        self.pop_span();
+594|    }
+595|
+596|    fn compile_for_loop(&mut self, for_loop: &ast::Spanned<ast::ForLoop<'source>>) {
+597|        self.set_line_from_span(for_loop.span());
+598|
+599|        // filter expressions work like a nested for loop without
+600|        // the special loop variable. in one loop, the condition is checked and
+601|        // passing items accumulated into a list. in the second, that list is
+602|        // iterated over normally
+603|        if let Some(ref filter_expr) = for_loop.filter_expr {
+604|            self.add(Instruction::LoadConst(Value::from(0usize)));
+605|            self.push_span(filter_expr.span());
+606|            self.compile_expr(&for_loop.iter);
+607|            self.start_for_loop(false, false);
+608|            self.add(Instruction::DupTop);
+609|            self.compile_assignment(&for_loop.target);
+610|            self.compile_expr(filter_expr);
+611|            self.start_if();
+612|            self.add(Instruction::Swap);
+613|            self.add(Instruction::LoadConst(Value::from(1usize)));
+614|            self.add(Instruction::Add);
+615|            self.start_else();
+616|            self.add(Instruction::DiscardTop);
+617|            self.end_if();
+618|            self.pop_span();
+619|            self.end_for_loop(false);
+620|            self.add(Instruction::BuildList(None));
+621|            self.start_for_loop(true, for_loop.recursive);
+622|        } else {
+623|            self.push_span(for_loop.iter.span());
+624|            self.compile_expr(&for_loop.iter);
+625|            self.start_for_loop(true, for_loop.recursive);
+626|            self.pop_span();
+627|        }
+628|
+629|        self.compile_assignment(&for_loop.target);
+630|        for node in &for_loop.body {
+631|            self.compile_stmt(node);
+632|        }
+633|        self.end_for_loop(!for_loop.else_body.is_empty());
+634|        if !for_loop.else_body.is_empty() {
+635|            self.start_if();
+636|            for node in &for_loop.else_body {
+637|                self.compile_stmt(node);
+638|            }
+639|            self.end_if();
+640|        };
+641|    }
+642|
+643|    /// Compiles an assignment expression.
+644|    pub fn compile_assignment(&mut self, expr: &ast::Expr<'source>) {
+645|        match expr {
+646|            ast::Expr::Var(var) => {
+647|                self.add(Instruction::StoreLocal(var.id));
+648|            }
+649|            ast::Expr::List(list) => {
+650|                self.push_span(list.span());
+651|                self.add(Instruction::UnpackList(list.items.len()));
+652|                for expr in &list.items {
+653|                    self.compile_assignment(expr);
+654|                }
+655|                self.pop_span();
+656|            }
+657|            ast::Expr::GetAttr(attr) => {
+658|                self.push_span(attr.span());
+659|                self.compile_expr(&attr.expr);
+660|                self.add(Instruction::SetAttr(attr.name));
+661|            }
+662|            _ => unreachable!(),
+663|        }
+664|    }
+665|
+666|    /// Compiles an expression.
+667|    pub fn compile_expr(&mut self, expr: &ast::Expr<'source>) {
+668|        // try to do constant folding
+669|        if let Some(v) = expr.as_const() {
+670|            self.set_line_from_span(expr.span());
+671|            self.add(Instruction::LoadConst(v.clone()));
+672|            return;
+673|        }
+674|
+675|        match expr {
+676|            ast::Expr::Var(v) => {
+677|                self.set_line_from_span(v.span());
+678|                self.add(Instruction::Lookup(v.id));
+679|            }
+680|            ast::Expr::Const(_) => unreachable!(), // handled by constant folding
+681|            ast::Expr::Slice(s) => {
+682|                self.push_span(s.span());
+683|                self.compile_expr(&s.expr);
+684|                if let Some(ref start) = s.start {
+685|                    self.compile_expr(start);
+686|                } else {
+687|                    self.add(Instruction::LoadConst(Value::from(())));
+688|                }
+689|                if let Some(ref stop) = s.stop {
+690|                    self.compile_expr(stop);
+691|                } else {
+692|                    self.add(Instruction::LoadConst(Value::from(())));
+693|                }
+694|                if let Some(ref step) = s.step {
+695|                    self.compile_expr(step);
+696|                } else {
+697|                    self.add(Instruction::LoadConst(Value::from(())));
+698|                }
+699|                self.add(Instruction::Slice);
+700|                self.pop_span();
+701|            }
+702|            ast::Expr::UnaryOp(c) => {
+703|                self.set_line_from_span(c.span());
+704|                match c.op {
+705|                    ast::UnaryOpKind::Not => {
+706|                        self.compile_expr(&c.expr);
+707|                        self.add(Instruction::Not);
+708|                    }
+709|                    ast::UnaryOpKind::Neg => {
+710|                        // common case: negative numbers.  In that case we
+711|                        // directly negate them if this is possible without
+712|                        // an error.
+713|                        if let ast::Expr::Const(ref c) = c.expr {
+714|                            if let Ok(negated) = neg(&c.value) {
+715|                                self.add(Instruction::LoadConst(negated));
+716|                                return;
+717|                            }
+718|                        }
+719|                        self.compile_expr(&c.expr);
+720|                        self.add_with_span(Instruction::Neg, c.span());
+721|                    }
+722|                }
+723|            }
+724|            ast::Expr::BinOp(c) => {
+725|                self.compile_bin_op(c);
+726|            }
+727|            ast::Expr::Compare(c) => {
+728|                self.compile_compare(c);
+729|            }
+730|            ast::Expr::IfExpr(i) => {
+731|                self.set_line_from_span(i.span());
+732|                self.compile_expr(&i.test_expr);
+733|                self.start_if();
+734|                self.compile_expr(&i.true_expr);
+735|                self.start_else();
+736|                if let Some(ref false_expr) = i.false_expr {
+737|                    self.compile_expr(false_expr);
+738|                } else {
+739|                    // special behavior: missing false block have a silent undefined
+740|                    // to permit special casing.  This is for compatibility also with
+741|                    // what Jinja2 does.
+742|                    self.add(Instruction::LoadConst(
+743|                        ValueRepr::Undefined(UndefinedType::Silent).into(),
+744|                    ));
+745|                }
+746|                self.end_if();
+747|            }
+748|            ast::Expr::Filter(f) => {
+749|                self.push_span(f.span());
+750|                if let Some(ref expr) = f.expr {
+751|                    self.compile_expr(expr);
+752|                }
+753|                let arg_count = self.compile_call_args(&f.args, 1, None);
+754|                let local_id = get_local_id(&mut self.filter_local_ids, f.name);
+755|                self.add(Instruction::ApplyFilter(f.name, arg_count, local_id));
+756|                self.pop_span();
+757|            }
+758|            ast::Expr::Test(f) => {
+759|                self.push_span(f.span());
+760|                self.compile_expr(&f.expr);
+761|                let arg_count = self.compile_call_args(&f.args, 1, None);
+762|                let local_id = get_local_id(&mut self.test_local_ids, f.name);
+763|                self.add(Instruction::PerformTest(f.name, arg_count, local_id));
+764|                self.pop_span();
+765|            }
+766|            ast::Expr::GetAttr(g) => {
+767|                self.push_span(g.span());
+768|                self.compile_expr(&g.expr);
+769|                self.add(Instruction::GetAttr(g.name));
+770|                self.pop_span();
+771|            }
+772|            ast::Expr::GetItem(g) => {
+773|                self.push_span(g.span());
+774|                self.compile_expr(&g.expr);
+775|                self.compile_expr(&g.subscript_expr);
+776|                self.add(Instruction::GetItem);
+777|                self.pop_span();
+778|            }
+779|            ast::Expr::Call(c) => {
+780|                self.compile_call(c, None);
+781|            }
+782|            ast::Expr::List(l) => {
+783|                self.set_line_from_span(l.span());
+784|                for item in &l.items {
+785|                    self.compile_expr(item);
+786|                }
+787|                self.add(Instruction::BuildList(Some(l.items.len())));
+788|            }
+789|            ast::Expr::Map(m) => {
+790|                self.set_line_from_span(m.span());
+791|                assert_eq!(m.keys.len(), m.values.len());
+792|                for (key, value) in m.keys.iter().zip(m.values.iter()) {
+793|                    self.compile_expr(key);
+794|                    self.compile_expr(value);
+795|                }
+796|                self.add(Instruction::BuildMap(m.keys.len()));
+797|            }
+798|        }
+799|    }
+800|
+801|    fn compile_call(
+802|        &mut self,
+803|        c: &ast::Spanned<ast::Call<'source>>,
+804|        caller: Option<&Caller<'source>>,
+805|    ) {
+806|        self.push_span(c.span());
+807|        match c.identify_call() {
+808|            ast::CallType::Function(name) => {
+809|                let arg_count = self.compile_call_args(&c.args, 0, caller);
+810|                self.add(Instruction::CallFunction(name, arg_count));
+811|            }
+812|            #[cfg(feature = "multi_template")]
+813|            ast::CallType::Block(name) => {
+814|                self.add(Instruction::BeginCapture(CaptureMode::Capture));
+815|                self.add(Instruction::CallBlock(name));
+816|                self.add(Instruction::EndCapture);
+817|            }
+818|            ast::CallType::Method(expr, name) => {
+819|                self.compile_expr(expr);
+820|                let arg_count = self.compile_call_args(&c.args, 1, caller);
+821|                self.add(Instruction::CallMethod(name, arg_count));
+822|            }
+823|            ast::CallType::Object(expr) => {
+824|                self.compile_expr(expr);
+825|                let arg_count = self.compile_call_args(&c.args, 1, caller);
+826|                self.add(Instruction::CallObject(arg_count));
+827|            }
+828|        };
+829|        self.pop_span();
+830|    }
+831|
+832|    fn compile_call_args(
+833|        &mut self,
+834|        args: &[ast::CallArg<'source>],
+835|        extra_args: usize,
+836|        caller: Option<&Caller<'source>>,
+837|    ) -> Option<u16> {
+838|        let mut pending_args = extra_args;
+839|        let mut num_args_batches = 0;
+840|        let mut has_kwargs = caller.is_some();
+841|        let mut static_kwargs = caller.is_none();
+842|
+843|        for arg in args {
+844|            match arg {
+845|                ast::CallArg::Pos(expr) => {
+846|                    self.compile_expr(expr);
+847|                    pending_args += 1;
+848|                }
+849|                ast::CallArg::PosSplat(expr) => {
+850|                    if pending_args > 0 {
+851|                        self.add(Instruction::BuildList(Some(pending_args)));
+852|                        pending_args = 0;
+853|                        num_args_batches += 1;
+854|                    }
+855|                    self.compile_expr(expr);
+856|                    num_args_batches += 1;
+857|                }
+858|                ast::CallArg::Kwarg(_, expr) => {
+859|                    if !matches!(expr, ast::Expr::Const(_)) {
+860|                        static_kwargs = false;
+861|                    }
+862|                    has_kwargs = true;
+863|                }
+864|                ast::CallArg::KwargSplat(_) => {
+865|                    static_kwargs = false;
+866|                    has_kwargs = true;
+867|                }
+868|            }
+869|        }
+870|
+871|        if has_kwargs {
+872|            let mut pending_kwargs = 0;
+873|            let mut num_kwargs_batches = 0;
+874|            let mut collected_kwargs = ValueMap::new();
+875|            for arg in args {
+876|                match arg {
+877|                    ast::CallArg::Kwarg(key, value) => {
+878|                        if static_kwargs {
+879|                            if let ast::Expr::Const(c) = value {
+880|                                collected_kwargs.insert(Value::from(*key), c.value.clone());
+881|                            } else {
+882|                                unreachable!();
+883|                            }
+884|                        } else {
+885|                            self.add(Instruction::LoadConst(Value::from(*key)));
+886|                            self.compile_expr(value);
+887|                            pending_kwargs += 1;
+888|                        }
+889|                    }
+890|                    ast::CallArg::KwargSplat(expr) => {
+891|                        if pending_kwargs > 0 {
+892|                            self.add(Instruction::BuildKwargs(pending_kwargs));
+893|                            num_kwargs_batches += 1;
+894|                            pending_kwargs = 0;
+895|                        }
+896|                        self.compile_expr(expr);
+897|                        num_kwargs_batches += 1;
+898|                    }
+899|                    ast::CallArg::Pos(_) | ast::CallArg::PosSplat(_) => {}
+900|                }
+901|            }
+902|
+903|            if !collected_kwargs.is_empty() {
+904|                self.add(Instruction::LoadConst(Kwargs::wrap(collected_kwargs)));
+905|            } else {
+906|                // The conditions above guarantee that if we collect static kwargs
+907|                // we cannot enter this block (single kwargs batch, no caller).
+908|
+909|                #[cfg(feature = "macros")]
+910|                {
+911|                    if let Some(caller) = caller {
+912|                        self.add(Instruction::LoadConst(Value::from("caller")));
+913|                        self.compile_macro_expression(caller);
+914|                        pending_kwargs += 1
+915|                    }
+916|                }
+917|                if num_kwargs_batches > 0 {
+918|                    if pending_kwargs > 0 {
+919|                        self.add(Instruction::BuildKwargs(pending_kwargs));
+920|                        num_kwargs_batches += 1;
+921|                    }
+922|                    self.add(Instruction::MergeKwargs(num_kwargs_batches));
+923|                } else {
+924|                    self.add(Instruction::BuildKwargs(pending_kwargs));
+925|                }
+926|            }
+927|            pending_args += 1;
+928|        }
+929|
+930|        if num_args_batches > 0 {
+931|            if pending_args > 0 {
+932|                self.add(Instruction::BuildList(Some(pending_args)));
+933|                num_args_batches += 1;
+934|            }
+935|            self.add(Instruction::UnpackLists(num_args_batches));
+936|            None
+937|        } else {
+938|            assert!(pending_args as u16 as usize == pending_args);
+939|            Some(pending_args as u16)
+940|        }
+941|    }
+942|
+943|    fn compile_compare(&mut self, c: &ast::Spanned<ast::Compare<'source>>) {
+944|        self.push_span(c.span());
+945|        self.compile_expr(&c.expr);
+946|        let mut cleanup_jumps = Vec::new();
+947|        for (idx, op) in c.ops.iter().enumerate() {
+948|            self.compile_expr(&op.expr);
+949|            if idx + 1 == c.ops.len() {
+950|                self.emit_compare(op.op);
+951|            } else {
+952|                self.add(Instruction::CompareAndPreserve(compare_op(op.op)));
+953|                cleanup_jumps.push(self.add(Instruction::JumpIfFalseOrPop(!0)));
+954|            }
+955|        }
+956|        if !cleanup_jumps.is_empty() {
+957|            let jump_end = self.add(Instruction::Jump(!0));
+958|            let cleanup_start = self.next_instruction();
+959|            self.add(Instruction::Swap);
+960|            self.add(Instruction::DiscardTop);
+961|            let end = self.next_instruction();
+962|            for instr in cleanup_jumps {
+963|                match self.instructions.get_mut(instr) {
+964|                    Some(&mut Instruction::JumpIfFalseOrPop(ref mut target)) => {
+965|                        *target = cleanup_start;
+966|                    }
+967|                    _ => unreachable!(),
+968|                }
+969|            }
+970|            match self.instructions.get_mut(jump_end) {
+971|                Some(&mut Instruction::Jump(ref mut target)) => {
+972|                    *target = end;
+973|                }
+974|                _ => unreachable!(),
+975|            }
+976|        }
+977|        self.pop_span();
+978|    }
+979|
+980|    fn emit_compare(&mut self, op: ast::CompareOpKind) {
+981|        self.add(match op {
+982|            ast::CompareOpKind::Eq => Instruction::Eq,
+983|            ast::CompareOpKind::Ne => Instruction::Ne,
+984|            ast::CompareOpKind::Lt => Instruction::Lt,
+985|            ast::CompareOpKind::Lte => Instruction::Lte,
+986|            ast::CompareOpKind::Gt => Instruction::Gt,
+987|            ast::CompareOpKind::Gte => Instruction::Gte,
+988|            ast::CompareOpKind::In | ast::CompareOpKind::NotIn => Instruction::In,
+989|        });
+990|        if matches!(op, ast::CompareOpKind::NotIn) {
+991|            self.add(Instruction::Not);
+992|        }
+993|    }
+994|
+995|    fn compile_bin_op(&mut self, c: &ast::Spanned<ast::BinOp<'source>>) {
+996|        self.push_span(c.span());
+997|        let instr = match c.op {
+998|            ast::BinOpKind::Eq => Instruction::Eq,
+999|            ast::BinOpKind::Ne => Instruction::Ne,
+1000|            ast::BinOpKind::Lt => Instruction::Lt,
+1001|            ast::BinOpKind::Lte => Instruction::Lte,
+1002|            ast::BinOpKind::Gt => Instruction::Gt,
+1003|            ast::BinOpKind::Gte => Instruction::Gte,
+1004|            ast::BinOpKind::ScAnd | ast::BinOpKind::ScOr => {
+1005|                self.start_sc_bool();
+1006|                self.compile_expr(&c.left);
+1007|                self.sc_bool(matches!(c.op, ast::BinOpKind::ScAnd));
+1008|                self.compile_expr(&c.right);
+1009|                self.end_sc_bool();
+1010|                self.pop_span();
+1011|                return;
+1012|            }
+1013|            ast::BinOpKind::Add => Instruction::Add,
+1014|            ast::BinOpKind::Sub => Instruction::Sub,
+1015|            ast::BinOpKind::Mul => Instruction::Mul,
+1016|            ast::BinOpKind::Div => Instruction::Div,
+1017|            ast::BinOpKind::FloorDiv => Instruction::IntDiv,
+1018|            ast::BinOpKind::Rem => Instruction::Rem,
+1019|            ast::BinOpKind::Pow => Instruction::Pow,
+1020|            ast::BinOpKind::Concat => Instruction::StringConcat,
+1021|            ast::BinOpKind::In => Instruction::In,
+1022|        };
+1023|        self.compile_expr(&c.left);
+1024|        self.compile_expr(&c.right);
+1025|        self.add(instr);
+1026|        self.pop_span();
+1027|    }
+1028|
+1029|    /// Returns the size hint for buffers.
+1030|    ///
+1031|    /// This is a proposal for the initial buffer size when rendering directly to a string.
+1032|    pub fn buffer_size_hint(&self) -> usize {
+1033|        // for now the assumption is made that twice the bytes of template code without
+1034|        // control structures, rounded up to the next power of two is a good default.  The
+1035|        // round to the next power of two is chosen because the underlying vector backing
+1036|        // strings prefers powers of two.
+1037|        (self.raw_template_bytes * 2).next_power_of_two()
+1038|    }
+1039|
+1040|    /// Converts the compiler into the instructions.
+1041|    pub fn finish(
+1042|        mut self,
+1043|    ) -> (
+1044|        Instructions<'source>,
+1045|        BTreeMap<&'source str, Instructions<'source>>,
+1046|    ) {
+1047|        assert!(self.pending_block.is_empty());
+1048|        recycle_pending_block_buffer(mem::take(&mut self.pending_block));
+1049|        recycle_span_stack_buffer(mem::take(&mut self.span_stack));
+1050|        (self.instructions, self.blocks)
+1051|    }
+(more lines below)

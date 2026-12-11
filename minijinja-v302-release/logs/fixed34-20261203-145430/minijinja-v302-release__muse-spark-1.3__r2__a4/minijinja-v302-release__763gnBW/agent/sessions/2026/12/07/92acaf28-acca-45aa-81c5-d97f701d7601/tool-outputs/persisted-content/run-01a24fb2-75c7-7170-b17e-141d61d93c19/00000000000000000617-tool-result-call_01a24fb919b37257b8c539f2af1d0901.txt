@@ -1,0 +1,463 @@
+Read text file `/workspace/repo/minijinja/src/value/argtypes.rs`.
+(838 line(s) above)
+839|///
+840|/// fn modify(mut values: Vec<Value>, options: Kwargs) -> Result<Vec<Value>, Error> {
+841|///     // get pulls a parameter of any type.  Same as from_args.  For optional
+842|///     // boolean values the type inference is particularly convenient.
+843|///     if let Some(true) = options.get("reverse")? {
+844|///         values.reverse();
+845|///     }
+846|///     if let Some(limit) = options.get("limit")? {
+847|///         values.truncate(limit);
+848|///     }
+849|///     options.assert_all_used()?;
+850|///     Ok(values)
+851|/// }
+852|/// ```
+853|///
+854|/// If for whatever reason you need a value again you can use [`Into`] to
+855|/// convert it back into a [`Value`].  This is particularly useful when performing
+856|/// calls into values.  To create a [`Kwargs`] object from scratch you can use
+857|/// [`FromIterator`]:
+858|///
+859|/// ```
+860|/// use minijinja::value::{Value, Kwargs};
+861|/// let kwargs = Kwargs::from_iter([
+862|///     ("foo", Value::from(true)),
+863|///     ("bar", Value::from(42)),
+864|/// ]);
+865|/// let value = Value::from(kwargs);
+866|/// assert!(value.is_kwargs());
+867|/// ```
+868|///
+869|/// When working with [`Rest`] you can use [`from_args`] to split all arguments into
+870|/// positional arguments and keyword arguments:
+871|///
+872|/// ```
+873|/// # use minijinja::value::{Value, Rest, Kwargs, from_args};
+874|/// # use minijinja::Error;
+875|/// fn my_func(args: Rest<Value>) -> Result<Value, Error> {
+876|///     let (args, kwargs) = from_args::<(&[Value], Kwargs)>(&args)?;
+877|///     // do something with args and kwargs
+878|/// # todo!()
+879|/// }
+880|/// ```
+881|#[derive(Debug, Clone)]
+882|pub struct Kwargs {
+883|    pub(crate) values: Arc<KwargsValues>,
+884|    used: RefCell<HashSet<String>>,
+885|}
+886|
+887|#[repr(transparent)]
+888|#[derive(Default, Debug)]
+889|pub(crate) struct KwargsValues(ValueMap);
+890|
+891|impl Deref for KwargsValues {
+892|    type Target = ValueMap;
+893|
+894|    fn deref(&self) -> &Self::Target {
+895|        &self.0
+896|    }
+897|}
+898|
+899|impl Object for KwargsValues {
+900|    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+901|        self.0.get(key).cloned()
+902|    }
+903|
+904|    fn enumerate(self: &Arc<Self>) -> Enumerator {
+905|        self.mapped_enumerator(|this| Box::new(this.0.keys().cloned()))
+906|    }
+907|
+908|    fn enumerator_len(self: &Arc<Self>) -> Option<usize> {
+909|        Some(self.0.len())
+910|    }
+911|}
+912|
+913|impl<'a> ArgType<'a> for Kwargs {
+914|    type Output = Self;
+915|
+916|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+917|        match value {
+918|            Some(value) => {
+919|                Kwargs::extract(value).ok_or_else(|| Error::from(ErrorKind::MissingArgument))
+920|            }
+921|            None => Ok(Kwargs::new(Default::default())),
+922|        }
+923|    }
+924|
+925|    fn from_state_and_values(
+926|        _state: Option<&'a State>,
+927|        values: &'a [Value],
+928|        offset: usize,
+929|    ) -> Result<(Self, usize), Error> {
+930|        let args = values
+931|            .get(offset)
+932|            .and_then(Kwargs::extract)
+933|            .map(|kwargs| (kwargs, 1))
+934|            .unwrap_or_else(|| (Kwargs::new(Default::default()), 0));
+935|
+936|        Ok(args)
+937|    }
+938|
+939|    fn is_trailing() -> bool {
+940|        true
+941|    }
+942|}
+943|
+944|impl Kwargs {
+945|    fn new(map: Arc<KwargsValues>) -> Kwargs {
+946|        Kwargs {
+947|            values: map,
+948|            used: RefCell::new(HashSet::new()),
+949|        }
+950|    }
+951|
+952|    /// Given a value, extracts the kwargs if there are any.
+953|    pub(crate) fn extract(value: &Value) -> Option<Kwargs> {
+954|        value
+955|            .as_object()
+956|            .and_then(|x| x.downcast::<KwargsValues>())
+957|            .map(Kwargs::new)
+958|    }
+959|
+960|    /// Wraps a value map into kwargs.
+961|    pub(crate) fn wrap(map: ValueMap) -> Value {
+962|        Value::from_object(KwargsValues(map))
+963|    }
+964|
+965|    /// Get a single argument from the kwargs but don't mark it as used.
+966|    pub fn peek<'a, T>(&'a self, key: &'a str) -> Result<T, Error>
+967|    where
+968|        T: ArgType<'a, Output = T>,
+969|    {
+970|        T::from_value(self.values.get(&Value::from(key))).map_err(|mut err| {
+971|            if err.kind() == ErrorKind::MissingArgument && err.detail().is_none() {
+972|                err.set_detail(format!("missing keyword argument '{key}'"));
+973|            }
+974|            err
+975|        })
+976|    }
+977|
+978|    /// Gets a single argument from the kwargs and marks it as used.
+979|    ///
+980|    /// This method works pretty much like [`from_args`] and marks any parameter
+981|    /// used internally.  For optional arguments you would typically use
+982|    /// `Option<T>` and for non optional ones directly `T`.
+983|    ///
+984|    /// Examples:
+985|    ///
+986|    /// ```
+987|    /// # use minijinja::Error;
+988|    /// # use minijinja::value::Kwargs; fn f(kwargs: Kwargs) -> Result<(), Error> {
+989|    /// // f(int=42) -> Some(42)
+990|    /// // f() -> None
+991|    /// let optional_int: Option<u32> = kwargs.get("int")?;
+992|    /// // f(int=42) -> 42
+993|    /// // f() -> Error
+994|    /// let required_int: u32 = kwargs.get("int")?;
+995|    /// # Ok(()) }
+996|    /// ```
+997|    ///
+998|    /// If you don't want to mark it as used, us [`peek`](Self::peek) instead.
+999|    pub fn get<'a, T>(&'a self, key: &'a str) -> Result<T, Error>
+1000|    where
+1001|        T: ArgType<'a, Output = T>,
+1002|    {
+1003|        let rv = ok!(self.peek::<T>(key));
+1004|        self.used.borrow_mut().insert(key.to_string());
+1005|        Ok(rv)
+1006|    }
+1007|
+1008|    /// Checks if a keyword argument exists.
+1009|    pub fn has(&self, key: &str) -> bool {
+1010|        self.values.contains_key(&Value::from(key))
+1011|    }
+1012|
+1013|    /// Iterates over all passed keyword arguments.
+1014|    pub fn args(&self) -> impl Iterator<Item = &str> {
+1015|        self.values.iter().filter_map(|x| x.0.as_str())
+1016|    }
+1017|
+1018|    /// Asserts that all kwargs were used.
+1019|    pub fn assert_all_used(&self) -> Result<(), Error> {
+1020|        let used = self.used.borrow();
+1021|        for key in self.values.keys() {
+1022|            if let Some(key) = key.as_str() {
+1023|                if !used.contains(key) {
+1024|                    return Err(Error::new(
+1025|                        ErrorKind::TooManyArguments,
+1026|                        format!("unknown keyword argument '{key}'"),
+1027|                    ));
+1028|                }
+1029|            } else {
+1030|                return Err(Error::new(
+1031|                    ErrorKind::InvalidOperation,
+1032|                    "non string keys passed to kwargs",
+1033|                ));
+1034|            }
+1035|        }
+1036|        Ok(())
+1037|    }
+1038|}
+1039|
+1040|impl FromIterator<(String, Value)> for Kwargs {
+1041|    fn from_iter<T>(iter: T) -> Self
+1042|    where
+1043|        T: IntoIterator<Item = (String, Value)>,
+1044|    {
+1045|        Kwargs::new(Arc::new(KwargsValues(
+1046|            iter.into_iter().map(|(k, v)| (Value::from(k), v)).collect(),
+1047|        )))
+1048|    }
+1049|}
+1050|
+1051|impl<'a> FromIterator<(&'a str, Value)> for Kwargs {
+1052|    fn from_iter<T>(iter: T) -> Self
+1053|    where
+1054|        T: IntoIterator<Item = (&'a str, Value)>,
+1055|    {
+1056|        Kwargs::new(Arc::new(KwargsValues(
+1057|            iter.into_iter().map(|(k, v)| (Value::from(k), v)).collect(),
+1058|        )))
+1059|    }
+1060|}
+1061|
+1062|impl From<Kwargs> for Value {
+1063|    fn from(value: Kwargs) -> Self {
+1064|        Value::from_dyn_object(value.values)
+1065|    }
+1066|}
+1067|
+1068|impl TryFrom<Value> for Kwargs {
+1069|    type Error = Error;
+1070|
+1071|    fn try_from(value: Value) -> Result<Self, Self::Error> {
+1072|        match value.0 {
+1073|            ValueRepr::Undefined(_) => Ok(Kwargs::new(Default::default())),
+1074|            ValueRepr::Object(_) => {
+1075|                Kwargs::extract(&value).ok_or_else(|| Error::from(ErrorKind::InvalidOperation))
+1076|            }
+1077|            _ => Err(Error::from(ErrorKind::InvalidOperation)),
+1078|        }
+1079|    }
+1080|}
+1081|
+1082|impl<'a> ArgType<'a> for Value {
+1083|    type Output = Self;
+1084|
+1085|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+1086|        match value {
+1087|            Some(value) => Ok(value.clone()),
+1088|            None => Err(Error::from(ErrorKind::MissingArgument)),
+1089|        }
+1090|    }
+1091|
+1092|    fn from_value_owned(value: Value) -> Result<Self, Error> {
+1093|        Ok(value)
+1094|    }
+1095|}
+1096|
+1097|impl<'a> ArgType<'a> for String {
+1098|    type Output = Self;
+1099|
+1100|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+1101|        match value {
+1102|            Some(value) => {
+1103|                if value.is_kwargs() {
+1104|                    return Err(Error::new(
+1105|                        ErrorKind::InvalidOperation,
+1106|                        "cannot convert kwargs to string",
+1107|                    ));
+1108|                }
+1109|                Ok(value.to_string())
+1110|            }
+1111|            None => Err(Error::from(ErrorKind::MissingArgument)),
+1112|        }
+1113|    }
+1114|
+1115|    fn from_state_and_value(
+1116|        state: Option<&'a State>,
+1117|        value: Option<&'a Value>,
+1118|    ) -> Result<(Self::Output, usize), Error> {
+1119|        if let (Some(state), Some(value)) = (state, value) {
+1120|            ok!(state.undefined_behavior().assert_value_not_undefined(value));
+1121|        }
+1122|        Ok((ok!(Self::from_value(value)), 1))
+1123|    }
+1124|
+1125|    fn from_state_and_value_owned(
+1126|        state: Option<&'a State>,
+1127|        value: Value,
+1128|    ) -> Result<Self::Output, Error> {
+1129|        if let Some(state) = state {
+1130|            ok!(state
+1131|                .undefined_behavior()
+1132|                .assert_value_not_undefined(&value));
+1133|        }
+1134|        Self::from_value_owned(value)
+1135|    }
+1136|
+1137|    fn from_value_owned(value: Value) -> Result<Self, Error> {
+1138|        Ok(value.to_string())
+1139|    }
+1140|}
+1141|
+1142|impl<'a, T: ArgType<'a, Output = T>> ArgType<'a> for Vec<T> {
+1143|    type Output = Vec<T>;
+1144|
+1145|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+1146|        match value {
+1147|            None => Ok(Vec::new()),
+1148|            Some(value) => {
+1149|                let iter = ok!(value
+1150|                    .as_object()
+1151|                    .filter(|x| matches!(x.repr(), ObjectRepr::Seq | ObjectRepr::Iterable))
+1152|                    .and_then(|x| x.try_iter())
+1153|                    .ok_or_else(|| { Error::new(ErrorKind::InvalidOperation, "not iterable") }));
+1154|                let mut rv = Vec::new();
+1155|                for value in iter {
+1156|                    rv.push(ok!(T::from_value_owned(value)));
+1157|                }
+1158|                Ok(rv)
+1159|            }
+1160|        }
+1161|    }
+1162|
+1163|    fn from_state_and_value(
+1164|        state: Option<&'a State>,
+1165|        value: Option<&'a Value>,
+1166|    ) -> Result<(Self::Output, usize), Error> {
+1167|        match value {
+1168|            None => Ok((Vec::new(), 1)),
+1169|            Some(value) => {
+1170|                let iter = ok!(value
+1171|                    .as_object()
+1172|                    .filter(|x| matches!(x.repr(), ObjectRepr::Seq | ObjectRepr::Iterable))
+1173|                    .and_then(|x| x.try_iter())
+1174|                    .ok_or_else(|| { Error::new(ErrorKind::InvalidOperation, "not iterable") }));
+1175|                let mut rv = Vec::new();
+1176|                for value in iter {
+1177|                    rv.push(ok!(T::from_state_and_value_owned(state, value)));
+1178|                }
+1179|                Ok((rv, 1))
+1180|            }
+1181|        }
+1182|    }
+1183|
+1184|    fn from_value_owned(value: Value) -> Result<Self, Error> {
+1185|        let iter = ok!(value
+1186|            .as_object()
+1187|            .filter(|x| matches!(x.repr(), ObjectRepr::Seq | ObjectRepr::Iterable))
+1188|            .and_then(|x| x.try_iter())
+1189|            .ok_or_else(|| { Error::new(ErrorKind::InvalidOperation, "not iterable") }));
+1190|        let mut rv = Vec::new();
+1191|        for value in iter {
+1192|            rv.push(ok!(T::from_value_owned(value)));
+1193|        }
+1194|        Ok(rv)
+1195|    }
+1196|}
+1197|
+1198|impl<'a> ArgType<'a> for DynObject {
+1199|    type Output = Self;
+1200|
+1201|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+1202|        value
+1203|            .ok_or_else(|| Error::from(ErrorKind::MissingArgument))
+1204|            .and_then(|v| Self::from_value_owned(v.clone()))
+1205|    }
+1206|
+1207|    fn from_value_owned(value: Value) -> Result<Self, Error> {
+1208|        value
+1209|            .as_object()
+1210|            .cloned()
+1211|            .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "not an object"))
+1212|    }
+1213|}
+1214|
+1215|impl From<Value> for String {
+1216|    fn from(val: Value) -> Self {
+1217|        val.to_string()
+1218|    }
+1219|}
+1220|
+1221|impl From<usize> for Value {
+1222|    fn from(val: usize) -> Self {
+1223|        Value::from(val as u64)
+1224|    }
+1225|}
+1226|
+1227|impl From<isize> for Value {
+1228|    fn from(val: isize) -> Self {
+1229|        Value::from(val as i64)
+1230|    }
+1231|}
+1232|
+1233|impl<I: Into<Value>> From<Option<I>> for Value {
+1234|    fn from(value: Option<I>) -> Self {
+1235|        match value {
+1236|            Some(value) => value.into(),
+1237|            None => Value::from(()),
+1238|        }
+1239|    }
+1240|}
+1241|
+1242|#[cfg(test)]
+1243|mod tests {
+1244|    use super::*;
+1245|
+1246|    #[test]
+1247|    fn test_as_f64() {
+1248|        let v = Value::from(42u32);
+1249|        let f: f64 = v.try_into().unwrap();
+1250|        assert_eq!(f, 42.0);
+1251|        let v = Value::from(42.5);
+1252|        let f: f64 = v.try_into().unwrap();
+1253|        assert_eq!(f, 42.5);
+1254|    }
+1255|
+1256|    #[test]
+1257|    fn test_split_kwargs() {
+1258|        let args = [
+1259|            Value::from(42),
+1260|            Value::from(true),
+1261|            Value::from(Kwargs::from_iter([
+1262|                ("foo", Value::from(1)),
+1263|                ("bar", Value::from(2)),
+1264|            ])),
+1265|        ];
+1266|        let (args, kwargs) = from_args::<(&[Value], Kwargs)>(&args).unwrap();
+1267|        assert_eq!(args, &[Value::from(42), Value::from(true)]);
+1268|        assert_eq!(kwargs.get::<Value>("foo").unwrap(), Value::from(1));
+1269|        assert_eq!(kwargs.get::<Value>("bar").unwrap(), Value::from(2));
+1270|    }
+1271|
+1272|    #[test]
+1273|    fn test_kwargs_fails_string_conversion() {
+1274|        let kwargs = Kwargs::from_iter([("foo", Value::from(1)), ("bar", Value::from(2))]);
+1275|        let args = [Value::from(kwargs)];
+1276|
+1277|        let result = from_args::<(String,)>(&args);
+1278|        assert!(result.is_err());
+1279|        assert_eq!(
+1280|            result.unwrap_err().to_string(),
+1281|            "invalid operation: cannot convert kwargs to string"
+1282|        );
+1283|
+1284|        let result = from_args::<(Cow<str>,)>(&args);
+1285|        assert!(result.is_err());
+1286|        assert_eq!(
+1287|            result.unwrap_err().to_string(),
+1288|            "invalid operation: cannot convert kwargs to string"
+1289|        );
+1290|    }
+1291|
+1292|    #[test]
+1293|    fn test_optional_none() {
+1294|        let (one,) = from_args::<(Option<i32>,)>(args!(None::<i32>)).unwrap();
+1295|        assert!(one.is_none());
+1296|        let (one,) = from_args::<(Option<i32>,)>(args!(Some(Value::UNDEFINED))).unwrap();
+1297|        assert!(one.is_none());
+1298|    }
+(more lines below)

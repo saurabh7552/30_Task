@@ -1,0 +1,502 @@
+Read text file `/workspace/repo/minijinja/src/compiler/ast.rs`.
+1|use std::ops::Deref;
+2|
+3|#[cfg(feature = "internal_debug")]
+4|use std::fmt;
+5|
+6|use crate::compiler::tokens::Span;
+7|use crate::value::{ops, value_map_with_capacity, Value};
+8|
+9|/// Container for nodes with location info.
+10|///
+11|/// This container fulfills two purposes: it adds location information
+12|/// to nodes, but it also ensures the nodes is heap allocated.  The
+13|/// latter is useful to ensure that enum variants do not cause the enum
+14|/// to become too large.
+15|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+16|pub struct Spanned<T> {
+17|    inner: Box<(T, Span)>,
+18|}
+19|
+20|impl<T> Spanned<T> {
+21|    /// Creates a new spanned node.
+22|    pub fn new(node: T, span: Span) -> Spanned<T> {
+23|        Spanned {
+24|            inner: Box::new((node, span)),
+25|        }
+26|    }
+27|
+28|    /// Accesses the span.
+29|    pub fn span(&self) -> Span {
+30|        self.inner.1
+31|    }
+32|}
+33|
+34|impl<T> Deref for Spanned<T> {
+35|    type Target = T;
+36|
+37|    fn deref(&self) -> &Self::Target {
+38|        &self.inner.0
+39|    }
+40|}
+41|
+42|#[cfg(feature = "internal_debug")]
+43|impl<T: fmt::Debug> fmt::Debug for Spanned<T> {
+44|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+45|        ok!(fmt::Debug::fmt(&self.inner.0, f));
+46|        write!(f, "{:?}", self.inner.1)
+47|    }
+48|}
+49|
+50|/// A statement node.
+51|#[cfg_attr(
+52|    feature = "unstable_machinery_serde",
+53|    derive(serde::Serialize),
+54|    serde(tag = "stmt")
+55|)]
+56|pub enum Stmt<'a> {
+57|    Template(Spanned<Template<'a>>),
+58|    EmitExpr(Spanned<EmitExpr<'a>>),
+59|    EmitRaw(Spanned<EmitRaw<'a>>),
+60|    ForLoop(Spanned<ForLoop<'a>>),
+61|    IfCond(Spanned<IfCond<'a>>),
+62|    WithBlock(Spanned<WithBlock<'a>>),
+63|    Set(Spanned<Set<'a>>),
+64|    SetBlock(Spanned<SetBlock<'a>>),
+65|    AutoEscape(Spanned<AutoEscape<'a>>),
+66|    FilterBlock(Spanned<FilterBlock<'a>>),
+67|    #[cfg(feature = "multi_template")]
+68|    Block(Spanned<Block<'a>>),
+69|    #[cfg(feature = "multi_template")]
+70|    Import(Spanned<Import<'a>>),
+71|    #[cfg(feature = "multi_template")]
+72|    FromImport(Spanned<FromImport<'a>>),
+73|    #[cfg(feature = "multi_template")]
+74|    Extends(Spanned<Extends<'a>>),
+75|    #[cfg(feature = "multi_template")]
+76|    Include(Spanned<Include<'a>>),
+77|    #[cfg(feature = "macros")]
+78|    Macro(Spanned<Macro<'a>>),
+79|    #[cfg(feature = "macros")]
+80|    CallBlock(Spanned<CallBlock<'a>>),
+81|    #[cfg(feature = "loop_controls")]
+82|    Continue(Spanned<Continue>),
+83|    #[cfg(feature = "loop_controls")]
+84|    Break(Spanned<Break>),
+85|    Do(Spanned<Do<'a>>),
+86|}
+87|
+88|#[cfg(feature = "internal_debug")]
+89|impl fmt::Debug for Stmt<'_> {
+90|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+91|        match self {
+92|            Stmt::Template(s) => fmt::Debug::fmt(s, f),
+93|            Stmt::EmitExpr(s) => fmt::Debug::fmt(s, f),
+94|            Stmt::EmitRaw(s) => fmt::Debug::fmt(s, f),
+95|            Stmt::ForLoop(s) => fmt::Debug::fmt(s, f),
+96|            Stmt::IfCond(s) => fmt::Debug::fmt(s, f),
+97|            Stmt::WithBlock(s) => fmt::Debug::fmt(s, f),
+98|            Stmt::Set(s) => fmt::Debug::fmt(s, f),
+99|            Stmt::SetBlock(s) => fmt::Debug::fmt(s, f),
+100|            Stmt::AutoEscape(s) => fmt::Debug::fmt(s, f),
+101|            Stmt::FilterBlock(s) => fmt::Debug::fmt(s, f),
+102|            #[cfg(feature = "multi_template")]
+103|            Stmt::Block(s) => fmt::Debug::fmt(s, f),
+104|            #[cfg(feature = "multi_template")]
+105|            Stmt::Extends(s) => fmt::Debug::fmt(s, f),
+106|            #[cfg(feature = "multi_template")]
+107|            Stmt::Include(s) => fmt::Debug::fmt(s, f),
+108|            #[cfg(feature = "multi_template")]
+109|            Stmt::Import(s) => fmt::Debug::fmt(s, f),
+110|            #[cfg(feature = "multi_template")]
+111|            Stmt::FromImport(s) => fmt::Debug::fmt(s, f),
+112|            #[cfg(feature = "macros")]
+113|            Stmt::Macro(s) => fmt::Debug::fmt(s, f),
+114|            #[cfg(feature = "macros")]
+115|            Stmt::CallBlock(s) => fmt::Debug::fmt(s, f),
+116|            #[cfg(feature = "loop_controls")]
+117|            Stmt::Continue(s) => fmt::Debug::fmt(s, f),
+118|            #[cfg(feature = "loop_controls")]
+119|            Stmt::Break(s) => fmt::Debug::fmt(s, f),
+120|            Stmt::Do(s) => fmt::Debug::fmt(s, f),
+121|        }
+122|    }
+123|}
+124|
+125|/// An expression node.
+126|#[allow(clippy::enum_variant_names)]
+127|#[cfg_attr(
+128|    feature = "unstable_machinery_serde",
+129|    derive(serde::Serialize),
+130|    serde(tag = "expr")
+131|)]
+132|pub enum Expr<'a> {
+133|    Var(Spanned<Var<'a>>),
+134|    Const(Spanned<Const>),
+135|    Slice(Spanned<Slice<'a>>),
+136|    UnaryOp(Spanned<UnaryOp<'a>>),
+137|    BinOp(Spanned<BinOp<'a>>),
+138|    Compare(Spanned<Compare<'a>>),
+139|    IfExpr(Spanned<IfExpr<'a>>),
+140|    Filter(Spanned<Filter<'a>>),
+141|    Test(Spanned<Test<'a>>),
+142|    GetAttr(Spanned<GetAttr<'a>>),
+143|    GetItem(Spanned<GetItem<'a>>),
+144|    Call(Spanned<Call<'a>>),
+145|    List(Spanned<List<'a>>),
+146|    Map(Spanned<Map<'a>>),
+147|}
+148|
+149|#[cfg(feature = "internal_debug")]
+150|impl fmt::Debug for Expr<'_> {
+151|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+152|        match self {
+153|            Expr::Var(s) => fmt::Debug::fmt(s, f),
+154|            Expr::Const(s) => fmt::Debug::fmt(s, f),
+155|            Expr::Slice(s) => fmt::Debug::fmt(s, f),
+156|            Expr::UnaryOp(s) => fmt::Debug::fmt(s, f),
+157|            Expr::BinOp(s) => fmt::Debug::fmt(s, f),
+158|            Expr::Compare(s) => fmt::Debug::fmt(s, f),
+159|            Expr::IfExpr(s) => fmt::Debug::fmt(s, f),
+160|            Expr::Filter(s) => fmt::Debug::fmt(s, f),
+161|            Expr::Test(s) => fmt::Debug::fmt(s, f),
+162|            Expr::GetAttr(s) => fmt::Debug::fmt(s, f),
+163|            Expr::GetItem(s) => fmt::Debug::fmt(s, f),
+164|            Expr::Call(s) => fmt::Debug::fmt(s, f),
+165|            Expr::List(s) => fmt::Debug::fmt(s, f),
+166|            Expr::Map(s) => fmt::Debug::fmt(s, f),
+167|        }
+168|    }
+169|}
+170|
+171|impl Expr<'_> {
+172|    pub fn description(&self) -> &'static str {
+173|        match self {
+174|            Expr::Var(_) => "variable",
+175|            Expr::Const(_) => "constant",
+176|            Expr::Slice(_)
+177|            | Expr::UnaryOp(_)
+178|            | Expr::BinOp(_)
+179|            | Expr::Compare(_)
+180|            | Expr::IfExpr(_)
+181|            | Expr::GetAttr(_)
+182|            | Expr::GetItem(_) => "expression",
+183|            Expr::Call(_) => "call",
+184|            Expr::List(_) => "list literal",
+185|            Expr::Map(_) => "map literal",
+186|            Expr::Test(_) => "test expression",
+187|            Expr::Filter(_) => "filter expression",
+188|        }
+189|    }
+190|
+191|    pub fn span(&self) -> Span {
+192|        match self {
+193|            Expr::Var(s) => s.span(),
+194|            Expr::Const(s) => s.span(),
+195|            Expr::Slice(s) => s.span(),
+196|            Expr::UnaryOp(s) => s.span(),
+197|            Expr::BinOp(s) => s.span(),
+198|            Expr::Compare(s) => s.span(),
+199|            Expr::IfExpr(s) => s.span(),
+200|            Expr::Filter(s) => s.span(),
+201|            Expr::Test(s) => s.span(),
+202|            Expr::GetAttr(s) => s.span(),
+203|            Expr::GetItem(s) => s.span(),
+204|            Expr::Call(s) => s.span(),
+205|            Expr::List(s) => s.span(),
+206|            Expr::Map(s) => s.span(),
+207|        }
+208|    }
+209|
+210|    pub fn as_const(&self) -> Option<Value> {
+211|        match self {
+212|            Expr::Const(c) => Some(c.value.clone()),
+213|            Expr::List(l) => l.as_const(),
+214|            Expr::Map(m) => m.as_const(),
+215|            Expr::UnaryOp(c) => match c.op {
+216|                UnaryOpKind::Not => c.expr.as_const().map(|value| Value::from(!value.is_true())),
+217|                UnaryOpKind::Neg => c.expr.as_const().and_then(|v| ops::neg(&v).ok()),
+218|            },
+219|            Expr::BinOp(c) => {
+220|                let (Some(left), Some(right)) = (c.left.as_const(), c.right.as_const()) else {
+221|                    return None;
+222|                };
+223|                eval_binop(c.op, &left, &right)
+224|            }
+225|            Expr::Compare(c) => {
+226|                let mut left = c.expr.as_const()?;
+227|                for op in &c.ops {
+228|                    let right = op.expr.as_const()?;
+229|                    if !eval_compare(op.op, &left, &right)?.is_true() {
+230|                        return Some(Value::from(false));
+231|                    }
+232|                    left = right;
+233|                }
+234|                Some(Value::from(true))
+235|            }
+236|            _ => None,
+237|        }
+238|    }
+239|}
+240|
+241|fn eval_binop(op: BinOpKind, left: &Value, right: &Value) -> Option<Value> {
+242|    match op {
+243|        BinOpKind::Add => ops::add(left, right).ok(),
+244|        BinOpKind::Sub => ops::sub(left, right).ok(),
+245|        BinOpKind::Mul => ops::mul(left, right).ok(),
+246|        BinOpKind::Div => ops::div(left, right).ok(),
+247|        BinOpKind::FloorDiv => ops::int_div(left, right).ok(),
+248|        BinOpKind::Rem => ops::rem(left, right).ok(),
+249|        BinOpKind::Pow => ops::pow(left, right).ok(),
+250|        BinOpKind::Concat => Some(ops::string_concat(left.clone(), right)),
+251|        BinOpKind::Eq => Some(Value::from(left == right)),
+252|        BinOpKind::Ne => Some(Value::from(left != right)),
+253|        BinOpKind::Lt => Some(Value::from(left < right)),
+254|        BinOpKind::Lte => Some(Value::from(left <= right)),
+255|        BinOpKind::Gt => Some(Value::from(left > right)),
+256|        BinOpKind::Gte => Some(Value::from(left >= right)),
+257|        BinOpKind::In => ops::contains(right, left).ok(),
+258|        BinOpKind::ScAnd => Some(if left.is_true() && right.is_true() {
+259|            right.clone()
+260|        } else {
+261|            Value::from(false)
+262|        }),
+263|        BinOpKind::ScOr => Some(if left.is_true() {
+264|            left.clone()
+265|        } else {
+266|            right.clone()
+267|        }),
+268|    }
+269|}
+270|
+271|fn eval_compare(op: CompareOpKind, left: &Value, right: &Value) -> Option<Value> {
+272|    match op {
+273|        CompareOpKind::Eq => Some(Value::from(left == right)),
+274|        CompareOpKind::Ne => Some(Value::from(left != right)),
+275|        CompareOpKind::Lt => Some(Value::from(left < right)),
+276|        CompareOpKind::Lte => Some(Value::from(left <= right)),
+277|        CompareOpKind::Gt => Some(Value::from(left > right)),
+278|        CompareOpKind::Gte => Some(Value::from(left >= right)),
+279|        CompareOpKind::In => ops::contains(right, left).ok(),
+280|        CompareOpKind::NotIn => ops::contains(right, left)
+281|            .ok()
+282|            .map(|value| Value::from(!value.is_true())),
+283|    }
+284|}
+285|
+286|/// Root template node.
+287|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+288|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+289|pub struct Template<'a> {
+290|    pub children: Vec<Stmt<'a>>,
+291|}
+292|
+293|/// A for loop.
+294|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+295|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+296|pub struct ForLoop<'a> {
+297|    pub target: Expr<'a>,
+298|    pub iter: Expr<'a>,
+299|    pub filter_expr: Option<Expr<'a>>,
+300|    pub recursive: bool,
+301|    pub body: Vec<Stmt<'a>>,
+302|    pub else_body: Vec<Stmt<'a>>,
+303|}
+304|
+305|/// An if/else condition.
+306|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+307|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+308|pub struct IfCond<'a> {
+309|    pub expr: Expr<'a>,
+310|    pub true_body: Vec<Stmt<'a>>,
+311|    pub false_body: Vec<Stmt<'a>>,
+312|}
+313|
+314|/// A with block.
+315|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+316|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+317|pub struct WithBlock<'a> {
+318|    pub assignments: Vec<(Expr<'a>, Expr<'a>)>,
+319|    pub body: Vec<Stmt<'a>>,
+320|}
+321|
+322|/// A set statement.
+323|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+324|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+325|pub struct Set<'a> {
+326|    pub target: Expr<'a>,
+327|    pub expr: Expr<'a>,
+328|}
+329|
+330|/// A set capture statement.
+331|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+332|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+333|pub struct SetBlock<'a> {
+334|    pub target: Expr<'a>,
+335|    pub filter: Option<Expr<'a>>,
+336|    pub body: Vec<Stmt<'a>>,
+337|}
+338|
+339|/// A block for inheritance elements.
+340|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+341|#[cfg(feature = "multi_template")]
+342|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+343|pub struct Block<'a> {
+344|    pub name: &'a str,
+345|    pub required: bool,
+346|    pub body: Vec<Stmt<'a>>,
+347|}
+348|
+349|/// An extends block.
+350|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+351|#[cfg(feature = "multi_template")]
+352|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+353|pub struct Extends<'a> {
+354|    pub name: Expr<'a>,
+355|}
+356|
+357|/// An include block.
+358|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+359|#[cfg(feature = "multi_template")]
+360|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+361|pub struct Include<'a> {
+362|    pub name: Expr<'a>,
+363|    pub ignore_missing: bool,
+364|}
+365|
+366|/// An auto escape control block.
+367|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+368|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+369|pub struct AutoEscape<'a> {
+370|    pub enabled: Expr<'a>,
+371|    pub body: Vec<Stmt<'a>>,
+372|}
+373|
+374|/// Applies filters to a block.
+375|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+376|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+377|pub struct FilterBlock<'a> {
+378|    pub filter: Expr<'a>,
+379|    pub body: Vec<Stmt<'a>>,
+380|}
+381|
+382|/// Declares a macro.
+383|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+384|#[cfg(feature = "macros")]
+385|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+386|pub struct Macro<'a> {
+387|    pub name: &'a str,
+388|    pub args: Vec<Expr<'a>>,
+389|    pub defaults: Vec<Expr<'a>>,
+390|    pub body: Vec<Stmt<'a>>,
+391|}
+392|
+393|/// A call block
+394|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+395|#[cfg(feature = "macros")]
+396|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+397|pub struct CallBlock<'a> {
+398|    pub call: Spanned<Call<'a>>,
+399|    pub macro_decl: Spanned<Macro<'a>>,
+400|}
+401|
+402|/// Continue
+403|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+404|#[cfg(feature = "loop_controls")]
+405|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+406|pub struct Continue;
+407|
+408|/// Break
+409|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+410|#[cfg(feature = "loop_controls")]
+411|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+412|pub struct Break;
+413|
+414|/// A call block
+415|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+416|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+417|pub struct Do<'a> {
+418|    pub call: Spanned<Call<'a>>,
+419|}
+420|
+421|/// A "from" import
+422|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+423|#[cfg(feature = "multi_template")]
+424|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+425|pub struct FromImport<'a> {
+426|    pub expr: Expr<'a>,
+427|    pub names: Vec<(Expr<'a>, Option<Expr<'a>>)>,
+428|}
+429|
+430|/// A full module import
+431|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+432|#[cfg(feature = "multi_template")]
+433|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+434|pub struct Import<'a> {
+435|    pub expr: Expr<'a>,
+436|    pub name: Expr<'a>,
+437|}
+438|
+439|/// Outputs the expression.
+440|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+441|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+442|pub struct EmitExpr<'a> {
+443|    pub expr: Expr<'a>,
+444|}
+445|
+446|/// Outputs raw template code.
+447|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+448|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+449|pub struct EmitRaw<'a> {
+450|    pub raw: &'a str,
+451|}
+452|
+453|/// Looks up a variable.
+454|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+455|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+456|pub struct Var<'a> {
+457|    pub id: &'a str,
+458|}
+459|
+460|/// Loads a constant
+461|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+462|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+463|pub struct Const {
+464|    pub value: Value,
+465|}
+466|
+467|/// Represents a slice.
+468|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+469|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+470|pub struct Slice<'a> {
+471|    pub expr: Expr<'a>,
+472|    pub start: Option<Expr<'a>>,
+473|    pub stop: Option<Expr<'a>>,
+474|    pub step: Option<Expr<'a>>,
+475|}
+476|
+477|/// A kind of unary operator.
+478|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+479|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+480|pub enum UnaryOpKind {
+481|    Not,
+482|    Neg,
+483|}
+484|
+485|/// An unary operator expression.
+486|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+487|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+488|pub struct UnaryOp<'a> {
+489|    pub op: UnaryOpKind,
+490|    pub expr: Expr<'a>,
+491|}
+492|
+493|/// A kind of comparison operator.
+494|#[derive(Copy, Clone)]
+495|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+496|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+497|pub enum CompareOpKind {
+498|    Eq,
+499|    Ne,
+500|    Lt,
+(more lines below)

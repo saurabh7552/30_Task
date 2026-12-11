@@ -1,0 +1,102 @@
+Read text file `/workspace/repo/minijinja/src/value/argtypes.rs`.
+1|use std::borrow::Cow;
+2|use std::cell::RefCell;
+3|use std::collections::HashSet;
+4|use std::ops::{Deref, DerefMut};
+5|use std::sync::Arc;
+6|
+7|use crate::error::{Error, ErrorKind};
+8|use crate::value::{
+9|    DynObject, ObjectExt, ObjectRepr, Packed, SmallStr, StringType, Value, ValueKind, ValueMap,
+10|    ValueRepr,
+11|};
+12|use crate::vm::State;
+13|
+14|use super::{Enumerator, Object};
+15|
+16|/// A utility trait that represents the return value of functions, filters and tests.
+17|///
+18|/// It's implemented for the following types:
+19|///
+20|/// * `Rv` where `Rv` implements `Into<AnyMapObject>`
+21|/// * `Result<Rv, Error>` where `Rv` implements `Into<Value>`
+22|pub trait FunctionResult {
+23|    #[doc(hidden)]
+24|    fn into_result(self) -> Result<Value, Error>;
+25|}
+26|
+27|impl<I: Into<Value>> FunctionResult for Result<I, Error> {
+28|    fn into_result(self) -> Result<Value, Error> {
+29|        self.map(Into::into)
+30|    }
+31|}
+32|
+33|impl<I: Into<Value>> FunctionResult for I {
+34|    fn into_result(self) -> Result<Value, Error> {
+35|        Ok(self.into())
+36|    }
+37|}
+38|
+39|/// Helper trait representing valid filter, test and function arguments.
+40|///
+41|/// Since it's more convenient to write filters and tests with concrete
+42|/// types instead of values, this helper trait exists to automatically
+43|/// perform this conversion.  It is implemented for functions up to an
+44|/// arity of 5 parameters.
+45|///
+46|/// For each argument the conversion is performed via the [`ArgType`]
+47|/// trait which is implemented for many common types.  For manual
+48|/// conversions the [`from_args`] utility should be used.
+49|pub trait FunctionArgs<'a> {
+50|    /// The output type of the function arguments.
+51|    type Output;
+52|
+53|    /// Converts to function arguments from a slice of values.
+54|    #[doc(hidden)]
+55|    fn from_values(state: Option<&'a State>, values: &'a [Value]) -> Result<Self::Output, Error>;
+56|}
+57|
+58|/// Utility function to convert a slice of values into arguments.
+59|///
+60|/// This performs the same conversion that [`Function`](crate::functions::Function)
+61|/// performs.  It exists so that you one can leverage the same functionality when
+62|/// implementing [`Object::call_method`](crate::value::Object::call_method).
+63|///
+64|/// ```
+65|/// # use minijinja::value::from_args;
+66|/// # use minijinja::value::Value;
+67|/// # fn foo() -> Result<(), minijinja::Error> {
+68|/// # let args = vec![Value::from("foo"), Value::from(42i64)]; let args = &args[..];
+69|/// // args is &[Value]
+70|/// let (string, num): (&str, i64) = from_args(args)?;
+71|/// # Ok(()) } fn main() { foo().unwrap(); }
+72|/// ```
+73|///
+74|/// Note that only value conversions are supported which means that `&State` is not
+75|/// a valid conversion type.
+76|///
+77|/// You can also use this function to split positional and keyword arguments ([`Kwargs`]):
+78|///
+79|/// ```
+80|/// # use minijinja::value::{Value, Rest, Kwargs, from_args};
+81|/// # use minijinja::Error;
+82|/// # fn foo() -> Result<(), minijinja::Error> {
+83|/// # let args = vec![Value::from("foo"), Value::from(42i64)]; let args = &args[..];
+84|/// // args is &[Value], kwargs is Kwargs
+85|/// let (args, kwargs): (&[Value], Kwargs) = from_args(args)?;
+86|/// # Ok(())
+87|/// # } fn main() { foo().unwrap(); }
+88|/// ```
+89|#[inline(always)]
+90|pub fn from_args<'a, Args>(values: &'a [Value]) -> Result<Args, Error>
+91|where
+92|    Args: FunctionArgs<'a, Output = Args>,
+93|{
+94|    Args::from_values(None, values)
+95|}
+96|
+97|/// A trait implemented by all filter/test argument types.
+98|///
+99|/// This trait is used by [`FunctionArgs`].  It's implemented for many common
+100|/// types that are typically passed to filters, tests or functions.  It's
+(more lines below)

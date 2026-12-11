@@ -1,0 +1,314 @@
+Read text file `/workspace/repo/minijinja/src/compiler/meta.rs`.
+1|use std::collections::HashSet;
+2|use std::fmt::Write;
+3|
+4|use crate::compiler::ast;
+5|
+6|struct AssignmentTracker<'a> {
+7|    out: HashSet<&'a str>,
+8|    nested_out: Option<HashSet<String>>,
+9|    assigned: Vec<HashSet<&'a str>>,
+10|}
+11|
+12|impl<'a> AssignmentTracker<'a> {
+13|    fn is_assigned(&self, name: &str) -> bool {
+14|        self.assigned.iter().any(|x| x.contains(name))
+15|    }
+16|
+17|    fn assign(&mut self, name: &'a str) {
+18|        self.assigned.last_mut().unwrap().insert(name);
+19|    }
+20|
+21|    fn assign_nested(&mut self, name: String) {
+22|        if let Some(ref mut nested_out) = self.nested_out {
+23|            if !nested_out.contains(&name) {
+24|                nested_out.insert(name);
+25|            }
+26|        }
+27|    }
+28|
+29|    fn push(&mut self) {
+30|        self.assigned.push(Default::default());
+31|    }
+32|
+33|    fn pop(&mut self) {
+34|        self.assigned.pop();
+35|    }
+36|}
+37|
+38|/// Finds all variables that need to be captured as closure for a macro.
+39|#[cfg(feature = "macros")]
+40|pub fn find_macro_closure<'a>(m: &ast::Macro<'a>) -> HashSet<&'a str> {
+41|    let mut state = AssignmentTracker {
+42|        out: HashSet::new(),
+43|        nested_out: None,
+44|        assigned: vec![Default::default()],
+45|    };
+46|    tracker_visit_macro(m, &mut state, false);
+47|    state.out
+48|}
+49|
+50|/// Finds all variables that are undeclared in a template.
+51|pub fn find_undeclared(t: &ast::Stmt<'_>, track_nested: bool) -> HashSet<String> {
+52|    let mut state = AssignmentTracker {
+53|        out: HashSet::new(),
+54|        nested_out: if track_nested {
+55|            Some(HashSet::new())
+56|        } else {
+57|            None
+58|        },
+59|        assigned: vec![Default::default()],
+60|    };
+61|    track_walk(t, &mut state);
+62|    if let Some(nested) = state.nested_out {
+63|        nested
+64|    } else {
+65|        state.out.into_iter().map(|x| x.to_string()).collect()
+66|    }
+67|}
+68|
+69|fn tracker_visit_expr_opt<'a>(expr: &Option<ast::Expr<'a>>, state: &mut AssignmentTracker<'a>) {
+70|    if let Some(expr) = expr {
+71|        tracker_visit_expr(expr, state);
+72|    }
+73|}
+74|
+75|#[cfg(feature = "macros")]
+76|fn tracker_visit_macro<'a>(
+77|    m: &ast::Macro<'a>,
+78|    state: &mut AssignmentTracker<'a>,
+79|    declare_caller: bool,
+80|) {
+81|    if declare_caller {
+82|        // this is not completely correct as caller is actually only defined
+83|        // if the macro was used in the context of a call block.  However it
+84|        // is impossible to determine this at compile time so we err on the
+85|        // side of assuming caller is there.
+86|        state.assign("caller");
+87|    }
+88|    m.args.iter().for_each(|arg| track_assign(arg, state));
+89|    m.defaults
+90|        .iter()
+91|        .for_each(|expr| tracker_visit_expr(expr, state));
+92|    m.body.iter().for_each(|node| track_walk(node, state));
+93|}
+94|
+95|fn tracker_visit_callarg<'a>(callarg: &ast::CallArg<'a>, state: &mut AssignmentTracker<'a>) {
+96|    match callarg {
+97|        ast::CallArg::Pos(expr)
+98|        | ast::CallArg::Kwarg(_, expr)
+99|        | ast::CallArg::PosSplat(expr)
+100|        | ast::CallArg::KwargSplat(expr) => tracker_visit_expr(expr, state),
+101|    }
+102|}
+103|
+104|fn tracker_visit_expr<'a>(expr: &ast::Expr<'a>, state: &mut AssignmentTracker<'a>) {
+105|    match expr {
+106|        ast::Expr::Var(var) => {
+107|            if !state.is_assigned(var.id) {
+108|                state.out.insert(var.id);
+109|                // if we are not tracking nested assignments, we can consider a variable
+110|                // to be assigned the first time we perform a lookup.
+111|                if state.nested_out.is_none() {
+112|                    state.assign(var.id);
+113|                } else {
+114|                    state.assign_nested(var.id.to_string());
+115|                }
+116|            }
+117|        }
+118|        ast::Expr::Const(_) => {}
+119|        ast::Expr::UnaryOp(expr) => tracker_visit_expr(&expr.expr, state),
+120|        ast::Expr::BinOp(expr) => {
+121|            tracker_visit_expr(&expr.left, state);
+122|            tracker_visit_expr(&expr.right, state);
+123|        }
+124|        ast::Expr::Compare(expr) => {
+125|            tracker_visit_expr(&expr.expr, state);
+126|            expr.ops
+127|                .iter()
+128|                .for_each(|op| tracker_visit_expr(&op.expr, state));
+129|        }
+130|        ast::Expr::IfExpr(expr) => {
+131|            tracker_visit_expr(&expr.test_expr, state);
+132|            tracker_visit_expr(&expr.true_expr, state);
+133|            tracker_visit_expr_opt(&expr.false_expr, state);
+134|        }
+135|        ast::Expr::Filter(expr) => {
+136|            tracker_visit_expr_opt(&expr.expr, state);
+137|            expr.args
+138|                .iter()
+139|                .for_each(|x| tracker_visit_callarg(x, state));
+140|        }
+141|        ast::Expr::Test(expr) => {
+142|            tracker_visit_expr(&expr.expr, state);
+143|            expr.args
+144|                .iter()
+145|                .for_each(|x| tracker_visit_callarg(x, state));
+146|        }
+147|        ast::Expr::GetAttr(expr) => {
+148|            // if we are tracking nested, we check if we have a chain of attribute
+149|            // lookups that terminate in a variable lookup.  In that case we can
+150|            // assign the nested lookup.
+151|            if state.nested_out.is_some() {
+152|                let mut attrs = vec![expr.name];
+153|                let mut ptr = &expr.expr;
+154|                loop {
+155|                    match ptr {
+156|                        ast::Expr::Var(var) => {
+157|                            if !state.is_assigned(var.id) {
+158|                                let mut rv = var.id.to_string();
+159|                                for attr in attrs.iter().rev() {
+160|                                    write!(rv, ".{attr}").ok();
+161|                                }
+162|                                state.assign_nested(rv);
+163|                                return;
+164|                            } else {
+165|                                break;
+166|                            }
+167|                        }
+168|                        ast::Expr::GetAttr(expr) => {
+169|                            attrs.push(expr.name);
+170|                            ptr = &expr.expr;
+171|                            continue;
+172|                        }
+173|                        _ => break,
+174|                    }
+175|                }
+176|            }
+177|            tracker_visit_expr(&expr.expr, state)
+178|        }
+179|        ast::Expr::GetItem(expr) => {
+180|            tracker_visit_expr(&expr.expr, state);
+181|            tracker_visit_expr(&expr.subscript_expr, state);
+182|        }
+183|        ast::Expr::Slice(slice) => {
+184|            tracker_visit_expr_opt(&slice.start, state);
+185|            tracker_visit_expr_opt(&slice.stop, state);
+186|            tracker_visit_expr_opt(&slice.step, state);
+187|        }
+188|        ast::Expr::Call(expr) => {
+189|            tracker_visit_expr(&expr.expr, state);
+190|            expr.args
+191|                .iter()
+192|                .for_each(|x| tracker_visit_callarg(x, state));
+193|        }
+194|        ast::Expr::List(expr) => expr.items.iter().for_each(|x| tracker_visit_expr(x, state)),
+195|        ast::Expr::Map(expr) => expr.keys.iter().zip(expr.values.iter()).for_each(|(k, v)| {
+196|            tracker_visit_expr(k, state);
+197|            tracker_visit_expr(v, state);
+198|        }),
+199|    }
+200|}
+201|
+202|fn track_assign<'a>(expr: &ast::Expr<'a>, state: &mut AssignmentTracker<'a>) {
+203|    match expr {
+204|        ast::Expr::Var(var) => state.assign(var.id),
+205|        ast::Expr::List(list) => list.items.iter().for_each(|x| track_assign(x, state)),
+206|        _ => {}
+207|    }
+208|}
+209|
+210|fn track_walk<'a>(node: &ast::Stmt<'a>, state: &mut AssignmentTracker<'a>) {
+211|    match node {
+212|        ast::Stmt::Template(stmt) => {
+213|            state.assign("self");
+214|            stmt.children.iter().for_each(|x| track_walk(x, state));
+215|        }
+216|        ast::Stmt::EmitExpr(expr) => tracker_visit_expr(&expr.expr, state),
+217|        ast::Stmt::EmitRaw(_) => {}
+218|        ast::Stmt::ForLoop(stmt) => {
+219|            state.push();
+220|            state.assign("loop");
+221|            tracker_visit_expr(&stmt.iter, state);
+222|            track_assign(&stmt.target, state);
+223|            tracker_visit_expr_opt(&stmt.filter_expr, state);
+224|            stmt.body.iter().for_each(|x| track_walk(x, state));
+225|            state.pop();
+226|            state.push();
+227|            stmt.else_body.iter().for_each(|x| track_walk(x, state));
+228|            state.pop();
+229|        }
+230|        ast::Stmt::IfCond(stmt) => {
+231|            tracker_visit_expr(&stmt.expr, state);
+232|            state.push();
+233|            stmt.true_body.iter().for_each(|x| track_walk(x, state));
+234|            state.pop();
+235|            state.push();
+236|            stmt.false_body.iter().for_each(|x| track_walk(x, state));
+237|            state.pop();
+238|        }
+239|        ast::Stmt::WithBlock(stmt) => {
+240|            state.push();
+241|            for (target, expr) in &stmt.assignments {
+242|                track_assign(target, state);
+243|                tracker_visit_expr(expr, state);
+244|            }
+245|            stmt.body.iter().for_each(|x| track_walk(x, state));
+246|            state.pop();
+247|        }
+248|        ast::Stmt::Set(stmt) => {
+249|            track_assign(&stmt.target, state);
+250|            tracker_visit_expr(&stmt.expr, state);
+251|        }
+252|        ast::Stmt::AutoEscape(stmt) => {
+253|            state.push();
+254|            stmt.body.iter().for_each(|x| track_walk(x, state));
+255|            state.pop();
+256|        }
+257|        ast::Stmt::FilterBlock(stmt) => {
+258|            state.push();
+259|            stmt.body.iter().for_each(|x| track_walk(x, state));
+260|            state.pop();
+261|        }
+262|        ast::Stmt::SetBlock(stmt) => {
+263|            track_assign(&stmt.target, state);
+264|            state.push();
+265|            stmt.body.iter().for_each(|x| track_walk(x, state));
+266|            state.pop();
+267|        }
+268|        #[cfg(feature = "multi_template")]
+269|        ast::Stmt::Block(stmt) => {
+270|            state.push();
+271|            state.assign("super");
+272|            stmt.body.iter().for_each(|x| track_walk(x, state));
+273|            state.pop();
+274|        }
+275|        #[cfg(feature = "multi_template")]
+276|        ast::Stmt::Extends(_) | ast::Stmt::Include(_) => {}
+277|        #[cfg(feature = "multi_template")]
+278|        ast::Stmt::Import(stmt) => {
+279|            track_assign(&stmt.name, state);
+280|        }
+281|        #[cfg(feature = "multi_template")]
+282|        ast::Stmt::FromImport(stmt) => stmt.names.iter().for_each(|(arg, alias)| {
+283|            track_assign(alias.as_ref().unwrap_or(arg), state);
+284|        }),
+285|        #[cfg(feature = "macros")]
+286|        ast::Stmt::Macro(stmt) => {
+287|            state.assign(stmt.name);
+288|            state.push();
+289|            tracker_visit_macro(stmt, state, true);
+290|            state.pop();
+291|        }
+292|        #[cfg(feature = "macros")]
+293|        ast::Stmt::CallBlock(stmt) => {
+294|            tracker_visit_expr(&stmt.call.expr, state);
+295|            stmt.call
+296|                .args
+297|                .iter()
+298|                .for_each(|x| tracker_visit_callarg(x, state));
+299|            state.push();
+300|            tracker_visit_macro(&stmt.macro_decl, state, true);
+301|            state.pop();
+302|        }
+303|        #[cfg(feature = "loop_controls")]
+304|        ast::Stmt::Continue(_) | ast::Stmt::Break(_) => {}
+305|        ast::Stmt::Do(stmt) => {
+306|            tracker_visit_expr(&stmt.call.expr, state);
+307|            stmt.call
+308|                .args
+309|                .iter()
+310|                .for_each(|x| tracker_visit_callarg(x, state));
+311|        }
+312|    }
+313|}

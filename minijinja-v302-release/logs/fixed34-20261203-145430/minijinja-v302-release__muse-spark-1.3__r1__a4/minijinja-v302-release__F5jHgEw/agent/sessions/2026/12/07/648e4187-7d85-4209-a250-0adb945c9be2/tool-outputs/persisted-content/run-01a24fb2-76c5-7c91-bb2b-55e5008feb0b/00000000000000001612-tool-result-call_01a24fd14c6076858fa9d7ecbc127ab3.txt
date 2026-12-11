@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/minijinja/src/value/deserialize.rs`.
+(85 line(s) above)
+86|        }
+87|        Ok(Value::from_object(rv))
+88|    }
+89|}
+90|
+91|/// Utility type to deserialize an argument.
+92|///
+93|/// This allows you to directly accept a type that implements [`Deserialize`] as an
+94|/// argument to a filter or test.  The type dereferences into the inner type and
+95|/// it also lets you move out the inner type.
+96|///
+97|/// ```rust
+98|/// # use minijinja::Environment;
+99|/// use std::path::PathBuf;
+100|/// use minijinja::value::ViaDeserialize;
+101|///
+102|/// fn dirname(path: ViaDeserialize<PathBuf>) -> String {
+103|///     match path.parent() {
+104|///         Some(parent) => parent.display().to_string(),
+105|///         None => "".to_string()
+106|///     }
+107|/// }
+108|///
+109|/// # let mut env = Environment::new();
+110|/// env.add_filter("dirname", dirname);
+111|/// ```
+112|#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+113|pub struct ViaDeserialize<T: DeserializeOwned>(pub T);
+114|
+115|impl<'a, T: DeserializeOwned> ArgType<'a> for ViaDeserialize<T> {
+116|    type Output = Self;
+117|
+118|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+119|        match value {
+120|            Some(value) => {
+121|                if value.is_kwargs() {
+122|                    return Err(Error::new(
+123|                        ErrorKind::InvalidOperation,
+124|                        "cannot deserialize from kwargs",
+125|                    ));
+126|                }
+127|                T::deserialize(value).map(ViaDeserialize)
+128|            }
+129|            None => Err(Error::from(ErrorKind::MissingArgument)),
+130|        }
+131|    }
+132|}
+133|
+134|impl<T: DeserializeOwned> Deref for ViaDeserialize<T> {
+135|    type Target = T;
+136|
+137|    fn deref(&self) -> &T {
+138|        &self.0
+139|    }
+140|}
+141|
+142|impl<T: DeserializeOwned> DerefMut for ViaDeserialize<T> {
+143|    fn deref_mut(&mut self) -> &mut T {
+144|        &mut self.0
+145|    }
+146|}
+147|
+148|// this is a macro so that we don't accidentally diverge between
+149|// the Value and &Value deserializer
+150|macro_rules! common_forward {
+(more lines below)

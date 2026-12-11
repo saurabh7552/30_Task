@@ -1,0 +1,26 @@
+714:fn value_to_string_cow(value: &Value) -> Result<Cow<'_, str>, Error> {
+715-    Ok(match value.0 {
+716-        ValueRepr::String(ref s, _) => Cow::Borrowed(s as &str),
+717-        ValueRepr::SmallStr(ref s) => Cow::Borrowed(s.as_str()),
+718-        ValueRepr::U64(v) => Cow::Owned(v.to_string()),
+719-        ValueRepr::I64(v) => Cow::Owned(v.to_string()),
+720-        ValueRepr::Bool(v) => Cow::Borrowed(if v { "True" } else { "False" }),
+721-        _ => {
+722-            if value.is_kwargs() {
+723-                return Err(Error::new(
+724-                    ErrorKind::InvalidOperation,
+725-                    "cannot convert kwargs to string",
+726-                ));
+727-            }
+728-            Cow::Owned(value.to_string())
+729-        }
+730-    })
+731-}
+732-
+733-/// A string coerced from a value together with its safety provenance.
+734-///
+735-/// `StringInput` can be used as an argument to filters and functions when a
+736-/// string transformation needs to account for whether the input value was
+737-/// marked safe.  Unlike [`String`] and [`Cow<str>`], it retains that information
+738-/// during argument conversion.
+739-///

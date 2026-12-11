@@ -1,0 +1,111 @@
+    env.add_template(
+        "foo.html",
+        r#"
+        {% set global = variable * 2 %}
+        {% macro something() %}{{ global }}{% endmacro %}
+        {% block baz %}[{{ global }}]{% endblock %}
+    "#,
+    )
+    .unwrap();
+    let template = env.get_template("foo.html").unwrap();
+    let mut rendered = template
+        .render_captured(context! {
+            variable => 23
+        })
+        .unwrap();
+    assert!(rendered.state().lookup("range").is_some());
+    assert!(!rendered.state().exports().contains(&"range"));
+    assert_eq!(rendered.state().lookup("global"), Some(Value::from(23 * 2)));
+    rendered.with_state_mut(|state| {
+        assert_eq!(state.call_macro("something", &[]).unwrap(), "46");
+        assert_eq!(state.render_block("baz").unwrap(), "[46]");
+    });
+}
+
+#[test]
+#[allow(unused_mut, deprecated)]
+fn test_render_and_return_state() {
+    let mut env = Environment::new();
+    #[cfg(feature = "fuel")]
+    {
+        env.set_fuel(Some(100));
+    }
+    let tmpl = env
+        .template_from_str("{% for x in range(3) %}Hello {{ name }}!\n{% endfor %}{% set x = 1 %}")
+        .unwrap();
+    let (rv, state) = tmpl
+        .render_and_return_state(context! { name => "Foo" })
+        .unwrap();
+    assert_eq!(rv, "Hello Foo!\nHello Foo!\nHello Foo!\n");
+    assert_eq!(state.lookup("x"), Some(Value::from(1)));
+
+    #[cfg(feature = "fuel")]
+    {
+        assert_eq!(state.fuel_levels(), Some((26, 74)));
+    }
+}
+
+#[test]
+fn test_loop_locals_do_not_persist_between_iterations() {
+    assert_eq!(
+        render!("{% for x in [1, 2] %}{% if loop.first %}{% set y = x %}{% endif %}[{{ y }}]{% endfor %}"),
+        "[1][]"
+    );
+}
+
+#[test]
+fn test_render_captured() {
+    let env = Environment::new();
+    let rendered = env
+        .template_from_str("{% set foo = 42 %}{% macro bar() %}x{{ foo }}{% endmacro %}")
+        .unwrap()
+        .render_captured(())
+        .unwrap();
+    assert_eq!(rendered.output(), "");
+    assert_eq!(rendered.state().lookup("foo"), Some(Value::from(42)));
+    assert_eq!(
+        rendered.state().call_macro("bar", &[]).ok().as_deref(),
+        Some("x42")
+    );
+}
+
+#[test]
+fn test_render_captured_to() {
+    let env = Environment::new();
+    let tmpl = env
+        .template_from_str("{% set foo = 42 %}{% macro bar() %}x{% endmacro %}root")
+        .unwrap();
+    let mut out = Vec::<u8>::new();
+    let captured = tmpl.render_captured_to((), &mut out).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out), "root");
+    assert_eq!(captured.output(), "");
+    assert_eq!(captured.state().lookup("foo"), Some(Value::from(42)));
+    assert_eq!(
+        captured.state().call_macro("bar", &[]).ok().as_deref(),
+        Some("x")
+    );
+}
+
+#[test]
+fn test_primitive_rendering() {
+    assert_eq!(
+        render!("{{ none }}|{{ true }}|{{ false }}"),
+        "None|True|False"
+    );
+    assert_eq!(render!("{{ [none, true, false] }}"), "[None, True, False]");
+
+    let mut env = Environment::new();
+    env.set_auto_escape_callback(|_| minijinja::AutoEscape::Html);
+    assert_eq!(
+        render!(in env, "{{ none }}|{{ true }}|{{ false }}"),
+        "None|True|False"
+    );
+}
+
+#[test]
+fn test_functions() {
+    assert_snapshot!(
+        render!("{{ f() }}", f => Value::from_function(|| -> i32 { 42 })),
+        @"42"
+    );
+    assert_snapshot!(

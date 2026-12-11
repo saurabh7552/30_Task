@@ -1,0 +1,71 @@
+        ok!(kwargs.assert_all_used());
+
+        let input = strip_trailing_newline(value.as_str());
+        let indent_with = " ".repeat(width);
+        let mut output = String::new();
+        let mut iterator = input.split('\n');
+        if !indent_first_line {
+            output.push_str(iterator.next().unwrap());
+            output.push('\n');
+        }
+        for line in iterator {
+            if line.is_empty() || line == "\r" {
+                if indent_blank_lines {
+                    output.push_str(&indent_with);
+                }
+                if line == "\r" {
+                    output.push('\r');
+                }
+            } else {
+                write!(output, "{indent_with}{line}").ok();
+            }
+            output.push('\n');
+        }
+        output.truncate(strip_trailing_newline(&output).len());
+        Ok(value.preserve_safety(output))
+    }
+
+    /// URL encodes a value.
+    ///
+    /// If given a map it encodes the parameters into a query set, otherwise it
+    /// encodes the stringified value.  If the value is none or undefined, an
+    /// empty string is returned.
+    ///
+    /// ```jinja
+    /// <a href="/search?{{ {"q": "my search", "lang": "fr"}|urlencode }}">Search</a>
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(all(feature = "builtins", feature = "urlencode"))))]
+    #[cfg(feature = "urlencode")]
+    pub fn urlencode(value: &Value) -> Result<String, Error> {
+        const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+            .remove(b'/')
+            .remove(b'.')
+            .remove(b'-')
+            .remove(b'_')
+            .add(b' ');
+
+        if value.kind() == ValueKind::Map {
+            let mut rv = String::new();
+            for k in ok!(value.try_iter()) {
+                let v = ok!(value.get_item(&k));
+                if v.is_none() || v.is_undefined() {
+                    continue;
+                }
+                if !rv.is_empty() {
+                    rv.push('&');
+                }
+                write!(
+                    rv,
+                    "{}={}",
+                    percent_encoding::utf8_percent_encode(&k.to_string(), SET),
+                    percent_encoding::utf8_percent_encode(&v.to_string(), SET)
+                )
+                .unwrap();
+            }
+            Ok(rv)
+        } else {
+            match &value.0 {
+                ValueRepr::None | ValueRepr::Undefined(_) => Ok("".into()),
+                ValueRepr::Bytes(b) => Ok(percent_encoding::percent_encode(b, SET).to_string()),
+                ValueRepr::String(..) | ValueRepr::SmallStr(_) => Ok(
+                    percent_encoding::utf8_percent_encode(value.as_str().unwrap(), SET).to_string(),

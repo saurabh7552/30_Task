@@ -1,0 +1,84 @@
+edited
+changed lines: lines 1074-1101
+--- original
++++ updated
+@@
+-        /// Sets the line comment prefix.
+-        ///
+-        /// By default this is the empty string which disables the line
+-        /// comment prefix feature.
+-        pub fn line_comment_prefix<S>(&mut self, s: S) -> &mut Self
+-        where
+-            S: Into<Cow<'static, str>>,
+-        {
+-            let delims = Arc::make_mut(&mut self.delims);
+-            delims.line_comment_prefix = s.into();
+-            self
+-        }
+-
+-        /// Builds the final syntax config.
+-        pub fn build(&self) -> Result<SyntaxConfig, Error> {
+-            let delims = self.delims.clone();
+-            if *delims == DEFAULT_DELIMS {
+-                return Ok(SyntaxConfig::default());
+-            }
+-            let aho_corasick = ok!(AhoCorasick::builder()
+-                .build(ok!(delims.validated_start_delims()))
+-                .map_err(|_| ErrorKind::InvalidDelimiter.into()));
+-            Ok(SyntaxConfig {
+-                delims,
+-                aho_corasick: Some(aho_corasick),
+-            })
+-        }
+-    }
++        /// Sets the line comment prefix.
++        ///
++        /// By default this is the empty string which disables the line
++        /// comment prefix feature.
++        pub fn line_comment_prefix<S>(&mut self, s: S) -> &mut Self
++        where
++            S: Into<Cow<'static, str>>,
++        {
++            let delims = Arc::make_mut(&mut self.delims);
++            delims.line_comment_prefix = s.into();
++            self
++        }
++
++        /// Removes the first newline after a block.
++        ///
++        /// If this is set to `true` then the first newline after a block is removed
++        /// (block, not variable tag!). Defaults to `false`.
++        pub fn trim_blocks(&mut self, yes: bool) -> &mut Self {
++            Arc::make_mut(&mut self.delims).trim_blocks = yes;
++            self
++        }
++
++        /// Removes leading spaces and tabs from the start of a line to a block.
++        ///
++        /// If this is set to `true` then leading spaces and tabs from the start of a line
++        /// to the block tag are removed.
++        pub fn lstrip_blocks(&mut self, yes: bool) -> &mut Self {
++            Arc::make_mut(&mut self.delims).lstrip_blocks = yes;
++            self
++        }
++
++        /// Preserves the trailing newline when rendering templates.
++        ///
++        /// The default is `false`, which causes a single newline, if present, to be
++        /// stripped from the end of the template.
++        pub fn keep_trailing_newline(&mut self, yes: bool) -> &mut Self {
++            Arc::make_mut(&mut self.delims).keep_trailing_newline = yes;
++            self
++        }
++
++        /// Builds the final syntax config.
++        pub fn build(&self) -> Result<SyntaxConfig, Error> {
++            let delims = self.delims.clone();
++            ok!(delims.validated_start_delims());
++            ok!(delims.validated_end_delims());
++            if *delims == DEFAULT_DELIMS {
++                return Ok(SyntaxConfig::default());
++            }
++            Ok(SyntaxConfig { delims })
++        }
++    }

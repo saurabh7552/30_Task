@@ -1,0 +1,182 @@
+Read text file `/workspace/repo/minijinja/src/value/object.rs`.
+1|use std::any::Any;
+2|use std::borrow::Cow;
+3|use std::cmp::Ordering;
+4|use std::collections::BTreeMap;
+5|use std::fmt;
+6|use std::hash::Hash;
+7|use std::sync::Arc;
+8|
+9|use crate::error::{Error, ErrorKind};
+10|use crate::value::{mapped_enumerator, Value, ValueRepr};
+11|use crate::vm::State;
+12|
+13|/// A trait that represents a dynamic object.
+14|///
+15|/// There is a type erased wrapper of this trait available called
+16|/// [`DynObject`] which is what the engine actually holds internally.
+17|///
+18|/// # Basic Struct
+19|///
+20|/// The following example shows how to implement a dynamic object which
+21|/// represents a struct.  All that's needed is to implement
+22|/// [`get_value`](Self::get_value) to look up a field by name as well as
+23|/// [`enumerate`](Self::enumerate) to return an enumerator over the known keys.
+24|/// The [`repr`](Self::repr) defaults to `Map` so nothing needs to be done here.
+25|///
+26|/// ```
+27|/// use std::sync::Arc;
+28|/// use minijinja::value::{Value, Object, Enumerator};
+29|///
+30|/// #[derive(Debug)]
+31|/// struct Point(f32, f32, f32);
+32|///
+33|/// impl Object for Point {
+34|///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+35|///         match key.as_str()? {
+36|///             "x" => Some(Value::from(self.0)),
+37|///             "y" => Some(Value::from(self.1)),
+38|///             "z" => Some(Value::from(self.2)),
+39|///             _ => None,
+40|///         }
+41|///     }
+42|///
+43|///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+44|///         Enumerator::Str(&["x", "y", "z"])
+45|///     }
+46|/// }
+47|///
+48|/// let value = Value::from_object(Point(1.0, 2.5, 3.0));
+49|/// ```
+50|///
+51|/// # Basic Sequence
+52|///
+53|/// The following example shows how to implement a dynamic object which
+54|/// represents a sequence.  All that's needed is to implement
+55|/// [`repr`](Self::repr) to indicate that this is a sequence,
+56|/// [`get_value`](Self::get_value) to look up a field by index, and
+57|/// [`enumerate`](Self::enumerate) to return a sequential enumerator.
+58|/// This enumerator will automatically call `get_value` from `0..length`.
+59|///
+60|/// ```
+61|/// use std::sync::Arc;
+62|/// use minijinja::value::{Value, Object, ObjectRepr, Enumerator};
+63|///
+64|/// #[derive(Debug)]
+65|/// struct Point(f32, f32, f32);
+66|///
+67|/// impl Object for Point {
+68|///     fn repr(self: &Arc<Self>) -> ObjectRepr {
+69|///         ObjectRepr::Seq
+70|///     }
+71|///
+72|///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+73|///         match key.as_usize()? {
+74|///             0 => Some(Value::from(self.0)),
+75|///             1 => Some(Value::from(self.1)),
+76|///             2 => Some(Value::from(self.2)),
+77|///             _ => None,
+78|///         }
+79|///     }
+80|///
+81|///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+82|///         Enumerator::Seq(3)
+83|///     }
+84|/// }
+85|///
+86|/// let value = Value::from_object(Point(1.0, 2.5, 3.0));
+87|/// ```
+88|///
+89|/// # Iterables
+90|///
+91|/// If you have something that is not quite a sequence but is capable of yielding
+92|/// values over time, you can directly implement an iterable.  This is somewhat
+93|/// uncommon as you can normally directly use [`Value::make_iterable`].  Here
+94|/// is how this can be done though:
+95|///
+96|/// ```
+97|/// use std::sync::Arc;
+98|/// use minijinja::value::{Value, Object, ObjectRepr, Enumerator};
+99|///
+100|/// #[derive(Debug)]
+101|/// struct Range10;
+102|///
+103|/// impl Object for Range10 {
+104|///     fn repr(self: &Arc<Self>) -> ObjectRepr {
+105|///         ObjectRepr::Iterable
+106|///     }
+107|///
+108|///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+109|///         Enumerator::Iter(Box::new((1..10).map(Value::from)))
+110|///     }
+111|/// }
+112|///
+113|/// let value = Value::from_object(Range10);
+114|/// ```
+115|///
+116|/// Iteration is encouraged to fail immediately (object is not iterable) or not at
+117|/// all.  However this is not always possible, but the iteration interface itself
+118|/// does not support fallible iteration.  It is however possible to accomplish the
+119|/// same thing by creating an [invalid value](index.html#invalid-values).
+120|///
+121|/// # Map As Context
+122|///
+123|/// Map can also be used as template rendering context.  This has a lot of
+124|/// benefits as it means that the serialization overhead can be largely to
+125|/// completely avoided.  This means that even if templates take hundreds of
+126|/// values, MiniJinja does not spend time eagerly converting them into values.
+127|///
+128|/// Here is a very basic example of how a template can be rendered with a dynamic
+129|/// context.  Note that the implementation of [`enumerate`](Self::enumerate)
+130|/// is optional for this to work.  It's in fact not used by the engine during
+131|/// rendering but it is necessary for the [`debug()`](crate::functions::debug)
+132|/// function to be able to show which values exist in the context.
+133|///
+134|/// ```
+135|/// # fn main() -> Result<(), minijinja::Error> {
+136|/// # use minijinja::Environment;
+137|/// use std::sync::Arc;
+138|/// use minijinja::value::{Value, Object};
+139|///
+140|/// #[derive(Debug)]
+141|/// pub struct DynamicContext {
+142|///     magic: i32,
+143|/// }
+144|///
+145|/// impl Object for DynamicContext {
+146|///     fn get_value(self: &Arc<Self>, field: &Value) -> Option<Value> {
+147|///         match field.as_str()? {
+148|///             #[cfg(not(target_os = "wasi"))]
+149|///             "pid" => Some(Value::from(std::process::id())),
+150|///             #[cfg(target_os = "wasi")]
+151|///             "pid" => Some(Value::from(1234_u32)), // Mock PID for WASI
+152|///             #[cfg(not(target_os = "wasi"))]
+153|///             "env" => Some(Value::from_iter(std::env::vars())),
+154|///             #[cfg(target_os = "wasi")]
+155|///             "env" => Some(Value::from_iter([("HOME".to_string(), "/home/user".to_string())])), // Mock env for WASI
+156|///             "magic" => Some(Value::from(self.magic)),
+157|///             _ => None,
+158|///         }
+159|///     }
+160|/// }
+161|///
+162|/// # let env = Environment::new();
+163|/// let tmpl = env.template_from_str("HOME={{ env.HOME }}; PID={{ pid }}; MAGIC={{ magic }}")?;
+164|/// let ctx = Value::from_object(DynamicContext { magic: 42 });
+165|/// let rv = tmpl.render(ctx)?;
+166|/// # Ok(()) }
+167|/// ```
+168|///
+169|/// One thing of note here is that in the above example `env` would be re-created every
+170|/// time the template needs it.  A better implementation would cache the value after it
+171|/// was created first.
+172|pub trait Object: fmt::Debug + Send + Sync {
+173|    /// Indicates the natural representation of an object.
+174|    ///
+175|    /// The default implementation returns [`ObjectRepr::Map`].
+176|    fn repr(self: &Arc<Self>) -> ObjectRepr {
+177|        ObjectRepr::Map
+178|    }
+179|
+180|    /// Given a key, looks up the associated value.
+(more lines below)

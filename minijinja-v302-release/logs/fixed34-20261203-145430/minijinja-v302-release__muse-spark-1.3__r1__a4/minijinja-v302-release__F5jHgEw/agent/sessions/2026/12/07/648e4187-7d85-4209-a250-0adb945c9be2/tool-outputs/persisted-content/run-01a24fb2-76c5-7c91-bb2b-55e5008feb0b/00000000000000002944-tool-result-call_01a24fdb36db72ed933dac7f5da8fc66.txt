@@ -1,0 +1,94 @@
+edited
+changed lines: lines 778-802
+--- original
++++ updated
+@@
+-    /// Round the number to a given precision.
+-    ///
+-    /// Round the number to a given precision. The first parameter specifies the
+-    /// precision (default is 0).
+-    ///
+-    /// ```jinja
+-    /// {{ 42.55|round }}
+-    ///   -> 43.0
+-    /// ```
+-    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+-    pub fn round(value: Value, precision: Option<i32>) -> Result<Value, Error> {
+-        match value.0 {
+-            ValueRepr::I64(_) | ValueRepr::I128(_) | ValueRepr::U64(_) | ValueRepr::U128(_) => {
+-                Ok(value)
+-            }
+-            ValueRepr::F64(val) => {
+-                let x = 10f64.powi(precision.unwrap_or(0));
+-                Ok(Value::from((x * val).round() / x))
+-            }
+-            _ => Err(Error::new(
+-                ErrorKind::InvalidOperation,
+-                format!("cannot round value ({})", value.kind()),
+-            )),
+-        }
+-    }
++    /// Round the number to a given precision.
++    ///
++    /// Round the number to a given precision. The first parameter specifies the
++    /// precision (default is 0).  The rounding method can be selected with the
++    /// `method` parameter which is `common` (round half to even) by default,
++    /// or `ceil` and `floor`.  Both `precision` and `method` can also be
++    /// passed as keyword arguments.
++    ///
++    /// ```jinja
++    /// {{ 42.55|round }}
++    ///   -> 43.0
++    /// ```
++    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
++    pub fn round(value: Value, args: Rest<Value>) -> Result<Value, Error> {
++        let (args, kwargs) = crate::value::from_args::<(&[Value], Kwargs)>(&args)?;
++        let precision = match args.first() {
++            Some(value) => Some(ok!(i32::try_from(value.clone()))),
++            None => ok!(kwargs.get::<Option<i32>>("precision")),
++        }
++        .unwrap_or(0);
++        let method: Cow<'_, str> = match args.get(1) {
++            Some(value) => ok!(String::try_from(value.clone()).map(Cow::Owned)),
++            None => ok!(kwargs.get::<Option<Cow<'_, str>>>("method")).unwrap_or(Cow::Borrowed("common")),
++        };
++        if args.len() > 2 {
++            return Err(Error::from(ErrorKind::TooManyArguments));
++        }
++        ok!(kwargs.assert_all_used());
++
++        fn apply_method(value: f64, method: &str) -> Result<f64, Error> {
++            Ok(match method {
++                "common" => value.round_ties_even(),
++                "ceil" => value.ceil(),
++                "floor" => value.floor(),
++                _ => {
++                    return Err(Error::new(
++                        ErrorKind::InvalidOperation,
++                        "method must be common, ceil or floor",
++                    ))
++                }
++            })
++        }
++
++        // integers round to a negative precision like in Jinja2
++        if value.is_integer() && precision < 0 {
++            let factor = 10f64.powi(-precision);
++            let as_f64 = ok!(f64::try_from(value.clone()));
++            return Ok(Value::from(apply_method(as_f64 / factor, &method)? * factor));
++        }
++
++        match value.0 {
++            ValueRepr::I64(_) | ValueRepr::I128(_) | ValueRepr::U64(_) | ValueRepr::U128(_) => {
++                Ok(value)
++            }
++            ValueRepr::F64(val) => {
++                let x = 10f64.powi(precision);
++                Ok(Value::from(apply_method(x * val, &method)? / x))
++            }
++            _ => Err(Error::new(
++                ErrorKind::InvalidOperation,
++                format!("cannot round value ({})", value.kind()),
++            )),
++        }
++    }

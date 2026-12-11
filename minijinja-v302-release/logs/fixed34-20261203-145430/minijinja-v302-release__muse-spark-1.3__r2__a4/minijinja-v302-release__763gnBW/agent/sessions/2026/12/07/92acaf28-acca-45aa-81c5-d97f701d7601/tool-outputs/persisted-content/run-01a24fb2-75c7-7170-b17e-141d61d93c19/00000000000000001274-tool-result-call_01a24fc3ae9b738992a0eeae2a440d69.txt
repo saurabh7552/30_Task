@@ -1,0 +1,177 @@
+Read text file `/workspace/repo/minijinja/src/template.rs`.
+(289 line(s) above)
+290|        &self,
+291|        root: Value,
+292|        out: &mut Output,
+293|    ) -> Result<(Option<Value>, State<'_, 'env>), Error> {
+294|        Vm::new(self.env).eval(
+295|            &self.compiled.instructions,
+296|            root,
+297|            &self.compiled.blocks,
+298|            out,
+299|            self.compiled.initial_auto_escape,
+300|        )
+301|    }
+302|
+303|    /// Returns a set of all undeclared variables in the template.
+304|    ///
+305|    /// This returns a set of all variables that might be looked up
+306|    /// at runtime by the template.  Since this runs a static
+307|    /// analysis, the actual control flow is not considered.  This
+308|    /// also cannot take into account what happens due to includes,
+309|    /// imports or extending.  If `nested` is set to `true`, then also
+310|    /// nested trivial attribute lookups are considered and returned.
+311|    ///
+312|    /// ```rust
+313|    /// # use minijinja::Environment;
+314|    /// let mut env = Environment::new();
+315|    /// env.add_template("x", "{% set x = foo %}{{ x }}{{ bar.baz }}").unwrap();
+316|    /// let tmpl = env.get_template("x").unwrap();
+317|    /// let undeclared = tmpl.undeclared_variables(false);
+318|    /// // returns ["foo", "bar"]
+319|    /// let undeclared = tmpl.undeclared_variables(true);
+320|    /// // returns ["foo", "bar.baz"]
+321|    /// ```
+322|    ///
+323|    /// Note that this does not special case global variables.  This means
+324|    /// that for instance a template that uses `namespace()` will return
+325|    /// `namespace` in the return value.
+326|    pub fn undeclared_variables(&self, nested: bool) -> HashSet<String> {
+327|        match parse(
+328|            self.compiled.instructions.source(),
+329|            self.name(),
+330|            self.compiled.syntax_config.clone(),
+331|            // TODO: this is not entirely great, but good enough for this use case.
+332|            Default::default(),
+333|        ) {
+334|            Ok(ast) => find_undeclared(&ast, nested),
+335|            Err(_) => HashSet::new(),
+336|        }
+337|    }
+338|
+339|    /// Creates an empty [`State`] for this template.
+340|    ///
+341|    /// It's very rare that you need to actually do this but it can be useful when
+342|    /// testing values or working with macros or other callable objects from outside
+343|    /// the template environment.
+344|    pub fn new_state(&self) -> State<'_, 'env> {
+345|        State::new(
+346|            Context::new(self.env),
+347|            self.compiled.initial_auto_escape,
+348|            &self.compiled.instructions,
+349|            prepare_blocks(&self.compiled.blocks),
+350|        )
+351|    }
+352|
+353|    /// Returns the instructions and blocks if the template is loaded from the
+354|    /// environment.
+355|    ///
+356|    /// For templates loaded as string on the environment this API contract
+357|    /// cannot be upheld because the template might not live long enough.  Under
+358|    /// normal circumstances however such a template object would never make it
+359|    /// to the callers of this API as this API is used for including or extending,
+360|    /// both of which should only ever get access to a template from the environment
+361|    /// which holds a borrowed ref.
+362|    #[cfg(feature = "multi_template")]
+363|    pub(crate) fn instructions_and_blocks(
+364|        &self,
+365|    ) -> Result<
+366|        (
+367|            &'env Instructions<'env>,
+368|            &'env BTreeMap<&'env str, Instructions<'env>>,
+369|        ),
+370|        Error,
+371|    > {
+372|        match self.compiled {
+373|            CompiledTemplateRef::Borrowed(x) => Ok((&x.instructions, &x.blocks)),
+374|            CompiledTemplateRef::Owned(_) => Err(Error::new(
+375|                crate::ErrorKind::InvalidOperation,
+376|                "cannot extend or include template not borrowed from environment",
+377|            )),
+378|        }
+379|    }
+380|
+381|    /// Returns the initial auto escape setting.
+382|    #[cfg(feature = "multi_template")]
+383|    pub(crate) fn initial_auto_escape(&self) -> AutoEscape {
+384|        self.compiled.initial_auto_escape
+385|    }
+386|}
+387|
+388|#[derive(Clone)]
+389|pub(crate) enum CompiledTemplateRef<'env: 'source, 'source> {
+390|    Owned(Arc<CompiledTemplate<'source>>),
+391|    Borrowed(&'env CompiledTemplate<'source>),
+392|}
+393|
+394|impl<'source> Deref for CompiledTemplateRef<'_, 'source> {
+395|    type Target = CompiledTemplate<'source>;
+396|
+397|    fn deref(&self) -> &Self::Target {
+398|        match *self {
+399|            CompiledTemplateRef::Owned(ref x) => x,
+400|            CompiledTemplateRef::Borrowed(x) => x,
+401|        }
+402|    }
+403|}
+404|
+405|/// Represents a compiled template in memory.
+406|pub struct CompiledTemplate<'source> {
+407|    /// The root instructions.
+408|    pub instructions: Instructions<'source>,
+409|    /// Block local instructions.
+410|    pub blocks: BTreeMap<&'source str, Instructions<'source>>,
+411|    /// Optional size hint for string rendering.
+412|    pub buffer_size_hint: usize,
+413|    /// The syntax config that created it.
+414|    pub syntax_config: SyntaxConfig,
+415|    /// The initial setting of auto escaping.
+416|    pub initial_auto_escape: AutoEscape,
+417|}
+418|
+419|impl fmt::Debug for CompiledTemplate<'_> {
+420|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+421|        let mut ds = f.debug_struct("CompiledTemplate");
+422|        #[cfg(feature = "internal_debug")]
+423|        {
+424|            ds.field("instructions", &self.instructions);
+425|            ds.field("blocks", &self.blocks);
+426|        }
+427|        ds.finish()
+428|    }
+429|}
+430|
+431|impl<'source> CompiledTemplate<'source> {
+432|    /// Creates a compiled template from name and source using the given settings.
+433|    pub fn new(
+434|        name: &'source str,
+435|        source: &'source str,
+436|        config: &TemplateConfig,
+437|    ) -> Result<CompiledTemplate<'source>, Error> {
+438|        attach_basic_debug_info(Self::_new_impl(name, source, config), source)
+439|    }
+440|
+441|    fn _new_impl(
+442|        name: &'source str,
+443|        source: &'source str,
+444|        config: &TemplateConfig,
+445|    ) -> Result<CompiledTemplate<'source>, Error> {
+446|        let ast = ok!(parse(
+447|            source,
+448|            name,
+449|            config.syntax_config.clone(),
+450|            config.ws_config
+451|        ));
+452|        let mut g = CodeGenerator::new(name, source);
+453|        g.compile_stmt(&ast);
+454|        let buffer_size_hint = g.buffer_size_hint();
+455|        let (instructions, blocks) = g.finish();
+456|        Ok(CompiledTemplate {
+457|            instructions,
+458|            blocks,
+459|            buffer_size_hint,
+460|            syntax_config: config.syntax_config.clone(),
+461|            initial_auto_escape: (config.default_auto_escape)(name),
+462|        })
+463|    }
+464|}

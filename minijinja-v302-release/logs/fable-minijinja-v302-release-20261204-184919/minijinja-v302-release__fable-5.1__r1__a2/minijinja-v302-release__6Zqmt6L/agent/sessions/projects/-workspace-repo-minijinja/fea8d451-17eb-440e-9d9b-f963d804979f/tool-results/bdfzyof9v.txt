@@ -1,0 +1,1207 @@
+use crate::error::{Error, ErrorKind};
+use crate::value::merge_object::MergeSeq;
+use crate::value::{DynObject, ObjectRepr, Value, ValueKind, ValueRepr};
+
+const MIN_I128_AS_POS_U128: u128 = 170141183460469231731687303715884105728;
+const MAX_REPEATED_STRING_LEN: usize = 100_000_000;
+
+/// Iterator wrapper that provides exact size hints for iterators with known length.
+pub(crate) struct LenIterWrap<I: Send + Sync>(pub(crate) usize, pub(crate) I);
+
+impl<I: Iterator<Item = Value> + Send + Sync> Iterator for LenIterWrap<I> {
+    type Item = Value;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.1.next()
+    }
+
+    #[inline(always)]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.0, Some(self.0))
+    }
+}
+
+pub enum CoerceResult<'a> {
+    I128(i128, i128),
+    F64(f64, f64),
+    Str(&'a str, &'a str),
+}
+
+pub(crate) fn as_f64(value: &Value, lossy: bool) -> Option<f64> {
+    macro_rules! checked {
+        ($expr:expr, $ty:ty) => {{
+            let rv = $expr as f64;
+            return if lossy || rv as $ty == $expr {
+                Some(rv)
+            } else {
+                None
+            };
+        }};
+    }
+
+    Some(match value.0 {
+        ValueRepr::Bool(x) => x as i64 as f64,
+        ValueRepr::U64(x) => checked!(x, u64),
+        ValueRepr::U128(x) => checked!(x.0, u128),
+        ValueRepr::I64(x) => checked!(x, i64),
+        ValueRepr::I128(x) => checked!(x.0, i128),
+        ValueRepr::F64(x) => x,
+        _ => return None,
+    })
+}
+
+pub fn coerce<'x>(a: &'x Value, b: &'x Value, lossy: bool) -> Option<CoerceResult<'x>> {
+    match (&a.0, &b.0) {
+        // equal mappings are trivial
+        (ValueRepr::U64(a), ValueRepr::U64(b)) => Some(CoerceResult::I128(*a as i128, *b as i128)),
+        (ValueRepr::U128(a), ValueRepr::U128(b)) => {
+            Some(CoerceResult::I128(a.0 as i128, b.0 as i128))
+        }
+        (ValueRepr::String(a, _), ValueRepr::String(b, _)) => Some(CoerceResult::Str(a, b)),
+        (ValueRepr::SmallStr(a), ValueRepr::SmallStr(b)) => {
+            Some(CoerceResult::Str(a.as_str(), b.as_str()))
+        }
+        (ValueRepr::SmallStr(a), ValueRepr::String(b, _)) => Some(CoerceResult::Str(a.as_str(), b)),
+        (ValueRepr::String(a, _), ValueRepr::SmallStr(b)) => Some(CoerceResult::Str(a, b.as_str())),
+        (ValueRepr::I64(a), ValueRepr::I64(b)) => Some(CoerceResult::I128(*a as i128, *b as i128)),
+        (ValueRepr::I128(a), ValueRepr::I128(b)) => Some(CoerceResult::I128(a.0, b.0)),
+        (ValueRepr::F64(a), ValueRepr::F64(b)) => Some(CoerceResult::F64(*a, *b)),
+
+        // are floats involved?
+        (ValueRepr::F64(a), _) => Some(CoerceResult::F64(*a, some!(as_f64(b, lossy)))),
+        (_, ValueRepr::F64(b)) => Some(CoerceResult::F64(some!(as_f64(a, lossy)), *b)),
+
+        // everything else goes up to i128
+        _ => Some(CoerceResult::I128(
+            some!(i128::try_from(a.clone()).ok()),
+            some!(i128::try_from(b.clone()).ok()),
+        )),
+    }
+}
+
+fn get_offset_and_len<F: FnOnce() -> usize>(
+    start: Option<i64>,
+    stop: Option<i64>,
+    end: F,
+) -> (usize, usize) {
+    let start = start.unwrap_or(0);
+    if start < 0 || stop.map_or(true, |x| x < 0) {
+        let end = end();
+        let start = if start < 0 {
+            std::cmp::max(0, end as i64 + start) as usize
+        } else {
+            start as usize
+        };
+        let stop = match stop {
+            None => end,
+            Some(x) if x < 0 => std::cmp::max(0, end as i64 + x) as usize,
+            Some(x) => x as usize,
+        };
+        (start, stop.saturating_sub(start))
+    } else {
+        (
+            start as usize,
+            (stop.unwrap() as usize).saturating_sub(start as usize),
+        )
+    }
+}
+
+fn range_step_backwards(
+    start: Option<i64>,
+    stop: Option<i64>,
+    step: usize,
+    end: usize,
+) -> impl Iterator<Item = usize> {
+    let start = match start {
+        None => end.saturating_sub(1),
+        Some(start) if start >= end as i64 => end.saturating_sub(1),
+        Some(start) if start >= 0 => start as usize,
+        Some(start) => (end as i64 + start).max(0) as usize,
+    };
+    let stop = match stop {
+        None => 0,
+        Some(stop) if stop < 0 => (end as i64 + stop).max(0) as usize,
+        Some(stop) => stop as usize,
+    };
+    let length = if stop == 0 {
+        (start + step) / step
+    } else {
+        (start - stop + step - 1) / step
+    };
+    (stop..=start).rev().step_by(step).take(length)
+}
+
+pub fn slice(value: Value, start: Value, stop: Value, step: Value) -> Result<Value, Error> {
+    let start = if start.is_none() {
+        None
+    } else {
+        Some(ok!(start.try_into()))
+    };
+    let stop = if stop.is_none() {
+        None
+    } else {
+        Some(ok!(i64::try_from(stop)))
+    };
+    let step = if step.is_none() {
+        1i64
+    } else {
+        ok!(i64::try_from(step))
+    };
+    if step == 0 {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            "cannot slice by step size of 0",
+        ));
+    }
+
+    let kind = value.kind();
+    let error = Err(Error::new(
+        ErrorKind::InvalidOperation,
+        format!("value of type {kind} cannot be sliced"),
+    ));
+
+    match value.0 {
+        ValueRepr::String(..) | ValueRepr::SmallStr(_) => {
+            let s = value.as_str().unwrap();
+            if step > 0 {
+                let (start, len) = get_offset_and_len(start, stop, || s.chars().count());
+                Ok(Value::from(
+                    s.chars()
+                        .skip(start)
+                        .take(len)
+                        .step_by(step as usize)
+                        .collect::<String>(),
+                ))
+            } else {
+                let chars: Vec<char> = s.chars().collect();
+                Ok(Value::from(
+                    range_step_backwards(start, stop, -step as usize, chars.len())
+                        .map(move |i| chars[i])
+                        .collect::<String>(),
+                ))
+            }
+        }
+        ValueRepr::Bytes(ref b) => {
+            if step > 0 {
+                let (start, len) = get_offset_and_len(start, stop, || b.len());
+                Ok(Value::from_bytes(
+                    b.iter()
+                        .skip(start)
+                        .take(len)
+                        .step_by(step as usize)
+                        .copied()
+                        .collect(),
+                ))
+            } else {
+                Ok(Value::from_bytes(
+                    range_step_backwards(start, stop, -step as usize, b.len())
+                        .map(|i| b[i])
+                        .collect::<Vec<u8>>(),
+                ))
+            }
+        }
+        ValueRepr::Undefined(_) | ValueRepr::None => Ok(Value::from(Vec::<Value>::new())),
+        ValueRepr::Object(obj) if matches!(obj.repr(), ObjectRepr::Seq | ObjectRepr::Iterable) => {
+            if step > 0 {
+                let len = obj.enumerator_len().unwrap_or_default();
+                let (start, len) = get_offset_and_len(start, stop, || len);
+                Ok(Value::make_object_iterable(obj, move |obj| {
+                    if let Some(iter) = obj.try_iter() {
+                        Box::new(iter.skip(start).take(len).step_by(step as usize))
+                    } else {
+                        Box::new(None.into_iter())
+                    }
+                }))
+            } else {
+                Ok(Value::make_object_iterable(obj.clone(), move |obj| {
+                    if let Some(iter) = obj.try_iter() {
+                        let vec: Vec<Value> = iter.collect();
+                        Box::new(
+                            range_step_backwards(start, stop, -step as usize, vec.len())
+                                .map(move |i| vec[i].clone()),
+                        )
+                    } else {
+                        Box::new(None.into_iter())
+                    }
+                }))
+            }
+        }
+        _ => error,
+    }
+}
+
+fn int_as_value(val: i128) -> Value {
+    if val as i64 as i128 == val {
+        (val as i64).into()
+    } else {
+        val.into()
+    }
+}
+
+fn impossible_op(op: &str, lhs: &Value, rhs: &Value) -> Error {
+    Error::new(
+        ErrorKind::InvalidOperation,
+        format!(
+            "tried to use {} operator on unsupported types {} and {}",
+            op,
+            lhs.kind(),
+            rhs.kind()
+        ),
+    )
+}
+
+fn failed_op(op: &str, lhs: &Value, rhs: &Value) -> Error {
+    Error::new(
+        ErrorKind::InvalidOperation,
+        format!("unable to calculate {lhs} {op} {rhs}"),
+    )
+}
+
+macro_rules! math_binop {
+    ($name:ident, $int:ident, $float:tt) => {
+        pub fn $name(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+            match coerce(lhs, rhs, true) {
+                Some(CoerceResult::I128(a, b)) => match a.$int(b) {
+                    Some(val) => Ok(int_as_value(val)),
+                    None => Err(failed_op(stringify!($float), lhs, rhs))
+                },
+                Some(CoerceResult::F64(a, b)) => Ok((a $float b).into()),
+                _ => Err(impossible_op(stringify!($float), lhs, rhs))
+            }
+        }
+    }
+}
+
+fn seq_concat_len(lhs: &Value, rhs: &Value) -> Option<usize> {
+    lhs.len()?.checked_add(rhs.len()?)
+}
+
+fn materialize_seq_concat(lhs: &Value, rhs: &Value, len: usize) -> Result<Value, Error> {
+    let mut rv = Vec::with_capacity(len);
+    rv.extend(ok!(lhs.try_iter()));
+    rv.extend(ok!(rhs.try_iter()));
+    Ok(Value::from(rv))
+}
+
+pub fn add(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+    if matches!(lhs.kind(), ValueKind::Seq | ValueKind::Iterable)
+        && matches!(rhs.kind(), ValueKind::Seq | ValueKind::Iterable)
+    {
+        let values = vec![lhs.clone(), rhs.clone()];
+        let depth = MergeSeq::depth_for_values(&values);
+
+        // Keep sequence concatenation lazy by default.  The one case where we
+        // materialize eagerly is when repeated `seq = seq + [x]` has built a
+        // chain deep enough that later iteration or drop would risk one native
+        // stack frame per concatenation.  Only do that for sized operands;
+        // unsized iterables may represent streams and must not be consumed, so
+        // `MergeSeq` flattens only its own lazy structure instead.
+        if depth > MergeSeq::MAX_DEPTH {
+            if let Some(len) = seq_concat_len(lhs, rhs) {
+                return materialize_seq_concat(lhs, rhs, len);
+            }
+        }
+
+        return Ok(Value::from_object(MergeSeq::new_iterable(values)));
+    }
+    match coerce(lhs, rhs, true) {
+        Some(CoerceResult::I128(a, b)) => a
+            .checked_add(b)
+            .ok_or_else(|| failed_op("+", lhs, rhs))
+            .map(int_as_value),
+        Some(CoerceResult::F64(a, b)) => Ok((a + b).into()),
+        Some(CoerceResult::Str(a, b)) => Ok(Value::from([a, b].concat())),
+        _ => Err(impossible_op("+", lhs, rhs)),
+    }
+}
+
+math_binop!(sub, checked_sub, -);
+math_binop!(rem, checked_rem_euclid, %);
+
+pub fn mul(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+    if let Some((s, n)) = lhs
+        .as_str()
+        .map(|s| (s, rhs))
+        .or_else(|| rhs.as_str().map(|s| (s, lhs)))
+    {
+        let n = ok!(n.as_usize().ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidOperation,
+                "strings can only be multiplied with integers",
+            )
+        }));
+        if !matches!(s.len().checked_mul(n), Some(len) if len <= MAX_REPEATED_STRING_LEN) {
+            return Err(Error::new(
+                ErrorKind::InvalidOperation,
+                "repeated string is too large",
+            ));
+        }
+        return Ok(Value::from(s.repeat(n)));
+    } else if let Some((seq, n)) = lhs
+        .as_object()
+        .map(|s| (s, rhs))
+        .or_else(|| rhs.as_object().map(|s| (s, lhs)))
+        .filter(|x| matches!(x.0.repr(), ObjectRepr::Iterable | ObjectRepr::Seq))
+    {
+        return repeat_iterable(n, seq);
+    }
+
+    match coerce(lhs, rhs, true) {
+        Some(CoerceResult::I128(a, b)) => match a.checked_mul(b) {
+            Some(val) => Ok(int_as_value(val)),
+            None => Err(failed_op(stringify!(*), lhs, rhs)),
+        },
+        Some(CoerceResult::F64(a, b)) => Ok((a * b).into()),
+        _ => Err(impossible_op(stringify!(*), lhs, rhs)),
+    }
+}
+
+fn repeat_iterable(n: &Value, seq: &DynObject) -> Result<Value, Error> {
+    let n = ok!(n.as_usize().ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidOperation,
+            "sequences and iterables can only be multiplied with integers",
+        )
+    }));
+
+    let len = ok!(seq.enumerator_len().ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidOperation,
+            "cannot repeat unsized iterables",
+        )
+    }));
+
+    // This is not optimal.  We only query the enumerator for the length once
+    // but we support repeated iteration.  We could both lie about our length
+    // here and we could actually deal with an object that changes how much
+    // data it returns.  This is not really permissible so we won't try to
+    // improve on this here.
+    Ok(Value::make_object_iterable(seq.clone(), move |seq| {
+        Box::new(LenIterWrap(
+            len * n,
+            (0..n).flat_map(move |_| {
+                seq.try_iter().unwrap_or_else(|| {
+                    Box::new(
+                        std::iter::repeat(Value::from(Error::new(
+                            ErrorKind::InvalidOperation,
+                            "iterable did not iterate against expectations",
+                        )))
+                        .take(len),
+                    )
+                })
+            }),
+        ))
+    }))
+}
+
+pub fn div(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+    fn do_it(lhs: &Value, rhs: &Value) -> Option<Value> {
+        let a = some!(as_f64(lhs, true));
+        let b = some!(as_f64(rhs, true));
+        Some((a / b).into())
+    }
+    do_it(lhs, rhs).ok_or_else(|| impossible_op("/", lhs, rhs))
+}
+
+pub fn int_div(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+    match coerce(lhs, rhs, true) {
+        Some(CoerceResult::I128(a, b)) => {
+            if b != 0 {
+                a.checked_div_euclid(b)
+                    .ok_or_else(|| failed_op("//", lhs, rhs))
+                    .map(int_as_value)
+            } else {
+                Err(failed_op("//", lhs, rhs))
+            }
+        }
+        Some(CoerceResult::F64(a, b)) => Ok(a.div_euclid(b).into()),
+        _ => Err(impossible_op("//", lhs, rhs)),
+    }
+}
+
+/// Implements a binary `pow` operation on values.
+pub fn pow(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+    match coerce(lhs, rhs, true) {
+        Some(CoerceResult::I128(a, b)) => {
+            match TryFrom::try_from(b).ok().and_then(|b| a.checked_pow(b)) {
+                Some(val) => Ok(int_as_value(val)),
+                None => Err(failed_op("**", lhs, rhs)),
+            }
+        }
+        Some(CoerceResult::F64(a, b)) => Ok((a.powf(b)).into()),
+        _ => Err(impossible_op("**", lhs, rhs)),
+    }
+}
+
+/// Implements an unary `neg` operation on value.
+pub fn neg(val: &Value) -> Result<Value, Error> {
+    if val.kind() == ValueKind::Number {
+        match val.0 {
+            ValueRepr::F64(x) => Ok((-x).into()),
+            // special case for the largest i128 that can still be
+            // represented.
+            ValueRepr::U128(x) if x.0 == MIN_I128_AS_POS_U128 => {
+                Ok(Value::from(MIN_I128_AS_POS_U128))
+            }
+            _ => {
+                if let Ok(x) = i128::try_from(val.clone()) {
+                    x.checked_mul(-1)
+                        .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "overflow"))
+                        .map(int_as_value)
+                } else {
+                    Err(Error::from(ErrorKind::InvalidOperation))
+                }
+            }
+        }
+    } else {
+        Err(Error::from(ErrorKind::InvalidOperation))
+    }
+}
+
+/// Attempts a string concatenation.
+pub fn string_concat(left: Value, right: &Value) -> Value {
+    Value::from(format!("{left}{right}"))
+}
+
+/// Implements a containment operation on values.
+pub fn contains(container: &Value, value: &Value) -> Result<Value, Error> {
+    // Special case where if the container is undefined, it cannot hold
+    // values.  For strict containment checks the vm has a special case.
+    if container.is_undefined() {
+        return Ok(Value::from(false));
+    }
+    let rv = if let Some(s) = container.as_str() {
+        if let Some(s2) = value.as_str() {
+            s.contains(s2)
+        } else {
+            s.contains(&value.to_string())
+        }
+    } else if let ValueRepr::Object(ref obj) = container.0 {
+        match obj.repr() {
+            ObjectRepr::Plain => false,
+            ObjectRepr::Map => obj.get_value(value).is_some(),
+            ObjectRepr::Seq | ObjectRepr::Iterable => {
+                obj.try_iter().into_iter().flatten().any(|v| &v == value)
+            }
+        }
+    } else {
+        return Err(Error::new(
+            ErrorKind::InvalidOperation,
+            "cannot perform a containment check on this value",
+        ));
+    };
+    Ok(Value::from(rv))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use similar_asserts::assert_eq;
+
+    #[test]
+    fn test_neg() {
+        let err = neg(&Value::from(i128::MIN)).unwrap_err();
+        assert_eq!(err.to_string(), "invalid operation: overflow");
+    }
+
+    #[test]
+    fn test_string_repeat_size_limit() {
+        let err = mul(&Value::from("ab"), &Value::from(50_000_001usize)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid operation: repeated string is too large"
+        );
+
+        let err = mul(&Value::from("ab"), &Value::from(usize::MAX)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid operation: repeated string is too large"
+        );
+    }
+
+    #[test]
+    fn test_adding() {
+        let err = add(&Value::from("a"), &Value::from(42)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid operation: tried to use + operator on unsupported types string and number"
+        );
+
+        assert_eq!(
+            add(&Value::from(1), &Value::from(2)).unwrap(),
+            Value::from(3)
+        );
+        assert_eq!(
+            add(&Value::from("foo"), &Value::from("bar")).unwrap(),
+            Value::from("foobar")
+        );
+
+        let err = add(&Value::from(i128::MAX), &Value::from(1)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid operation: unable to calculate 170141183460469231731687303715884105727 + 1"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(
+        target_os = "wasi",
+        ignore = "std::thread::Builder::spawn is unsupported on WASI"
+    )]
+    fn test_repeated_seq_add_does_not_overflow_stack() {
+        // Regression test for repeated sequence concatenation, for example a
+        // chat-template accumulator `messages = messages + [m]` applied for
+        // many turns.  `+` may stay lazy, but must not build an unbounded chain
+        // of lazy iterables, otherwise enumerating the result (for example via
+        // `{{ messages | length }}` -> `Value::len()`) recurses one native frame
+        // per concatenation and overflows the stack.  Run on a small (1 MiB)
+        // stack so the regression aborts deterministically rather than
+        // depending on the platform default stack size.
+        let handle = std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let n = 5000;
+                let mut acc = Value::from(Vec::<Value>::new());
+                for i in 0..n {
+                    acc = add(&acc, &Value::from(vec![Value::from(i)])).unwrap();
+                }
+                // The crash path: `|length` -> `Value::len()`.
+                assert_eq!(acc.len(), Some(n));
+                // Iteration must also work and stay correct.
+                assert_eq!(acc.try_iter().unwrap().count(), n);
+
+                let mut acc = Value::make_iterable(|| (0i64..).take_while(|_| false));
+                for i in 0..n {
+                    acc = add(&acc, &Value::from(vec![Value::from(i)])).unwrap();
+                }
+                // Unsized iterables cannot be eagerly materialized to cut off
+                // nesting, so iterating the lazy concat object must flatten its
+                // own nested concat nodes without recursion.
+                assert_eq!(acc.len(), None);
+                assert_eq!(acc.try_iter().unwrap().count(), n);
+            })
+            .unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_sized_iterable_add_stays_lazy() {
+        struct CountingIter {
+            next_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+            idx: usize,
+            len: usize,
+        }
+
+        impl Iterator for CountingIter {
+            type Item = Value;
+
+            fn next(&mut self) -> Option<Self::Item> {
+                if self.idx == self.len {
+                    return None;
+                }
+                let idx = self.idx;
+                self.idx += 1;
+                self.next_count
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Some(Value::from(idx as i64))
+            }
+
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                let remaining = self.len - self.idx;
+                (remaining, Some(remaining))
+            }
+        }
+
+        let next_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let lhs_next_count = next_count.clone();
+        let lhs = Value::make_iterable(move || CountingIter {
+            next_count: lhs_next_count.clone(),
+            idx: 0,
+            len: 2,
+        });
+        let rhs = Value::from(vec![Value::from(2), Value::from(3)]);
+
+        let res = add(&lhs, &rhs).unwrap();
+        assert_eq!(next_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Length remains known without consuming either side.
+        assert_eq!(res.len(), Some(4));
+        assert_eq!(next_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let got: Vec<i64> = res
+            .try_iter()
+            .unwrap()
+            .map(|v| i64::try_from(v).unwrap())
+            .collect();
+        assert_eq!(got, vec![0, 1, 2, 3]);
+        assert_eq!(next_count.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+use std::char::decode_utf16;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::iter::{once, repeat};
+use std::str::Chars;
+use std::sync::OnceLock;
+
+use crate::error::{Error, ErrorKind};
+use crate::value::{StringType, UndefinedType, Value, ValueIter, ValueKind, ValueRepr};
+use crate::Output;
+
+pub struct SealedMarker;
+
+pub fn memchr(haystack: &[u8], needle: u8) -> Option<usize> {
+    haystack.iter().position(|&x| x == needle)
+}
+
+pub fn memstr(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+#[inline(always)]
+pub(crate) fn untrusted_size_hint(value: usize) -> usize {
+    value.min(1024)
+}
+
+const SMALL_INT_FORMAT_CACHE_LIMIT: usize = 256;
+
+#[inline(always)]
+fn small_u64_format(value: u64) -> Option<&'static str> {
+    static CACHE: OnceLock<Vec<Box<str>>> = OnceLock::new();
+
+    if value >= SMALL_INT_FORMAT_CACHE_LIMIT as u64 {
+        return None;
+    }
+
+    let cache = CACHE.get_or_init(|| {
+        (0..SMALL_INT_FORMAT_CACHE_LIMIT)
+            .map(|n| n.to_string().into_boxed_str())
+            .collect::<Vec<_>>()
+    });
+    Some(cache[value as usize].as_ref())
+}
+
+#[inline(always)]
+fn is_ascii_integer_str(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+
+    let (first, rest) = bytes.split_first().unwrap();
+    if *first == b'-' {
+        !rest.is_empty() && rest.iter().all(|b| b.is_ascii_digit())
+    } else {
+        first.is_ascii_digit() && rest.iter().all(|b| b.is_ascii_digit())
+    }
+}
+
+#[inline(always)]
+fn needs_html_escaping(s: &str) -> bool {
+    for &b in s.as_bytes() {
+        if b.wrapping_sub(b'"') <= b'>' - b'"'
+            && matches!(b, b'<' | b'>' | b'&' | b'"' | b'\'' | b'/')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn write_with_html_escaping(out: &mut Output, value: &Value) -> fmt::Result {
+    match value.0 {
+        ValueRepr::U64(v) => {
+            return match small_u64_format(v) {
+                Some(s) => out.write_str(s),
+                None => write!(out, "{v}"),
+            }
+        }
+        ValueRepr::I64(v) if v >= 0 => {
+            return match small_u64_format(v as u64) {
+                Some(s) => out.write_str(s),
+                None => write!(out, "{v}"),
+            }
+        }
+        ValueRepr::I64(v) => return write!(out, "{v}"),
+        ValueRepr::Bool(v) => {
+            return out.write_str(if v { "True" } else { "False" });
+        }
+        _ => {}
+    }
+
+    if let ValueRepr::SmallStr(ref s) = value.0 {
+        let s = s.as_str();
+        if is_ascii_integer_str(s) {
+            return out.write_str(s);
+        }
+    }
+
+    if let Some(s) = value.as_str() {
+        if !needs_html_escaping(s) {
+            out.write_str(s)
+        } else {
+            write!(out, "{}", HtmlEscape(s))
+        }
+    } else if matches!(
+        value.kind(),
+        ValueKind::Undefined | ValueKind::None | ValueKind::Bool | ValueKind::Number
+    ) {
+        write!(out, "{value}")
+    } else {
+        write!(out, "{}", HtmlEscape(&value.to_string()))
+    }
+}
+
+#[cold]
+fn invalid_autoescape(name: &str) -> Result<(), Error> {
+    Err(Error::new(
+        ErrorKind::InvalidOperation,
+        format!("Default formatter does not know how to format to custom format '{name}'"),
+    ))
+}
+
+#[cfg(feature = "json")]
+fn json_escape_write(out: &mut Output, value: &Value) -> Result<(), Error> {
+    let value = ok!(serde_json::to_string(&value).map_err(|err| {
+        Error::new(ErrorKind::BadSerialization, "unable to format to JSON").with_source(err)
+    }));
+    write!(out, "{value}").map_err(Error::from)
+}
+
+#[inline(always)]
+pub fn write_escaped(
+    out: &mut Output,
+    auto_escape: AutoEscape,
+    value: &Value,
+) -> Result<(), Error> {
+    // string strings bypass all of this
+    if let ValueRepr::String(ref s, StringType::Safe) = value.0 {
+        return out.write_str(s).map_err(Error::from);
+    }
+
+    match auto_escape {
+        AutoEscape::None => write!(out, "{value}").map_err(Error::from),
+        AutoEscape::Html => write_with_html_escaping(out, value).map_err(Error::from),
+        #[cfg(feature = "json")]
+        AutoEscape::Json => json_escape_write(out, value),
+        AutoEscape::Custom(name) => invalid_autoescape(name),
+    }
+}
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AutoEscape {
+    None,
+    Html,
+    #[cfg(feature = "json")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
+    Json,
+    Custom(&'static str),
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum UndefinedBehavior {
+    #[default]
+    Lenient,
+    Chainable,
+    SemiStrict,
+    Strict,
+}
+
+impl UndefinedBehavior {
+    pub(crate) fn handle_undefined(self, parent_was_undefined: bool) -> Result<Value, Error> {
+        match (self, parent_was_undefined) {
+            (UndefinedBehavior::Lenient, false)
+            | (UndefinedBehavior::Strict, false)
+            | (UndefinedBehavior::SemiStrict, false)
+            | (UndefinedBehavior::Chainable, _) => Ok(Value::UNDEFINED),
+            (UndefinedBehavior::Lenient, true)
+            | (UndefinedBehavior::Strict, true)
+            | (UndefinedBehavior::SemiStrict, true) => Err(Error::from(ErrorKind::UndefinedError)),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_true(self, value: &Value) -> Result<bool, Error> {
+        match (self, &value.0) {
+            // silent undefined doesn't error, even in strict mode
+            (UndefinedBehavior::Strict, &ValueRepr::Undefined(UndefinedType::Default)) => {
+                Err(Error::from(ErrorKind::UndefinedError))
+            }
+            _ => Ok(value.is_true()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn try_iter(self, value: Value) -> Result<ValueIter, Error> {
+        self.assert_iterable(&value).and_then(|_| value.try_iter())
+    }
+
+    #[inline]
+    pub(crate) fn assert_iterable(self, value: &Value) -> Result<(), Error> {
+        match (self, &value.0) {
+            // silent undefined doesn't error, even in strict mode
+            (
+                UndefinedBehavior::Strict | UndefinedBehavior::SemiStrict,
+                &ValueRepr::Undefined(UndefinedType::Default),
+            ) => Err(Error::from(ErrorKind::UndefinedError)),
+            _ => Ok(()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn assert_value_not_undefined(self, value: &Value) -> Result<(), Error> {
+        match (self, &value.0) {
+            // silent undefined never errors
+            (
+                UndefinedBehavior::Strict | UndefinedBehavior::SemiStrict,
+                &ValueRepr::Undefined(UndefinedType::Default),
+            ) => Err(Error::from(ErrorKind::UndefinedError)),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub struct HtmlEscape<'a>(pub &'a str);
+
+impl fmt::Display for HtmlEscape<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(feature = "v_htmlescape")]
+        {
+            fmt::Display::fmt(&v_htmlescape::escape(self.0), f)
+        }
+        // this is taken from askama-escape
+        #[cfg(not(feature = "v_htmlescape"))]
+        {
+            let bytes = self.0.as_bytes();
+            let mut start = 0;
+
+            for (i, b) in bytes.iter().enumerate() {
+                macro_rules! escaping_body {
+                    ($quote:expr) => {{
+                        if start < i {
+                            // SAFETY: this is safe because we only push valid utf-8 bytes over
+                            ok!(f.write_str(unsafe {
+                                std::str::from_utf8_unchecked(&bytes[start..i])
+                            }));
+                        }
+                        ok!(f.write_str($quote));
+                        start = i + 1;
+                    }};
+                }
+                if b.wrapping_sub(b'"') <= b'>' - b'"' {
+                    match *b {
+                        b'<' => escaping_body!("&lt;"),
+                        b'>' => escaping_body!("&gt;"),
+                        b'&' => escaping_body!("&amp;"),
+                        b'"' => escaping_body!("&quot;"),
+                        b'\'' => escaping_body!("&#x27;"),
+                        b'/' => escaping_body!("&#x2f;"),
+                        _ => (),
+                    }
+                }
+            }
+
+            if start < bytes.len() {
+                // SAFETY: this is safe because we only push valid utf-8 bytes over
+                f.write_str(unsafe { std::str::from_utf8_unchecked(&bytes[start..]) })
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+struct Unescaper {
+    out: String,
+    pending_surrogate: u16,
+}
+
+impl Unescaper {
+    fn unescape(mut self, s: &str) -> Result<String, Error> {
+        let mut char_iter = s.chars();
+
+        while let Some(c) = char_iter.next() {
+            if c == '\\' {
+                match char_iter.next() {
+                    None => return Err(ErrorKind::BadEscape.into()),
+                    Some(d) => match d {
+                        '"' | '\\' | '/' | '\'' => ok!(self.push_char(d)),
+                        'b' => ok!(self.push_char('\x08')),
+                        'f' => ok!(self.push_char('\x0C')),
+                        'n' => ok!(self.push_char('\n')),
+                        'r' => ok!(self.push_char('\r')),
+                        't' => ok!(self.push_char('\t')),
+                        'u' => {
+                            let val = ok!(self.parse_u16(&mut char_iter));
+                            ok!(self.push_u16(val));
+                        }
+                        'x' => {
+                            let val = ok!(self.parse_hex_byte(&mut char_iter));
+                            ok!(self.push_char(val as char));
+                        }
+                        '0'..='7' => {
+                            let val = ok!(self.parse_octal_byte(d, &mut char_iter));
+                            ok!(self.push_char(val as char));
+                        }
+                        _ => {
+                            ok!(self.push_char('\\'));
+                            ok!(self.push_char(d));
+                        }
+                    },
+                }
+            } else {
+                ok!(self.push_char(c));
+            }
+        }
+
+        if self.pending_surrogate != 0 {
+            Err(ErrorKind::BadEscape.into())
+        } else {
+            Ok(self.out)
+        }
+    }
+
+    fn parse_u16(&self, chars: &mut Chars) -> Result<u16, Error> {
+        let hexnum = chars.chain(repeat('\0')).take(4).collect::<String>();
+        u16::from_str_radix(&hexnum, 16).map_err(|_| ErrorKind::BadEscape.into())
+    }
+
+    fn parse_hex_byte(&self, chars: &mut Chars) -> Result<u8, Error> {
+        let hexnum = chars.take(2).collect::<String>();
+        if hexnum.len() != 2 {
+            return Err(ErrorKind::BadEscape.into());
+        }
+        u8::from_str_radix(&hexnum, 16).map_err(|_| ErrorKind::BadEscape.into())
+    }
+
+    fn parse_octal_byte(&self, first_digit: char, chars: &mut Chars) -> Result<u8, Error> {
+        let mut octal_str = String::new();
+        octal_str.push(first_digit);
+
+        // Collect up to 2 more octal digits (0-7)
+        for _ in 0..2 {
+            let next_char = chars.as_str().chars().next();
+            if let Some(c) = next_char {
+                if ('0'..='7').contains(&c) {
+                    octal_str.push(c);
+                    chars.next(); // consume the character
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        u8::from_str_radix(&octal_str, 8).map_err(|_| ErrorKind::BadEscape.into())
+    }
+
+    fn push_u16(&mut self, c: u16) -> Result<(), Error> {
+        match (self.pending_surrogate, (0xD800..=0xDFFF).contains(&c)) {
+            (0, false) => match decode_utf16(once(c)).next() {
+                Some(Ok(c)) => self.out.push(c),
+                _ => return Err(ErrorKind::BadEscape.into()),
+            },
+            (_, false) => return Err(ErrorKind::BadEscape.into()),
+            (0, true) => self.pending_surrogate = c,
+            (prev, true) => match decode_utf16(once(prev).chain(once(c))).next() {
+                Some(Ok(c)) => {
+                    self.out.push(c);
+                    self.pending_surrogate = 0;
+                }
+                _ => return Err(ErrorKind::BadEscape.into()),
+            },
+        }
+        Ok(())
+    }
+
+    fn push_char(&mut self, c: char) -> Result<(), Error> {
+        if self.pending_surrogate != 0 {
+            Err(ErrorKind::BadEscape.into())
+        } else {
+            self.out.push(c);
+            Ok(())
+        }
+    }
+}
+
+pub fn unescape(s: &str) -> Result<String, Error> {
+    Unescaper {
+        out: String::new(),
+        pending_surrogate: 0,
+    }
+    .unescape(s)
+}
+
+pub struct BTreeMapKeysDebug<'a, K: fmt::Debug, V>(pub &'a BTreeMap<K, V>);
+
+impl<K: fmt::Debug, V> fmt::Debug for BTreeMapKeysDebug<'_, K, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.0.iter().map(|x| x.0)).finish()
+    }
+}
+
+#[cfg(feature = "builtins")]
+pub fn splitn_whitespace(s: &str, maxsplits: usize) -> impl Iterator<Item = &str> + '_ {
+    let mut splits = 1;
+    let mut skip_ws = true;
+    let mut split_start = None;
+    let mut last_split_end = 0;
+    let mut chars = s.char_indices();
+
+    std::iter::from_fn(move || {
+        for (idx, c) in chars.by_ref() {
+            if splits >= maxsplits && !skip_ws {
+                continue;
+            } else if c.is_whitespace() {
+                if let Some(old) = split_start {
+                    let rv = &s[old..idx];
+                    split_start = None;
+                    last_split_end = idx;
+                    splits += 1;
+                    skip_ws = true;
+                    return Some(rv);
+                }
+            } else {
+                skip_ws = false;
+                if split_start.is_none() {
+                    split_start = Some(idx);
+                    last_split_end = idx;
+                }
+            }
+        }
+
+        let rest = &s[last_split_end..];
+        if !rest.is_empty() {
+            last_split_end = s.len();
+            Some(rest)
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg_attr(not(feature = "internal_safe_search"), inline)]
+pub fn safe_sort<T, F>(seq: &mut [T], f: F) -> Result<(), Error>
+where
+    F: FnMut(&T, &T) -> Ordering,
+{
+    #[cfg(feature = "internal_safe_search")]
+    {
+        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            seq.sort_by(f);
+        })) {
+            let msg = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(|x| x.as_str()));
+            return Err(Error::new(
+                ErrorKind::InvalidOperation,
+                format!(
+                    "failed to sort: {}",
+                    msg.unwrap_or("comparator does not implement total order")
+                ),
+            ));
+        }
+    }
+    #[cfg(not(feature = "internal_safe_search"))]
+    {
+        seq.sort_by(f);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use similar_asserts::assert_eq;
+
+    #[test]
+    fn test_small_u64_format_cache_bounds() {
+        assert_eq!(small_u64_format(0), Some("0"));
+
+        let last_cached = (SMALL_INT_FORMAT_CACHE_LIMIT - 1) as u64;
+        let expected = (SMALL_INT_FORMAT_CACHE_LIMIT - 1).to_string();
+        assert_eq!(small_u64_format(last_cached), Some(expected.as_str()));
+
+        assert_eq!(small_u64_format(SMALL_INT_FORMAT_CACHE_LIMIT as u64), None);
+    }
+
+    #[test]
+    fn test_small_u64_format_large_values_are_not_cached() {
+        // This value wraps to 0 when cast to usize on 32-bit targets.
+        assert_eq!(small_u64_format(u64::from(u32::MAX) + 1), None);
+        assert_eq!(small_u64_format(u64::MAX), None);
+    }
+
+    #[test]
+    fn test_html_escape() {
+        let input = "<>&\"'/";
+        let output = HtmlEscape(input).to_string();
+        assert_eq!(output, "&lt;&gt;&amp;&quot;&#x27;&#x2f;");
+    }
+
+    #[test]
+    fn test_unescape() {
+        assert_eq!(unescape(r"foo\u2603bar").unwrap(), "foo\u{2603}bar");
+        assert_eq!(unescape(r"\t\b\f\r\n\\\/").unwrap(), "\t\x08\x0c\r\n\\/");
+        assert_eq!(unescape("foobarbaz").unwrap(), "foobarbaz");
+        assert_eq!(unescape(r"\ud83d\udca9").unwrap(), "💩");
+
+        // Test new escape sequences
+        assert_eq!(unescape(r"\0").unwrap(), "\0");
+        assert_eq!(unescape(r"foo\0bar").unwrap(), "foo\0bar");
+        assert_eq!(unescape(r"\x00").unwrap(), "\0");
+        assert_eq!(unescape(r"\x42").unwrap(), "B");
+        assert_eq!(unescape(r"\xab").unwrap(), "\u{ab}");
+        assert_eq!(unescape(r"foo\x42bar").unwrap(), "fooBbar");
+        assert_eq!(unescape(r"\x0a").unwrap(), "\n");
+        assert_eq!(unescape(r"\x0d").unwrap(), "\r");
+
+        // Unknown escapes are preserved as-is for Jinja compatibility.
+        assert_eq!(unescape(r"\s").unwrap(), r"\s");
+        assert_eq!(unescape(r"\q").unwrap(), r"\q");
+        assert_eq!(unescape(r"foo\sbar").unwrap(), r"foo\sbar");
+        assert_eq!(unescape(r"\8").unwrap(), r"\8");
+        assert_eq!(unescape(r"\9").unwrap(), r"\9");
+
+        // Test truncation
+        assert!(unescape(r"\x").is_err()); // truncated \x
+        assert!(unescape(r"\x1").is_err()); // truncated \x1
+        assert!(unescape(r"\x1g").is_err()); // invalid hex digit
+        assert!(unescape(r"\x1G").is_err()); // invalid hex digit
+
+        // Test octal escape sequences
+        assert_eq!(unescape(r"\0").unwrap(), "\0"); // octal 0 = null
+        assert_eq!(unescape(r"\1").unwrap(), "\x01"); // octal 1 = SOH
+        assert_eq!(unescape(r"\12").unwrap(), "\n"); // octal 12 = 10 decimal = LF
+        assert_eq!(unescape(r"\123").unwrap(), "S"); // octal 123 = 83 decimal = 'S'
+        assert_eq!(unescape(r"\141").unwrap(), "a"); // octal 141 = 97 decimal = 'a'
+        assert_eq!(unescape(r"\177").unwrap(), "\x7f"); // octal 177 = 127 decimal = DEL
+        assert_eq!(unescape(r"foo\123bar").unwrap(), "fooSbar"); // 'S' in the middle
+        assert_eq!(unescape(r"\101\102\103").unwrap(), "ABC"); // octal for A, B, C
+    }
+
+    #[test]
+    #[cfg(feature = "builtins")]
+    fn test_splitn_whitespace() {
+        fn s(s: &str, n: usize) -> Vec<&str> {
+            splitn_whitespace(s, n).collect::<Vec<_>>()
+        }
+
+        assert_eq!(s("a b c", 1), vec!["a b c"]);
+        assert_eq!(s("a b c", 2), vec!["a", "b c"]);
+        assert_eq!(s("a    b c", 2), vec!["a", "b c"]);
+        assert_eq!(s("a    b c   ", 2), vec!["a", "b c   "]);
+        assert_eq!(s("a   b   c", 3), vec!["a", "b", "c"]);
+        assert_eq!(s("a   b   c", 4), vec!["a", "b", "c"]);
+        assert_eq!(s("   a   b   c", 3), vec!["a", "b", "c"]);
+        assert_eq!(s("   a   b   c", 4), vec!["a", "b", "c"]);
+    }
+}

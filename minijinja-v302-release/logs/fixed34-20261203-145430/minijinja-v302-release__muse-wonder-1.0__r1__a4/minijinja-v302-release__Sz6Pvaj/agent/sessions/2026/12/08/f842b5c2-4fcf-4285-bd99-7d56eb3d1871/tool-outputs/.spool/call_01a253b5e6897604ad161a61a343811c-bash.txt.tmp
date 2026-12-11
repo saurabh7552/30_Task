@@ -1,0 +1,91 @@
+        sign_ptr.cast::<u16>().write_unaligned(e_sign.to_le());
+        buffer.add(2)
+    }
+}
+
+/// Safe API for formatting floating point numbers to text.
+///
+/// ## Example
+///
+/// ```
+/// let mut buffer = zmij::Buffer::new();
+/// let printed = buffer.format_finite(1.234);
+/// assert_eq!(printed, "1.234");
+/// ```
+pub struct Buffer {
+    bytes: [MaybeUninit<u8>; BUFFER_SIZE],
+}
+
+impl Buffer {
+    /// This is a cheap operation; you don't need to worry about reusing buffers
+    /// for efficiency.
+    #[inline]
+    #[cfg_attr(feature = "no-panic", no_panic)]
+    pub fn new() -> Self {
+        let bytes = [MaybeUninit::<u8>::uninit(); BUFFER_SIZE];
+        Buffer { bytes }
+    }
+
+    /// Print a floating point number into this buffer and return a reference to
+    /// its string representation within the buffer.
+    ///
+    /// # Special cases
+    ///
+    /// This function formats NaN as the string "NaN", positive infinity as
+    /// "inf", and negative infinity as "-inf" to match std::fmt.
+    ///
+    /// If your input is known to be finite, you may get better performance by
+    /// calling the `format_finite` method instead of `format` to avoid the
+    /// checks for special cases.
+    #[cfg_attr(feature = "no-panic", no_panic)]
+    pub fn format<F: Float>(&mut self, f: F) -> &str {
+        if f.is_nonfinite() {
+            f.format_nonfinite()
+        } else {
+            self.format_finite(f)
+        }
+    }
+
+    /// Print a floating point number into this buffer and return a reference to
+    /// its string representation within the buffer.
+    ///
+    /// # Special cases
+    ///
+    /// This function **does not** check for NaN or infinity. If the input
+    /// number is not a finite float, the printed representation will be some
+    /// correctly formatted but unspecified numerical value.
+    ///
+    /// Please check [`is_finite`] yourself before calling this function, or
+    /// check [`is_nan`] and [`is_infinite`] and handle those cases yourself.
+    ///
+    /// [`is_finite`]: f64::is_finite
+    /// [`is_nan`]: f64::is_nan
+    /// [`is_infinite`]: f64::is_infinite
+    #[cfg_attr(feature = "no-panic", no_panic)]
+    pub fn format_finite<F: Float>(&mut self, f: F) -> &str {
+        unsafe {
+            let end = f.write_to_zmij_buffer(self.bytes.as_mut_ptr().cast::<u8>());
+            let len = end.offset_from(self.bytes.as_ptr().cast::<u8>()) as usize;
+            let slice = slice::from_raw_parts(self.bytes.as_ptr().cast::<u8>(), len);
+            str::from_utf8_unchecked(slice)
+        }
+    }
+}
+
+/// A floating point number, f32 or f64, that can be written into a
+/// [`zmij::Buffer`][Buffer].
+///
+/// This trait is sealed and cannot be implemented for types outside of the
+/// `zmij` crate.
+#[allow(unknown_lints)] // rustc older than 1.74
+#[allow(private_bounds)]
+pub trait Float: private::Sealed {}
+impl Float for f32 {}
+impl Float for f64 {}
+
+mod private {
+    pub trait Sealed: crate::traits::Float {
+        fn is_nonfinite(self) -> bool;
+        fn format_nonfinite(self) -> &'static str;
+        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8;
+    }

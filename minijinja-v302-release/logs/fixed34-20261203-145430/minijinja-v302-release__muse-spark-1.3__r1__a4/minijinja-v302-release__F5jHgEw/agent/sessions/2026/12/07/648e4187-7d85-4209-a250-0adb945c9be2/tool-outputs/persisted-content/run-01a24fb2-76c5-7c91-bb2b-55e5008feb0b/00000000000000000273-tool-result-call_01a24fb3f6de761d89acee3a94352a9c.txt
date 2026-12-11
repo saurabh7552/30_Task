@@ -1,0 +1,205 @@
+Read text file `/workspace/repo/minijinja/src/compiler/ast.rs`.
+(499 line(s) above)
+500|    Lt,
+501|    Lte,
+502|    Gt,
+503|    Gte,
+504|    In,
+505|    NotIn,
+506|}
+507|
+508|/// A kind of binary operator.
+509|#[derive(Copy, Clone)]
+510|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+511|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+512|pub enum BinOpKind {
+513|    Eq,
+514|    Ne,
+515|    Lt,
+516|    Lte,
+517|    Gt,
+518|    Gte,
+519|    ScAnd,
+520|    ScOr,
+521|    Add,
+522|    Sub,
+523|    Mul,
+524|    Div,
+525|    FloorDiv,
+526|    Rem,
+527|    Pow,
+528|    Concat,
+529|    In,
+530|}
+531|
+532|/// A binary operator expression.
+533|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+534|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+535|pub struct BinOp<'a> {
+536|    pub op: BinOpKind,
+537|    pub left: Expr<'a>,
+538|    pub right: Expr<'a>,
+539|}
+540|
+541|/// A comparison operand in a chained comparison.
+542|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+543|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+544|pub struct CompareOp<'a> {
+545|    pub op: CompareOpKind,
+546|    pub expr: Expr<'a>,
+547|}
+548|
+549|/// A chained comparison expression.
+550|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+551|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+552|pub struct Compare<'a> {
+553|    pub expr: Expr<'a>,
+554|    pub ops: Vec<CompareOp<'a>>,
+555|}
+556|
+557|/// An if expression.
+558|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+559|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+560|pub struct IfExpr<'a> {
+561|    pub test_expr: Expr<'a>,
+562|    pub true_expr: Expr<'a>,
+563|    pub false_expr: Option<Expr<'a>>,
+564|}
+565|
+566|/// A filter expression.
+567|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+568|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+569|pub struct Filter<'a> {
+570|    pub name: &'a str,
+571|    pub expr: Option<Expr<'a>>,
+572|    pub args: Vec<CallArg<'a>>,
+573|}
+574|
+575|/// A test expression.
+576|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+577|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+578|pub struct Test<'a> {
+579|    pub name: &'a str,
+580|    pub expr: Expr<'a>,
+581|    pub args: Vec<CallArg<'a>>,
+582|}
+583|
+584|/// An attribute lookup expression.
+585|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+586|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+587|pub struct GetAttr<'a> {
+588|    pub expr: Expr<'a>,
+589|    pub name: &'a str,
+590|}
+591|
+592|/// An item lookup expression.
+593|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+594|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+595|pub struct GetItem<'a> {
+596|    pub expr: Expr<'a>,
+597|    pub subscript_expr: Expr<'a>,
+598|}
+599|
+600|/// Calls something.
+601|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+602|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+603|pub struct Call<'a> {
+604|    pub expr: Expr<'a>,
+605|    pub args: Vec<CallArg<'a>>,
+606|}
+607|
+608|/// A call argument helper
+609|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+610|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+611|pub enum CallArg<'a> {
+612|    Pos(Expr<'a>),
+613|    Kwarg(&'a str, Expr<'a>),
+614|    PosSplat(Expr<'a>),
+615|    KwargSplat(Expr<'a>),
+616|}
+617|
+618|/// Creates a list of values.
+619|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+620|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+621|pub struct List<'a> {
+622|    pub items: Vec<Expr<'a>>,
+623|}
+624|
+625|impl List<'_> {
+626|    pub fn as_const(&self) -> Option<Value> {
+627|        if !self.items.iter().all(|x| matches!(x, Expr::Const(_))) {
+628|            return None;
+629|        }
+630|
+631|        let items = self.items.iter();
+632|        let sequence = items.filter_map(|expr| match expr {
+633|            Expr::Const(v) => Some(v.value.clone()),
+634|            _ => None,
+635|        });
+636|
+637|        Some(Value::from(sequence.collect::<Vec<_>>()))
+638|    }
+639|}
+640|
+641|/// Creates a map of values.
+642|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+643|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+644|pub struct Map<'a> {
+645|    pub keys: Vec<Expr<'a>>,
+646|    pub values: Vec<Expr<'a>>,
+647|}
+648|
+649|impl Map<'_> {
+650|    pub fn as_const(&self) -> Option<Value> {
+651|        if !self.keys.iter().all(|x| matches!(x, Expr::Const(_)))
+652|            || !self.values.iter().all(|x| matches!(x, Expr::Const(_)))
+653|        {
+654|            return None;
+655|        }
+656|
+657|        let mut rv = value_map_with_capacity(self.keys.len());
+658|        for (key, value) in self.keys.iter().zip(self.values.iter()) {
+659|            if let (Expr::Const(maybe_key), Expr::Const(value)) = (key, value) {
+660|                rv.insert(maybe_key.value.clone(), value.value.clone());
+661|            }
+662|        }
+663|
+664|        Some(Value::from_object(rv))
+665|    }
+666|}
+667|
+668|/// Defines the specific type of call.
+669|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+670|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+671|pub enum CallType<'ast, 'source> {
+672|    Function(&'source str),
+673|    Method(&'ast Expr<'source>, &'source str),
+674|    #[cfg(feature = "multi_template")]
+675|    Block(&'source str),
+676|    Object(&'ast Expr<'source>),
+677|}
+678|
+679|impl<'a> Call<'a> {
+680|    /// Try to isolate a method call.
+681|    ///
+682|    /// name + call and attribute lookup + call are really method
+683|    /// calls which are easier to handle for the compiler as a separate
+684|    /// thing.
+685|    pub fn identify_call(&self) -> CallType<'_, 'a> {
+686|        match self.expr {
+687|            Expr::Var(ref var) => CallType::Function(var.id),
+688|            Expr::GetAttr(ref attr) => {
+689|                #[cfg(feature = "multi_template")]
+690|                {
+691|                    if let Expr::Var(ref var) = attr.expr {
+692|                        if var.id == "self" {
+693|                            return CallType::Block(attr.name);
+694|                        }
+695|                    }
+696|                }
+697|                CallType::Method(&attr.expr, attr.name)
+698|            }
+699|            _ => CallType::Object(&self.expr),
+700|        }
+701|    }
+(more lines below)

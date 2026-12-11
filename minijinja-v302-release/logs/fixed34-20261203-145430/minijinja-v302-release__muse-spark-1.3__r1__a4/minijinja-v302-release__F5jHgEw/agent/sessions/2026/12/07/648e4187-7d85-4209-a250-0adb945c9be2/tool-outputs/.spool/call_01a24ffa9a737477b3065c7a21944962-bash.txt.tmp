@@ -1,0 +1,31 @@
+459:    pub fn dict(value: Option<Value>, update_with: crate::value::Kwargs) -> Result<Value, Error> {
+460-        let mut rv = match value {
+461-            None => ValueMap::default(),
+462-            Some(value) => match value.0 {
+463-                ValueRepr::Undefined(_) => ValueMap::default(),
+464-                ValueRepr::Object(obj) if obj.repr() == ObjectRepr::Map => {
+465-                    obj.try_iter_pairs().into_iter().flatten().collect()
+466-                }
+467-                _ => return Err(Error::from(ErrorKind::InvalidOperation)),
+468-            },
+469-        };
+470-
+471-        if update_with.values.is_true() {
+472-            rv.extend(
+473-                update_with
+474-                    .values
+475-                    .iter()
+476-                    .map(|(k, v)| (k.clone(), v.clone())),
+477-            );
+478-        }
+479-
+480-        Ok(Value::from_object(rv))
+481-    }
+482-
+483-    /// Outputs the current context or the arguments stringified.
+484-    ///
+485-    /// This is a useful function to quickly figure out the state of affairs
+486-    /// in a template.  It emits a stringified debug dump of the current
+487-    /// engine state including the layers of the context, the current block
+488-    /// and auto escaping setting.  The exact output is not defined and might
+489-    /// change from one version of Jinja2 to the next.

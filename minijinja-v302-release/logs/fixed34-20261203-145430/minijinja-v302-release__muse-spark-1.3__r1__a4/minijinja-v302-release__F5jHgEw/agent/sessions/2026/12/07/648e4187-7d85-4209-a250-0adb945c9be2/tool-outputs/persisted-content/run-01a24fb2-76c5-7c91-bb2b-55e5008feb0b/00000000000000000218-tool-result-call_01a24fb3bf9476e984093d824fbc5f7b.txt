@@ -1,0 +1,362 @@
+Read text file `/workspace/repo/minijinja/src/environment.rs`.
+(499 line(s) above)
+500|    /// env.set_auto_escape_callback(|name| {
+501|    ///     if matches!(name.rsplit('.').next().unwrap_or(""), "html" | "htm" | "aspx") {
+502|    ///         AutoEscape::Html
+503|    ///     } else {
+504|    ///         AutoEscape::None
+505|    ///     }
+506|    /// });
+507|    /// ```
+508|    pub fn set_auto_escape_callback<F>(&mut self, f: F)
+509|    where
+510|        F: Fn(&str) -> AutoEscape + 'static + Sync + Send,
+511|    {
+512|        self.templates.template_config.default_auto_escape = Arc::new(f);
+513|    }
+514|
+515|    /// Changes the undefined behavior.
+516|    ///
+517|    /// This changes the runtime behavior of [`undefined`](Value::UNDEFINED) values in
+518|    /// the template engine.  For more information see [`UndefinedBehavior`].  The
+519|    /// default is [`UndefinedBehavior::Lenient`].
+520|    pub fn set_undefined_behavior(&mut self, behavior: UndefinedBehavior) {
+521|        self.undefined_behavior = behavior;
+522|    }
+523|
+524|    /// Returns the current undefined behavior.
+525|    ///
+526|    /// This is particularly useful if a filter function or similar wants to change its
+527|    /// behavior with regards to undefined values.
+528|    #[inline(always)]
+529|    pub fn undefined_behavior(&self) -> UndefinedBehavior {
+530|        self.undefined_behavior
+531|    }
+532|
+533|    /// Sets a different formatter function.
+534|    ///
+535|    /// The formatter is invoked to format the given value into the provided
+536|    /// [`Output`].  The default implementation is
+537|    /// [`escape_formatter`](defaults::escape_formatter).
+538|    ///
+539|    /// When implementing a custom formatter it depends on if auto escaping
+540|    /// should be supported or not.  If auto escaping should be supported then
+541|    /// it's easiest to just wrap the default formatter.  The
+542|    /// following example swaps out `None` values before rendering for
+543|    /// `Undefined` which renders as an empty string instead.
+544|    ///
+545|    /// The current value of the auto escape flag can be retrieved directly
+546|    /// from the [`State`].
+547|    ///
+548|    /// ```
+549|    /// # use minijinja::Environment;
+550|    /// # let mut env = Environment::new();
+551|    /// use minijinja::escape_formatter;
+552|    /// use minijinja::value::Value;
+553|    ///
+554|    /// env.set_formatter(|out, state, value| {
+555|    ///     escape_formatter(
+556|    ///         out,
+557|    ///         state,
+558|    ///         if value.is_none() {
+559|    ///             &Value::UNDEFINED
+560|    ///         } else {
+561|    ///             value
+562|    ///         },
+563|    ///     )
+564|    ///});
+565|    /// # assert_eq!(env.render_str("{{ none }}", ()).unwrap(), "");
+566|    /// ```
+567|    pub fn set_formatter<F>(&mut self, f: F)
+568|    where
+569|        F: Fn(&mut Output, &State, &Value) -> Result<(), Error> + 'static + Sync + Send,
+570|    {
+571|        self.formatter = Arc::new(f);
+572|        self.formatter_is_default = false;
+573|    }
+574|
+575|    /// Enable or disable the debug mode.
+576|    ///
+577|    /// When the debug mode is enabled the engine will dump out some of the
+578|    /// execution state together with the source information of the executing
+579|    /// template when an error is created.  The cost of this is relatively
+580|    /// high as the data including the template source is cloned.
+581|    ///
+582|    /// When this is enabled templates will print debug information with source
+583|    /// context when the error is printed.
+584|    ///
+585|    /// This requires the `debug` feature.  This is enabled by default if
+586|    /// debug assertions are enabled and false otherwise.
+587|    #[cfg(feature = "debug")]
+588|    #[cfg_attr(docsrs, doc(cfg(feature = "debug")))]
+589|    pub fn set_debug(&mut self, enabled: bool) {
+590|        self.debug = enabled;
+591|    }
+592|
+593|    /// Returns the current value of the debug flag.
+594|    #[cfg(feature = "debug")]
+595|    pub fn debug(&self) -> bool {
+596|        self.debug
+597|    }
+598|
+599|    /// Sets the optional fuel of the engine.
+600|    ///
+601|    /// When MiniJinja is compiled with the `fuel` feature then every
+602|    /// instruction consumes a certain amount of fuel.  Usually `1`, some will
+603|    /// consume no fuel.  By default the engine has the fuel feature disabled
+604|    /// (`None`).  To turn on fuel set something like `Some(50000)` which will
+605|    /// allow 50.000 instructions to execute before running out of fuel.
+606|    ///
+607|    /// To find out how much fuel is consumed, you can access the fuel levels
+608|    /// from the [`State`](crate::State).
+609|    ///
+610|    /// Fuel consumed per-render.
+611|    #[cfg(feature = "fuel")]
+612|    #[cfg_attr(docsrs, doc(cfg(feature = "fuel")))]
+613|    pub fn set_fuel(&mut self, fuel: Option<u64>) {
+614|        self.fuel = fuel;
+615|    }
+616|
+617|    /// Returns the configured fuel.
+618|    #[cfg(feature = "fuel")]
+619|    #[cfg_attr(docsrs, doc(cfg(feature = "fuel")))]
+620|    pub fn fuel(&self) -> Option<u64> {
+621|        self.fuel
+622|    }
+623|
+624|    /// Sets the syntax for the environment.
+625|    ///
+626|    /// This setting is used whenever a template is loaded into the environment.
+627|    /// Changing it at a later point only affects future templates loaded.
+628|    ///
+629|    /// See [`SyntaxConfig`](crate::syntax::SyntaxConfig) for more information.
+630|    #[cfg(feature = "custom_syntax")]
+631|    #[cfg_attr(docsrs, doc(cfg(feature = "custom_syntax")))]
+632|    pub fn set_syntax(&mut self, syntax: crate::syntax::SyntaxConfig) {
+633|        self.templates.template_config.syntax_config = syntax;
+634|    }
+635|
+636|    /// Returns the current syntax config.
+637|    #[cfg(feature = "custom_syntax")]
+638|    #[cfg_attr(docsrs, doc(cfg(feature = "custom_syntax")))]
+639|    pub fn syntax(&self) -> &crate::syntax::SyntaxConfig {
+640|        &self.templates.template_config.syntax_config
+641|    }
+642|
+643|    /// Reconfigures the runtime recursion limit.
+644|    ///
+645|    /// This defaults to `500`.  Raising it above that level requires the `stacker`
+646|    /// feature to be enabled.  Otherwise the limit is silently capped at that safe
+647|    /// maximum.  Note that the maximum is not necessarily safe if the thread uses
+648|    /// a lot of stack space already, it's just a value that was validated once to
+649|    /// provide basic protection.
+650|    ///
+651|    /// Every operation that requires recursion in MiniJinja increments an internal
+652|    /// recursion counter.  The actual cost attributed to that recursion depends on
+653|    /// the cost of the operation.  If statements and for loops for instance only
+654|    /// increase the counter by 1, whereas template includes and macros might increase
+655|    /// it to 10 or more.
+656|    ///
+657|    /// **Note on stack growth:** even if the stacker feature is enabled it does not
+658|    /// mean that in all cases stack can grow to the limits desired.  For instance in
+659|    /// WASM the maximum limits are additionally enforced by the runtime.
+660|    pub fn set_recursion_limit(&mut self, level: usize) {
+661|        #[cfg(not(feature = "stacker"))]
+662|        {
+663|            self.recursion_limit = level.min(MAX_RECURSION);
+664|        }
+665|        #[cfg(feature = "stacker")]
+666|        {
+667|            self.recursion_limit = level;
+668|        }
+669|    }
+670|
+671|    /// Returns the current max recursion limit.
+672|    pub fn recursion_limit(&self) -> usize {
+673|        self.recursion_limit
+674|    }
+675|
+676|    /// Compiles an expression.
+677|    ///
+678|    /// This lets you compile an expression in the template language and evaluate it.
+679|    /// This makes it possible to use the language's expressions as a minimal
+680|    /// scripting language.  For more information and an
+681|    /// example see [`Expression`].
+682|    pub fn compile_expression(&self, expr: &'source str) -> Result<Expression<'_, 'source>, Error> {
+683|        self._compile_expression(expr)
+684|            .map(|instr| Expression::new(self, instr))
+685|    }
+686|
+687|    /// Compiles an expression without capturing the lifetime.
+688|    ///
+689|    /// This works exactly like [`compile_expression`](Self::compile_expression) but
+690|    /// lets you pass an owned string without capturing the lifetime.
+691|    pub fn compile_expression_owned<E>(&self, expr: E) -> Result<Expression<'_, 'source>, Error>
+692|    where
+693|        E: Into<Cow<'source, str>>,
+694|    {
+695|        crate::loader::OwnedInstructions::try_new(Box::from(expr.into()), |expr| {
+696|            self._compile_expression(expr)
+697|        })
+698|        .map(|instr| Expression::new_owned(self, instr))
+699|    }
+700|
+701|    fn _compile_expression<'expr>(&self, expr: &'expr str) -> Result<Instructions<'expr>, Error> {
+702|        attach_basic_debug_info(
+703|            parse_expr(expr).map(|ast| {
+704|                let mut g = CodeGenerator::new("<expression>", expr);
+705|                g.compile_expr(&ast);
+706|                g.finish().0
+707|            }),
+708|            expr,
+709|        )
+710|    }
+711|
+712|    /// Adds a new filter function.
+713|    ///
+714|    /// Filter functions are functions that can be applied to values in
+715|    /// templates.  For details about filters have a look at
+716|    /// [`filters`](crate::filters).
+717|    pub fn add_filter<N, F, Rv, Args>(&mut self, name: N, f: F)
+718|    where
+719|        N: Into<Cow<'source, str>>,
+720|        F: functions::Function<Rv, Args>,
+721|        Rv: FunctionResult,
+722|        Args: for<'a> FunctionArgs<'a>,
+723|    {
+724|        Arc::make_mut(&mut self.filters).insert(name.into(), Value::from_function(f));
+725|    }
+726|
+727|    /// Removes a filter by name.
+728|    pub fn remove_filter(&mut self, name: &str) {
+729|        Arc::make_mut(&mut self.filters).remove(name);
+730|    }
+731|
+732|    /// Adds a new test function.
+733|    ///
+734|    /// Test functions are similar to filters but perform a check on a value
+735|    /// where the return value is always true or false.  For details about tests
+736|    /// have a look at [`tests`](crate::tests).
+737|    pub fn add_test<N, F, Rv, Args>(&mut self, name: N, f: F)
+738|    where
+739|        N: Into<Cow<'source, str>>,
+740|        F: functions::Function<Rv, Args>,
+741|        Rv: FunctionResult,
+742|        Args: for<'a> FunctionArgs<'a>,
+743|    {
+744|        Arc::make_mut(&mut self.tests).insert(name.into(), Value::from_function(f));
+745|    }
+746|
+747|    /// Removes a test by name.
+748|    pub fn remove_test(&mut self, name: &str) {
+749|        Arc::make_mut(&mut self.tests).remove(name);
+750|    }
+751|
+752|    /// Adds a new global function.
+753|    ///
+754|    /// For details about functions have a look at [`functions`].  Note that
+755|    /// functions and other global variables share the same namespace.
+756|    /// For more details about functions have a look at
+757|    /// [`Function`](crate::functions::Function).
+758|    ///
+759|    /// This is a shortcut for calling [`add_global`](Self::add_global) with the
+760|    /// function wrapped with [`Value::from_function`].
+761|    pub fn add_function<N, F, Rv, Args>(&mut self, name: N, f: F)
+762|    where
+763|        N: Into<Cow<'source, str>>,
+764|        F: functions::Function<Rv, Args>,
+765|        Rv: FunctionResult,
+766|        Args: for<'a> FunctionArgs<'a>,
+767|    {
+768|        self.add_global(name.into(), Value::from_function(f))
+769|    }
+770|
+771|    /// Adds a global variable.
+772|    pub fn add_global<N, V>(&mut self, name: N, value: V)
+773|    where
+774|        N: Into<Cow<'source, str>>,
+775|        V: Into<Value>,
+776|    {
+777|        Arc::make_mut(&mut self.globals).insert(name.into(), value.into());
+778|    }
+779|
+780|    /// Removes a global function or variable by name.
+781|    pub fn remove_global(&mut self, name: &str) {
+782|        Arc::make_mut(&mut self.globals).remove(name);
+783|    }
+784|
+785|    /// Returns an iterator of all global variables.
+786|    pub fn globals(&self) -> impl Iterator<Item = (&str, Value)> {
+787|        self.globals
+788|            .iter()
+789|            .map(|(key, value)| (key as &str, value.clone()))
+790|    }
+791|
+792|    /// Returns an empty [`State`] for testing purposes and similar.
+793|    pub fn empty_state(&self) -> State<'_, '_> {
+794|        State::new_for_env(self)
+795|    }
+796|
+797|    /// Looks up a global.
+798|    pub(crate) fn get_global(&self, name: &str) -> Option<Value> {
+799|        self.globals.get(name).cloned()
+800|    }
+801|
+802|    /// Looks up a filter.
+803|    pub(crate) fn get_filter(&self, name: &str) -> Option<&Value> {
+804|        self.filters.get(name)
+805|    }
+806|
+807|    /// Looks up a test function.
+808|    pub(crate) fn get_test(&self, name: &str) -> Option<&Value> {
+809|        self.tests.get(name)
+810|    }
+811|
+812|    pub(crate) fn initial_auto_escape(&self, name: &str) -> AutoEscape {
+813|        (self.templates.template_config.default_auto_escape)(name)
+814|    }
+815|
+816|    #[inline(always)]
+817|    pub(crate) fn is_default_formatter(&self) -> bool {
+818|        self.formatter_is_default
+819|    }
+820|
+821|    /// Formats a value into the final format.
+822|    ///
+823|    /// This step is called finalization in Jinja2 but since we are writing into
+824|    /// the output stream rather than converting values, it's renamed to format
+825|    /// here.
+826|    pub(crate) fn format(
+827|        &self,
+828|        value: &Value,
+829|        state: &State,
+830|        out: &mut Output,
+831|    ) -> Result<(), Error> {
+832|        match (self.undefined_behavior, &value.0) {
+833|            // this intentionally does not check for SilentUndefined.  SilentUndefined is
+834|            // exclusively used in the missing else condition of an if expression to match
+835|            // Jinja2 behavior.  Those go straight to the formatter.
+836|            (
+837|                UndefinedBehavior::Strict | UndefinedBehavior::SemiStrict,
+838|                &ValueRepr::Undefined(UndefinedType::Default),
+839|            ) => Err(Error::from(ErrorKind::UndefinedError)),
+840|            _ => {
+841|                if self.formatter_is_default {
+842|                    write_escaped(out, state.auto_escape(), value)
+843|                } else {
+844|                    (self.formatter)(out, state, value)
+845|                }
+846|            }
+847|        }
+848|    }
+849|
+850|    /// Performs a template path join.
+851|    pub(crate) fn join_template_path<'s>(&self, name: &'s str, parent: &'s str) -> Cow<'s, str> {
+852|        match self.path_join_callback {
+853|            Some(ref cb) => cb(name, parent),
+854|            None => Cow::Borrowed(name),
+855|        }
+856|    }
+857|}
+858|
+859|use crate::loader::LoaderStore as TemplateStore;

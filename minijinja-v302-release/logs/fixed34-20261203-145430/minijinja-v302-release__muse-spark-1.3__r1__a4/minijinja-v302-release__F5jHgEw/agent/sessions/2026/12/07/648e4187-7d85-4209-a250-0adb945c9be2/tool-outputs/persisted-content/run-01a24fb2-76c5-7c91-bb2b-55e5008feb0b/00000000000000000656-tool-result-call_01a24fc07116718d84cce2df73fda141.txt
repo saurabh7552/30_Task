@@ -1,0 +1,443 @@
+Read text file `/workspace/repo/minijinja/src/value/object.rs`.
+(759 line(s) above)
+760|    /// This instructs the engine to iterate over an object by enumerating it
+761|    /// from `0` to `n` by calling [`Object::get_value`].  This is essentially the
+762|    /// way sequences are supposed to be enumerated.
+763|    ///
+764|    /// | Iterable | Length          |
+765|    /// |----------|-----------------|
+766|    /// | yes      | known           |
+767|    Seq(usize),
+768|
+769|    /// A vector of known values to iterate over.
+770|    ///
+771|    /// The iterator will yield each value in the vector one after another.
+772|    ///
+773|    /// | Iterable | Length          |
+774|    /// |----------|-----------------|
+775|    /// | yes      | known           |
+776|    Values(Vec<Value>),
+777|}
+778|
+779|/// Defines the natural representation of this object.
+780|///
+781|/// An [`ObjectRepr`] is a reduced form of
+782|/// [`ValueKind`](crate::value::ValueKind) which only contains value which can
+783|/// be represented by objects.  For instance an object can never be a primitive
+784|/// and as such those kinds are unavailable.
+785|///
+786|/// The representation influences how values are serialized, stringified or
+787|/// what kind they report.
+788|#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+789|#[non_exhaustive]
+790|pub enum ObjectRepr {
+791|    /// An object that has no reasonable representation.
+792|    ///
+793|    /// - **Default Render:** [`Debug`]
+794|    /// - **Collection Behavior:** none
+795|    /// - **Iteration Behavior:** none
+796|    /// - **Serialize:** [`Debug`] / [`render`](Object::render) output as string
+797|    Plain,
+798|
+799|    /// Represents a map or object.
+800|    ///
+801|    /// - **Default Render:** `{key: value,...}` pairs
+802|    /// - **Collection Behavior:** looks like a map, can be indexed by key, has a length
+803|    /// - **Iteration Behavior:** iterates over keys
+804|    /// - **Serialize:** Serializes as map
+805|    Map,
+806|
+807|    /// Represents a sequence (eg: array/list).
+808|    ///
+809|    /// - **Default Render:** `[value,...]`
+810|    /// - **Collection Behavior:** looks like a list, can be indexed by index, has a length
+811|    /// - **Iteration Behavior:** iterates over values
+812|    /// - **Serialize:** Serializes as list
+813|    Seq,
+814|
+815|    /// Represents a non indexable, iterable object.
+816|    ///
+817|    /// - **Default Render:** `[value,...]` (if length is known), `"<iterator>"` otherwise.
+818|    /// - **Collection Behavior:** looks like a list if length is known, cannot be indexed
+819|    /// - **Iteration Behavior:** iterates over values
+820|    /// - **Serialize:** Serializes as list
+821|    Iterable,
+822|}
+823|
+824|type_erase! {
+825|    pub trait Object => DynObject {
+826|        fn repr(&self) -> ObjectRepr;
+827|
+828|        fn get_value(&self, key: &Value) -> Option<Value>;
+829|
+830|        fn get_value_by_str(&self, key: &str) -> Option<Value>;
+831|
+832|        fn enumerate(&self) -> Enumerator;
+833|
+834|        fn is_true(&self) -> bool;
+835|
+836|        fn enumerator_len(&self) -> Option<usize>;
+837|
+838|        fn call(
+839|            &self,
+840|            state: &State<'_, '_>,
+841|            args: &[Value]
+842|        ) -> Result<Value, Error>;
+843|
+844|        fn call_method(
+845|            &self,
+846|            state: &State<'_, '_>,
+847|            method: &str,
+848|            args: &[Value]
+849|        ) -> Result<Value, Error>;
+850|
+851|        fn custom_cmp(&self, other: &DynObject) -> Option<Ordering>;
+852|
+853|        fn render(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result;
+854|
+855|        impl fmt::Debug {
+856|            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result;
+857|        }
+858|    }
+859|}
+860|
+861|unsafe impl Send for DynObject {}
+862|unsafe impl Sync for DynObject {}
+863|
+864|impl DynObject {
+865|    impl_object_helpers!(pub &Self);
+866|
+867|    /// Checks if this dyn object is the same as another.
+868|    pub(crate) fn is_same_object(&self, other: &DynObject) -> bool {
+869|        self.ptr == other.ptr && self.vtable == other.vtable
+870|    }
+871|
+872|    /// Checks if the two dyn objects are of the same type.
+873|    pub(crate) fn is_same_object_type(&self, other: &DynObject) -> bool {
+874|        self.type_id() == other.type_id()
+875|    }
+876|}
+877|
+878|impl Hash for DynObject {
+879|    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+880|        if let Some(iter) = self.try_iter_pairs() {
+881|            for (key, value) in iter {
+882|                key.hash(state);
+883|                value.hash(state);
+884|            }
+885|        }
+886|    }
+887|}
+888|
+889|impl fmt::Display for DynObject {
+890|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+891|        self.render(f)
+892|    }
+893|}
+894|
+895|impl Enumerator {
+896|    fn query_len(&self) -> Option<usize> {
+897|        Some(match self {
+898|            Enumerator::Empty => 0,
+899|            Enumerator::Values(v) => v.len(),
+900|            Enumerator::Str(v) => v.len(),
+901|            Enumerator::Iter(i) => match i.size_hint() {
+902|                (a, Some(b)) if a == b => a,
+903|                _ => return None,
+904|            },
+905|            Enumerator::KeyValueIter(i) => match i.size_hint() {
+906|                (a, Some(b)) if a == b => a,
+907|                _ => return None,
+908|            },
+909|            Enumerator::RevIter(i) => match i.size_hint() {
+910|                (a, Some(b)) if a == b => a,
+911|                _ => return None,
+912|            },
+913|            Enumerator::RevKeyValueIter(i) => match i.size_hint() {
+914|                (a, Some(b)) if a == b => a,
+915|                _ => return None,
+916|            },
+917|            Enumerator::Seq(v) => *v,
+918|            Enumerator::NonEnumerable => return None,
+919|        })
+920|    }
+921|}
+922|
+923|macro_rules! impl_value_vec {
+924|    ($vec_type:ident) => {
+925|        impl<T> Object for $vec_type<T>
+926|        where
+927|            T: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+928|        {
+929|            fn repr(self: &Arc<Self>) -> ObjectRepr {
+930|                ObjectRepr::Seq
+931|            }
+932|
+933|            #[inline(always)]
+934|            fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+935|                self.get(some!(key.as_usize())).cloned().map(|v| v.into())
+936|            }
+937|
+938|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+939|                Enumerator::Seq(self.len())
+940|            }
+941|        }
+942|
+943|        impl<T> From<$vec_type<T>> for Value
+944|        where
+945|            T: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+946|        {
+947|            fn from(val: $vec_type<T>) -> Self {
+948|                Value::from_object(val)
+949|            }
+950|        }
+951|    };
+952|}
+953|
+954|#[allow(unused)]
+955|macro_rules! impl_value_iterable {
+956|    ($iterable_type:ident, $enumerator:ident) => {
+957|        impl<T> Object for $iterable_type<T>
+958|        where
+959|            T: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+960|        {
+961|            fn repr(self: &Arc<Self>) -> ObjectRepr {
+962|                ObjectRepr::Iterable
+963|            }
+964|
+965|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+966|                self.clone()
+967|                    .$enumerator(|this| Box::new(this.iter().map(|x| x.clone().into())))
+968|            }
+969|        }
+970|
+971|        impl<T> From<$iterable_type<T>> for Value
+972|        where
+973|            T: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+974|        {
+975|            fn from(val: $iterable_type<T>) -> Self {
+976|                Value::from_object(val)
+977|            }
+978|        }
+979|    };
+980|}
+981|
+982|macro_rules! impl_str_map_helper {
+983|    ($map_type:ident, $key_type:ty, $enumerator:ident) => {
+984|        impl<V> Object for $map_type<$key_type, V>
+985|        where
+986|            V: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+987|        {
+988|            #[inline(always)]
+989|            fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+990|                self.get(some!(key.as_str())).cloned().map(|v| v.into())
+991|            }
+992|
+993|            #[inline(always)]
+994|            fn get_value_by_str(self: &Arc<Self>, key: &str) -> Option<Value> {
+995|                self.get(key).cloned().map(|v| v.into())
+996|            }
+997|
+998|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+999|                self.$enumerator(|this| {
+1000|                    Box::new(
+1001|                        this.iter()
+1002|                            .map(|(k, v)| (Value::from(k as &str), v.clone().into())),
+1003|                    )
+1004|                })
+1005|            }
+1006|
+1007|            fn enumerator_len(self: &Arc<Self>) -> Option<usize> {
+1008|                Some(self.len())
+1009|            }
+1010|        }
+1011|    };
+1012|}
+1013|
+1014|macro_rules! impl_static_str_map_helper {
+1015|    ($map_type:ident, $enumerator:ident) => {
+1016|        impl<V> Object for $map_type<&'static str, V>
+1017|        where
+1018|            V: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+1019|        {
+1020|            #[inline(always)]
+1021|            fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+1022|                self.get(some!(key.as_str())).cloned().map(|v| v.into())
+1023|            }
+1024|
+1025|            #[inline(always)]
+1026|            fn get_value_by_str(self: &Arc<Self>, key: &str) -> Option<Value> {
+1027|                if self.len() <= 8 {
+1028|                    self.iter().find_map(|(map_key, value)| {
+1029|                        (*map_key == key).then(|| value.clone().into())
+1030|                    })
+1031|                } else {
+1032|                    self.get(key).cloned().map(|v| v.into())
+1033|                }
+1034|            }
+1035|
+1036|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+1037|                self.$enumerator(|this| {
+1038|                    Box::new(
+1039|                        this.iter()
+1040|                            .map(|(k, v)| (Value::from(*k), v.clone().into())),
+1041|                    )
+1042|                })
+1043|            }
+1044|
+1045|            fn enumerator_len(self: &Arc<Self>) -> Option<usize> {
+1046|                Some(self.len())
+1047|            }
+1048|        }
+1049|    };
+1050|}
+1051|
+1052|macro_rules! impl_str_map {
+1053|    ($map_type:ident, $enumerator:ident) => {
+1054|        impl_str_map_helper!($map_type, String, $enumerator);
+1055|        impl_str_map_helper!($map_type, Arc<str>, $enumerator);
+1056|        impl_static_str_map_helper!($map_type, $enumerator);
+1057|
+1058|        impl<V> From<$map_type<String, V>> for Value
+1059|        where
+1060|            V: Into<Value> + Send + Sync + Clone + fmt::Debug + 'static,
+1061|        {
+1062|            fn from(val: $map_type<String, V>) -> Self {
+1063|                Value::from_object(val)
+1064|            }
+1065|        }
+1066|
+1067|        impl<V> From<$map_type<Arc<str>, V>> for Value
+1068|        where
+1069|            V: Into<Value> + Send + Sync + Clone + fmt::Debug + 'static,
+1070|        {
+1071|            fn from(val: $map_type<Arc<str>, V>) -> Self {
+1072|                Value::from_object(val)
+1073|            }
+1074|        }
+1075|
+1076|        impl<'a, V> From<$map_type<&'a str, V>> for Value
+1077|        where
+1078|            V: Into<Value> + Send + Sync + Clone + fmt::Debug + 'static,
+1079|        {
+1080|            fn from(val: $map_type<&'a str, V>) -> Self {
+1081|                Value::from(
+1082|                    val.into_iter()
+1083|                        .map(|(k, v)| (Arc::from(k), v))
+1084|                        .collect::<$map_type<Arc<str>, V>>(),
+1085|                )
+1086|            }
+1087|        }
+1088|
+1089|        impl<'a, V> From<$map_type<Cow<'a, str>, V>> for Value
+1090|        where
+1091|            V: Into<Value> + Send + Sync + Clone + fmt::Debug + 'static,
+1092|        {
+1093|            fn from(val: $map_type<Cow<'a, str>, V>) -> Self {
+1094|                Value::from(
+1095|                    val.into_iter()
+1096|                        .map(|(k, v)| (Arc::from(k), v))
+1097|                        .collect::<$map_type<Arc<str>, V>>(),
+1098|                )
+1099|            }
+1100|        }
+1101|    };
+1102|}
+1103|
+1104|macro_rules! impl_value_map {
+1105|    ($map_type:ident, $enumerator:ident) => {
+1106|        impl<V> Object for $map_type<Value, V>
+1107|        where
+1108|            V: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+1109|        {
+1110|            #[inline(always)]
+1111|            fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+1112|                self.get(key).cloned().map(|v| v.into())
+1113|            }
+1114|
+1115|            #[inline(always)]
+1116|            fn get_value_by_str(self: &Arc<Self>, key: &str) -> Option<Value> {
+1117|                if self.len() <= 12 {
+1118|                    self.iter().find_map(|(k, v)| match &k.0 {
+1119|                        ValueRepr::String(s, _) if &**s == key => Some(v.clone().into()),
+1120|                        ValueRepr::SmallStr(s) if s.as_str() == key => Some(v.clone().into()),
+1121|                        _ => None,
+1122|                    })
+1123|                } else {
+1124|                    self.get(&Value::from(key)).cloned().map(|v| v.into())
+1125|                }
+1126|            }
+1127|
+1128|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+1129|                self.$enumerator(|this| {
+1130|                    Box::new(this.iter().map(|(k, v)| (k.clone(), v.clone().into())))
+1131|                })
+1132|            }
+1133|
+1134|            fn enumerator_len(self: &Arc<Self>) -> Option<usize> {
+1135|                Some(self.len())
+1136|            }
+1137|        }
+1138|
+1139|        impl<V> From<$map_type<Value, V>> for Value
+1140|        where
+1141|            V: Into<Value> + Send + Sync + Clone + fmt::Debug + 'static,
+1142|        {
+1143|            fn from(val: $map_type<Value, V>) -> Self {
+1144|                Value::from_object(val)
+1145|            }
+1146|        }
+1147|    };
+1148|}
+1149|
+1150|impl_value_vec!(Vec);
+1151|impl_value_map!(BTreeMap, mapped_rev_key_value_enumerator);
+1152|impl_str_map!(BTreeMap, mapped_rev_key_value_enumerator);
+1153|
+1154|#[cfg(feature = "std_collections")]
+1155|mod std_collections_impls {
+1156|    use super::*;
+1157|    use std::collections::{BTreeSet, HashMap, HashSet, LinkedList, VecDeque};
+1158|
+1159|    impl_value_iterable!(LinkedList, mapped_rev_enumerator);
+1160|    impl_value_iterable!(HashSet, mapped_enumerator);
+1161|    impl_value_iterable!(BTreeSet, mapped_rev_enumerator);
+1162|    impl_str_map!(HashMap, mapped_key_value_enumerator);
+1163|    impl_value_map!(HashMap, mapped_key_value_enumerator);
+1164|    impl_value_vec!(VecDeque);
+1165|}
+1166|
+1167|#[cfg(feature = "preserve_order")]
+1168|mod preserve_order_impls {
+1169|    use super::*;
+1170|    use indexmap::IndexMap;
+1171|
+1172|    impl_value_map!(IndexMap, mapped_rev_key_value_enumerator);
+1173|}
+1174|
+1175|impl<T, const N: usize> Object for [T; N]
+1176|where
+1177|    T: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+1178|{
+1179|    fn repr(self: &Arc<Self>) -> ObjectRepr {
+1180|        ObjectRepr::Seq
+1181|    }
+1182|
+1183|    #[inline(always)]
+1184|    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+1185|        self.get(some!(key.as_usize())).cloned().map(|v| v.into())
+1186|    }
+1187|
+1188|    fn enumerate(self: &Arc<Self>) -> Enumerator {
+1189|        Enumerator::Seq(N)
+1190|    }
+1191|}
+1192|
+1193|impl<T, const N: usize> From<[T; N]> for Value
+1194|where
+1195|    T: Into<Value> + Clone + Send + Sync + fmt::Debug + 'static,
+1196|{
+1197|    fn from(value: [T; N]) -> Self {
+1198|        Value::from_object(value)
+1199|    }
+1200|}

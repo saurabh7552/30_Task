@@ -1,0 +1,183 @@
+Read text file `/workspace/repo/minijinja/src/format_utils.rs`.
+(229 line(s) above)
+230|            | Type::LowerE
+231|            | Type::UpperE
+232|            | Type::LowerF
+233|            | Type::UpperF
+234|            | Type::LowerG
+235|            | Type::UpperG
+236|            | Type::Char => self.format_integer(if val { 1 } else { 0 }, false),
+237|        }
+238|    }
+239|
+240|    fn format_str(&self, text: String) -> Result<String, Error> {
+241|        match self.ty {
+242|            Type::Default | Type::String => {
+243|                let default_align = match self.format_style {
+244|                    FormatStyle::Printf => Align::Right,
+245|                    FormatStyle::StrFormat => Align::Left,
+246|                };
+247|
+248|                if let Some(p) = self.precision {
+249|                    if let Some((offset, _)) = text.char_indices().nth(p) {
+250|                        return Ok(self.apply_padding(text[..offset].to_string(), default_align));
+251|                    }
+252|                }
+253|                Ok(self.apply_padding(text, default_align))
+254|            }
+255|            Type::Char => match self.format_style {
+256|                // this is to keep consitency with errors in corresponding python functions used by jinja2
+257|                FormatStyle::StrFormat => Err(self.type_conversion_err("string", self.ty)),
+258|                FormatStyle::Printf => {
+259|                    let mut chars = text.chars();
+260|                    match (chars.next(), chars.next()) {
+261|                        (Some(c), None) => Ok(self.format_char(c)),
+262|                        _ => Err(Error::new(
+263|                            ErrorKind::InvalidOperation,
+264|                            format!("{} requires integer or char", self.ty.description()),
+265|                        )),
+266|                    }
+267|                }
+268|            },
+269|            Type::Binary
+270|            | Type::Decimal
+271|            | Type::Octal
+272|            | Type::LowerHex
+273|            | Type::UpperHex
+274|            | Type::LowerE
+275|            | Type::UpperE
+276|            | Type::LowerF
+277|            | Type::UpperF
+278|            | Type::LowerG
+279|            | Type::UpperG => Err(self.type_conversion_err("string", self.ty)),
+280|        }
+281|    }
+282|
+283|    // Format the number in scientific form, and extract mantissa and exponent
+284|    // parts. Exponent produced by Rust's fmt lib doesn't exactly match the format
+285|    // used by Python's formatting utils, so this function returns it as an integer
+286|    // and callers format it further. Also, the integer exponent is used to decide
+287|    // `f` vs. `e` formats when the general format (`g`) is used.
+288|    fn mantissa_and_exp<T: LowerExp>(val: T, precision: usize) -> (String, i32) {
+289|        format!("{val:.precision$e}")
+290|            .rsplit_once('e')
+291|            .map(|(m, e)| {
+292|                (
+293|                    m.to_owned(),
+294|                    e.parse::<i32>().expect("exponent must be an integer"),
+295|                )
+296|            })
+297|            .expect("scientific number must of XXeYY form")
+298|    }
+299|
+300|    // If precision is zero, the decimal point is omitted unless `#` option is used
+301|    fn fix_decimal_point(&self, mut num: String) -> String {
+302|        if let Some(0) = self.precision {
+303|            if self.alternate_form {
+304|                num.push('.');
+305|            }
+306|        }
+307|        num
+308|    }
+309|
+310|    // If '#' option is not used, remove insignificant trailing zeros from the
+311|    // floating point number for the general format. Also remove the decimal point if
+312|    // there are no significant digits left after it.
+313|    fn remove_insignificants<'a>(&self, num: &'a str) -> &'a str {
+314|        if !self.alternate_form && num.contains('.') {
+315|            num.trim_end_matches('0').trim_end_matches('.')
+316|        } else {
+317|            num
+318|        }
+319|    }
+320|
+321|    fn number_in_general_format<T: Display + LowerExp + Copy>(
+322|        &self,
+323|        val: T,
+324|        is_uppercase: bool,
+325|    ) -> String {
+326|        let precision = self
+327|            .precision
+328|            .map(|p| if p == 0 { 1 } else { p })
+329|            .unwrap_or(6);
+330|
+331|        let (manti, exp) = Self::mantissa_and_exp(val, precision - 1);
+332|        if exp >= -4 && exp < precision as i32 {
+333|            let decimal_places = (precision as i32 - 1 - exp) as usize;
+334|            let num = format!("{val:.decimal_places$}");
+335|            self.group_decimal_num(self.remove_insignificants(&num).to_owned())
+336|        } else {
+337|            let manti = self.group_decimal_num(self.remove_insignificants(&manti).to_owned());
+338|            format!("{manti}{}{exp:+03}", if is_uppercase { 'E' } else { 'e' })
+339|        }
+340|    }
+341|
+342|    // Group the digits in a given number into chunks of size `group_size`, separated
+343|    // by the given `separator` char. The function doesn't interpret the number
+344|    // string in any way, so the caller must make sure that it contains only [0-9]
+345|    // digits to avoid malformed grouping.
+346|    fn group(num: &str, separator: char, group_size: usize) -> String {
+347|        let prefix_len = num.len() % group_size;
+348|        let mut grouped = num[0..prefix_len].to_string();
+349|        let mut digits = num[prefix_len..].chars();
+350|
+351|        while digits.as_str() != "" {
+352|            if !grouped.is_empty() {
+353|                grouped.push(separator);
+354|            }
+355|            grouped.extend(digits.by_ref().take(group_size));
+356|        }
+357|        grouped
+358|    }
+359|
+360|    // Group the digits of a given number according to the requested format. The
+361|    // number string is assumed to be in one of the binary encoding formats: `b`,
+362|    // `o`, `x` or `X`.
+363|    fn group_binary_num(&self, number: String) -> Result<String, Error> {
+364|        let (separator, size) = match self.integer_grouping {
+365|            Some(Separator::Comma) => {
+366|                return Err(Error::new(
+367|                    ErrorKind::InvalidOperation,
+368|                    format!(
+369|                        "invalid format spec at offset {}; ',' cannot be specified with {}",
+370|                        self.location,
+371|                        self.ty.description()
+372|                    ),
+373|                ))
+374|            }
+375|            Some(Separator::Underscore) => ('_', 4),
+376|            None => return Ok(number),
+377|        };
+378|
+379|        Ok(Self::group(&number, separator, size))
+380|    }
+381|
+382|    // Group the digits of a given number according to the requested format. The
+383|    // number string is assumed to be in decimal form: `xxx[. [yyy] ]`. This means in
+384|    // case of scientific form (`e` or `E`), only the mantissa should be passed.
+385|    fn group_decimal_num(&self, number: String) -> String {
+386|        let separator = match self.integer_grouping {
+387|            Some(Separator::Comma) => ',',
+388|            Some(Separator::Underscore) => '_',
+389|            None => return number,
+390|        };
+391|
+392|        let mut has_decimal_point = true;
+393|        let (integer, fraction) = number.split_once('.').unwrap_or_else(|| {
+394|            has_decimal_point = false;
+395|            (&number, "")
+396|        });
+397|
+398|        let integer = Self::group(integer, separator, 3);
+399|
+400|        if has_decimal_point {
+401|            format!("{integer}.{fraction}")
+402|        } else {
+403|            integer
+404|        }
+405|    }
+406|
+407|    fn format_integer(&self, val: u128, is_negative: bool) -> Result<String, Error> {
+408|        let mut sign = if is_negative {
+409|            "-"
+(more lines below)

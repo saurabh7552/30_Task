@@ -1,0 +1,624 @@
+Read text file `/workspace/repo/minijinja/src/filters.rs`.
+(1259 line(s) above)
+1260|    ///
+1261|    /// ```jinja
+1262|    /// <a href="/search?{{ {"q": "my search", "lang": "fr"}|urlencode }}">Search</a>
+1263|    /// ```
+1264|    #[cfg_attr(docsrs, doc(cfg(all(feature = "builtins", feature = "urlencode"))))]
+1265|    #[cfg(feature = "urlencode")]
+1266|    pub fn urlencode(value: &Value) -> Result<String, Error> {
+1267|        const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+1268|            .remove(b'/')
+1269|            .remove(b'.')
+1270|            .remove(b'-')
+1271|            .remove(b'_')
+1272|            .add(b' ');
+1273|
+1274|        if value.kind() == ValueKind::Map {
+1275|            let mut rv = String::new();
+1276|            for k in ok!(value.try_iter()) {
+1277|                let v = ok!(value.get_item(&k));
+1278|                if v.is_none() || v.is_undefined() {
+1279|                    continue;
+1280|                }
+1281|                if !rv.is_empty() {
+1282|                    rv.push('&');
+1283|                }
+1284|                write!(
+1285|                    rv,
+1286|                    "{}={}",
+1287|                    percent_encoding::utf8_percent_encode(&k.to_string(), SET),
+1288|                    percent_encoding::utf8_percent_encode(&v.to_string(), SET)
+1289|                )
+1290|                .unwrap();
+1291|            }
+1292|            Ok(rv)
+1293|        } else {
+1294|            match &value.0 {
+1295|                ValueRepr::None | ValueRepr::Undefined(_) => Ok("".into()),
+1296|                ValueRepr::Bytes(b) => Ok(percent_encoding::percent_encode(b, SET).to_string()),
+1297|                ValueRepr::String(..) | ValueRepr::SmallStr(_) => Ok(
+1298|                    percent_encoding::utf8_percent_encode(value.as_str().unwrap(), SET).to_string(),
+1299|                ),
+1300|                _ => Ok(percent_encoding::utf8_percent_encode(&value.to_string(), SET).to_string()),
+1301|            }
+1302|        }
+1303|    }
+1304|
+1305|    fn select_or_reject(
+1306|        state: &State,
+1307|        invert: bool,
+1308|        value: Value,
+1309|        attr: Option<Cow<'_, str>>,
+1310|        test_name: Option<Cow<'_, str>>,
+1311|        args: crate::value::Rest<Value>,
+1312|    ) -> Result<Vec<Value>, Error> {
+1313|        let mut rv = vec![];
+1314|        let test = if let Some(test_name) = test_name {
+1315|            Some(ok!(state
+1316|                .env()
+1317|                .get_test(&test_name)
+1318|                .ok_or_else(|| Error::from(ErrorKind::UnknownTest))))
+1319|        } else {
+1320|            None
+1321|        };
+1322|        for value in ok!(state.undefined_behavior().try_iter(value)) {
+1323|            let test_value = if let Some(ref attr) = attr {
+1324|                ok!(value.get_path(attr))
+1325|            } else {
+1326|                value.clone()
+1327|            };
+1328|            let passed = if let Some(test) = test {
+1329|                let new_args = Some(test_value)
+1330|                    .into_iter()
+1331|                    .chain(args.0.iter().cloned())
+1332|                    .collect::<Vec<_>>();
+1333|                ok!(test.call(state, &new_args)).is_true()
+1334|            } else {
+1335|                test_value.is_true()
+1336|            };
+1337|            if passed != invert {
+1338|                rv.push(value);
+1339|            }
+1340|        }
+1341|        Ok(rv)
+1342|    }
+1343|
+1344|    /// Creates a new sequence of values that pass a test.
+1345|    ///
+1346|    /// Filters a sequence of objects by applying a test to each object.
+1347|    /// Only values that pass the test are included.
+1348|    ///
+1349|    /// If no test is specified, each object will be evaluated as a boolean.
+1350|    ///
+1351|    /// ```jinja
+1352|    /// {{ [1, 2, 3, 4]|select("odd") }} -> [1, 3]
+1353|    /// {{ [false, null, 42]|select }} -> [42]
+1354|    /// ```
+1355|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1356|    pub fn select(
+1357|        state: &State,
+1358|        value: Value,
+1359|        test_name: Option<Cow<'_, str>>,
+1360|        args: crate::value::Rest<Value>,
+1361|    ) -> Result<Vec<Value>, Error> {
+1362|        select_or_reject(state, false, value, None, test_name, args)
+1363|    }
+1364|
+1365|    /// Creates a new sequence of values of which an attribute passes a test.
+1366|    ///
+1367|    /// This functions like [`select`] but it will test an attribute of the
+1368|    /// object itself:
+1369|    ///
+1370|    /// ```jinja
+1371|    /// {{ users|selectattr("is_active") }} -> all users where x.is_active is true
+1372|    /// {{ users|selectattr("id", "even") }} -> returns all users with an even id
+1373|    /// ```
+1374|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1375|    pub fn selectattr(
+1376|        state: &State,
+1377|        value: Value,
+1378|        attr: Cow<'_, str>,
+1379|        test_name: Option<Cow<'_, str>>,
+1380|        args: crate::value::Rest<Value>,
+1381|    ) -> Result<Vec<Value>, Error> {
+1382|        select_or_reject(state, false, value, Some(attr), test_name, args)
+1383|    }
+1384|
+1385|    /// Creates a new sequence of values that don't pass a test.
+1386|    ///
+1387|    /// This is the inverse of [`select`].
+1388|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1389|    pub fn reject(
+1390|        state: &State,
+1391|        value: Value,
+1392|        test_name: Option<Cow<'_, str>>,
+1393|        args: crate::value::Rest<Value>,
+1394|    ) -> Result<Vec<Value>, Error> {
+1395|        select_or_reject(state, true, value, None, test_name, args)
+1396|    }
+1397|
+1398|    /// Creates a new sequence of values of which an attribute does not pass a test.
+1399|    ///
+1400|    /// This functions like [`select`] but it will test an attribute of the
+1401|    /// object itself:
+1402|    ///
+1403|    /// ```jinja
+1404|    /// {{ users|rejectattr("is_active") }} -> all users where x.is_active is false
+1405|    /// {{ users|rejectattr("id", "even") }} -> returns all users with an odd id
+1406|    /// ```
+1407|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1408|    pub fn rejectattr(
+1409|        state: &State,
+1410|        value: Value,
+1411|        attr: Cow<'_, str>,
+1412|        test_name: Option<Cow<'_, str>>,
+1413|        args: crate::value::Rest<Value>,
+1414|    ) -> Result<Vec<Value>, Error> {
+1415|        select_or_reject(state, true, value, Some(attr), test_name, args)
+1416|    }
+1417|
+1418|    /// Applies a filter to a sequence of objects or looks up an attribute.
+1419|    ///
+1420|    /// This is useful when dealing with lists of objects but you are really
+1421|    /// only interested in a certain value of it.
+1422|    ///
+1423|    /// The basic usage is mapping on an attribute. Given a list of users
+1424|    /// you can for instance quickly select the username and join on it:
+1425|    ///
+1426|    /// ```jinja
+1427|    /// {{ users|map(attribute='username')|join(', ') }}
+1428|    /// ```
+1429|    ///
+1430|    /// You can specify a `default` value to use if an object in the list does
+1431|    /// not have the given attribute.
+1432|    ///
+1433|    /// ```jinja
+1434|    /// {{ users|map(attribute="username", default="Anonymous")|join(", ") }}
+1435|    /// ```
+1436|    ///
+1437|    /// Alternatively you can have `map` invoke a filter by passing the name of the
+1438|    /// filter and the arguments afterwards. A good example would be applying a
+1439|    /// text conversion filter on a sequence:
+1440|    ///
+1441|    /// ```jinja
+1442|    /// Users on this page: {{ titles|map('lower')|join(', ') }}
+1443|    /// ```
+1444|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1445|    pub fn map(
+1446|        state: &State,
+1447|        value: Value,
+1448|        args: crate::value::Rest<Value>,
+1449|    ) -> Result<Vec<Value>, Error> {
+1450|        let mut rv = Vec::with_capacity(value.len().unwrap_or(0));
+1451|
+1452|        // attribute mapping
+1453|        let (args, kwargs): (&[Value], Kwargs) = crate::value::from_args(&args)?;
+1454|
+1455|        if let Some(attr) = ok!(kwargs.get::<Option<Value>>("attribute")) {
+1456|            if !args.is_empty() {
+1457|                return Err(Error::from(ErrorKind::TooManyArguments));
+1458|            }
+1459|            let default = if kwargs.has("default") {
+1460|                ok!(kwargs.get::<Value>("default"))
+1461|            } else {
+1462|                Value::UNDEFINED
+1463|            };
+1464|            for value in ok!(state.undefined_behavior().try_iter(value)) {
+1465|                let sub_val = match attr.as_str() {
+1466|                    Some(path) => value.get_path(path),
+1467|                    None => value.get_item(&attr),
+1468|                };
+1469|                rv.push(match (sub_val, &default) {
+1470|                    (Ok(attr), _) => {
+1471|                        if attr.is_undefined() {
+1472|                            default.clone()
+1473|                        } else {
+1474|                            attr
+1475|                        }
+1476|                    }
+1477|                    (Err(_), default) if !default.is_undefined() => default.clone(),
+1478|                    (Err(err), _) => return Err(err),
+1479|                });
+1480|            }
+1481|            ok!(kwargs.assert_all_used());
+1482|            return Ok(rv);
+1483|        }
+1484|
+1485|        // filter mapping
+1486|        let filter_name = ok!(args
+1487|            .first()
+1488|            .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "filter name is required")));
+1489|        let filter_name = ok!(filter_name.as_str().ok_or_else(|| {
+1490|            Error::new(ErrorKind::InvalidOperation, "filter name must be a string")
+1491|        }));
+1492|
+1493|        let filter = ok!(state
+1494|            .env()
+1495|            .get_filter(filter_name)
+1496|            .ok_or_else(|| Error::from(ErrorKind::UnknownFilter)));
+1497|        for value in ok!(state.undefined_behavior().try_iter(value)) {
+1498|            let new_args = Some(value.clone())
+1499|                .into_iter()
+1500|                .chain(args.iter().skip(1).cloned())
+1501|                .collect::<Vec<_>>();
+1502|            rv.push(ok!(filter.call(state, &new_args)));
+1503|        }
+1504|        Ok(rv)
+1505|    }
+1506|
+1507|    /// Group a sequence of objects by an attribute.
+1508|    ///
+1509|    /// The attribute can use dot notation for nested access, like `"address.city"``.
+1510|    /// The values are sorted first so only one group is returned for each unique value.
+1511|    /// The attribute can be passed as first argument or as keyword argument named
+1512|    /// `attribute`.
+1513|    ///
+1514|    /// For example, a list of User objects with a city attribute can be
+1515|    /// rendered in groups. In this example, grouper refers to the city value of
+1516|    /// the group.
+1517|    ///
+1518|    /// ```jinja
+1519|    /// <ul>{% for city, items in users|groupby("city") %}
+1520|    ///   <li>{{ city }}
+1521|    ///   <ul>{% for user in items %}
+1522|    ///     <li>{{ user.name }}
+1523|    ///   {% endfor %}</ul>
+1524|    /// </li>
+1525|    /// {% endfor %}</ul>
+1526|    /// ```
+1527|    ///
+1528|    /// groupby yields named tuples of `(grouper, list)``, which can be used instead
+1529|    /// of the tuple unpacking above.  As such this example is equivalent:
+1530|    ///
+1531|    /// ```jinja
+1532|    /// <ul>{% for group in users|groupby(attribute="city") %}
+1533|    ///   <li>{{ group.grouper }}
+1534|    ///   <ul>{% for user in group.list %}
+1535|    ///     <li>{{ user.name }}
+1536|    ///   {% endfor %}</ul>
+1537|    /// </li>
+1538|    /// {% endfor %}</ul>
+1539|    /// ```
+1540|    ///
+1541|    /// You can specify a default value to use if an object in the list does not
+1542|    /// have the given attribute.
+1543|    ///
+1544|    /// ```jinja
+1545|    /// <ul>{% for city, items in users|groupby("city", default="NY") %}
+1546|    ///   <li>{{ city }}: {{ items|map(attribute="name")|join(", ") }}</li>
+1547|    /// {% endfor %}</ul>
+1548|    /// ```
+1549|    ///
+1550|    /// Like the [`sort`] filter, sorting and grouping is case-insensitive by default.
+1551|    /// The key for each group will have the case of the first item in that group
+1552|    /// of values. For example, if a list of users has cities `["CA", "NY", "ca"]``,
+1553|    /// the "CA" group will have two values.  This can be disabled by passing
+1554|    /// `case_sensitive=True`.
+1555|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1556|    pub fn groupby(value: Value, attribute: Option<&str>, kwargs: Kwargs) -> Result<Value, Error> {
+1557|        let default = ok!(kwargs.get::<Option<Value>>("default")).unwrap_or_default();
+1558|        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
+1559|        let attr = match attribute {
+1560|            Some(attr) => attr,
+1561|            None => ok!(kwargs.get::<&str>("attribute")),
+1562|        };
+1563|        let mut items: Vec<Value> = ok!(value.try_iter()).collect();
+1564|        safe_sort(&mut items, |a, b| {
+1565|            let a = a.get_path_or_default(attr, &default);
+1566|            let b = b.get_path_or_default(attr, &default);
+1567|            cmp_helper(&a, &b, case_sensitive, false)
+1568|        })?;
+1569|        ok!(kwargs.assert_all_used());
+1570|
+1571|        #[derive(Debug)]
+1572|        pub struct GroupTuple {
+1573|            grouper: Value,
+1574|            list: Vec<Value>,
+1575|        }
+1576|
+1577|        impl Object for GroupTuple {
+1578|            fn repr(self: &Arc<Self>) -> ObjectRepr {
+1579|                ObjectRepr::Seq
+1580|            }
+1581|
+1582|            fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+1583|                match (key.as_usize(), key.as_str()) {
+1584|                    (Some(0), None) | (None, Some("grouper")) => Some(self.grouper.clone()),
+1585|                    (Some(1), None) | (None, Some("list")) => {
+1586|                        Some(Value::make_object_iterable(self.clone(), |this| {
+1587|                            Box::new(this.list.iter().cloned())
+1588|                                as Box<dyn Iterator<Item = _> + Send + Sync>
+1589|                        }))
+1590|                    }
+1591|                    _ => None,
+1592|                }
+1593|            }
+1594|
+1595|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+1596|                Enumerator::Seq(2)
+1597|            }
+1598|        }
+1599|
+1600|        let mut rv = Vec::new();
+1601|        let mut grouper = None::<Value>;
+1602|        let mut list = Vec::new();
+1603|
+1604|        for item in items {
+1605|            let group_by = item.get_path_or_default(attr, &default);
+1606|            if let Some(ref last_grouper) = grouper {
+1607|                if cmp_helper(last_grouper, &group_by, case_sensitive, false) != Ordering::Equal {
+1608|                    rv.push(Value::from_object(GroupTuple {
+1609|                        grouper: last_grouper.clone(),
+1610|                        list: std::mem::take(&mut list),
+1611|                    }));
+1612|                }
+1613|            }
+1614|            grouper = Some(group_by);
+1615|            list.push(item);
+1616|        }
+1617|
+1618|        if !list.is_empty() {
+1619|            rv.push(Value::from_object(GroupTuple {
+1620|                grouper: grouper.unwrap(),
+1621|                list,
+1622|            }));
+1623|        }
+1624|
+1625|        Ok(Value::from_object(rv))
+1626|    }
+1627|
+1628|    /// Returns a list of unique items from the given iterable.
+1629|    ///
+1630|    /// ```jinja
+1631|    /// {{ ['foo', 'bar', 'foobar', 'foobar']|unique|list }}
+1632|    ///   -> ['foo', 'bar', 'foobar']
+1633|    /// ```
+1634|    ///
+1635|    /// The unique items are yielded in the same order as their first occurrence
+1636|    /// in the iterable passed to the filter.  The filter will not detect
+1637|    /// duplicate objects or arrays, only primitives such as strings or numbers.
+1638|    ///
+1639|    /// Optionally the `attribute` keyword argument can be used to make the filter
+1640|    /// operate on an attribute instead of the value itself.  In this case only
+1641|    /// one city per state would be returned:
+1642|    ///
+1643|    /// ```jinja
+1644|    /// {{ list_of_cities|unique(attribute='state') }}
+1645|    /// ```
+1646|    ///
+1647|    /// Like the [`sort`] filter this operates case-insensitive by default.
+1648|    /// For example, if a list has the US state codes `["CA", "NY", "ca"]``,
+1649|    /// the resulting list will have `["CA", "NY"]`.  This can be disabled by
+1650|    /// passing `case_sensitive=True`.
+1651|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1652|    pub fn unique(state: &State, values: Value, kwargs: Kwargs) -> Result<Value, Error> {
+1653|        use std::collections::BTreeSet;
+1654|
+1655|        let attr = ok!(kwargs.get::<Option<&str>>("attribute"));
+1656|        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
+1657|        ok!(kwargs.assert_all_used());
+1658|
+1659|        let mut rv = Vec::new();
+1660|        let mut seen = BTreeSet::new();
+1661|
+1662|        let iter = ok!(state.undefined_behavior().try_iter(values));
+1663|        for item in iter {
+1664|            let value_to_compare = if let Some(attr) = attr {
+1665|                item.get_path_or_default(attr, &Value::UNDEFINED)
+1666|            } else {
+1667|                item.clone()
+1668|            };
+1669|            let memorized_value = if case_sensitive {
+1670|                value_to_compare.clone()
+1671|            } else if let Some(s) = value_to_compare.as_str() {
+1672|                Value::from(s.to_lowercase())
+1673|            } else {
+1674|                value_to_compare.clone()
+1675|            };
+1676|
+1677|            if !seen.contains(&memorized_value) {
+1678|                rv.push(item);
+1679|                seen.insert(memorized_value);
+1680|            }
+1681|        }
+1682|
+1683|        Ok(Value::from(rv))
+1684|    }
+1685|
+1686|    /// Chain two or more iterable objects as a single iterable object.
+1687|    ///
+1688|    /// If all the individual objects are dictionaries, then the final chained object
+1689|    /// also acts like a dictionary -- you can lookup a key, or iterate over the keys
+1690|    /// etc. Note that the dictionaries are not merged, so if there are duplicate keys,
+1691|    /// then the lookup will return the value from the last matching dictionary in the
+1692|    /// chain.
+1693|    ///
+1694|    /// If all the individual objects are sequences, then the final chained
+1695|    /// object also acts like a list as if the lists are appended.
+1696|    ///
+1697|    /// Otherwise, the chained object acts like an iterator chaining individual
+1698|    /// iterators, but it cannot be indexed.
+1699|    ///
+1700|    /// ```jinja
+1701|    /// {{ users | chain(moreusers) | length }}
+1702|    /// {% for user, info in shard0 | chain(shard1, shard2) | dictsort %}
+1703|    ///   {{user}}: {{info}}
+1704|    /// {% endfor %}
+1705|    /// {{ list1 | chain(list2) | attr(1) }}
+1706|    /// ```
+1707|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1708|    pub fn chain(
+1709|        _state: &State,
+1710|        value: Value,
+1711|        others: crate::value::Rest<Value>,
+1712|    ) -> Result<Value, Error> {
+1713|        let all_values = Some(value.clone())
+1714|            .into_iter()
+1715|            .chain(others.0.iter().cloned())
+1716|            .collect::<Vec<_>>();
+1717|
+1718|        if all_values.iter().all(|v| v.kind() == ValueKind::Map) {
+1719|            Ok(Value::from_object(MergeDict::new(all_values)))
+1720|        } else if all_values
+1721|            .iter()
+1722|            .all(|v| matches!(v.kind(), ValueKind::Seq))
+1723|        {
+1724|            Ok(Value::from_object(MergeSeq::new(all_values)))
+1725|        } else {
+1726|            // General iterator chaining behavior
+1727|            Ok(Value::make_object_iterable(all_values, |values| {
+1728|                Box::new(values.iter().flat_map(|v| match v.try_iter() {
+1729|                    Ok(iter) => Box::new(iter) as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1730|                    Err(err) => Box::new(Some(Value::from(err)).into_iter())
+1731|                        as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1732|                })) as Box<dyn Iterator<Item = Value> + Send + Sync>
+1733|            }))
+1734|        }
+1735|    }
+1736|
+1737|    /// Zip multiple iterables into tuples.
+1738|    ///
+1739|    /// This filter works like the Python `zip` function. It takes one or more
+1740|    /// iterables and returns an iterable of tuples where each tuple contains
+1741|    /// one element from each input iterable. The iteration stops when the
+1742|    /// shortest iterable is exhausted.
+1743|    ///
+1744|    /// ```jinja
+1745|    /// {{ [1, 2, 3]|zip(['a', 'b', 'c']) }}
+1746|    /// -> [(1, 'a'), (2, 'b'), (3, 'c')]
+1747|    ///
+1748|    /// {{ [1, 2]|zip(['a', 'b', 'c'], ['x', 'y', 'z']) }}
+1749|    /// -> [(1, 'a', 'x'), (2, 'b', 'y')]
+1750|    /// ```
+1751|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1752|    pub fn zip(_state: &State, value: Value, others: Rest<Value>) -> Result<Value, Error> {
+1753|        let all_values = Some(value).into_iter().chain(others.0).collect::<Vec<_>>();
+1754|
+1755|        // Validate all values are iterable and calculate minimum length
+1756|        let mut known_len: Option<usize> = None;
+1757|        for val in &all_values {
+1758|            match val.try_iter() {
+1759|                Ok(_) => {
+1760|                    // If all values have known lengths, track the minimum
+1761|                    if let Some(len) = val.len() {
+1762|                        known_len = Some(match known_len {
+1763|                            None => len,
+1764|                            Some(current_min) => current_min.min(len),
+1765|                        });
+1766|                    } else {
+1767|                        // If any value doesn't have a known length, we can't know the zip length
+1768|                        known_len = None;
+1769|                        break;
+1770|                    }
+1771|                }
+1772|                Err(_) => {
+1773|                    return Err(Error::new(
+1774|                        ErrorKind::InvalidOperation,
+1775|                        format!("zip filter argument must be iterable, got {}", val.kind()),
+1776|                    ));
+1777|                }
+1778|            }
+1779|        }
+1780|
+1781|        Ok(Value::make_object_iterable(all_values, move |values| {
+1782|            let iter = std::iter::from_fn({
+1783|                let mut iters = values
+1784|                    .iter()
+1785|                    .map(|val| val.try_iter().ok())
+1786|                    .collect::<Option<Vec<_>>>()
+1787|                    .unwrap_or_default();
+1788|
+1789|                move || {
+1790|                    if iters.is_empty() {
+1791|                        return None;
+1792|                    }
+1793|
+1794|                    let mut tuple = Vec::with_capacity(iters.len());
+1795|                    for iter in &mut iters {
+1796|                        match iter.next() {
+1797|                            Some(val) => tuple.push(val),
+1798|                            None => return None,
+1799|                        }
+1800|                    }
+1801|                    Some(Value::from(tuple))
+1802|                }
+1803|            });
+1804|
+1805|            if let Some(len) = known_len {
+1806|                Box::new(LenIterWrap(len, iter)) as Box<dyn Iterator<Item = Value> + Send + Sync>
+1807|            } else {
+1808|                Box::new(iter) as Box<dyn Iterator<Item = Value> + Send + Sync>
+1809|            }
+1810|        }))
+1811|    }
+1812|
+1813|    /// Pretty print a variable.
+1814|    ///
+1815|    /// This is useful for debugging as it better shows what's inside an object.
+1816|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1817|    pub fn pprint(value: &Value) -> String {
+1818|        format!("{value:#?}")
+1819|    }
+1820|
+1821|    /// Apply the given values to a [printf-style] format string.
+1822|    ///
+1823|    /// ```jinja
+1824|    /// {{ "%s, %s!"|format(greeting, name) }}
+1825|    /// -> Hello, World!
+1826|    /// ```
+1827|    ///
+1828|    /// In many cases, the [str.format()] style could be more convenient than the
+1829|    /// printf-style formatting:
+1830|    ///
+1831|    /// ```jinja
+1832|    /// {{ "{}, {name}!".format(greeting, name="Alice") }}
+1833|    /// -> Hello, Alice!
+1834|    /// ```
+1835|    ///
+1836|    /// This option is available through `minijinja-contrib`'s `pycompat` feature.
+1837|    ///
+1838|    /// [printf-style]: https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting
+1839|    /// [str.format()]: https://docs.python.org/3/library/string.html#format-string-syntax
+1840|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1841|    pub fn format(
+1842|        state: &State,
+1843|        format_str: &Value,
+1844|        format_args: Rest<Value>,
+1845|    ) -> Result<Value, Error> {
+1846|        let string = format_str
+1847|            .as_str()
+1848|            .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "value is not a string"))?;
+1849|        if format_str.is_safe() {
+1850|            let output = ok!(format_printf_with(
+1851|                string,
+1852|                &format_args,
+1853|                |value, conversion| {
+1854|                    if conversion == FormatConversion::Character {
+1855|                        return Err(Error::new(
+1856|                            ErrorKind::InvalidOperation,
+1857|                            "character formatting is not supported for safe format strings",
+1858|                        ));
+1859|                    }
+1860|
+1861|                    // Strings are escaped before applying width and precision,
+1862|                    // matching MarkupSafe.  Numbers stay typed so numeric
+1863|                    // conversion specifiers continue to work.
+1864|                    if value.is_safe()
+1865|                        || matches!(value.kind(), ValueKind::Bool | ValueKind::Number)
+1866|                    {
+1867|                        Ok(None)
+1868|                    } else {
+1869|                        escape(state, value).map(|value| Some(Value::from(value.as_str().unwrap())))
+1870|                    }
+1871|                },
+1872|            ));
+1873|            Ok(Value::from_safe_string(output))
+1874|        } else {
+1875|            format_filter(FormatStyle::Printf, string, &format_args).map(Value::from)
+1876|        }
+1877|    }
+1878|}
+1879|
+1880|#[cfg(feature = "builtins")]
+(more lines below)

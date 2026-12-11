@@ -1,0 +1,53 @@
+Read text file `/workspace/repo/minijinja/src/template.rs`.
+(144 line(s) above)
+145|        Template { env, compiled }
+146|    }
+147|
+148|    /// Returns the name of the template.
+149|    pub fn name(&self) -> &str {
+150|        self.compiled.instructions.name()
+151|    }
+152|
+153|    /// Returns the source code of the template.
+154|    pub fn source(&self) -> &str {
+155|        self.compiled.instructions.source()
+156|    }
+157|
+158|    /// Renders the template into a string.
+159|    ///
+160|    /// The provided value is used as the initial context for the template.  It
+161|    /// can be any object that implements [`Serialize`](serde::Serialize).  You
+162|    /// can either create your own struct and derive `Serialize` for it or the
+163|    /// [`context!`](crate::context) macro can be used to create an ad-hoc context.
+164|    ///
+165|    /// For very large contexts and to avoid the overhead of serialization of
+166|    /// potentially unused values, you might consider using a dynamic
+167|    /// [`Object`](crate::value::Object) as value.  For more
+168|    /// information see [Map as Context](crate::value::Object#map-as-context).
+169|    ///
+170|    /// ```
+171|    /// # use minijinja::{Environment, context};
+172|    /// # let mut env = Environment::new();
+173|    /// # env.add_template("hello", "Hello {{ name }}!").unwrap();
+174|    /// let tmpl = env.get_template("hello").unwrap();
+175|    /// println!("{}", tmpl.render(context!(name => "John")).unwrap());
+176|    /// ```
+177|    ///
+178|    /// To render a single block use [`render_captured`](Self::render_captured)
+179|    /// in combination with [`State::render_block`].
+180|    ///
+181|    /// **Note on values:** The [`Value`] type implements `Serialize` and can be
+182|    /// efficiently passed to render.  It does not undergo actual serialization.
+183|    pub fn render<S: Serialize>(&self, ctx: S) -> Result<String, Error> {
+184|        // reduce total amount of code falling under mono morphization into
+185|        // this function, and share the rest in _render.
+186|        self._render(Value::from_serialize(&ctx)).map(|x| x.0)
+187|    }
+188|
+189|    /// Like [`render`](Self::render) but also returns the evaluated [`State`]
+190|    /// while keeping the template alive with the returned state.
+191|    ///
+192|    /// This is primarily useful when working with temporary template handles,
+193|    /// as the resulting [`State`] can continue to be used through the returned
+194|    /// wrapper.
+(more lines below)

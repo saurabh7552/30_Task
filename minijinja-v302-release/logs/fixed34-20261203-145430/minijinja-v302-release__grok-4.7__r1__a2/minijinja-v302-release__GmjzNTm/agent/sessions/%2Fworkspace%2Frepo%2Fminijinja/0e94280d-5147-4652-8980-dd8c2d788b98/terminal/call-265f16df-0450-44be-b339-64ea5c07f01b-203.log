@@ -1,0 +1,46 @@
+   --> minijinja/src/functions.rs:259:53
+    |
+258 |             Arc::new(move |state, args| -> Result<Value, Error> {
+    |                            -----
+    |                            |
+    |                            has type `&'1 mut state::State<'_, '_>`
+    |                            has type `&mut state::State<'2, '_>`
+259 |                 f.invoke(ok!(Args::from_values(Some(state), args)), SealedMarker)
+    |                                                     ^^^^^ this usage requires that `'1` must outlive `'2`
+    |
+    = note: requirement occurs because of a mutable reference to `state::State<'_, '_>`
+    = note: mutable references are invariant over their type parameter
+    = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+   --> minijinja/src/functions.rs:259:53
+    |
+258 |             Arc::new(move |state, args| -> Result<Value, Error> {
+    |                            -----
+    |                            |
+    |                            has type `&mut state::State<'2, '_>`
+    |                            has type `&mut state::State<'_, '3>`
+259 |                 f.invoke(ok!(Args::from_values(Some(state), args)), SealedMarker)
+    |                                                     ^^^^^ this usage requires that `'2` must outlive `'3`
+    |
+    = note: requirement occurs because of a mutable reference to `state::State<'_, '_>`
+    = note: mutable references are invariant over their type parameter
+    = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+error: lifetime may not live long enough
+   --> minijinja/src/functions.rs:259:53
+    |
+258 |             Arc::new(move |state, args| -> Result<Value, Error> {
+    |                            -----  ---- has type `&'4 [value::Value]`
+    |                            |
+    |                            has type `&mut state::State<'2, '_>`
+259 |                 f.invoke(ok!(Args::from_values(Some(state), args)), SealedMarker)
+    |                                                     ^^^^^ this usage requires that `'4` must outlive `'2`
+    |
+    = note: requirement occurs because of a mutable reference to `state::State<'_, '_>`
+    = note: mutable references are invariant over their type parameter
+    = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
+
+For more information about this error, try `rustc --explain E0596`.
+warning: `minijinja` (lib) generated 3 warnings
+error: could not compile `minijinja` (lib) due to 4 previous errors; 3 warnings emitted

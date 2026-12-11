@@ -1,0 +1,119 @@
+edited
+changed lines: lines 1118-1131
+--- original
++++ updated
+@@
+-impl<'a> ArgType<'a> for Value {
+-    type Output = Self;
+-
+-    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+-        match value {
+-            Some(value) => Ok(value.clone()),
+-            None => Err(Error::from(ErrorKind::MissingArgument)),
+-        }
+-    }
+-
+-    fn from_value_owned(value: Value) -> Result<Self, Error> {
+-        Ok(value)
+-    }
+-}
++fn reject_kwargs(value: &Value) -> Result<(), Error> {
++    if value.is_kwargs() {
++        Err(Error::new(
++            ErrorKind::InvalidOperation,
++            "cannot convert kwargs to value",
++        ))
++    } else {
++        Ok(())
++    }
++}
++
++impl<'a> ArgType<'a> for Value {
++    type Output = Self;
++
++    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
++        match value {
++            Some(value) => {
++                ok!(reject_kwargs(value));
++                Ok(value.clone())
++            }
++            None => Err(Error::from(ErrorKind::MissingArgument)),
++        }
++    }
++
++    fn from_value_owned(value: Value) -> Result<Self, Error> {
++        ok!(reject_kwargs(&value));
++        Ok(value)
++    }
++}
++
++/// Utility type to accept a value that might be keyword arguments.
++///
++/// [`Value`], `&Value`, `&[Value]` and `Rest<Value>` function arguments reject
++/// the internal keyword-argument map.  Variadic functions that intentionally
++/// capture keyword arguments can use this type instead, which accepts any value
++/// including the keyword-argument map.  It dereferences to the contained
++/// [`Value`] so that `is_kwargs` and similar helpers keep working on it.
++///
++/// ```
++/// # use minijinja::value::{Value, ValueOrKwargs};
++/// # use minijinja::Error;
++/// fn forward(value: ValueOrKwargs) -> Result<Value, Error> {
++///     Ok(value.into_value())
++/// }
++/// ```
++#[derive(Debug, Clone)]
++pub struct ValueOrKwargs(Value);
++
++impl ValueOrKwargs {
++    /// Converts the wrapper back into the contained value.
++    pub fn into_value(self) -> Value {
++        self.0
++    }
++}
++
++impl Deref for ValueOrKwargs {
++    type Target = Value;
++
++    fn deref(&self) -> &Self::Target {
++        &self.0
++    }
++}
++
++impl From<Value> for ValueOrKwargs {
++    fn from(value: Value) -> Self {
++        ValueOrKwargs(value)
++    }
++}
++
++impl From<ValueOrKwargs> for Value {
++    fn from(value: ValueOrKwargs) -> Self {
++        value.0
++    }
++}
++
++impl<'a> ArgType<'a> for ValueOrKwargs {
++    type Output = Self;
++
++    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
++        match value {
++            Some(value) => Ok(ValueOrKwargs(value.clone())),
++            None => Err(Error::from(ErrorKind::MissingArgument)),
++        }
++    }
++
++    fn from_value_owned(value: Value) -> Result<Self, Error> {
++        Ok(ValueOrKwargs(value))
++    }
++}
++
++impl Rest<ValueOrKwargs> {
++    /// Converts the captured arguments back into plain values.
++    ///
++    /// This is useful for variadic forwarding functions that accept
++    /// [`ValueOrKwargs`] to also capture keyword arguments.  The returned
++    /// vector can then be split or forwarded manually.
++    pub fn into_values(self) -> Vec<Value> {
++        self.0.into_iter().map(ValueOrKwargs::into_value).collect()
++    }
++}

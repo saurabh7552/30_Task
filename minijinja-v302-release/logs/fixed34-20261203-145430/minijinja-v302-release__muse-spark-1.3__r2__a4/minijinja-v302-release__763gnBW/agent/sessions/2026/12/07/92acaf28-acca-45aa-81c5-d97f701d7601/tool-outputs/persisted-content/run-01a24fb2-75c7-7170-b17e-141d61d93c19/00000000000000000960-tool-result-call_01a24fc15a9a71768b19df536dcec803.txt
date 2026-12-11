@@ -1,0 +1,302 @@
+Read text file `/workspace/repo/minijinja/src/compiler/lexer.rs`.
+1|use std::borrow::Cow;
+2|use std::ops::ControlFlow;
+3|
+4|use crate::compiler::tokens::{Span, Token};
+5|use crate::error::{Error, ErrorKind};
+6|use crate::syntax::SyntaxConfig;
+7|use crate::utils::{memchr, memstr, unescape};
+8|
+9|/// Internal config struct to control whitespace in the engine.
+10|#[derive(Copy, Clone, Debug, Default)]
+11|pub struct WhitespaceConfig {
+12|    pub keep_trailing_newline: bool,
+13|    pub lstrip_blocks: bool,
+14|    pub trim_blocks: bool,
+15|}
+16|
+17|/// Tokenizes jinja templates.
+18|pub struct Tokenizer<'s> {
+19|    stack: Vec<LexerState>,
+20|    source: &'s str,
+21|    filename: &'s str,
+22|    current_line: u16,
+23|    current_col: u16,
+24|    current_offset: usize,
+25|    trim_leading_whitespace: bool,
+26|    pending_start_marker: Option<(StartMarker, usize)>,
+27|    paren_balance: isize,
+28|    syntax_config: SyntaxConfig,
+29|    ws_config: WhitespaceConfig,
+30|}
+31|
+32|enum LexerState {
+33|    Template,
+34|    Variable,
+35|    Block,
+36|    #[cfg(feature = "custom_syntax")]
+37|    LineStatement,
+38|}
+39|
+40|/// Utility enum that defines a marker.
+41|#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+42|pub enum StartMarker {
+43|    Variable,
+44|    Block,
+45|    Comment,
+46|    #[cfg(feature = "custom_syntax")]
+47|    LineStatement,
+48|    #[cfg(feature = "custom_syntax")]
+49|    LineComment,
+50|}
+51|
+52|/// What ends this block tokenization?
+53|#[derive(Debug, Copy, Clone)]
+54|enum BlockSentinel {
+55|    Variable,
+56|    Block,
+57|    #[cfg(feature = "custom_syntax")]
+58|    LineStatement,
+59|}
+60|
+61|#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+62|enum Whitespace {
+63|    Default,
+64|    Preserve,
+65|    Remove,
+66|}
+67|
+68|impl Whitespace {
+69|    fn from_byte(b: Option<u8>) -> Whitespace {
+70|        match b {
+71|            Some(b'-') => Whitespace::Remove,
+72|            Some(b'+') => Whitespace::Preserve,
+73|            _ => Whitespace::Default,
+74|        }
+75|    }
+76|
+77|    fn len(&self) -> usize {
+78|        match self {
+79|            Whitespace::Default => 0,
+80|            Whitespace::Preserve | Whitespace::Remove => 1,
+81|        }
+82|    }
+83|}
+84|
+85|fn find_start_marker_memchr(a: &str) -> Option<(usize, StartMarker, usize, Whitespace)> {
+86|    let bytes = a.as_bytes();
+87|    let mut offset = 0;
+88|    loop {
+89|        let idx = some!(memchr(&bytes[offset..], b'{'));
+90|        let marker = match bytes.get(offset + idx + 1).copied() {
+91|            Some(b'{') => StartMarker::Variable,
+92|            Some(b'%') => StartMarker::Block,
+93|            Some(b'#') => StartMarker::Comment,
+94|            _ => {
+95|                offset += idx + 1;
+96|                continue;
+97|            }
+98|        };
+99|        let ws = Whitespace::from_byte(bytes.get(offset + idx + 2).copied());
+100|        return Some((offset + idx, marker, 2 + ws.len(), ws));
+101|    }
+102|}
+103|
+104|#[cfg(feature = "custom_syntax")]
+105|fn find_start_marker(
+106|    a: &str,
+107|    offset: usize,
+108|    syntax_config: &SyntaxConfig,
+109|) -> Option<(usize, StartMarker, usize, Whitespace)> {
+110|    // If we have a custom delimiter we need to use the aho-corasick
+111|    // otherwise we can use internal memchr.
+112|    let Some(ref ac) = syntax_config.aho_corasick else {
+113|        return find_start_marker_memchr(&a[offset..]);
+114|    };
+115|
+116|    let bytes = &a.as_bytes()[offset..];
+117|    let mut state = aho_corasick::automaton::OverlappingState::start();
+118|    let mut longest_match = None::<(usize, StartMarker, usize, Whitespace)>;
+119|
+120|    loop {
+121|        ac.find_overlapping(bytes, &mut state);
+122|        let m = match state.get_match() {
+123|            None => break,
+124|            Some(m) => m,
+125|        };
+126|
+127|        let marker = syntax_config.pattern_to_marker(m.pattern());
+128|        let ws = if matches!(marker, StartMarker::LineStatement) {
+129|            let prefix = &a.as_bytes()[..offset + m.start()];
+130|            if matches!(
+131|                prefix
+132|                    .iter()
+133|                    .copied()
+134|                    .rev()
+135|                    .find(|&x| x != b' ' && x != b'\t'),
+136|                None | Some(b'\r') | Some(b'\n')
+137|            ) {
+138|                Whitespace::Default
+139|            } else {
+140|                continue;
+141|            }
+142|        } else {
+143|            Whitespace::from_byte(bytes.get(m.start() + m.len()).copied())
+144|        };
+145|        let new_match = (m.start(), marker, m.len() + ws.len(), ws);
+146|
+147|        if longest_match.as_ref().is_some_and(|x| new_match.0 > x.0) {
+148|            break;
+149|        }
+150|        longest_match = Some(new_match);
+151|    }
+152|
+153|    longest_match
+154|}
+155|
+156|#[cfg(not(feature = "custom_syntax"))]
+157|fn find_start_marker(
+158|    a: &str,
+159|    offset: usize,
+160|    _syntax_config: &SyntaxConfig,
+161|) -> Option<(usize, StartMarker, usize, Whitespace)> {
+162|    find_start_marker_memchr(&a[offset..])
+163|}
+164|
+165|#[cfg(feature = "unicode")]
+166|fn lex_identifier(s: &str) -> usize {
+167|    s.chars()
+168|        .enumerate()
+169|        .map_while(|(idx, c)| {
+170|            let cont = if c == '_' {
+171|                true
+172|            } else if idx == 0 {
+173|                unicode_ident::is_xid_start(c)
+174|            } else {
+175|                unicode_ident::is_xid_continue(c)
+176|            };
+177|            cont.then(|| c.len_utf8())
+178|        })
+179|        .sum::<usize>()
+180|}
+181|
+182|#[cfg(not(feature = "unicode"))]
+183|fn lex_identifier(s: &str) -> usize {
+184|    s.as_bytes()
+185|        .iter()
+186|        .enumerate()
+187|        .take_while(|&(idx, &c)| {
+188|            if c == b'_' {
+189|                true
+190|            } else if idx == 0 {
+191|                c.is_ascii_alphabetic()
+192|            } else {
+193|                c.is_ascii_alphanumeric()
+194|            }
+195|        })
+196|        .count()
+197|}
+198|
+199|fn is_nl(c: char) -> bool {
+200|    c == '\r' || c == '\n'
+201|}
+202|
+203|#[cfg(feature = "custom_syntax")]
+204|fn skip_nl(mut rest: &str) -> (bool, usize) {
+205|    let mut skip = 0;
+206|    let mut was_nl = false;
+207|    if let Some(new_rest) = rest.strip_prefix('\n') {
+208|        rest = new_rest;
+209|        skip += 1;
+210|        was_nl = true;
+211|    }
+212|    if let Some(new_rest) = rest.strip_prefix('\r') {
+213|        rest = new_rest;
+214|        skip += 1;
+215|        was_nl = true;
+216|    }
+217|    (was_nl || rest.is_empty(), skip)
+218|}
+219|
+220|fn lstrip_block(s: &str) -> &str {
+221|    let trimmed = s.trim_end_matches(|x: char| x.is_whitespace() && !is_nl(x));
+222|    if trimmed.is_empty() || trimmed.as_bytes().get(trimmed.len() - 1) == Some(&b'\n') {
+223|        trimmed
+224|    } else {
+225|        s
+226|    }
+227|}
+228|
+229|fn should_lstrip_block(flag: bool, marker: StartMarker, prefix: &str) -> bool {
+230|    if flag && !matches!(marker, StartMarker::Variable) {
+231|        // Only strip if we're at the start of a line
+232|        for c in prefix.chars().rev() {
+233|            if is_nl(c) {
+234|                return true;
+235|            } else if !c.is_whitespace() {
+236|                return false;
+237|            }
+238|        }
+239|        // If we get here, we're at the start of the file
+240|        return true;
+241|    }
+242|    #[cfg(feature = "custom_syntax")]
+243|    {
+244|        if matches!(
+245|            marker,
+246|            StartMarker::LineStatement | StartMarker::LineComment
+247|        ) {
+248|            return true;
+249|        }
+250|    }
+251|    false
+252|}
+253|
+254|fn skip_basic_tag(
+255|    block_str: &str,
+256|    name: &str,
+257|    block_end: &str,
+258|    skip_ws_control: bool,
+259|) -> Option<(usize, Whitespace)> {
+260|    let mut ptr = block_str;
+261|
+262|    if skip_ws_control {
+263|        if let Some(rest) = ptr.strip_prefix(['-', '+']) {
+264|            ptr = rest;
+265|        }
+266|    }
+267|    while let Some(rest) = ptr.strip_prefix(|x: char| x.is_ascii_whitespace()) {
+268|        ptr = rest;
+269|    }
+270|
+271|    ptr = some!(ptr.strip_prefix(name));
+272|
+273|    while let Some(rest) = ptr.strip_prefix(|x: char| x.is_ascii_whitespace()) {
+274|        ptr = rest;
+275|    }
+276|
+277|    let ws = if let Some(rest) = ptr.strip_prefix('-') {
+278|        ptr = rest;
+279|        Whitespace::Remove
+280|    } else if let Some(rest) = ptr.strip_prefix('+') {
+281|        ptr = rest;
+282|        Whitespace::Preserve
+283|    } else {
+284|        Whitespace::Default
+285|    };
+286|
+287|    ptr.strip_prefix(block_end)
+288|        .map(|ptr| (block_str.len() - ptr.len(), ws))
+289|}
+290|
+291|impl<'s> Tokenizer<'s> {
+292|    /// Creates a new tokenizer.
+293|    pub fn new(
+294|        input: &'s str,
+295|        filename: &'s str,
+296|        in_expr: bool,
+297|        syntax_config: SyntaxConfig,
+298|        whitespace_config: WhitespaceConfig,
+299|    ) -> Tokenizer<'s> {
+300|        let mut stack = Vec::with_capacity(8);
+(more lines below)

@@ -1,0 +1,253 @@
+Read text file `/workspace/repo/minijinja/src/value/object.rs`.
+(509 line(s) above)
+510|    ///
+511|    /// #[derive(Debug)]
+512|    /// struct OrderedSet(BTreeSet<usize>);
+513|    ///
+514|    /// impl Object for OrderedSet {
+515|    ///     fn repr(self: &Arc<Self>) -> ObjectRepr {
+516|    ///         ObjectRepr::Iterable
+517|    ///     }
+518|    ///
+519|    ///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+520|    ///         self.mapped_rev_enumerator(|this| {
+521|    ///             Box::new(this.0.iter().cloned().map(Value::from))
+522|    ///         })
+523|    ///     }
+524|    /// }
+525|    /// ```
+526|    fn mapped_rev_enumerator<F>(self: &Arc<Self>, maker: F) -> Enumerator
+527|    where
+528|        F: for<'a> FnOnce(
+529|                &'a Self,
+530|            )
+531|                -> Box<dyn DoubleEndedIterator<Item = Value> + Send + Sync + 'a>
+532|            + Send
+533|            + Sync
+534|            + 'static,
+535|        Self: Sized,
+536|    {
+537|        // Taken from `mapped_enumerator`.
+538|
+539|        struct Iter {
+540|            iter: Box<dyn DoubleEndedIterator<Item = Value> + Send + Sync + 'static>,
+541|            _object: DynObject,
+542|        }
+543|
+544|        impl Iterator for Iter {
+545|            type Item = Value;
+546|
+547|            fn next(&mut self) -> Option<Self::Item> {
+548|                self.iter.next()
+549|            }
+550|
+551|            fn size_hint(&self) -> (usize, Option<usize>) {
+552|                self.iter.size_hint()
+553|            }
+554|        }
+555|
+556|        impl DoubleEndedIterator for Iter {
+557|            fn next_back(&mut self) -> Option<Self::Item> {
+558|                self.iter.next_back()
+559|            }
+560|        }
+561|
+562|        // SAFETY: this is safe because the `Iter` will keep our object alive.
+563|        let iter = unsafe {
+564|            std::mem::transmute::<
+565|                Box<dyn DoubleEndedIterator<Item = _>>,
+566|                Box<dyn DoubleEndedIterator<Item = _> + Send + Sync>,
+567|            >(maker(self))
+568|        };
+569|        let _object = DynObject::new(self.clone());
+570|        Enumerator::RevIter(Box::new(Iter { iter, _object }))
+571|    }
+572|
+573|    /// Creates reversible key-value pair enumeration that projects into the given object.
+574|    ///
+575|    /// It takes a method that is passed a reference to `self` and is expected to
+576|    /// return a [`DoubleEndedIterator`].  This iterator is then wrapped in an
+577|    /// [`Enumerator::RevKeyValueIter`].  This allows one to create an iterator that
+578|    /// borrows out of the object and is reversible.
+579|    ///
+580|    /// # Example
+581|    ///
+582|    /// ```
+583|    /// # use std::collections::BTreeMap;
+584|    /// use std::sync::Arc;
+585|    /// use minijinja::value::{Value, Object, ObjectExt, Enumerator};
+586|    ///
+587|    /// #[derive(Debug)]
+588|    /// struct CustomMap(BTreeMap<usize, i64>);
+589|    ///
+590|    /// impl Object for CustomMap {
+591|    ///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+592|    ///         self.0.get(&key.as_usize()?).copied().map(Value::from)
+593|    ///     }
+594|    ///
+595|    ///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+596|    ///         self.mapped_rev_key_value_enumerator(|this| {
+597|    ///             Box::new(this.0.iter().map(|(&k, &v)| (Value::from(k), Value::from(v))))
+598|    ///         })
+599|    ///     }
+600|    /// }
+601|    /// ```
+602|    fn mapped_rev_key_value_enumerator<F>(self: &Arc<Self>, maker: F) -> Enumerator
+603|    where
+604|        F: for<'a> FnOnce(
+605|                &'a Self,
+606|            )
+607|                -> Box<dyn DoubleEndedIterator<Item = (Value, Value)> + Send + Sync + 'a>
+608|            + Send
+609|            + Sync
+610|            + 'static,
+611|        Self: Sized,
+612|    {
+613|        struct Iter {
+614|            iter: Box<dyn DoubleEndedIterator<Item = (Value, Value)> + Send + Sync + 'static>,
+615|            _object: DynObject,
+616|        }
+617|
+618|        impl Iterator for Iter {
+619|            type Item = (Value, Value);
+620|
+621|            fn next(&mut self) -> Option<Self::Item> {
+622|                self.iter.next()
+623|            }
+624|
+625|            fn size_hint(&self) -> (usize, Option<usize>) {
+626|                self.iter.size_hint()
+627|            }
+628|        }
+629|
+630|        impl DoubleEndedIterator for Iter {
+631|            fn next_back(&mut self) -> Option<Self::Item> {
+632|                self.iter.next_back()
+633|            }
+634|        }
+635|
+636|        // SAFETY: this is safe because the `Iter` will keep our object alive.
+637|        let iter = unsafe {
+638|            std::mem::transmute::<
+639|                Box<dyn DoubleEndedIterator<Item = _>>,
+640|                Box<dyn DoubleEndedIterator<Item = _> + Send + Sync>,
+641|            >(maker(self))
+642|        };
+643|        let _object = DynObject::new(self.clone());
+644|        Enumerator::RevKeyValueIter(Box::new(Iter { iter, _object }))
+645|    }
+646|
+647|    impl_object_helpers!(&Arc<Self>);
+648|}
+649|
+650|impl<T: Object + Send + Sync + 'static> ObjectExt for T {}
+651|
+652|/// Enumerators help define iteration behavior for [`Object`]s.
+653|///
+654|/// When Jinja wants to know the length of an object, if it's empty or
+655|/// not or if it wants to iterate over it, it will ask the [`Object`] to
+656|/// enumerate itself with the [`enumerate`](Object::enumerate) method.  The
+657|/// returned enumerator has enough information so that the object can be
+658|/// iterated over, but it does not necessarily mean that iteration actually
+659|/// starts or that it has the data to yield the right values.
+660|///
+661|/// In fact, you should never inspect an enumerator.  You can create it or
+662|/// forward it.  For actual iteration use [`ObjectExt::try_iter`] etc.
+663|#[non_exhaustive]
+664|pub enum Enumerator {
+665|    /// Marks non enumerable objects.
+666|    ///
+667|    /// Such objects cannot be iterated over, the length is unknown which
+668|    /// means they are not considered empty by the engine.  This is a good
+669|    /// choice for plain objects.
+670|    ///
+671|    /// | Iterable | Length  |
+672|    /// |----------|---------|
+673|    /// | no       | unknown |
+674|    NonEnumerable,
+675|
+676|    /// The empty enumerator.  It yields no elements.
+677|    ///
+678|    /// | Iterable | Length      |
+679|    /// |----------|-------------|
+680|    /// | yes      | known (`0`) |
+681|    Empty,
+682|
+683|    /// A slice of static strings.
+684|    ///
+685|    /// This is a useful enumerator to enumerate the attributes of an
+686|    /// object or the keys in a string hash map.
+687|    ///
+688|    /// | Iterable | Length       |
+689|    /// |----------|--------------|
+690|    /// | yes      | known        |
+691|    Str(&'static [&'static str]),
+692|
+693|    /// A dynamic iterator over values.
+694|    ///
+695|    /// The length is known if the [`Iterator::size_hint`] has matching lower
+696|    /// and upper bounds.  The logic used by the engine is the following:
+697|    ///
+698|    /// ```
+699|    /// # let iter = Some(1).into_iter();
+700|    /// let len = match iter.size_hint() {
+701|    ///     (lower, Some(upper)) if lower == upper => Some(lower),
+702|    ///     _ => None
+703|    /// };
+704|    /// ```
+705|    ///
+706|    /// Because the engine prefers repeatable iteration, it will keep creating
+707|    /// new enumerators every time the iteration should restart.  Sometimes
+708|    /// that might not always be possible (eg: you stream data in) in which
+709|    /// case
+710|    ///
+711|    /// | Iterable | Length          |
+712|    /// |----------|-----------------|
+713|    /// | yes      | sometimes known |
+714|    Iter(Box<dyn Iterator<Item = Value> + Send + Sync>),
+715|
+716|    /// A dynamic iterator over key value pairs.
+717|    ///
+718|    /// This enumerator allows efficient iteration over the items of a mapping in the
+719|    /// contexts where both key and value are required (e.g. `|items` and `|dictsort`
+720|    /// filters).
+721|    ///
+722|    /// Objects with [`ObjectRepr::Map`] are encouraged to return this enumerator if
+723|    /// their iterator naturally yields (key, value) pairs.  Note that it does NOT
+724|    /// change the iteration behavior of the map in the templates, which is to
+725|    /// iterate over keys.  In the context where a value corresponding the key is
+726|    /// also required, the previous `Iter` option would call [`Object::get_value`],
+727|    /// which incurs unnecessary cost of the map lookup.  This enumerator avoids the
+728|    /// cost.
+729|    ///
+730|    /// For [`ObjectRepr::Iterable`], the iteration behavior is consistent with the
+731|    /// `Iter` alternative, i.e. the iteration is over the values, which in this case
+732|    /// is (key, value) pairs.
+733|    ///
+734|    /// | Iterable | Length          |
+735|    /// |----------|-----------------|
+736|    /// | yes      | sometimes known |
+737|    KeyValueIter(Box<dyn Iterator<Item = (Value, Value)> + Send + Sync>),
+738|
+739|    /// Like `Iter` but supports efficient reversing.
+740|    ///
+741|    /// This means that the iterator has to be of type [`DoubleEndedIterator`].
+742|    ///
+743|    /// | Iterable | Length          |
+744|    /// |----------|-----------------|
+745|    /// | yes      | sometimes known |
+746|    RevIter(Box<dyn DoubleEndedIterator<Item = Value> + Send + Sync>),
+747|
+748|    /// Like `KeyValueIter` but supports efficient reversing.
+749|    ///
+750|    /// Similar to `KeyValueIter`, avoids an extra lookup while iterating over the
+751|    /// items of a mapping where both key and value are used.
+752|    ///
+753|    /// | Iterable | Length          |
+754|    /// |----------|-----------------|
+755|    /// | yes      | sometimes known |
+756|    RevKeyValueIter(Box<dyn DoubleEndedIterator<Item = (Value, Value)> + Send + Sync>),
+757|
+758|    /// Indicates sequential iteration.
+759|    ///
+(more lines below)

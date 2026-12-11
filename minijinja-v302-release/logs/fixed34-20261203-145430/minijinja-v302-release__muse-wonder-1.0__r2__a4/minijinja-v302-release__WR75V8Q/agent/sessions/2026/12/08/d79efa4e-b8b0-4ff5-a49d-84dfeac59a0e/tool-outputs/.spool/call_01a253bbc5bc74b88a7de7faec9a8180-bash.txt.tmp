@@ -1,0 +1,141 @@
+use std::collections::BTreeMap;
+
+use insta::assert_snapshot;
+use similar_asserts::assert_eq;
+
+use minijinja::Environment;
+use minijinja::Value;
+
+#[test]
+fn test_basic() {
+    let mut env = Environment::new();
+    env.add_template("test", "{% for x in seq %}[{{ x }}]{% endfor %}")
+        .unwrap();
+    let t = env.get_template("test").unwrap();
+    let mut ctx = BTreeMap::new();
+    ctx.insert("seq", Value::from((0..3).collect::<Vec<_>>()));
+    let rv = t.render(ctx).unwrap();
+    assert_eq!(rv, "[0][1][2]");
+}
+
+#[test]
+fn test_expression() {
+    let env = Environment::new();
+    let expr = env.compile_expression("foo + bar").unwrap();
+    let mut ctx = BTreeMap::new();
+    ctx.insert("foo", 42);
+    ctx.insert("bar", 23);
+    assert_eq!(expr.eval(&ctx).unwrap(), Value::from(65));
+}
+
+#[test]
+#[cfg(feature = "loader")]
+fn test_expression_owned() {
+    let env = Environment::new();
+    let expr: minijinja::Expression<'_, 'static> = env
+        .compile_expression_owned("foo + bar".to_string())
+        .unwrap();
+    let mut ctx = BTreeMap::new();
+    ctx.insert("foo", 42);
+    ctx.insert("bar", 23);
+    assert_eq!(expr.eval(&ctx).unwrap(), Value::from(65));
+}
+
+#[test]
+fn test_trailing_garbage_rejected() {
+            other => rv.push(other),
+        });
+        rv.join("/").into()
+    });
+    let t = env.get_template("x/a/foo.txt").unwrap();
+    assert_eq!(t.render(()).unwrap(), "bar.txt");
+}
+
+#[test]
+fn test_keep_trailing_newlines() {
+    let mut env = Environment::new();
+    env.add_template("foo.txt", "blub\r\n").unwrap();
+    assert_eq!(env.render_str("blub\r\n", ()).unwrap(), "blub");
+
+    env.set_keep_trailing_newline(true);
+    env.add_template("foo_keep.txt", "blub\r\n").unwrap();
+    assert_eq!(
+        env.get_template("foo.txt").unwrap().render(()).unwrap(),
+        "blub"
+    );
+    assert_eq!(
+        env.get_template("foo_keep.txt")
+            .unwrap()
+            .render(())
+            .unwrap(),
+        "blub\r\n"
+    );
+    assert_eq!(env.render_str("blub\r\n", ()).unwrap(), "blub\r\n");
+}
+
+#[test]
+#[cfg(feature = "builtins")]
+fn test_unknown_method_callback() {
+    use minijinja::value::{from_args, ValueKind};
+    use minijinja::{Error, ErrorKind};
+
+    let mut env = Environment::new();
+    env.set_unknown_method_callback(|_state, value, method, args| {
+        if value.kind() == ValueKind::Map && method == "items" {
+            from_args::<()>(args)?;
+            minijinja::filters::items(value)
+        } else {
+            Err(Error::from(ErrorKind::UnknownMethod))
+        }
+    });
+
+    let rv = env.render_str("{{ {'x': 42}.items() }}", ()).unwrap();
+    assert_snapshot!(rv, @r###"[["x", 42]]"###);
+
+    let rv = env
+        .render_str("{{ {'items': 'field', 'x': 42}.items() | length }}", ())
+        .unwrap();
+    assert_eq!(rv, "2");
+
+    let err = env.render_str("{{ [].does_not_exist() }}", ()).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::UnknownMethod);
+    assert_eq!(
+        err.detail(),
+        Some("sequence has no method named does_not_exist")
+    );
+}
+
+#[test]
+fn test_iter() {
+    let mut env = Environment::new();
+    env.add_template("hello", "Hello {{ name }}!").unwrap();
+    env.add_template("goodbye", "Goodbye {{ name }}!").unwrap();
+
+    let mut ctx = BTreeMap::new();
+    ctx.insert("name", Value::from("World"));
+    let renders = env
+        .templates()
+        .map(|(name, tmpl)| (name, tmpl.render(&ctx).unwrap()))
+        .collect::<Vec<_>>();
+
+    assert_eq!(renders.len(), 2);
+    assert!(renders.contains(&("hello", "Hello World!".into())));
+    assert!(renders.contains(&("goodbye", "Goodbye World!".into())));
+}
+#![cfg(feature = "unstable_machinery")]
+use minijinja::machinery::parse;
+
+#[test]
+fn test_parser() {
+    insta::glob!("parser-inputs/*.txt", |path| {
+        let contents = std::fs::read_to_string(path).unwrap();
+        let filename = path.file_name().unwrap().to_str().unwrap();
+        let ast = parse(&contents, filename, Default::default(), Default::default());
+        insta::with_settings!({
+            description => contents.trim_end(),
+            omit_expression => true,
+        }, {
+            insta::assert_debug_snapshot!(&ast);
+        });
+    });
+}

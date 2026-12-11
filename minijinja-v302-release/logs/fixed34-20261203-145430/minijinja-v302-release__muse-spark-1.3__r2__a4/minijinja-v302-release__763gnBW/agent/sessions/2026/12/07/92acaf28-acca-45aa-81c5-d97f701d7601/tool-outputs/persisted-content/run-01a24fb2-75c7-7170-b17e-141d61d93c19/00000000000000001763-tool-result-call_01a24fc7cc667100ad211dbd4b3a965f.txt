@@ -1,0 +1,303 @@
+Read text file `/workspace/repo/minijinja/src/value/ops.rs`.
+(329 line(s) above)
+330|                ErrorKind::InvalidOperation,
+331|                "strings can only be multiplied with integers",
+332|            )
+333|        }));
+334|        if !matches!(s.len().checked_mul(n), Some(len) if len <= MAX_REPEATED_STRING_LEN) {
+335|            return Err(Error::new(
+336|                ErrorKind::InvalidOperation,
+337|                "repeated string is too large",
+338|            ));
+339|        }
+340|        return Ok(Value::from(s.repeat(n)));
+341|    } else if let Some((seq, n)) = lhs
+342|        .as_object()
+343|        .map(|s| (s, rhs))
+344|        .or_else(|| rhs.as_object().map(|s| (s, lhs)))
+345|        .filter(|x| matches!(x.0.repr(), ObjectRepr::Iterable | ObjectRepr::Seq))
+346|    {
+347|        return repeat_iterable(n, seq);
+348|    }
+349|
+350|    match coerce(lhs, rhs, true) {
+351|        Some(CoerceResult::I128(a, b)) => match a.checked_mul(b) {
+352|            Some(val) => Ok(int_as_value(val)),
+353|            None => Err(failed_op(stringify!(*), lhs, rhs)),
+354|        },
+355|        Some(CoerceResult::F64(a, b)) => Ok((a * b).into()),
+356|        _ => Err(impossible_op(stringify!(*), lhs, rhs)),
+357|    }
+358|}
+359|
+360|fn repeat_iterable(n: &Value, seq: &DynObject) -> Result<Value, Error> {
+361|    let n = ok!(n.as_usize().ok_or_else(|| {
+362|        Error::new(
+363|            ErrorKind::InvalidOperation,
+364|            "sequences and iterables can only be multiplied with integers",
+365|        )
+366|    }));
+367|
+368|    let len = ok!(seq.enumerator_len().ok_or_else(|| {
+369|        Error::new(
+370|            ErrorKind::InvalidOperation,
+371|            "cannot repeat unsized iterables",
+372|        )
+373|    }));
+374|
+375|    // This is not optimal.  We only query the enumerator for the length once
+376|    // but we support repeated iteration.  We could both lie about our length
+377|    // here and we could actually deal with an object that changes how much
+378|    // data it returns.  This is not really permissible so we won't try to
+379|    // improve on this here.
+380|    Ok(Value::make_object_iterable(seq.clone(), move |seq| {
+381|        Box::new(LenIterWrap(
+382|            len * n,
+383|            (0..n).flat_map(move |_| {
+384|                seq.try_iter().unwrap_or_else(|| {
+385|                    Box::new(
+386|                        std::iter::repeat(Value::from(Error::new(
+387|                            ErrorKind::InvalidOperation,
+388|                            "iterable did not iterate against expectations",
+389|                        )))
+390|                        .take(len),
+391|                    )
+392|                })
+393|            }),
+394|        ))
+395|    }))
+396|}
+397|
+398|pub fn div(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+399|    fn do_it(lhs: &Value, rhs: &Value) -> Option<Value> {
+400|        let a = some!(as_f64(lhs, true));
+401|        let b = some!(as_f64(rhs, true));
+402|        Some((a / b).into())
+403|    }
+404|    do_it(lhs, rhs).ok_or_else(|| impossible_op("/", lhs, rhs))
+405|}
+406|
+407|pub fn int_div(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+408|    match coerce(lhs, rhs, true) {
+409|        Some(CoerceResult::I128(a, b)) => {
+410|            if b != 0 {
+411|                a.checked_div_euclid(b)
+412|                    .ok_or_else(|| failed_op("//", lhs, rhs))
+413|                    .map(int_as_value)
+414|            } else {
+415|                Err(failed_op("//", lhs, rhs))
+416|            }
+417|        }
+418|        Some(CoerceResult::F64(a, b)) => Ok(a.div_euclid(b).into()),
+419|        _ => Err(impossible_op("//", lhs, rhs)),
+420|    }
+421|}
+422|
+423|/// Implements a binary `pow` operation on values.
+424|pub fn pow(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+425|    match coerce(lhs, rhs, true) {
+426|        Some(CoerceResult::I128(a, b)) => {
+427|            match TryFrom::try_from(b).ok().and_then(|b| a.checked_pow(b)) {
+428|                Some(val) => Ok(int_as_value(val)),
+429|                None => Err(failed_op("**", lhs, rhs)),
+430|            }
+431|        }
+432|        Some(CoerceResult::F64(a, b)) => Ok((a.powf(b)).into()),
+433|        _ => Err(impossible_op("**", lhs, rhs)),
+434|    }
+435|}
+436|
+437|/// Implements an unary `neg` operation on value.
+438|pub fn neg(val: &Value) -> Result<Value, Error> {
+439|    if val.kind() == ValueKind::Number {
+440|        match val.0 {
+441|            ValueRepr::F64(x) => Ok((-x).into()),
+442|            // special case for the largest i128 that can still be
+443|            // represented.
+444|            ValueRepr::U128(x) if x.0 == MIN_I128_AS_POS_U128 => {
+445|                Ok(Value::from(MIN_I128_AS_POS_U128))
+446|            }
+447|            _ => {
+448|                if let Ok(x) = i128::try_from(val.clone()) {
+449|                    x.checked_mul(-1)
+450|                        .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "overflow"))
+451|                        .map(int_as_value)
+452|                } else {
+453|                    Err(Error::from(ErrorKind::InvalidOperation))
+454|                }
+455|            }
+456|        }
+457|    } else {
+458|        Err(Error::from(ErrorKind::InvalidOperation))
+459|    }
+460|}
+461|
+462|/// Attempts a string concatenation.
+463|pub fn string_concat(left: Value, right: &Value) -> Value {
+464|    Value::from(format!("{left}{right}"))
+465|}
+466|
+467|/// Implements a containment operation on values.
+468|pub fn contains(container: &Value, value: &Value) -> Result<Value, Error> {
+469|    // Special case where if the container is undefined, it cannot hold
+470|    // values.  For strict containment checks the vm has a special case.
+471|    if container.is_undefined() {
+472|        return Ok(Value::from(false));
+473|    }
+474|    let rv = if let Some(s) = container.as_str() {
+475|        if let Some(s2) = value.as_str() {
+476|            s.contains(s2)
+477|        } else {
+478|            s.contains(&value.to_string())
+479|        }
+480|    } else if let ValueRepr::Object(ref obj) = container.0 {
+481|        match obj.repr() {
+482|            ObjectRepr::Plain => false,
+483|            ObjectRepr::Map => obj.get_value(value).is_some(),
+484|            ObjectRepr::Seq | ObjectRepr::Iterable => {
+485|                obj.try_iter().into_iter().flatten().any(|v| &v == value)
+486|            }
+487|        }
+488|    } else {
+489|        return Err(Error::new(
+490|            ErrorKind::InvalidOperation,
+491|            "cannot perform a containment check on this value",
+492|        ));
+493|    };
+494|    Ok(Value::from(rv))
+495|}
+496|
+497|#[cfg(test)]
+498|mod tests {
+499|    use super::*;
+500|
+501|    use similar_asserts::assert_eq;
+502|
+503|    #[test]
+504|    fn test_neg() {
+505|        let err = neg(&Value::from(i128::MIN)).unwrap_err();
+506|        assert_eq!(err.to_string(), "invalid operation: overflow");
+507|    }
+508|
+509|    #[test]
+510|    fn test_string_repeat_size_limit() {
+511|        let err = mul(&Value::from("ab"), &Value::from(50_000_001usize)).unwrap_err();
+512|        assert_eq!(
+513|            err.to_string(),
+514|            "invalid operation: repeated string is too large"
+515|        );
+516|
+517|        let err = mul(&Value::from("ab"), &Value::from(usize::MAX)).unwrap_err();
+518|        assert_eq!(
+519|            err.to_string(),
+520|            "invalid operation: repeated string is too large"
+521|        );
+522|    }
+523|
+524|    #[test]
+525|    fn test_adding() {
+526|        let err = add(&Value::from("a"), &Value::from(42)).unwrap_err();
+527|        assert_eq!(
+528|            err.to_string(),
+529|            "invalid operation: tried to use + operator on unsupported types string and number"
+530|        );
+531|
+532|        assert_eq!(
+533|            add(&Value::from(1), &Value::from(2)).unwrap(),
+534|            Value::from(3)
+535|        );
+536|        assert_eq!(
+537|            add(&Value::from("foo"), &Value::from("bar")).unwrap(),
+538|            Value::from("foobar")
+539|        );
+540|
+541|        let err = add(&Value::from(i128::MAX), &Value::from(1)).unwrap_err();
+542|        assert_eq!(
+543|            err.to_string(),
+544|            "invalid operation: unable to calculate 170141183460469231731687303715884105727 + 1"
+545|        );
+546|    }
+547|
+548|    #[test]
+549|    #[cfg_attr(
+550|        target_os = "wasi",
+551|        ignore = "std::thread::Builder::spawn is unsupported on WASI"
+552|    )]
+553|    fn test_repeated_seq_add_does_not_overflow_stack() {
+554|        // Regression test for repeated sequence concatenation, for example a
+555|        // chat-template accumulator `messages = messages + [m]` applied for
+556|        // many turns.  `+` may stay lazy, but must not build an unbounded chain
+557|        // of lazy iterables, otherwise enumerating the result (for example via
+558|        // `{{ messages | length }}` -> `Value::len()`) recurses one native frame
+559|        // per concatenation and overflows the stack.  Run on a small (1 MiB)
+560|        // stack so the regression aborts deterministically rather than
+561|        // depending on the platform default stack size.
+562|        let handle = std::thread::Builder::new()
+563|            .stack_size(1024 * 1024)
+564|            .spawn(|| {
+565|                let n = 5000;
+566|                let mut acc = Value::from(Vec::<Value>::new());
+567|                for i in 0..n {
+568|                    acc = add(&acc, &Value::from(vec![Value::from(i)])).unwrap();
+569|                }
+570|                // The crash path: `|length` -> `Value::len()`.
+571|                assert_eq!(acc.len(), Some(n));
+572|                // Iteration must also work and stay correct.
+573|                assert_eq!(acc.try_iter().unwrap().count(), n);
+574|
+575|                let mut acc = Value::make_iterable(|| (0i64..).take_while(|_| false));
+576|                for i in 0..n {
+577|                    acc = add(&acc, &Value::from(vec![Value::from(i)])).unwrap();
+578|                }
+579|                // Unsized iterables cannot be eagerly materialized to cut off
+580|                // nesting, so iterating the lazy concat object must flatten its
+581|                // own nested concat nodes without recursion.
+582|                assert_eq!(acc.len(), None);
+583|                assert_eq!(acc.try_iter().unwrap().count(), n);
+584|            })
+585|            .unwrap();
+586|        handle.join().unwrap();
+587|    }
+588|
+589|    #[test]
+590|    fn test_sized_iterable_add_stays_lazy() {
+591|        struct CountingIter {
+592|            next_count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+593|            idx: usize,
+594|            len: usize,
+595|        }
+596|
+597|        impl Iterator for CountingIter {
+598|            type Item = Value;
+599|
+600|            fn next(&mut self) -> Option<Self::Item> {
+601|                if self.idx == self.len {
+602|                    return None;
+603|                }
+604|                let idx = self.idx;
+605|                self.idx += 1;
+606|                self.next_count
+607|                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+608|                Some(Value::from(idx as i64))
+609|            }
+610|
+611|            fn size_hint(&self) -> (usize, Option<usize>) {
+612|                let remaining = self.len - self.idx;
+613|                (remaining, Some(remaining))
+614|            }
+615|        }
+616|
+617|        let next_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+618|        let lhs_next_count = next_count.clone();
+619|        let lhs = Value::make_iterable(move || CountingIter {
+620|            next_count: lhs_next_count.clone(),
+621|            idx: 0,
+622|            len: 2,
+623|        });
+624|        let rhs = Value::from(vec![Value::from(2), Value::from(3)]);
+625|
+626|        let res = add(&lhs, &rhs).unwrap();
+627|        assert_eq!(next_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+628|
+629|        // Length remains known without consuming either side.
+(more lines below)

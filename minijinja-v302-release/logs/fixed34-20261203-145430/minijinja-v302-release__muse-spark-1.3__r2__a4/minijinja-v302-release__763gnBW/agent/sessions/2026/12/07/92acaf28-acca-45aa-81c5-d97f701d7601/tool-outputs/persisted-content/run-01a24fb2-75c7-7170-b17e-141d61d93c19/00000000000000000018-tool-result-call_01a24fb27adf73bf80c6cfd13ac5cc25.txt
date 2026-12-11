@@ -1,0 +1,502 @@
+Read text file `/workspace/spec/RELEASE-NOTES.md`.
+1|# MiniJinja 3.0 (from 2.24.0): what changed
+2|
+3|This is the project changelog for MiniJinja 3.0.0, 3.0.1 and 3.0.2 (relative to 2.24.0), with issue references removed, followed by the upstream migration guide. It says what changed, not how. Only the Rust crate `minijinja` is part of this task (the Go, Python, JavaScript and CLI items are listed only for context). The crate lives in `minijinja/`; build and test it from that directory with `cargo test --all-features` (the workspace members next to it are not part of this task).
+4|
+5|# Changelog
+6|
+7|All notable changes to MiniJinja are documented here.
+8|
+9|## 3.0.2
+10|
+11|* Macros and variables starting with an underscore are now private and are no longer exported from imported templates in Rust and Go, matching Jinja2.  They are not visible as attributes of a module imported with `{% import %}`, and `{% from ... import %}` of such a name is a syntax error.  `State::exports` / `State.Exports` no longer return them either, but they can still be retrieved with `lookup`.
+12|* Fixed modules imported with `{% import %}` not being iterable in Go.
+13|* Fixed the `indent` filter indenting blank lines of CRLF text when `blank` is false, in Rust and Go.  A blank line ended up as `"  \r"` instead of `"\r"`, leaving trailing whitespace.
+14|* Fixed the `wordwrap` filter ignoring `break_long_words` when `break_on_hyphens` is `false`. The two arguments are independent in Jinja2, so a word longer than `width` is still broken unless `break_long_words` is `false`.
+15|* Fixed chained integer lookups like `foo.1.0` failing with a syntax error in Rust and Go.  Like in Jinja2, a number right after a dot is now always read as an item index, so `foo.1.0` is `foo[1][0]` instead of `foo` followed by the float `1.0`.
+16|* Fixed `\x` and octal string escapes above `\x7f` producing invalid UTF-8 in Go.  Like in Rust they now produce the code point, so `'\xe9'` is `é`.  Go now also understands the `\b` and `\f` escapes and surrogate pairs written as two `\u` escapes, and rejects a lone surrogate like Rust does.
+17|* Added the `method` argument to the `round` filter for Jinja2 compatibility in Rust and Go.  It takes `common` (the default), `ceil` or `floor`, and both `precision` and `method` can now be passed as keyword arguments.  Integers are now rounded to a negative precision like in Jinja2, so `15|round(-1)` is `20` rather than `15`.
+18|* Fixed Python exceptions leaking into later renders in the Python bindings.  An exception that MiniJinja did not report, for instance one raised by an iterator after a `{% break %}`, was raised in place of the next unrelated error.  Exceptions are now attached to the error that carries them.  Exceptions raised by a loader are also no longer treated as missing templates, so they are no longer ignored by `ignore missing` or skipped by an include with a list of templates.
+19|* The Python package is now also published as free-threaded wheels for Linux, macOS and Windows: a version-specific wheel for CPython 3.14t and an `abi3t` (PEP 803) wheel for CPython 3.15+.
+20|* The Python package metadata includes the readme again, so the PyPI page shows a project description.
+21|
+22|## 3.0.1
+23|
+24|* The Python package is now also published as Pyodide wheels (PEP 783 `pyemscripten` platform tag) for Pyodide 0.29 and 314 so it can be installed with `micropip`.
+25|* The `min` and `max` filters now compare strings case-insensitively by default and accept the `case_sensitive` and `attribute` arguments for Jinja2 compatibility in Rust and Go.  Previously `["b", "P", "n"]|max` returned `n` where Jinja2 returns `P`, and passing either argument failed with too many arguments.
+26|* Added the `default` and `base` arguments to the `int` filter and the `default` argument to the `float` filter for Jinja2 compatibility in Rust and Go.  If a default is given, it is returned for values that cannot be converted and for none instead of failing.  In Go both filters now also reject undefined values with strict undefined behavior like in Rust.
+27|* Fixed the `format` filter ignoring keyword arguments in Go.  Like in Rust they are passed as a trailing mapping and fill `%(name)s` specs.
+28|* Fixed whitespace control, `lstrip_blocks` and the end of line statements in Go only handling ASCII whitespace.  Like in Rust they now handle all Unicode whitespace.  Syntax errors about unexpected characters now show the character rather than its first byte.
+29|
+30|## 3.0.0
+31|
+32|MiniJinja 3 is a major release.  It aligns template behavior and the value
+33|model more closely with Jinja2, makes Serde optional, makes mutable `State` the
+34|canonical way to call back into the engine, adds built-in automatic reloading
+35|of templates, reworks the JavaScript bindings and makes the Python bindings
+36|considerably faster.  Errors involving undefined values and the debug info
+37|shown for errors were improved as well.
+38|
+39|Most projects will need some changes when upgrading.  See `UPDATING.md` for
+40|migration instructions.  The changes below are relative to 2.24.0 and include
+41|everything from the 3.0.0 alpha releases.
+42|
+43|### Breaking Changes
+44|
+45|* Made `serde` optional, explicit and disabled by default.  The rendering APIs, `context!` and `args!` now consume values and convert exclusively through `Into<Value>`.  Serde conversion is requested with the new `value::Serde` wrapper which also replaces `ViaDeserialize` for deserializing function arguments.  `Value::from_serialize` was removed.  The `deserialization` feature was removed and is now part of the `serde` feature.  Disabling the feature fully removes the dependency.
+46|* The `json` feature no longer depends on `serde` and `serde_json`.  The `tojson` filter and JSON auto escaping now use a built-in JSON serializer.  Invalid values now fail the serialization rather than being emitted as `null`.  Floats are formatted like recent versions of `serde_json` do (for instance `1e+16` instead of `1e16`).  The `speedups` feature now uses `zmij` and `itoa` to format numbers in JSON; the output is the same without it.
+47|* Made mutable `State` the canonical path for functions, filters, tests, objects, methods, formatters, unknown method callbacks and nested macro calls.  Read-only typed callbacks can continue to use `&State`; state mutation and dynamic calls now require `&mut State`.  Added typed render-local extensions that persist through includes, blocks and macros.  `State::get_or_set_temp_object` was removed in favor of these extensions.
+48|* Removed Rust APIs deprecated before 3.0: `Template::render_and_return_state`, `Template::render_to_write`, `Template::eval_to_state`, the `Filter`, `Test`, `TestResult` and `ViaDeserialize` aliases, `value::intern` and the no-op `key_interning` feature.  The no-op `loader` feature was also removed; loader APIs remain available unconditionally.
+49|* Moved `format_filter` and `FormatStyle` from the crate root into the new `formatting` module and renamed `format_filter` to `formatting::format`.
+50|* Moved the `trim_blocks`, `lstrip_blocks` and `keep_trailing_newline` settings from `Environment` into `SyntaxConfig`.  Added `SyntaxConfig::to_builder` to modify an existing configuration.  Template introspection via `Template::undeclared_variables` now honors the whitespace settings.  `WhitespaceConfig` was removed from the `unstable_machinery` APIs.
+51|* Removed the `custom_syntax` feature.  Custom delimiters, line statements and line comments are now always available.  The `aho-corasick` dependency was removed; start markers are now found with a simple scan which is as fast or faster and makes building a custom `SyntaxConfig` about 100 times faster.
+52|* Empty end delimiters are now rejected with `ErrorKind::InvalidDelimiter`.
+53|* Changed `AutoEscape::Custom` to hold a `Cow<'static, str>` so custom auto escape formats can be determined at runtime.  `AutoEscape` is no longer `Copy` and `State::auto_escape` now returns a reference.
+54|* Changed `Value` function arguments to reject implicit keyword-argument values.  Variadic functions that intentionally capture them can use `ValueOrKwargs`.
+55|* Added native Rust tuple conversions and `Value::from_pairs`.  Collecting pairs directly into `Value` now creates a sequence of tuples rather than a map.
+56|* Iteration now consistently fails on invalid values that iterators yield to report errors.  Previously only loops did this while filters such as `list`, `join` or `sort`, the `in` operator and serialization processed them like other items.  The new `ValueIter::checked` helper provides the same behavior for custom code.
+57|* `Environment::set_loader` is now generic over the returned source, which can be a `String` or a `TemplateSource`.  Closures that relied on type inference through `.into()` or only return `Ok(None)` need an explicit type.
+58|* Discontinued the `minijinja-autoreload` crate in favor of built-in automatic reloading (see below).
+59|
+60|### Template Behavior
+61|
+62|These changes apply to Rust and Go and therefore also to the Python and
+63|JavaScript bindings.
+64|
+65|* Added first-class tuple literals and public tuple value types.  Tuples now preserve their type through serialization and sequence operations, render like Python tuples, and roundtrip as tuples through the Python bindings.  JavaScript receives evaluated tuples as arrays.
+66|* Changed sequence and map representations to use Python-style string quoting, and changed `tojson` to use Jinja2-compatible separator spacing.
+67|* Changed floor division and modulo to match Jinja2 semantics.
+68|* Changed division by zero to produce an error.
+69|* Changed the `round` filter to use round-half-even semantics and fixed decimal rounding edge cases.
+70|* Changed built-ins to treat booleans as numbers for Jinja2 compatibility.
+71|* Changed the `sequence` test to classify undefined values as sequences.
+72|* Fixed the `upper` and `lower` tests to reject non-strings and handle titlecase characters correctly.
+73|* Fixed the `title` filter treating every ASCII punctuation character as a word boundary.  Words now start after whitespace or one of `-`, `(`, `{`, `[` and `<` as in Jinja2, so `"don't"|title` renders as `Don't` instead of `Don'T`.
+74|* Fixed the precedence of unary minus.  Like in Jinja2, `-foo.bar` now negates `foo.bar` rather than looking up `bar` on `-foo`.
+75|* Fixed the `format` filter accepting undefined values with strict and semi-strict undefined behavior.
+76|* Fixed constant-folded `and` and `or` expressions returning booleans instead of preserving their operands.
+77|* Added support for format precisions beyond Rust's formatter limit.
+78|* Limited repeated sequence sizes to prevent excessive allocations.
+79|* Fixed custom delimiters where a start marker overlaps a longer one (for instance `<%` and `<%%=`) sometimes picking the wrong marker.
+80|
+81|### Features and Improvements
+82|
+83|* Added automatic reloading of individual templates.  Loaders can now return a `TemplateSource` with an up-to-date check in addition to a plain `String`, and the environment re-invokes the loader when a template is looked up that is no longer up to date.  `path_loader` attaches a check based on the file's modification time and size.  Auto reloading is enabled by default and can be disabled with `Environment::set_auto_reload`.  Templates are reloaded through a shared reference so the environment no longer needs to be recreated or guarded by a lock.  The `memo-map` dependency was removed.
+84|* Undefined values now remember where they were created when debug mode is enabled, and errors caused by undefined values report the expression that produced them (for instance `` `user.name` is undefined ``), including where it came from if that was elsewhere.  This adds no memory overhead to values.
+85|* Limited the size of values shown in the referenced variables of debug info in Rust and Go.  Long strings, sequences and maps (such as the environment in the CLI) and deeply nested values are now truncated.
+86|* Improved the selection of referenced variables in debug info in Rust.  Variables referenced before a `with` block or a filtered loop (`{% for x in seq if cond %}`) are no longer omitted when the error happens within or after it, and errors within macros no longer show variables from outside of the macro.  Variables only referenced within the bodies of declared macros are no longer shown.
+87|* Improved the source excerpt in debug info in Rust and Go.  Spans across multiple lines are now underlined on their first line, the marker lines up with tab indented source, and errors without a location no longer point to the first line.  Rendering debug info in Rust no longer panics if the underlying writer fails.
+88|* Reduced the size of the compiled code of `minijinja` by about 14% in a default release build.  Sorting by attribute and `groupby` are roughly twice as fast.
+89|
+90|### Go
+91|
+92|* Changed the MiniJinja-Go module path from `/v2` to `/v3`.
+93|* Added `Environment.SetUnknownMethodCallback`.
+94|* Fixed `loop.changed()` always reporting a change.
+95|* Fixed context values converting whole-number floats into integers.
+96|* Fixed empty iterators being incorrectly treated as non-iterable and truthy.
+97|
+98|### Python Bindings
+99|
+100|* The Python bindings now require Python 3.10 or later.
+101|* Updated PyO3 to 0.29.3 and dropped the deprecated `extension-module` feature.  Building now requires maturin 1.9.4 or later.
+102|* Significantly reduced the overhead of the Python bindings when templates access Python data.  Values are converted without probing for types through exceptions, the shape of Python objects is determined once instead of on every access, attribute names are cached and filters no longer look up whether they want the state on every call.  Renders no longer release the GIL as re-acquiring it for every callback into Python made renders orders of magnitude slower when other Python threads were busy.  On free-threaded Python renders no longer contend on a process wide lock in PyO3 and now scale with the number of threads.  Templates accessing Python data typically render 3 to 10 times faster.
+103|* Fixed deadlocks when an environment is modified while another thread renders from it, or when it is used from within a callback during a render.  Renders now work on a snapshot of the environment and no longer serialize on a shared lock.
+104|* Fixed Python iterators that raise during iteration looping forever.  The error is now raised from the render instead.
+105|* Fixed large Python integers within MiniJinja's native integer range being silently rounded through `f64` conversion.
+106|* Fixed `pass_state` not working on methods invoked from templates.
+107|* Custom auto escape names are no longer leaked.
+108|
+109|### JavaScript Bindings
+110|
+111|The JavaScript bindings were largely rewritten:
+112|
+113|* Exceptions thrown by filters, tests and functions no longer panic and permanently break the environment.  They now fail the render with an error whose `cause` is the original exception.
+114|* Filters may now render from the same environment.  Modifying the environment while it renders raises an error instead of breaking it, and so does setting an invalid `undefinedBehavior`.
+115|* Fixed the spelling of the `semi_strict` undefined behavior (was `semi_strct`).
+116|* Filters, tests and functions now receive keyword arguments as a trailing object.
+117|* Replaced the serde based value conversion.  Plain objects and maps preserve their key order, `Map`, `Set`, `Date`, `BigInt`, `Uint8Array` and typed arrays are supported, and class instances are accessed lazily with methods called on the instance.  Cyclic structures fail with an error instead of overflowing the stack.
+118|* Maps with string keys are returned to JavaScript as plain objects instead of `Map`s, none is returned as `null` and integers outside of the safe range as `BigInt`.  Functions and objects passed in are returned unchanged.
+119|* Added `SafeString` for strings that should not be auto escaped.  Callbacks receive safe strings as `SafeString` and can return them to bypass auto escaping.
+120|* Errors are now raised as `TemplateError` with `kind`, `detail`, `templateName`, `line`, `range` and `templateSource` properties.
+121|* Added `addFunction`, `removeFilter`, `removeTest`, `setAutoEscapeCallback`, `setFinalizer`, `undeclaredVariablesInTemplate` and `undeclaredVariablesInStr` as well as the `syntax` property for custom delimiters and line statements and the `pycompat` property.
+122|* Improved the TypeScript declarations.  Callbacks and contexts are now typed and `Context`, `SyntaxConfig`, `AutoEscape` and `UndefinedBehavior` are exported.
+123|* Callbacks wrapped with `passState` receive a `State` object to look up variables, inspect the template name and auto escape mode, and apply filters and tests.  Callbacks can throw `TemplateError` to fail with a specific error kind.
+124|* Added optional date and time filters (`datetimeformat`, `dateformat`, `timeformat` and `now()`) in `minijinja-js/datetime` which use the native time zone support of the JavaScript runtime.
+125|* Enabled the `rand` contrib feature (`random`, `randrange` and `lipsum`) seeded from `Math.random`.
+126|* Enabled the `urlencode`, `loop_controls` and `unicode` features as well as the `html_entities` and `wordwrap` contrib features to match the Python bindings.
+127|* The context argument of `renderStr`, `renderTemplate`, `renderNamedStr` and `evalExpr` is now optional.
+128|* The npm package is now an ES module with a single wasm build and an `exports` map.  Node.js loads the wasm module synchronously (and supports `require()` on versions with `require(esm)`), browsers, bundlers, Deno and Bun load it with top-level await.  The `minijinja-js/init` entry point allows initializing the module manually.  The `dist/node`, `dist/web` and `dist/bundler` paths are gone.  The package is now about a quarter of its previous size.
+129|* Removed the `fragile` and `serde-wasm-bindgen` dependencies and updated `wasm-bindgen` to 0.2.129.
+130|
+131|### Contrib
+132|
+133|* Switched the date and time filters from `time`/`time-tz` to Jiff.  Custom formats now use `strftime`-style syntax instead of `time` format descriptions.  With the `timezone` feature, time zones are looked up through the system time zone database when available.  The `datetime` feature no longer depends on `serde`.
+134|* Added `minijinja_contrib::rand::set_seed_source` to provide seeds for the random functions on platforms without a source of randomness.
+135|
+136|### CLI
+137|
+138|* The REPL now shows `undefined` for expressions that evaluate to undefined.
+139|* Substantially reduced the dependencies of the CLI.  `clap`, `rustyline` and the `serde` based data format crates were replaced by `argument`, `miniline` and `deser`.  Fig completions are no longer supported.  The minimum supported Rust version of the CLI is now 1.88.
+140|
+141|
+142|
+143|---
+144|
+145|# Updating to MiniJinja 3
+146|
+147|MiniJinja 3 aligns the value model more closely with Jinja2 and makes `serde`
+148|optional.  The changes below may require updates when moving from MiniJinja 2.
+149|
+150|## Removed Deprecated Rust APIs
+151|
+152|APIs deprecated before MiniJinja 3 have been removed:
+153|
+154|* Replace `Template::render_and_return_state` with `Template::render_captured`
+155|  and access the output and state through the returned `Captured` value.
+156|* Replace `Template::render_to_write` with `Template::render_captured_to`.
+157|* Replace `Template::eval_to_state` with `Template::render_captured`. To discard
+158|  output, use `render_captured_to` with `std::io::sink()`.
+159|* Replace the `filters::Filter` and `tests::Test` aliases with
+160|  `functions::Function`, and `tests::TestResult` with `value::FunctionResult`.
+161|* Replace `value::intern` with `Arc::<str>::from`. The no-op `key_interning`
+162|  Cargo feature has also been removed.
+163|* Remove the no-op `loader` Cargo feature from dependency declarations. Loader
+164|  APIs remain available unconditionally.
+165|
+166|## Template Loaders
+167|
+168|`Environment::set_loader` is now generic over the returned source, which can be
+169|a `String` or a `TemplateSource`.  Loaders that return `Ok(Some(string))`
+170|continue to work, but closures that rely on inference through `.into()` or only
+171|ever return `Ok(None)` need an explicit type:
+172|
+173|```rust
+174|// Old
+175|env.set_loader(|name| Ok(Some("...".into())));
+176|env.set_loader(|_| Ok(None));
+177|
+178|// New
+179|env.set_loader(|name| Ok(Some("...".to_string())));
+180|env.set_loader(|_| Ok(None::<String>));
+181|```
+182|
+183|`path_loader` now returns a `TemplateSource` which carries an up-to-date check.
+184|Auto reloading is enabled by default, so templates loaded through `path_loader`
+185|are reloaded individually when they change on disk.  Every template lookup now
+186|performs a `stat` call; to restore the old behavior of loading each template
+187|only once, disable auto reloading (for instance outside of debug builds):
+188|
+189|```rust
+190|let mut env = Environment::new();
+191|env.set_loader(path_loader("templates"));
+192|env.set_auto_reload(cfg!(debug_assertions));
+193|```
+194|
+195|## Removed `minijinja-autoreload`
+196|
+197|The `minijinja-autoreload` crate has been discontinued as reloading templates is
+198|now built into MiniJinja and works through a shared reference.  There is no
+199|more need for a lock or a guard around the environment:
+200|
+201|```rust
+202|// Old
+203|let reloader = AutoReloader::new(|notifier| {
+204|    let mut env = Environment::new();
+205|    env.set_loader(path_loader("templates"));
+206|    notifier.watch_path("templates", true);
+207|    Ok(env)
+208|});
+209|let env = reloader.acquire_env()?;
+210|let tmpl = env.get_template("index.html")?;
+211|
+212|// New
+213|let mut env = Environment::new();
+214|env.set_loader(path_loader("templates"));
+215|let tmpl = env.get_template("index.html")?;
+216|```
+217|
+218|The other features of the crate map as follows:
+219|
+220|* `Notifier::set_callback`: attach a check to the template with
+221|  `TemplateSource::with_uptodate_check` in a custom loader.
+222|* `Notifier::request_reload` and fast reloading: call
+223|  `Environment::clear_templates`, or attach an up-to-date check that observes
+224|  an `AtomicBool` or a counter that you change to request a reload.
+225|* Recreating the entire environment (for instance because globals are loaded
+226|  from a file): keep the environment in an `RwLock<Arc<Environment<'static>>>`
+227|  and replace it when needed.  Renders clone the `Arc` and do not hold the
+228|  lock while rendering:
+229|
+230|```rust
+231|static ENV: RwLock<Option<Arc<Environment<'static>>>> = RwLock::new(None);
+232|
+233|fn get_env() -> Arc<Environment<'static>> {
+234|    ENV.read().unwrap().clone().expect("environment not initialized")
+235|}
+236|
+237|fn reload_env() {
+238|    *ENV.write().unwrap() = Some(Arc::new(create_env()));
+239|}
+240|```
+241|
+242|## Formatting API
+243|
+244|The formatting helper and its style enum are no longer exported from the crate
+245|root. The helper was also renamed from `format_filter` to `format`, since it
+246|supports both the built-in `format` filter and Python-style `str.format()`:
+247|
+248|```rust
+249|// Old
+250|use minijinja::{format_filter, FormatStyle};
+251|
+252|// New
+253|use minijinja::formatting::{format, FormatStyle};
+254|```
+255|
+256|The `formatting` module is available when the `builtins` feature is enabled.
+257|
+258|## Mutable Execution State
+259|
+260|MiniJinja now uses mutable execution state for all dynamic calls.  Registered
+261|functions, filters, and tests can still take `&State` when they only inspect the
+262|render, or take `&mut State` as their first parameter when they need to modify
+263|render-local data or perform nested calls:
+264|
+265|```rust
+266|fn inspect(state: &State, value: Value) -> Value {
+267|    // Shared callbacks continue to work.
+268|    value
+269|}
+270|
+271|fn count(state: &mut State, value: Value) -> Value {
+272|    let calls = state.get_or_insert_extension::<usize>(0);
+273|    *calls += 1;
+274|    value
+275|}
+276|```
+277|
+278|The erased calling APIs now have a single mutable path.  Update custom
+279|`Object::call` and `Object::call_method` implementations, as well as direct
+280|`Value::call` and `Value::call_method` invocations, to pass `&mut State`.
+281|`State::call_macro`, `State::apply_filter`, and `State::perform_test` likewise
+282|require mutable state.  With `Captured`, use `with_state_mut`:
+283|
+284|```rust
+285|let mut captured = template.render_captured(context)?;
+286|let result = captured.with_state_mut(|state| state.call_macro("render", &[]))?;
+287|```
+288|
+289|State mutation no longer uses interior mutability.  `State::set_temp` now
+290|requires `&mut State`, and `State::get_or_set_temp_object` was removed.  Replace
+291|object temps with `get_extension`, `get_extension_mut`, or
+292|`get_or_insert_extension`, which provide render-local typed Rust storage without
+293|wrapping data in `Value` or a mutex.  Named temps remain available for data that
+294|needs to be represented as a `Value`.  Extensions persist through includes,
+295|blocks, and macro calls.
+296|
+297|Custom formatters and unknown-method callbacks now receive `&mut State` so they
+298|can use the same mutable facilities.
+299|
+300|## Whitespace Settings
+301|
+302|The `trim_blocks`, `lstrip_blocks` and `keep_trailing_newline` settings moved
+303|from `Environment` into the `SyntaxConfig`.  The syntax config builder,
+304|`Environment::set_syntax` and `Environment::syntax` are now always available:
+305|
+306|```rust
+307|// Old
+308|env.set_trim_blocks(true);
+309|env.set_lstrip_blocks(true);
+310|env.set_keep_trailing_newline(true);
+311|
+312|// New
+313|use minijinja::syntax::SyntaxConfig;
+314|
+315|env.set_syntax(
+316|    SyntaxConfig::builder()
+317|        .trim_blocks(true)
+318|        .lstrip_blocks(true)
+319|        .keep_trailing_newline(true)
+320|        .build()
+321|        .unwrap(),
+322|);
+323|```
+324|
+325|To change a single setting while retaining the rest of the current
+326|configuration, use `SyntaxConfig::to_builder`:
+327|
+328|```rust
+329|let syntax = env.syntax().to_builder().trim_blocks(true).build().unwrap();
+330|env.set_syntax(syntax);
+331|```
+332|
+333|The getters moved as well: use `env.syntax().trim_blocks()` instead of
+334|`env.trim_blocks()`.  Note that setting a syntax config that was created
+335|with `SyntaxConfig::builder()` also resets the whitespace settings to their
+336|defaults.
+337|
+338|For users of the `unstable_machinery` feature, `WhitespaceConfig` was removed
+339|and `parse` and `tokenize` no longer take a separate whitespace config.
+340|
+341|## Custom Syntax Always Available
+342|
+343|The `custom_syntax` feature was removed.  Custom delimiters, line statements
+344|and line comments are now always available and no longer pull in the
+345|`aho-corasick` dependency.  Remove `"custom_syntax"` from the features of
+346|`minijinja` in your `Cargo.toml`.
+347|
+348|## Custom Auto Escaping
+349|
+350|`AutoEscape::Custom` now holds a `Cow<'static, str>` instead of a
+351|`&'static str`.  This permits custom formats with names determined at runtime
+352|without leaking strings.  As a result `AutoEscape` no longer implements `Copy`
+353|and `State::auto_escape` returns `&AutoEscape`:
+354|
+355|```rust
+356|// Old
+357|env.set_auto_escape_callback(|_| AutoEscape::Custom("latex"));
+358|match state.auto_escape() {
+359|    AutoEscape::Custom("latex") => { /* ... */ }
+360|    _ => { /* ... */ }
+361|}
+362|
+363|// New
+364|env.set_auto_escape_callback(|_| AutoEscape::Custom("latex".into()));
+365|match state.auto_escape() {
+366|    AutoEscape::Custom(name) if name == "latex" => { /* ... */ }
+367|    _ => { /* ... */ }
+368|}
+369|```
+370|
+371|## Go Module Path
+372|
+373|MiniJinja-Go now uses the major-version module path
+374|`github.com/mitsuhiko/minijinja/minijinja-go/v3`.  Update Go imports from `/v2`
+375|to `/v3`.  Its tuple values and collection rendering follow the same new
+376|semantics described below.  Most other changes of this document do not apply
+377|to the Go implementation.
+378|
+379|## Optional and Explicit Serde Support
+380|
+381|The `serde` feature now controls the `serde` dependency and is disabled by
+382|default.  You can enable it explicitly if you need to use the Serde based
+383|conversions but it might be unnecessary for most users.  The main rendering
+384|APIs, `context!`, and `args!` now convert values through `Into<Value>` rather
+385|than using Serde.
+386|
+387|The `deserialization` feature was removed and folded into `serde`.  Replace
+388|`features = ["deserialization"]` with `features = ["serde"]`.  The `json`
+389|feature no longer enables `serde`: `tojson` and JSON auto escaping use a
+390|built-in serializer.  If you relied on `json` to enable Serde support you need
+391|to enable the `serde` feature explicitly.
+392|
+393|Serde conversion must be requested with the `minijinja::value::Serde` wrapper:
+394|
+395|```rust
+396|use minijinja::value::{Serde, Value};
+397|
+398|let value = Value::from(Serde(&custom_data));
+399|let output = template.render(Serde(&custom_context))?;
+400|let context = minijinja::context!(data => Serde(&custom_data));
+401|```
+402|
+403|The same wrapper deserializes function arguments into Rust types:
+404|
+405|```rust
+406|use minijinja::value::Serde;
+407|
+408|fn dirname(path: Serde<std::path::PathBuf>) -> String {
+409|    path.display().to_string()
+410|}
+411|```
+412|
+413|The new `Serde` type replaces the former `ViaDeserialize` argument wrapper.
+414|
+415|`Value::from_serialize` has been removed. Replace it with the explicit `Serde`
+416|wrapper:
+417|
+418|```rust
+419|// Old
+420|let value = Value::from_serialize(&custom_data);
+421|
+422|// New
+423|let value = Value::from(Serde(&custom_data));
+424|```
+425|
+426|The `Serde` wrapper is unavailable when the `serde` feature is disabled.
+427|
+428|`context!` and `args!` consume expressions passed through native conversions via
+429|`Value::from`.  You can pass a reference where a supported native value should
+430|be cloned, or use `Serde(&value)` for borrowed Serde data.
+431|
+432|Collecting an iterator into `Value` now always creates a sequence, including
+433|when the items are tuples.  Use `Value::from_pairs(iter)` to explicitly create a
+434|map from key-value pairs.
+435|
+436|## Tuples
+437|
+438|Tuple literals now produce a distinct `Tuple` value instead of a `Vec<Value>`.
+439|Code that downcast tuple expressions to `Vec<Value>` must downcast to `Tuple` or
+440|use the generic sequence APIs.  Tuples still report `ValueKind::Seq` and support
+441|normal sequence iteration and indexing.
+442|
+443|Rust tuples passed through `Value::from` or explicit Serde conversion are also
+444|preserved as tuples.  Tuple concatenation, repetition, and slicing return tuples,
+445|while combining a list and a tuple with `+` is an error as it is in Python.
+446|
+447|For the Python bindings, Python tuples now remain tuples.  The JavaScript
+448|binding represents evaluated tuples as arrays while retaining tuple rendering
+449|inside templates.
+450|
+451|## Value Rendering
+452|
+453|Debug representations of strings, sequences, and maps now use Python-style
+454|quoting.  This primarily changes nested rendering from double quotes to single
+455|quotes where possible.  The `tojson` filter now inserts spaces after commas and
+456|colons to match Jinja2's default `json.dumps` output as this divergence has
+457|caused some unnecessary failures in conformity tests that some people use.
+458|
+459|## Template Behavior
+460|
+461|A number of operators, filters and tests now follow Jinja2 more closely.  These
+462|changes apply to Rust and Go and therefore also to the Python and JavaScript
+463|bindings.  Templates that relied on the old behavior render differently:
+464|
+465|* Floor division (`//`) and modulo (`%`) now use Python's flooring semantics
+466|  instead of Euclidean division.  The result only differs for negative
+467|  divisors: `7 // -2` is now `-4` (was `-3`) and `7 % -2` is now `-1` (was
+468|  `1`).
+469|* Division by zero is now an error for `/`, `//` and `%` alike.  Previously
+470|  float division produced `inf` or `nan` (for instance `1 / 0`).
+471|* The `round` filter rounds half to even like Python: `2.5|round` is now
+472|  `2.0` (was `3.0`) and `0.125|round(2)` is `0.12`.
+473|* Booleans are treated as numbers by built-ins: `true is number` is now true
+474|  and `sum` accepts booleans (`[true, true]|sum` is `2`).
+475|* `undefined is sequence` is now true, as `Undefined` is iterable in Jinja2.
+476|* The `upper` and `lower` tests ignore uncased characters and require at least
+477|  one cased character: `'FOO 1' is upper` is now true while `'' is upper`
+478|  is false.  Non-strings are no longer converted to strings and always fail
+479|  the test.
+480|* The `title` filter only starts new words after whitespace and `-`, `(`,
+481|  `{`, `[` and `<`, so `"don't"|title` renders as `Don't` (was `Don'T`).
+482|* Unary minus applies to the whole postfix expression: `-foo.bar` negates
+483|  `foo.bar` instead of looking up `bar` on `-foo`.  Filters and tests still
+484|  apply to the negated value (`-1|abs` is `1`).
+485|* Repeating a sequence (`[1] * n`) fails if the result would exceed 100
+486|  million items, matching the existing limit on repeated strings.
+487|* With strict and semi-strict undefined behavior the `format` filter no longer
+488|  accepts undefined values.
+489|
+490|## Iteration and Invalid Values
+491|
+492|Iterators can report failures by yielding invalid values (for instance a
+493|Python iterator that raises).  Previously only `{% for %}` loops checked for
+494|these while filters such as `list`, `join` or `sort`, the `in` operator,
+495|unpacking and serialization treated them like regular items.  All of these now
+496|fail with the original error.  If you consume `Value::try_iter` in your own
+497|filters or functions, use `ValueIter::checked` to get the same behavior:
+498|
+499|```rust
+500|let mut items = Vec::new();
+(more lines below)

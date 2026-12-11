@@ -1,0 +1,333 @@
+Read text file `/workspace/repo/minijinja/src/value/object.rs`.
+(179 line(s) above)
+180|    /// Given a key, looks up the associated value.
+181|    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+182|        let _ = key;
+183|        None
+184|    }
+185|
+186|    /// Given a string key, looks up the associated value.
+187|    ///
+188|    /// By default this creates a temporary value and calls [`get_value`](Self::get_value).
+189|    /// Implementors can override this to avoid temporary allocations for common
+190|    /// string-key lookups.
+191|    fn get_value_by_str(self: &Arc<Self>, key: &str) -> Option<Value> {
+192|        self.get_value(&Value::from(key))
+193|    }
+194|
+195|    /// Enumerates the object.
+196|    ///
+197|    /// The engine uses the returned enumerator to implement iteration and
+198|    /// the size information of an object.  For more information see
+199|    /// [`Enumerator`].  The default implementation returns `Empty` for
+200|    /// all object representations other than [`ObjectRepr::Plain`] which
+201|    /// default to `NonEnumerable`.
+202|    ///
+203|    /// When wrapping other objects you might want to consider using
+204|    /// [`ObjectExt::mapped_enumerator`] and [`ObjectExt::mapped_rev_enumerator`].
+205|    fn enumerate(self: &Arc<Self>) -> Enumerator {
+206|        match self.repr() {
+207|            ObjectRepr::Plain => Enumerator::NonEnumerable,
+208|            ObjectRepr::Iterable | ObjectRepr::Map | ObjectRepr::Seq => Enumerator::Empty,
+209|        }
+210|    }
+211|
+212|    /// Returns the length of the enumerator.
+213|    ///
+214|    /// By default the length is taken by calling [`enumerate`](Self::enumerate) and
+215|    /// inspecting the [`Enumerator`].  This means that in order to determine
+216|    /// the length, an iteration is started.  If you think this is a problem for your
+217|    /// uses, you can manually implement this.  This might for instance be
+218|    /// needed if your type can only be iterated over once.
+219|    fn enumerator_len(self: &Arc<Self>) -> Option<usize> {
+220|        self.enumerate().query_len()
+221|    }
+222|
+223|    /// Returns `true` if this object is considered true for if conditions.
+224|    ///
+225|    /// The default implementation checks if the [`enumerator_len`](Self::enumerator_len)
+226|    /// is not `Some(0)` which is the recommended behavior for objects.
+227|    fn is_true(self: &Arc<Self>) -> bool {
+228|        self.enumerator_len() != Some(0)
+229|    }
+230|
+231|    /// The engine calls this to invoke the object itself.
+232|    ///
+233|    /// The default implementation returns an
+234|    /// [`InvalidOperation`](crate::ErrorKind::InvalidOperation) error.
+235|    fn call(self: &Arc<Self>, state: &State<'_, '_>, args: &[Value]) -> Result<Value, Error> {
+236|        let (_, _) = (state, args);
+237|        Err(Error::new(
+238|            ErrorKind::InvalidOperation,
+239|            "object is not callable",
+240|        ))
+241|    }
+242|
+243|    /// The engine calls this to invoke a method on the object.
+244|    ///
+245|    /// The default implementation returns an
+246|    /// [`UnknownMethod`](crate::ErrorKind::UnknownMethod) error.  When this error
+247|    /// is returned the engine will invoke the
+248|    /// [`unknown_method_callback`](crate::Environment::set_unknown_method_callback) of
+249|    /// the environment.
+250|    fn call_method(
+251|        self: &Arc<Self>,
+252|        state: &State<'_, '_>,
+253|        method: &str,
+254|        args: &[Value],
+255|    ) -> Result<Value, Error> {
+256|        let (_, _, _) = (state, method, args);
+257|        Err(Error::from(ErrorKind::UnknownMethod))
+258|    }
+259|
+260|    /// Custom comparison of this object against another object of the same type.
+261|    ///
+262|    /// This must return either `None` or `Some(Ordering)`.  When implemented this
+263|    /// must guarantee a total ordering as otherwise sort functions will crash.
+264|    /// This will only compare against other objects of the same type, not
+265|    /// anything else.  Objects of different types are given an absolute
+266|    /// ordering outside the scope of this method.
+267|    ///
+268|    /// The requirement is that an implementer downcasts the other [`DynObject`]
+269|    /// to itself, and it that cannot be accomplished `None` must be returned.
+270|    ///
+271|    /// ```rust
+272|    /// # use std::sync::Arc;
+273|    /// # use std::cmp::Ordering;
+274|    /// # use minijinja::value::{DynObject, Object};
+275|    /// # #[derive(Debug)]
+276|    /// # struct Thing { num: u32 };
+277|    /// impl Object for Thing {
+278|    ///     fn custom_cmp(self: &Arc<Self>, other: &DynObject) -> Option<Ordering> {
+279|    ///         let other = other.downcast_ref::<Self>()?;
+280|    ///         Some(self.num.cmp(&other.num))
+281|    ///     }
+282|    /// }
+283|    /// ```
+284|    fn custom_cmp(self: &Arc<Self>, other: &DynObject) -> Option<Ordering> {
+285|        let _ = other;
+286|        None
+287|    }
+288|
+289|    /// Formats the object for stringification.
+290|    ///
+291|    /// The default implementation is specific to the behavior of
+292|    /// [`repr`](Self::repr) and usually does not need modification.
+293|    fn render(self: &Arc<Self>, f: &mut fmt::Formatter<'_>) -> fmt::Result
+294|    where
+295|        Self: Sized + 'static,
+296|    {
+297|        match self.repr() {
+298|            ObjectRepr::Map => {
+299|                let mut dbg = f.debug_map();
+300|                for (key, value) in self.try_iter_pairs().into_iter().flatten() {
+301|                    dbg.entry(&key, &value);
+302|                }
+303|                dbg.finish()
+304|            }
+305|            // for either sequences or iterables, a length is needed, otherwise we
+306|            // don't want to risk iteration during printing and fall back to the
+307|            // debug print.
+308|            ObjectRepr::Seq | ObjectRepr::Iterable if self.enumerator_len().is_some() => {
+309|                let mut dbg = f.debug_list();
+310|                for value in self.try_iter().into_iter().flatten() {
+311|                    dbg.entry(&value);
+312|                }
+313|                dbg.finish()
+314|            }
+315|            _ => {
+316|                write!(f, "{self:?}")
+317|            }
+318|        }
+319|    }
+320|}
+321|
+322|macro_rules! impl_object_helpers {
+323|    ($vis:vis $self_ty: ty) => {
+324|        /// Iterates over this object.
+325|        ///
+326|        /// If this returns `None` then the default object iteration as defined by
+327|        /// the object's `enumeration` is used.
+328|        $vis fn try_iter(self: $self_ty) -> Option<Box<dyn Iterator<Item = Value> + Send + Sync>>
+329|        where
+330|            Self: 'static,
+331|        {
+332|            match self.enumerate() {
+333|                Enumerator::NonEnumerable => None,
+334|                Enumerator::Empty => Some(Box::new(None::<Value>.into_iter())),
+335|                Enumerator::Seq(l) => {
+336|                    let self_clone = self.clone();
+337|                    Some(Box::new((0..l).map(move |idx| {
+338|                        self_clone.get_value(&Value::from(idx)).unwrap_or_default()
+339|                    })))
+340|                }
+341|                Enumerator::Iter(iter) => Some(iter),
+342|                Enumerator::KeyValueIter(iter) => {
+343|                    if let ObjectRepr::Map = self.repr() {
+344|                        Some(Box::new(iter.map(|(key, _)| key)))
+345|                    } else {
+346|                        Some(Box::new(iter.map(|(key, val)| [key, val].into())))
+347|                    }
+348|                }
+349|                Enumerator::RevIter(iter) => Some(Box::new(iter)),
+350|                Enumerator::RevKeyValueIter(iter) => {
+351|                    if let ObjectRepr::Map = self.repr() {
+352|                        Some(Box::new(iter.map(|(key, _)| key)))
+353|                    } else {
+354|                        Some(Box::new(iter.map(|(key, val)| [key, val].into())))
+355|                    }
+356|                }
+357|                Enumerator::Str(s) => Some(Box::new(s.iter().copied().map(Value::from))),
+358|                Enumerator::Values(v) => Some(Box::new(v.into_iter())),
+359|            }
+360|        }
+361|
+362|        /// Iterate over key and value at once.
+363|        $vis fn try_iter_pairs(
+364|            self: $self_ty,
+365|        ) -> Option<Box<dyn Iterator<Item = (Value, Value)> + Send + Sync>> {
+366|            if let ObjectRepr::Map = self.repr() {
+367|                match self.enumerate() {
+368|                    Enumerator::KeyValueIter(iter) => Some(iter),
+369|                    Enumerator::RevKeyValueIter(iter) => Some(Box::new(iter)),
+370|                    _ => {
+371|                        let iter = some!(self.try_iter());
+372|                        let self_clone = self.clone();
+373|                        Some(Box::new(iter.map(move |key| {
+374|                            let value = self_clone.get_value(&key).unwrap_or_default();
+375|                            (key, value)
+376|                        })))
+377|                    }
+378|                }
+379|            } else {
+380|                let iter = some!(self.try_iter());
+381|                Some(Box::new(iter.enumerate().map(move |(idx, item)| {
+382|                    (Value::from(idx), item)
+383|                })))
+384|            }
+385|        }
+386|    };
+387|}
+388|
+389|/// Provides utility methods for working with objects.
+390|pub trait ObjectExt: Object + Send + Sync + 'static {
+391|    /// Creates a new iterator enumeration that projects into the given object.
+392|    ///
+393|    /// It takes a method that is passed a reference to `self` and is expected
+394|    /// to return an [`Iterator`].  This iterator is then wrapped in an
+395|    /// [`Enumerator::Iter`].  This allows one to create an iterator that borrows
+396|    /// out of the object.
+397|    ///
+398|    /// # Example
+399|    ///
+400|    /// ```
+401|    /// # use std::collections::HashSet;
+402|    /// use std::sync::Arc;
+403|    /// use minijinja::value::{Value, Object, ObjectRepr, ObjectExt, Enumerator};
+404|    ///
+405|    /// #[derive(Debug)]
+406|    /// struct CustomSet(HashSet<usize>);
+407|    ///
+408|    /// impl Object for CustomSet {
+409|    ///     fn repr(self: &Arc<Self>) -> ObjectRepr {
+410|    ///         ObjectRepr::Iterable
+411|    ///     }
+412|    ///
+413|    ///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+414|    ///         self.mapped_enumerator(|this| {
+415|    ///             Box::new(this.0.iter().copied().map(Value::from))
+416|    ///         })
+417|    ///     }
+418|    /// }
+419|    /// ```
+420|    fn mapped_enumerator<F>(self: &Arc<Self>, maker: F) -> Enumerator
+421|    where
+422|        F: for<'a> FnOnce(&'a Self) -> Box<dyn Iterator<Item = Value> + Send + Sync + 'a>
+423|            + Send
+424|            + Sync
+425|            + 'static,
+426|        Self: Sized,
+427|    {
+428|        mapped_enumerator(self, maker)
+429|    }
+430|
+431|    /// Creates a new key-value pair enumerator that projects into the given object.
+432|    ///
+433|    /// It takes a method that is passed a reference to `self` and is expected to
+434|    /// return an [`Iterator`].  This iterator is then wrapped in an
+435|    /// [`Enumerator::KeyValueIter`].  This allows one to create an iterator that
+436|    /// borrows out of the object.
+437|    ///
+438|    /// # Example
+439|    ///
+440|    /// ```
+441|    /// # use std::collections::HashMap;
+442|    /// use std::sync::Arc;
+443|    /// use minijinja::value::{Value, Object, ObjectExt, Enumerator};
+444|    ///
+445|    /// #[derive(Debug)]
+446|    /// struct CustomMap(HashMap<usize, i64>);
+447|    ///
+448|    /// impl Object for CustomMap {
+449|    ///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+450|    ///         self.0.get(&key.as_usize()?).copied().map(Value::from)
+451|    ///     }
+452|    ///
+453|    ///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+454|    ///         self.mapped_key_value_enumerator(|this| {
+455|    ///             Box::new(this.0.iter().map(|(&k, &v)| (Value::from(k), Value::from(v))))
+456|    ///         })
+457|    ///     }
+458|    /// }
+459|    /// ```
+460|    fn mapped_key_value_enumerator<F>(self: &Arc<Self>, maker: F) -> Enumerator
+461|    where
+462|        F: for<'a> FnOnce(&'a Self) -> Box<dyn Iterator<Item = (Value, Value)> + Send + Sync + 'a>
+463|            + Send
+464|            + Sync
+465|            + 'static,
+466|        Self: Sized,
+467|    {
+468|        struct Iter {
+469|            iter: Box<dyn Iterator<Item = (Value, Value)> + Send + Sync + 'static>,
+470|            _object: DynObject,
+471|        }
+472|
+473|        impl Iterator for Iter {
+474|            type Item = (Value, Value);
+475|
+476|            fn next(&mut self) -> Option<Self::Item> {
+477|                self.iter.next()
+478|            }
+479|
+480|            fn size_hint(&self) -> (usize, Option<usize>) {
+481|                self.iter.size_hint()
+482|            }
+483|        }
+484|
+485|        // SAFETY: this is safe because the object is kept alive by the iter
+486|        let iter = unsafe {
+487|            std::mem::transmute::<
+488|                Box<dyn Iterator<Item = _>>,
+489|                Box<dyn Iterator<Item = _> + Send + Sync>,
+490|            >(maker(self))
+491|        };
+492|        let _object = DynObject::new(self.clone());
+493|        Enumerator::KeyValueIter(Box::new(Iter { iter, _object }))
+494|    }
+495|
+496|    /// Creates a new reversible iterator enumeration that projects into the given object.
+497|    ///
+498|    /// It takes a method that is passed a reference to `self` and is expected
+499|    /// to return a [`DoubleEndedIterator`].  This iterator is then wrapped in an
+500|    /// [`Enumerator::RevIter`].  This allows one to create an iterator that borrows
+501|    /// out of the object and is reversible.
+502|    ///
+503|    /// # Example
+504|    ///
+505|    /// ```
+506|    /// # use std::collections::BTreeSet;
+507|    /// use std::sync::Arc;
+508|    /// use std::ops::Range;
+509|    /// use minijinja::value::{Value, Object, ObjectExt, ObjectRepr, Enumerator};
+(more lines below)

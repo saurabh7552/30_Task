@@ -1,0 +1,714 @@
+Read text file `/workspace/repo/minijinja/src/compiler/parser.rs`.
+(699 line(s) above)
+700|        Ok(args)
+701|    }
+702|
+703|    fn parse_primary(&mut self) -> Result<ast::Expr<'a>, Error> {
+704|        with_recursion_guard!(self, self.parse_primary_impl())
+705|    }
+706|
+707|    fn parse_primary_impl(&mut self) -> Result<ast::Expr<'a>, Error> {
+708|        let (token, span) = expect_token!(self, "expression");
+709|        macro_rules! const_val {
+710|            ($expr:expr) => {
+711|                make_const(Value::from($expr), self.stream.expand_span(span))
+712|            };
+713|        }
+714|
+715|        match token {
+716|            Token::Ident("true" | "True") => Ok(const_val!(true)),
+717|            Token::Ident("false" | "False") => Ok(const_val!(false)),
+718|            Token::Ident("none" | "None") => Ok(const_val!(())),
+719|            Token::Ident(name) => Ok(ast::Expr::Var(Spanned::new(ast::Var { id: name }, span))),
+720|            Token::Str(val)
+721|                if !matches!(
+722|                    self.stream.current(),
+723|                    Ok(Some((Token::Str(_), _) | (Token::String(_), _)))
+724|                ) =>
+725|            {
+726|                Ok(const_val!(val))
+727|            }
+728|            Token::Str(_) | Token::String(_) => {
+729|                let mut buf = match token {
+730|                    Token::Str(s) => s.to_owned(),
+731|                    Token::String(s) => s.into_string(),
+732|                    _ => unreachable!(),
+733|                };
+734|                loop {
+735|                    match ok!(self.stream.current()) {
+736|                        Some((Token::Str(s), _)) => buf.push_str(s),
+737|                        Some((Token::String(s), _)) => buf.push_str(s),
+738|                        _ => break,
+739|                    }
+740|                    ok!(self.stream.next());
+741|                }
+742|                Ok(const_val!(buf))
+743|            }
+744|            Token::Int(val) => Ok(const_val!(val)),
+745|            Token::Int128(val) => Ok(const_val!(*val)),
+746|            Token::Float(val) => Ok(const_val!(val)),
+747|            Token::ParenOpen => self.parse_tuple_or_expression(span),
+748|            Token::BracketOpen => self.parse_list_expr(span),
+749|            Token::BraceOpen => self.parse_map_expr(span),
+750|            token => syntax_error!("unexpected {}", token),
+751|        }
+752|    }
+753|
+754|    fn parse_list_expr(&mut self, span: Span) -> Result<ast::Expr<'a>, Error> {
+755|        let mut items = Vec::with_capacity(4);
+756|        loop {
+757|            if skip_token!(self, Token::BracketClose) {
+758|                break;
+759|            }
+760|            if !items.is_empty() {
+761|                expect_token!(self, Token::Comma, "`,`");
+762|                if skip_token!(self, Token::BracketClose) {
+763|                    break;
+764|                }
+765|            }
+766|            items.push(ok!(self.parse_expr()));
+767|        }
+768|        Ok(ast::Expr::List(Spanned::new(
+769|            ast::List { items },
+770|            self.stream.expand_span(span),
+771|        )))
+772|    }
+773|
+774|    fn parse_map_expr(&mut self, span: Span) -> Result<ast::Expr<'a>, Error> {
+775|        let mut keys = Vec::with_capacity(4);
+776|        let mut values = Vec::with_capacity(4);
+777|        loop {
+778|            if skip_token!(self, Token::BraceClose) {
+779|                break;
+780|            }
+781|            if !keys.is_empty() {
+782|                expect_token!(self, Token::Comma, "`,`");
+783|                if skip_token!(self, Token::BraceClose) {
+784|                    break;
+785|                }
+786|            }
+787|            keys.push(ok!(self.parse_expr()));
+788|            expect_token!(self, Token::Colon, "`:`");
+789|            values.push(ok!(self.parse_expr()));
+790|        }
+791|        Ok(ast::Expr::Map(Spanned::new(
+792|            ast::Map { keys, values },
+793|            self.stream.expand_span(span),
+794|        )))
+795|    }
+796|
+797|    fn parse_tuple_or_expression(&mut self, span: Span) -> Result<ast::Expr<'a>, Error> {
+798|        // MiniJinja does not really have tuples, but it treats the tuple
+799|        // syntax the same as lists.
+800|        if skip_token!(self, Token::ParenClose) {
+801|            return Ok(ast::Expr::List(Spanned::new(
+802|                ast::List { items: vec![] },
+803|                self.stream.expand_span(span),
+804|            )));
+805|        }
+806|        let mut expr = ok!(self.parse_expr());
+807|        if matches_token!(self, Token::Comma) {
+808|            let mut items = vec![expr];
+809|            loop {
+810|                if skip_token!(self, Token::ParenClose) {
+811|                    break;
+812|                }
+813|                expect_token!(self, Token::Comma, "`,`");
+814|                if skip_token!(self, Token::ParenClose) {
+815|                    break;
+816|                }
+817|                items.push(ok!(self.parse_expr()));
+818|            }
+819|            expr = ast::Expr::List(Spanned::new(
+820|                ast::List { items },
+821|                self.stream.expand_span(span),
+822|            ));
+823|        } else {
+824|            expect_token!(self, Token::ParenClose, "`)`");
+825|        }
+826|        Ok(expr)
+827|    }
+828|
+829|    fn parse_expr(&mut self) -> Result<ast::Expr<'a>, Error> {
+830|        with_recursion_guard!(self, self.parse_ifexpr())
+831|    }
+832|
+833|    fn parse_expr_noif(&mut self) -> Result<ast::Expr<'a>, Error> {
+834|        self.parse_or()
+835|    }
+836|
+837|    fn parse_stmt(&mut self) -> Result<ast::Stmt<'a>, Error> {
+838|        with_recursion_guard!(self, self.parse_stmt_unprotected())
+839|    }
+840|
+841|    fn parse_stmt_unprotected(&mut self) -> Result<ast::Stmt<'a>, Error> {
+842|        let (token, span) = expect_token!(self, "block keyword");
+843|
+844|        macro_rules! respan {
+845|            ($expr:expr) => {
+846|                Spanned::new($expr, self.stream.expand_span(span))
+847|            };
+848|        }
+849|
+850|        let ident = match token {
+851|            Token::Ident(ident) => ident,
+852|            token => syntax_error!("unknown {}, expected statement", token),
+853|        };
+854|
+855|        Ok(match ident {
+856|            "for" => ast::Stmt::ForLoop(respan!(ok!(self.parse_for_stmt()))),
+857|            "if" => ast::Stmt::IfCond(respan!(ok!(self.parse_if_cond()))),
+858|            "with" => ast::Stmt::WithBlock(respan!(ok!(self.parse_with_block()))),
+859|            "set" => match ok!(self.parse_set()) {
+860|                SetParseResult::Set(rv) => ast::Stmt::Set(respan!(rv)),
+861|                SetParseResult::SetBlock(rv) => ast::Stmt::SetBlock(respan!(rv)),
+862|            },
+863|            "autoescape" => ast::Stmt::AutoEscape(respan!(ok!(self.parse_auto_escape()))),
+864|            "filter" => ast::Stmt::FilterBlock(respan!(ok!(self.parse_filter_block()))),
+865|            #[cfg(feature = "multi_template")]
+866|            "block" => ast::Stmt::Block(respan!(ok!(self.parse_block()))),
+867|            #[cfg(feature = "multi_template")]
+868|            "extends" => ast::Stmt::Extends(respan!(ok!(self.parse_extends()))),
+869|            #[cfg(feature = "multi_template")]
+870|            "include" => ast::Stmt::Include(respan!(ok!(self.parse_include()))),
+871|            #[cfg(feature = "multi_template")]
+872|            "import" => ast::Stmt::Import(respan!(ok!(self.parse_import()))),
+873|            #[cfg(feature = "multi_template")]
+874|            "from" => ast::Stmt::FromImport(respan!(ok!(self.parse_from_import()))),
+875|            #[cfg(feature = "macros")]
+876|            "macro" => ast::Stmt::Macro(respan!(ok!(self.parse_macro()))),
+877|            #[cfg(feature = "macros")]
+878|            "call" => ast::Stmt::CallBlock(respan!(ok!(self.parse_call_block()))),
+879|            #[cfg(feature = "loop_controls")]
+880|            "continue" => {
+881|                if !self.in_loop {
+882|                    syntax_error!("'continue' must be placed inside a loop");
+883|                }
+884|                ast::Stmt::Continue(respan!(ast::Continue))
+885|            }
+886|            #[cfg(feature = "loop_controls")]
+887|            "break" => {
+888|                if !self.in_loop {
+889|                    syntax_error!("'break' must be placed inside a loop");
+890|                }
+891|                ast::Stmt::Break(respan!(ast::Break))
+892|            }
+893|            "do" => ast::Stmt::Do(respan!(ok!(self.parse_do()))),
+894|            name => syntax_error!("unknown statement {}", name),
+895|        })
+896|    }
+897|
+898|    fn parse_assign_name(&mut self, dotted: bool) -> Result<ast::Expr<'a>, Error> {
+899|        let (id, span) = expect_token!(self, Token::Ident(name) => name, "identifier");
+900|        if RESERVED_NAMES.contains(&id) {
+901|            syntax_error!("cannot assign to reserved variable name {}", id);
+902|        }
+903|        let mut rv = ast::Expr::Var(ast::Spanned::new(ast::Var { id }, span));
+904|        if dotted {
+905|            while skip_token!(self, Token::Dot) {
+906|                let (attr, span) = expect_token!(self, Token::Ident(name) => name, "identifier");
+907|                rv = ast::Expr::GetAttr(ast::Spanned::new(
+908|                    ast::GetAttr {
+909|                        expr: rv,
+910|                        name: attr,
+911|                    },
+912|                    span,
+913|                ));
+914|            }
+915|        }
+916|        Ok(rv)
+917|    }
+918|
+919|    fn parse_assignment(&mut self, dotted: bool) -> Result<ast::Expr<'a>, Error> {
+920|        let span = self.stream.current_span();
+921|        let mut items = Vec::with_capacity(2);
+922|        let mut is_tuple = false;
+923|
+924|        loop {
+925|            if !items.is_empty() {
+926|                expect_token!(self, Token::Comma, "`,`");
+927|            }
+928|            if matches_token!(
+929|                self,
+930|                Token::ParenClose | Token::VariableEnd | Token::BlockEnd | Token::Ident("in")
+931|            ) {
+932|                break;
+933|            }
+934|            items.push(if skip_token!(self, Token::ParenOpen) {
+935|                let rv = ok!(self.parse_assignment(dotted));
+936|                expect_token!(self, Token::ParenClose, "`)`");
+937|                rv
+938|            } else {
+939|                ok!(self.parse_assign_name(dotted))
+940|            });
+941|            if matches_token!(self, Token::Comma) {
+942|                is_tuple = true;
+943|            } else {
+944|                break;
+945|            }
+946|        }
+947|
+948|        if !is_tuple && items.len() == 1 {
+949|            Ok(items.into_iter().next().unwrap())
+950|        } else {
+951|            Ok(ast::Expr::List(Spanned::new(
+952|                ast::List { items },
+953|                self.stream.expand_span(span),
+954|            )))
+955|        }
+956|    }
+957|
+958|    fn parse_for_stmt(&mut self) -> Result<ast::ForLoop<'a>, Error> {
+959|        let old_in_loop = std::mem::replace(&mut self.in_loop, true);
+960|        let target = ok!(self.parse_assignment(false));
+961|        expect_token!(self, Token::Ident("in"), "in");
+962|        let iter = ok!(self.parse_expr_noif());
+963|        let filter_expr = if skip_token!(self, Token::Ident("if")) {
+964|            Some(ok!(self.parse_expr()))
+965|        } else {
+966|            None
+967|        };
+968|        let recursive = skip_token!(self, Token::Ident("recursive"));
+969|        expect_token!(self, Token::BlockEnd, "end of block");
+970|        let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endfor" | "else"))));
+971|        let else_body = if skip_token!(self, Token::Ident("else")) {
+972|            expect_token!(self, Token::BlockEnd, "end of block");
+973|            ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endfor"))))
+974|        } else {
+975|            Vec::new()
+976|        };
+977|        ok!(self.stream.next());
+978|        self.in_loop = old_in_loop;
+979|        Ok(ast::ForLoop {
+980|            target,
+981|            iter,
+982|            filter_expr,
+983|            recursive,
+984|            body,
+985|            else_body,
+986|        })
+987|    }
+988|
+989|    fn parse_if_cond(&mut self) -> Result<ast::IfCond<'a>, Error> {
+990|        let expr = ok!(self.parse_expr_noif());
+991|        expect_token!(self, Token::BlockEnd, "end of block");
+992|        let true_body =
+993|            ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endif" | "else" | "elif"))));
+994|        let false_body = match ok!(self.stream.next()) {
+995|            Some((Token::Ident("else"), _)) => {
+996|                expect_token!(self, Token::BlockEnd, "end of block");
+997|                let rv = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endif"))));
+998|                ok!(self.stream.next());
+999|                rv
+1000|            }
+1001|            Some((Token::Ident("elif"), span)) => vec![ast::Stmt::IfCond(Spanned::new(
+1002|                ok!(self.parse_if_cond()),
+1003|                self.stream.expand_span(span),
+1004|            ))],
+1005|            _ => Vec::new(),
+1006|        };
+1007|
+1008|        Ok(ast::IfCond {
+1009|            expr,
+1010|            true_body,
+1011|            false_body,
+1012|        })
+1013|    }
+1014|
+1015|    fn parse_with_block(&mut self) -> Result<ast::WithBlock<'a>, Error> {
+1016|        let mut assignments = Vec::with_capacity(2);
+1017|
+1018|        while !matches_token!(self, Token::BlockEnd) {
+1019|            if !assignments.is_empty() {
+1020|                expect_token!(self, Token::Comma, "comma");
+1021|            }
+1022|            let target = if skip_token!(self, Token::ParenOpen) {
+1023|                let assign = ok!(self.parse_assignment(false));
+1024|                expect_token!(self, Token::ParenClose, "`)`");
+1025|                assign
+1026|            } else {
+1027|                ok!(self.parse_assign_name(false))
+1028|            };
+1029|            expect_token!(self, Token::Assign, "assignment operator");
+1030|            let expr = ok!(self.parse_expr());
+1031|            assignments.push((target, expr));
+1032|        }
+1033|
+1034|        expect_token!(self, Token::BlockEnd, "end of block");
+1035|        let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endwith"))));
+1036|        ok!(self.stream.next());
+1037|        Ok(ast::WithBlock { assignments, body })
+1038|    }
+1039|
+1040|    fn parse_set(&mut self) -> Result<SetParseResult<'a>, Error> {
+1041|        let target = ok!(self.parse_assignment(true));
+1042|
+1043|        if matches_token!(self, Token::BlockEnd | Token::Pipe) {
+1044|            let filter = if skip_token!(self, Token::Pipe) {
+1045|                Some(ok!(self.parse_filter_chain()))
+1046|            } else {
+1047|                None
+1048|            };
+1049|            expect_token!(self, Token::BlockEnd, "end of block");
+1050|            let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endset"))));
+1051|            ok!(self.stream.next());
+1052|            Ok(SetParseResult::SetBlock(ast::SetBlock {
+1053|                target,
+1054|                filter,
+1055|                body,
+1056|            }))
+1057|        } else {
+1058|            expect_token!(self, Token::Assign, "assignment operator");
+1059|
+1060|            // Parse RHS - single expression or comma-separated tuple
+1061|            let expr = ok!(self.parse_expr());
+1062|            let expr = if skip_token!(self, Token::Comma) {
+1063|                let span = self.stream.current_span();
+1064|                let mut items = vec![expr];
+1065|                loop {
+1066|                    if matches_token!(self, Token::BlockEnd) {
+1067|                        break;
+1068|                    }
+1069|                    items.push(ok!(self.parse_expr()));
+1070|                    if !skip_token!(self, Token::Comma) {
+1071|                        break;
+1072|                    }
+1073|                }
+1074|                ast::Expr::List(Spanned::new(
+1075|                    ast::List { items },
+1076|                    self.stream.expand_span(span),
+1077|                ))
+1078|            } else {
+1079|                expr
+1080|            };
+1081|
+1082|            Ok(SetParseResult::Set(ast::Set { target, expr }))
+1083|        }
+1084|    }
+1085|
+1086|    #[cfg(feature = "multi_template")]
+1087|    fn parse_block(&mut self) -> Result<ast::Block<'a>, Error> {
+1088|        if self.in_macro {
+1089|            syntax_error!("block tags in macros are not allowed");
+1090|        }
+1091|        let old_in_loop = std::mem::replace(&mut self.in_loop, false);
+1092|        let (name, _) = expect_token!(self, Token::Ident(name) => name, "identifier");
+1093|        if matches_token!(self, Token::Ident("scoped")) {
+1094|            ok!(self.stream.next());
+1095|        }
+1096|        let required = if matches_token!(self, Token::Ident("required")) {
+1097|            ok!(self.stream.next());
+1098|            true
+1099|        } else {
+1100|            false
+1101|        };
+1102|        if !self.blocks.insert(name) {
+1103|            syntax_error!("block '{}' defined twice", name);
+1104|        }
+1105|
+1106|        expect_token!(self, Token::BlockEnd, "end of block");
+1107|        let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endblock"))));
+1108|        ok!(self.stream.next());
+1109|
+1110|        if required
+1111|            && !body.iter().all(|stmt| match stmt {
+1112|                ast::Stmt::EmitRaw(raw) => raw.raw.trim().is_empty(),
+1113|                _ => false,
+1114|            })
+1115|        {
+1116|            syntax_error!("Required blocks can only contain comments or whitespace");
+1117|        }
+1118|
+1119|        if let Some((Token::Ident(trailing_name), _)) = ok!(self.stream.current()) {
+1120|            if *trailing_name != name {
+1121|                syntax_error!(
+1122|                    "mismatching name on block. Got `{}`, expected `{}`",
+1123|                    *trailing_name,
+1124|                    name
+1125|                );
+1126|            }
+1127|            ok!(self.stream.next());
+1128|        }
+1129|        self.in_loop = old_in_loop;
+1130|
+1131|        Ok(ast::Block {
+1132|            name,
+1133|            required,
+1134|            body,
+1135|        })
+1136|    }
+1137|    fn parse_auto_escape(&mut self) -> Result<ast::AutoEscape<'a>, Error> {
+1138|        let enabled = ok!(self.parse_expr());
+1139|        expect_token!(self, Token::BlockEnd, "end of block");
+1140|        let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endautoescape"))));
+1141|        ok!(self.stream.next());
+1142|        Ok(ast::AutoEscape { enabled, body })
+1143|    }
+1144|
+1145|    fn parse_filter_chain(&mut self) -> Result<ast::Expr<'a>, Error> {
+1146|        let mut filter = None;
+1147|
+1148|        while !matches_token!(self, Token::BlockEnd) {
+1149|            if filter.is_some() {
+1150|                expect_token!(self, Token::Pipe, "`|`");
+1151|            }
+1152|            let (name, span) = ok!(self.parse_filter_test_name());
+1153|            let args = if matches_token!(self, Token::ParenOpen) {
+1154|                ok!(self.parse_args())
+1155|            } else {
+1156|                Vec::new()
+1157|            };
+1158|            filter = Some(ast::Expr::Filter(Spanned::new(
+1159|                ast::Filter {
+1160|                    name,
+1161|                    expr: filter,
+1162|                    args,
+1163|                },
+1164|                self.stream.expand_span(span),
+1165|            )));
+1166|        }
+1167|
+1168|        filter.ok_or_else(|| syntax_error(Cow::Borrowed("expected a filter")))
+1169|    }
+1170|
+1171|    fn parse_filter_block(&mut self) -> Result<ast::FilterBlock<'a>, Error> {
+1172|        let filter = ok!(self.parse_filter_chain());
+1173|        expect_token!(self, Token::BlockEnd, "end of block");
+1174|        let body = ok!(self.subparse(&|tok| matches!(tok, Token::Ident("endfilter"))));
+1175|        ok!(self.stream.next());
+1176|        Ok(ast::FilterBlock { filter, body })
+1177|    }
+1178|
+1179|    #[cfg(feature = "multi_template")]
+1180|    fn parse_extends(&mut self) -> Result<ast::Extends<'a>, Error> {
+1181|        let name = ok!(self.parse_expr());
+1182|        Ok(ast::Extends { name })
+1183|    }
+1184|
+1185|    #[cfg(feature = "multi_template")]
+1186|    fn parse_include(&mut self) -> Result<ast::Include<'a>, Error> {
+1187|        let name = ok!(self.parse_expr());
+1188|        let skipped_context = ok!(self.skip_context_marker());
+1189|
+1190|        let ignore_missing = if skip_token!(self, Token::Ident("ignore")) {
+1191|            expect_token!(self, Token::Ident("missing"), "missing keyword");
+1192|            if !skipped_context {
+1193|                ok!(self.skip_context_marker());
+1194|            }
+1195|            true
+1196|        } else {
+1197|            false
+1198|        };
+1199|        Ok(ast::Include {
+1200|            name,
+1201|            ignore_missing,
+1202|        })
+1203|    }
+1204|
+1205|    #[cfg(feature = "multi_template")]
+1206|    fn parse_import(&mut self) -> Result<ast::Import<'a>, Error> {
+1207|        let expr = ok!(self.parse_expr());
+1208|        expect_token!(self, Token::Ident("as"), "as");
+1209|        let name = ok!(self.parse_expr());
+1210|        ok!(self.skip_context_marker());
+1211|        Ok(ast::Import { expr, name })
+1212|    }
+1213|
+1214|    #[cfg(feature = "multi_template")]
+1215|    fn parse_from_import(&mut self) -> Result<ast::FromImport<'a>, Error> {
+1216|        let expr = ok!(self.parse_expr());
+1217|        let mut names = Vec::with_capacity(4);
+1218|        expect_token!(self, Token::Ident("import"), "import");
+1219|        loop {
+1220|            if ok!(self.skip_context_marker()) || matches_token!(self, Token::BlockEnd) {
+1221|                break;
+1222|            }
+1223|            if !names.is_empty() {
+1224|                expect_token!(self, Token::Comma, "`,`");
+1225|            }
+1226|            if ok!(self.skip_context_marker()) || matches_token!(self, Token::BlockEnd) {
+1227|                break;
+1228|            }
+1229|            let name = ok!(self.parse_assign_name(false));
+1230|            let alias = if skip_token!(self, Token::Ident("as")) {
+1231|                Some(ok!(self.parse_assign_name(false)))
+1232|            } else {
+1233|                None
+1234|            };
+1235|            names.push((name, alias));
+1236|        }
+1237|        Ok(ast::FromImport { expr, names })
+1238|    }
+1239|
+1240|    #[cfg(feature = "multi_template")]
+1241|    fn skip_context_marker(&mut self) -> Result<bool, Error> {
+1242|        // with/without context is without meaning in MiniJinja, but for syntax
+1243|        // copatibility it's supported.
+1244|        if skip_token!(self, Token::Ident("with") | Token::Ident("without")) {
+1245|            expect_token!(self, Token::Ident("context"), "context");
+1246|            Ok(true)
+1247|        } else {
+1248|            Ok(false)
+1249|        }
+1250|    }
+1251|
+1252|    #[cfg(feature = "macros")]
+1253|    fn parse_macro_args_and_defaults(
+1254|        &mut self,
+1255|        args: &mut Vec<ast::Expr<'a>>,
+1256|        defaults: &mut Vec<ast::Expr<'a>>,
+1257|    ) -> Result<(), Error> {
+1258|        loop {
+1259|            if skip_token!(self, Token::ParenClose) {
+1260|                break;
+1261|            }
+1262|            if !args.is_empty() {
+1263|                expect_token!(self, Token::Comma, "`,`");
+1264|                if skip_token!(self, Token::ParenClose) {
+1265|                    break;
+1266|                }
+1267|            }
+1268|            args.push(ok!(self.parse_assign_name(false)));
+1269|            if skip_token!(self, Token::Assign) {
+1270|                defaults.push(ok!(self.parse_expr()));
+1271|            } else if !defaults.is_empty() {
+1272|                expect_token!(self, Token::Assign, "`=`");
+1273|            }
+1274|        }
+1275|        Ok(())
+1276|    }
+1277|
+1278|    #[cfg(feature = "macros")]
+1279|    fn parse_macro_or_call_block_body(
+1280|        &mut self,
+1281|        args: Vec<ast::Expr<'a>>,
+1282|        defaults: Vec<ast::Expr<'a>>,
+1283|        name: Option<&'a str>,
+1284|    ) -> Result<ast::Macro<'a>, Error> {
+1285|        expect_token!(self, Token::BlockEnd, "end of block");
+1286|        let old_in_loop = std::mem::replace(&mut self.in_loop, false);
+1287|        let old_in_macro = std::mem::replace(&mut self.in_macro, true);
+1288|        let body = ok!(self.subparse(&|tok| match tok {
+1289|            Token::Ident("endmacro") if name.is_some() => true,
+1290|            Token::Ident("endcall") if name.is_none() => true,
+1291|            _ => false,
+1292|        }));
+1293|        self.in_macro = old_in_macro;
+1294|        self.in_loop = old_in_loop;
+1295|        ok!(self.stream.next());
+1296|        Ok(ast::Macro {
+1297|            name: name.unwrap_or("caller"),
+1298|            args,
+1299|            defaults,
+1300|            body,
+1301|        })
+1302|    }
+1303|
+1304|    #[cfg(feature = "macros")]
+1305|    fn parse_macro(&mut self) -> Result<ast::Macro<'a>, Error> {
+1306|        let (name, _) = expect_token!(self, Token::Ident(name) => name, "identifier");
+1307|        expect_token!(self, Token::ParenOpen, "`(`");
+1308|        let mut args = Vec::with_capacity(4);
+1309|        let mut defaults = Vec::with_capacity(4);
+1310|        ok!(self.parse_macro_args_and_defaults(&mut args, &mut defaults));
+1311|        self.parse_macro_or_call_block_body(args, defaults, Some(name))
+1312|    }
+1313|
+1314|    #[cfg(feature = "macros")]
+1315|    fn parse_call_block(&mut self) -> Result<ast::CallBlock<'a>, Error> {
+1316|        let span = self.stream.last_span();
+1317|        let mut args = Vec::with_capacity(4);
+1318|        let mut defaults = Vec::with_capacity(4);
+1319|        if skip_token!(self, Token::ParenOpen) {
+1320|            ok!(self.parse_macro_args_and_defaults(&mut args, &mut defaults));
+1321|        }
+1322|        let call = match ok!(self.parse_expr()) {
+1323|            ast::Expr::Call(call) => call,
+1324|            expr => syntax_error!(
+1325|                "expected call expression in call block, got {}",
+1326|                expr.description()
+1327|            ),
+1328|        };
+1329|        let macro_decl = ok!(self.parse_macro_or_call_block_body(args, defaults, None));
+1330|        Ok(ast::CallBlock {
+1331|            call,
+1332|            macro_decl: Spanned::new(macro_decl, self.stream.expand_span(span)),
+1333|        })
+1334|    }
+1335|
+1336|    fn parse_do(&mut self) -> Result<ast::Do<'a>, Error> {
+1337|        let call = match ok!(self.parse_expr()) {
+1338|            ast::Expr::Call(call) => call,
+1339|            expr => syntax_error!(
+1340|                "expected call expression in call block, got {}",
+1341|                expr.description()
+1342|            ),
+1343|        };
+1344|        Ok(ast::Do { call })
+1345|    }
+1346|
+1347|    fn subparse(
+1348|        &mut self,
+1349|        end_check: &dyn Fn(&Token) -> bool,
+1350|    ) -> Result<Vec<ast::Stmt<'a>>, Error> {
+1351|        let mut rv = Vec::with_capacity(16);
+1352|        while let Some((token, span)) = ok!(self.stream.next()) {
+1353|            match token {
+1354|                Token::TemplateData(raw) => {
+1355|                    rv.push(ast::Stmt::EmitRaw(Spanned::new(ast::EmitRaw { raw }, span)))
+1356|                }
+1357|                Token::VariableStart => {
+1358|                    let expr = ok!(self.parse_expr());
+1359|                    rv.push(ast::Stmt::EmitExpr(Spanned::new(
+1360|                        ast::EmitExpr { expr },
+1361|                        self.stream.expand_span(span),
+1362|                    )));
+1363|                    expect_token!(self, Token::VariableEnd, "end of variable block");
+1364|                }
+1365|                Token::BlockStart => {
+1366|                    let (tok, _span) = match ok!(self.stream.current()) {
+1367|                        Some(rv) => rv,
+1368|                        None => syntax_error!("unexpected end of input, expected keyword"),
+1369|                    };
+1370|                    if end_check(tok) {
+1371|                        return Ok(rv);
+1372|                    }
+1373|                    rv.push(ok!(self.parse_stmt()));
+1374|                    expect_token!(self, Token::BlockEnd, "end of block");
+1375|                }
+1376|                _ => unreachable!("lexer produced garbage"),
+1377|            }
+1378|        }
+1379|        Ok(rv)
+1380|    }
+1381|
+1382|    #[inline]
+1383|    fn attach_location_to_error(&mut self, mut err: Error) -> Error {
+1384|        if err.line().is_none() {
+1385|            err.set_filename_and_span(self.filename(), self.stream.last_span())
+1386|        }
+1387|        err
+1388|    }
+1389|}
+1390|
+1391|/// Parses a template.
+1392|pub fn parse<'source>(
+1393|    source: &'source str,
+1394|    filename: &'source str,
+1395|    syntax_config: SyntaxConfig,
+1396|    whitespace_config: WhitespaceConfig,
+1397|) -> Result<ast::Stmt<'source>, Error> {
+1398|    Parser::new(source, filename, false, syntax_config, whitespace_config).parse()
+1399|}
+1400|
+1401|/// Parses a standalone expression.
+1402|pub fn parse_expr(source: &str) -> Result<ast::Expr<'_>, Error> {
+1403|    Parser::new(
+1404|        source,
+1405|        "<expression>",
+1406|        true,
+1407|        Default::default(),
+1408|        Default::default(),
+1409|    )
+1410|    .parse_standalone_expr()
+(more lines below)

@@ -1,0 +1,301 @@
+Read text file `/workspace/repo/minijinja/src/syntax.rs`.
+(929 line(s) above)
+930|//!
+931|//! By default, MiniJinja also removes trailing newlines.  To keep single trailing newlines,
+932|//! configure MiniJinja to [`keep_trailing_newline`](crate::Environment::set_keep_trailing_newline).
+933|
+934|#[cfg(feature = "custom_syntax")]
+935|mod imp {
+936|    use crate::compiler::lexer::StartMarker;
+937|    use crate::error::{Error, ErrorKind};
+938|    use aho_corasick::{AhoCorasick, PatternID};
+939|    use std::borrow::Cow;
+940|    use std::sync::{Arc, OnceLock};
+941|
+942|    #[derive(Debug, PartialEq, Clone)]
+943|    pub(crate) struct Delims {
+944|        block_start: Cow<'static, str>,
+945|        block_end: Cow<'static, str>,
+946|        variable_start: Cow<'static, str>,
+947|        variable_end: Cow<'static, str>,
+948|        comment_start: Cow<'static, str>,
+949|        comment_end: Cow<'static, str>,
+950|        line_statement_prefix: Cow<'static, str>,
+951|        line_comment_prefix: Cow<'static, str>,
+952|    }
+953|
+954|    const DEFAULT_DELIMS: Delims = Delims {
+955|        block_start: Cow::Borrowed("{%"),
+956|        block_end: Cow::Borrowed("%}"),
+957|        variable_start: Cow::Borrowed("{{"),
+958|        variable_end: Cow::Borrowed("}}"),
+959|        comment_start: Cow::Borrowed("{#"),
+960|        comment_end: Cow::Borrowed("#}"),
+961|        line_statement_prefix: Cow::Borrowed(""),
+962|        line_comment_prefix: Cow::Borrowed(""),
+963|    };
+964|
+965|    fn default_delims() -> Arc<Delims> {
+966|        static DEFAULT_DELIMS_ARC: OnceLock<Arc<Delims>> = OnceLock::new();
+967|        DEFAULT_DELIMS_ARC
+968|            .get_or_init(|| Arc::new(DEFAULT_DELIMS))
+969|            .clone()
+970|    }
+971|
+972|    impl Delims {
+973|        fn validated_start_delims(&self) -> Result<Vec<&str>, Error> {
+974|            let mut delims = Vec::with_capacity(5);
+975|            for (delim, required) in [
+976|                (&self.variable_start, true),
+977|                (&self.block_start, true),
+978|                (&self.comment_start, true),
+979|                (&self.line_statement_prefix, false),
+980|                (&self.line_comment_prefix, false),
+981|            ] {
+982|                let delim = delim as &str;
+983|                if delim.is_empty() {
+984|                    if required {
+985|                        return Err(ErrorKind::InvalidDelimiter.into());
+986|                    }
+987|                } else if delims.contains(&delim) {
+988|                    return Err(ErrorKind::InvalidDelimiter.into());
+989|                } else {
+990|                    delims.push(delim);
+991|                }
+992|            }
+993|
+994|            Ok(delims)
+995|        }
+996|    }
+997|
+998|    /// Builder helper to reconfigure the syntax.
+999|    ///
+1000|    /// A new builder is returned by [`SyntaxConfig::builder`].
+1001|    #[derive(Debug)]
+1002|    #[cfg_attr(docsrs, doc(cfg(feature = "custom_syntax")))]
+1003|    pub struct SyntaxConfigBuilder {
+1004|        delims: Arc<Delims>,
+1005|    }
+1006|
+1007|    impl SyntaxConfigBuilder {
+1008|        /// Sets the block start and end delimiters.
+1009|        pub fn block_delimiters<S, E>(&mut self, s: S, e: E) -> &mut Self
+1010|        where
+1011|            S: Into<Cow<'static, str>>,
+1012|            E: Into<Cow<'static, str>>,
+1013|        {
+1014|            let delims = Arc::make_mut(&mut self.delims);
+1015|            delims.block_start = s.into();
+1016|            delims.block_end = e.into();
+1017|            self
+1018|        }
+1019|
+1020|        /// Sets the variable start and end delimiters.
+1021|        pub fn variable_delimiters<S, E>(&mut self, s: S, e: E) -> &mut Self
+1022|        where
+1023|            S: Into<Cow<'static, str>>,
+1024|            E: Into<Cow<'static, str>>,
+1025|        {
+1026|            let delims = Arc::make_mut(&mut self.delims);
+1027|            delims.variable_start = s.into();
+1028|            delims.variable_end = e.into();
+1029|            self
+1030|        }
+1031|
+1032|        /// Sets the comment start and end delimiters.
+1033|        pub fn comment_delimiters<S, E>(&mut self, s: S, e: E) -> &mut Self
+1034|        where
+1035|            S: Into<Cow<'static, str>>,
+1036|            E: Into<Cow<'static, str>>,
+1037|        {
+1038|            let delims = Arc::make_mut(&mut self.delims);
+1039|            delims.comment_start = s.into();
+1040|            delims.comment_end = e.into();
+1041|            self
+1042|        }
+1043|
+1044|        /// Sets the line statement prefix.
+1045|        ///
+1046|        /// By default this is the empty string which disables the line
+1047|        /// statement prefix feature.
+1048|        pub fn line_statement_prefix<S>(&mut self, s: S) -> &mut Self
+1049|        where
+1050|            S: Into<Cow<'static, str>>,
+1051|        {
+1052|            let delims = Arc::make_mut(&mut self.delims);
+1053|            delims.line_statement_prefix = s.into();
+1054|            self
+1055|        }
+1056|
+1057|        /// Sets the line comment prefix.
+1058|        ///
+1059|        /// By default this is the empty string which disables the line
+1060|        /// comment prefix feature.
+1061|        pub fn line_comment_prefix<S>(&mut self, s: S) -> &mut Self
+1062|        where
+1063|            S: Into<Cow<'static, str>>,
+1064|        {
+1065|            let delims = Arc::make_mut(&mut self.delims);
+1066|            delims.line_comment_prefix = s.into();
+1067|            self
+1068|        }
+1069|
+1070|        /// Builds the final syntax config.
+1071|        pub fn build(&self) -> Result<SyntaxConfig, Error> {
+1072|            let delims = self.delims.clone();
+1073|            if *delims == DEFAULT_DELIMS {
+1074|                return Ok(SyntaxConfig::default());
+1075|            }
+1076|            let aho_corasick = ok!(AhoCorasick::builder()
+1077|                .build(ok!(delims.validated_start_delims()))
+1078|                .map_err(|_| ErrorKind::InvalidDelimiter.into()));
+1079|            Ok(SyntaxConfig {
+1080|                delims,
+1081|                aho_corasick: Some(aho_corasick),
+1082|            })
+1083|        }
+1084|    }
+1085|
+1086|    /// The delimiter configuration for the environment and the parser.
+1087|    ///
+1088|    /// Custom syntax configurations require the `custom_syntax` feature.
+1089|    /// Otherwise just the default syntax is available.
+1090|    ///
+1091|    /// You can  override the syntax configuration for templates by setting different
+1092|    /// delimiters.  The end markers can be shared, but the start markers need to be
+1093|    /// distinct.  It would thus not be valid to configure `{{` to be the marker for
+1094|    /// both variables and blocks.
+1095|    ///
+1096|    /// ```
+1097|    /// # use minijinja::{Environment, syntax::SyntaxConfig};
+1098|    /// let mut environment = Environment::new();
+1099|    /// environment.set_syntax(
+1100|    ///     SyntaxConfig::builder()
+1101|    ///         .block_delimiters("\\BLOCK{", "}")
+1102|    ///         .variable_delimiters("\\VAR{", "}")
+1103|    ///         .comment_delimiters("\\#{", "}")
+1104|    ///         .build()
+1105|    ///         .unwrap()
+1106|    /// );
+1107|    #[derive(Clone, Debug)]
+1108|    pub struct SyntaxConfig {
+1109|        delims: Arc<Delims>,
+1110|        pub(crate) aho_corasick: Option<aho_corasick::AhoCorasick>,
+1111|    }
+1112|
+1113|    impl Default for SyntaxConfig {
+1114|        fn default() -> Self {
+1115|            Self {
+1116|                delims: default_delims(),
+1117|                aho_corasick: None,
+1118|            }
+1119|        }
+1120|    }
+1121|
+1122|    impl SyntaxConfig {
+1123|        /// Creates a syntax builder.
+1124|        #[cfg_attr(docsrs, doc(cfg(feature = "custom_syntax")))]
+1125|        pub fn builder() -> SyntaxConfigBuilder {
+1126|            SyntaxConfigBuilder {
+1127|                delims: default_delims(),
+1128|            }
+1129|        }
+1130|
+1131|        /// Returns the block delimiters.
+1132|        #[inline(always)]
+1133|        pub fn block_delimiters(&self) -> (&str, &str) {
+1134|            (&self.delims.block_start, &self.delims.block_end)
+1135|        }
+1136|
+1137|        /// Returns the variable delimiters.
+1138|        #[inline(always)]
+1139|        pub fn variable_delimiters(&self) -> (&str, &str) {
+1140|            (&self.delims.variable_start, &self.delims.variable_end)
+1141|        }
+1142|
+1143|        /// Returns the comment delimiters.
+1144|        #[inline(always)]
+1145|        pub fn comment_delimiters(&self) -> (&str, &str) {
+1146|            (&self.delims.comment_start, &self.delims.comment_end)
+1147|        }
+1148|
+1149|        /// Returns the line statement prefix.
+1150|        #[inline(always)]
+1151|        pub fn line_statement_prefix(&self) -> Option<&str> {
+1152|            if self.delims.line_statement_prefix.is_empty() {
+1153|                None
+1154|            } else {
+1155|                Some(&self.delims.line_statement_prefix)
+1156|            }
+1157|        }
+1158|
+1159|        /// Returns the line comment prefix.
+1160|        #[inline(always)]
+1161|        pub fn line_comment_prefix(&self) -> Option<&str> {
+1162|            if self.delims.line_comment_prefix.is_empty() {
+1163|                None
+1164|            } else {
+1165|                Some(&self.delims.line_comment_prefix)
+1166|            }
+1167|        }
+1168|
+1169|        /// Reverse resolves the pattern to a start marker.
+1170|        pub(crate) fn pattern_to_marker(&self, pattern: PatternID) -> StartMarker {
+1171|            match pattern.as_usize() {
+1172|                0 => StartMarker::Variable,
+1173|                1 => StartMarker::Block,
+1174|                2 => StartMarker::Comment,
+1175|                3 => {
+1176|                    if self.line_statement_prefix().is_some() {
+1177|                        StartMarker::LineStatement
+1178|                    } else {
+1179|                        StartMarker::LineComment
+1180|                    }
+1181|                }
+1182|                4 => StartMarker::LineComment,
+1183|                _ => unreachable!(),
+1184|            }
+1185|        }
+1186|    }
+1187|}
+1188|
+1189|#[cfg(not(feature = "custom_syntax"))]
+1190|mod imp {
+1191|    /// The default delimiter configuration for the environment and the parser.
+1192|    #[derive(Clone, Default, Debug)]
+1193|    pub struct SyntaxConfig;
+1194|
+1195|    impl SyntaxConfig {
+1196|        /// Returns the block delimiters.
+1197|        #[inline(always)]
+1198|        pub fn block_delimiters(&self) -> (&str, &str) {
+1199|            ("{%", "%}")
+1200|        }
+1201|
+1202|        /// Returns the variable delimiters.
+1203|        #[inline(always)]
+1204|        pub fn variable_delimiters(&self) -> (&str, &str) {
+1205|            ("{{", "}}")
+1206|        }
+1207|
+1208|        /// Returns the comment delimiters.
+1209|        #[inline(always)]
+1210|        pub fn comment_delimiters(&self) -> (&str, &str) {
+1211|            ("{#", "#}")
+1212|        }
+1213|
+1214|        /// Returns the line statement prefix.
+1215|        #[inline(always)]
+1216|        pub fn line_statement_prefix(&self) -> Option<&str> {
+1217|            None
+1218|        }
+1219|
+1220|        /// Returns the line comment prefix.
+1221|        #[inline(always)]
+1222|        pub fn line_comment_prefix(&self) -> Option<&str> {
+1223|            None
+1224|        }
+1225|    }
+1226|}
+1227|
+1228|pub use self::imp::*;

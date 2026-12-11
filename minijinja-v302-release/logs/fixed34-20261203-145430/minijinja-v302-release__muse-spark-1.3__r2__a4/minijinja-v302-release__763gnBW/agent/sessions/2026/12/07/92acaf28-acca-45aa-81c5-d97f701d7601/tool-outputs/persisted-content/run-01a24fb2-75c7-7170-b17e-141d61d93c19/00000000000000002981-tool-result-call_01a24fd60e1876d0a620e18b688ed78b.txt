@@ -1,0 +1,62 @@
+edited
+changed lines: lines 1141-1159
+--- original
++++ updated
+@@
+-#[inline(never)]
+-#[cold]
+-fn process_err(err: &mut Error, pc: u32, state: &State) {
+-    // only attach line information if the error does not have line info yet.
+-    if err.line().is_none() {
+-        if let Some(span) = state.instructions.get_span(pc) {
+-            err.set_filename_and_span(state.instructions.name(), span);
+-        } else if let Some(lineno) = state.instructions.get_line(pc) {
+-            err.set_filename_and_line(state.instructions.name(), lineno);
+-        }
+-    }
+-    // only attach debug info if we don't have one yet and we are in debug mode.
+-    #[cfg(feature = "debug")]
+-    {
+-        if state.env().debug() && err.debug_info().is_none() {
+-            err.attach_debug_info(state.make_debug_info(pc, state.instructions));
+-        }
+-    }
+-}
++#[inline(never)]
++#[cold]
++fn process_err(err: &mut Error, pc: u32, state: &State) {
++    // only attach line information if the error does not have line info yet.
++    if err.line().is_none() {
++        if let Some(span) = state.instructions.get_span(pc) {
++            err.set_filename_and_span(state.instructions.name(), span);
++        } else if let Some(lineno) = state.instructions.get_line(pc) {
++            err.set_filename_and_line(state.instructions.name(), lineno);
++        }
++    }
++    #[cfg(feature = "debug")]
++    {
++        // Undefined values remember where they were created: when debug mode
++        // is enabled, errors caused by undefined values report the expression
++        // that produced them.
++        if state.env().debug()
++            && err.kind() == ErrorKind::UndefinedError
++            && err.detail().is_none()
++        {
++            if let Some(span) = err.span() {
++                let source = state.instructions.source();
++                if let Some(snippet) =
++                    source.get(span.start_offset as usize..span.end_offset as usize)
++                {
++                    let snippet = snippet.trim();
++                    if !snippet.is_empty() {
++                        err.set_detail(format!("`{snippet}` is undefined"));
++                    }
++                }
++            }
++        }
++        // only attach debug info if we don't have one yet and we are in debug mode.
++        if state.env().debug() && err.debug_info().is_none() {
++            err.attach_debug_info(state.make_debug_info(pc, state.instructions));
++        }
++    }
++}

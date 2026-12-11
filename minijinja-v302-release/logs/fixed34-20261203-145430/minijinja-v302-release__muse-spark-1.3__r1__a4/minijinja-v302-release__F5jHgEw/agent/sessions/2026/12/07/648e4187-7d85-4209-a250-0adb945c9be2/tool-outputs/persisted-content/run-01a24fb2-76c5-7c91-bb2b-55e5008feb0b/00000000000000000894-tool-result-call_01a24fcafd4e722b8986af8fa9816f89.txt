@@ -1,0 +1,148 @@
+Read text file `/workspace/repo/minijinja/src/utils.rs`.
+(499 line(s) above)
+500|                    splits += 1;
+501|                    skip_ws = true;
+502|                    return Some(rv);
+503|                }
+504|            } else {
+505|                skip_ws = false;
+506|                if split_start.is_none() {
+507|                    split_start = Some(idx);
+508|                    last_split_end = idx;
+509|                }
+510|            }
+511|        }
+512|
+513|        let rest = &s[last_split_end..];
+514|        if !rest.is_empty() {
+515|            last_split_end = s.len();
+516|            Some(rest)
+517|        } else {
+518|            None
+519|        }
+520|    })
+521|}
+522|
+523|/// Because the Python crate violates our ordering guarantees by design
+524|/// we want to catch failed sorts in a landing pad.  This is not ideal but
+525|/// it at least gives us error context for when invalid search operations
+526|/// are taking place.
+527|#[cfg_attr(not(feature = "internal_safe_search"), inline)]
+528|pub fn safe_sort<T, F>(seq: &mut [T], f: F) -> Result<(), Error>
+529|where
+530|    F: FnMut(&T, &T) -> Ordering,
+531|{
+532|    #[cfg(feature = "internal_safe_search")]
+533|    {
+534|        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+535|            seq.sort_by(f);
+536|        })) {
+537|            let msg = panic
+538|                .downcast_ref::<&str>()
+539|                .copied()
+540|                .or_else(|| panic.downcast_ref::<String>().map(|x| x.as_str()));
+541|            return Err(Error::new(
+542|                ErrorKind::InvalidOperation,
+543|                format!(
+544|                    "failed to sort: {}",
+545|                    msg.unwrap_or("comparator does not implement total order")
+546|                ),
+547|            ));
+548|        }
+549|    }
+550|    #[cfg(not(feature = "internal_safe_search"))]
+551|    {
+552|        seq.sort_by(f);
+553|    }
+554|    Ok(())
+555|}
+556|
+557|#[cfg(test)]
+558|mod tests {
+559|    use super::*;
+560|
+561|    use similar_asserts::assert_eq;
+562|
+563|    #[test]
+564|    fn test_small_u64_format_cache_bounds() {
+565|        assert_eq!(small_u64_format(0), Some("0"));
+566|
+567|        let last_cached = (SMALL_INT_FORMAT_CACHE_LIMIT - 1) as u64;
+568|        let expected = (SMALL_INT_FORMAT_CACHE_LIMIT - 1).to_string();
+569|        assert_eq!(small_u64_format(last_cached), Some(expected.as_str()));
+570|
+571|        assert_eq!(small_u64_format(SMALL_INT_FORMAT_CACHE_LIMIT as u64), None);
+572|    }
+573|
+574|    #[test]
+575|    fn test_small_u64_format_large_values_are_not_cached() {
+576|        // This value wraps to 0 when cast to usize on 32-bit targets.
+577|        assert_eq!(small_u64_format(u64::from(u32::MAX) + 1), None);
+578|        assert_eq!(small_u64_format(u64::MAX), None);
+579|    }
+580|
+581|    #[test]
+582|    fn test_html_escape() {
+583|        let input = "<>&\"'/";
+584|        let output = HtmlEscape(input).to_string();
+585|        assert_eq!(output, "&lt;&gt;&amp;&quot;&#x27;&#x2f;");
+586|    }
+587|
+588|    #[test]
+589|    fn test_unescape() {
+590|        assert_eq!(unescape(r"foo\u2603bar").unwrap(), "foo\u{2603}bar");
+591|        assert_eq!(unescape(r"\t\b\f\r\n\\\/").unwrap(), "\t\x08\x0c\r\n\\/");
+592|        assert_eq!(unescape("foobarbaz").unwrap(), "foobarbaz");
+593|        assert_eq!(unescape(r"\ud83d\udca9").unwrap(), "💩");
+594|
+595|        // Test new escape sequences
+596|        assert_eq!(unescape(r"\0").unwrap(), "\0");
+597|        assert_eq!(unescape(r"foo\0bar").unwrap(), "foo\0bar");
+598|        assert_eq!(unescape(r"\x00").unwrap(), "\0");
+599|        assert_eq!(unescape(r"\x42").unwrap(), "B");
+600|        assert_eq!(unescape(r"\xab").unwrap(), "\u{ab}");
+601|        assert_eq!(unescape(r"foo\x42bar").unwrap(), "fooBbar");
+602|        assert_eq!(unescape(r"\x0a").unwrap(), "\n");
+603|        assert_eq!(unescape(r"\x0d").unwrap(), "\r");
+604|
+605|        // Unknown escapes are preserved as-is for Jinja compatibility.
+606|        assert_eq!(unescape(r"\s").unwrap(), r"\s");
+607|        assert_eq!(unescape(r"\q").unwrap(), r"\q");
+608|        assert_eq!(unescape(r"foo\sbar").unwrap(), r"foo\sbar");
+609|        assert_eq!(unescape(r"\8").unwrap(), r"\8");
+610|        assert_eq!(unescape(r"\9").unwrap(), r"\9");
+611|
+612|        // Test truncation
+613|        assert!(unescape(r"\x").is_err()); // truncated \x
+614|        assert!(unescape(r"\x1").is_err()); // truncated \x1
+615|        assert!(unescape(r"\x1g").is_err()); // invalid hex digit
+616|        assert!(unescape(r"\x1G").is_err()); // invalid hex digit
+617|
+618|        // Test octal escape sequences
+619|        assert_eq!(unescape(r"\0").unwrap(), "\0"); // octal 0 = null
+620|        assert_eq!(unescape(r"\1").unwrap(), "\x01"); // octal 1 = SOH
+621|        assert_eq!(unescape(r"\12").unwrap(), "\n"); // octal 12 = 10 decimal = LF
+622|        assert_eq!(unescape(r"\123").unwrap(), "S"); // octal 123 = 83 decimal = 'S'
+623|        assert_eq!(unescape(r"\141").unwrap(), "a"); // octal 141 = 97 decimal = 'a'
+624|        assert_eq!(unescape(r"\177").unwrap(), "\x7f"); // octal 177 = 127 decimal = DEL
+625|        assert_eq!(unescape(r"foo\123bar").unwrap(), "fooSbar"); // 'S' in the middle
+626|        assert_eq!(unescape(r"\101\102\103").unwrap(), "ABC"); // octal for A, B, C
+627|    }
+628|
+629|    #[test]
+630|    #[cfg(feature = "builtins")]
+631|    fn test_splitn_whitespace() {
+632|        fn s(s: &str, n: usize) -> Vec<&str> {
+633|            splitn_whitespace(s, n).collect::<Vec<_>>()
+634|        }
+635|
+636|        assert_eq!(s("a b c", 1), vec!["a b c"]);
+637|        assert_eq!(s("a b c", 2), vec!["a", "b c"]);
+638|        assert_eq!(s("a    b c", 2), vec!["a", "b c"]);
+639|        assert_eq!(s("a    b c   ", 2), vec!["a", "b c   "]);
+640|        assert_eq!(s("a   b   c", 3), vec!["a", "b", "c"]);
+641|        assert_eq!(s("a   b   c", 4), vec!["a", "b", "c"]);
+642|        assert_eq!(s("   a   b   c", 3), vec!["a", "b", "c"]);
+643|        assert_eq!(s("   a   b   c", 4), vec!["a", "b", "c"]);
+644|    }
+(more lines below)

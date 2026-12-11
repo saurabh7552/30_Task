@@ -1,0 +1,402 @@
+Read text file `/workspace/repo/minijinja/src/format_utils.rs`.
+1|use std::fmt::{Display, LowerExp};
+2|use std::num::FpCategory;
+3|
+4|use crate::value::ValueKind;
+5|use crate::{Error, ErrorKind, Value};
+6|
+7|/// Controls the style of the format string.
+8|///
+9|/// Like jinja2, minijinja supports two styles of string formatting:
+10|/// - printf-style: `{{ "%s, %s!"|format(greeting, name) }}`
+11|/// - `str.format()` style: `{{ "{}, {}!".format(greeting, name) }}`
+12|///
+13|/// The [`format_filter`] function implements both the styles, and you can invoke a
+14|/// particular style of formatting by passing this enum as an argument.
+15|#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+16|pub enum FormatStyle {
+17|    /// Printf-style format string, described
+18|    /// [here](https://docs.python.org/3/library/stdtypes.html#printf-style-string-formatting)
+19|    Printf,
+20|    /// `str.format()` style format string, described
+21|    /// [here](https://docs.python.org/3/library/string.html#format-string-syntax)
+22|    StrFormat,
+23|}
+24|
+25|#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+26|pub(crate) enum FormatConversion {
+27|    Other,
+28|    Character,
+29|}
+30|
+31|/// A helper function to apply a set of values to a given format string.
+32|///
+33|/// The function supports two styles of formatting as described by the
+34|/// [`FormatStyle`] enum.  It is used to implement the `format` builtin filter,
+35|/// compatible with jinja2, and to implement the `str.format()` function in Python
+36|/// compatibility support in minijinja-contrib.
+37|pub fn format_filter(
+38|    style: FormatStyle,
+39|    format_str: &str,
+40|    args: &[Value],
+41|) -> Result<String, Error> {
+42|    match style {
+43|        FormatStyle::Printf => printf_style::format(format_str, args),
+44|        FormatStyle::StrFormat => str_format_style::format(format_str, args),
+45|    }
+46|}
+47|
+48|pub(crate) fn format_printf_with(
+49|    format_str: &str,
+50|    args: &[Value],
+51|    transform: impl Fn(&Value, FormatConversion) -> Result<Option<Value>, Error>,
+52|) -> Result<String, Error> {
+53|    printf_style::format_with(format_str, args, &transform)
+54|}
+55|
+56|// Token produced by the format string parser
+57|#[derive(Debug)]
+58|enum Token<'src> {
+59|    // Text that must be copied verbatim
+60|    Literal(&'src str),
+61|    // Field that must be replaced with formatted text
+62|    Replace(ReplacementField<'src>),
+63|}
+64|
+65|#[derive(Clone, Debug, PartialEq, Eq)]
+66|enum PathElem<'src> {
+67|    Attr(&'src str),
+68|    Key(&'src str),
+69|}
+70|
+71|#[derive(Clone, Debug, PartialEq, Eq)]
+72|enum FieldName<'src> {
+73|    Kwarg(&'src str, Vec<PathElem<'src>>),
+74|    Positional(usize, Vec<PathElem<'src>>),
+75|    MappingKey(&'src str),
+76|}
+77|
+78|#[derive(Debug, PartialEq, Eq)]
+79|struct ReplacementField<'src> {
+80|    field_name: Option<FieldName<'src>>,
+81|    format_spec: FormatSpec,
+82|    location: usize,
+83|}
+84|
+85|#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+86|enum Align {
+87|    Left,
+88|    Right,
+89|    Center,
+90|}
+91|
+92|#[derive(Debug, PartialEq, Eq)]
+93|struct FillAlign {
+94|    fill: Option<char>,
+95|    align: Align,
+96|}
+97|
+98|#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+99|enum Type {
+100|    Default,
+101|    Binary,
+102|    Decimal,
+103|    Octal,
+104|    LowerHex,
+105|    UpperHex,
+106|    LowerE,
+107|    UpperE,
+108|    LowerF,
+109|    UpperF,
+110|    LowerG,
+111|    UpperG,
+112|    Char,
+113|    String,
+114|}
+115|
+116|impl Type {
+117|    fn description(&self) -> &'static str {
+118|        match self {
+119|            Type::Default => "",
+120|            Type::Binary => "binary format ('b')",
+121|            Type::Octal => "octal format ('o')",
+122|            Type::LowerHex => "hex format ('x')",
+123|            Type::UpperHex => "hex format ('X')",
+124|            Type::Decimal => "decimal format ('d')",
+125|            Type::LowerE => "scientific notation ('e')",
+126|            Type::UpperE => "scientific notation ('E')",
+127|            Type::LowerF => "fixed-point notation ('f')",
+128|            Type::UpperF => "fixed-point notation ('F')",
+129|            Type::LowerG => "general format ('g')",
+130|            Type::UpperG => "general format ('G')",
+131|            Type::Char => "character format ('c')",
+132|            Type::String => "string format ('s')",
+133|        }
+134|    }
+135|}
+136|
+137|#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+138|enum Separator {
+139|    Comma,
+140|    Underscore,
+141|}
+142|
+143|// Captures format spec for both printf-style and str.format style format strings.
+144|#[derive(Debug, PartialEq, Eq)]
+145|struct FormatSpec {
+146|    fill_align: Option<FillAlign>,
+147|    print_sign: bool,
+148|    space_before_positive_num: bool,
+149|    alternate_form: bool,
+150|    zero_padded: bool,
+151|    width: Option<usize>,
+152|    integer_grouping: Option<Separator>,
+153|    precision: Option<usize>,
+154|    ty: Type,
+155|    format_style: FormatStyle,
+156|    // offset within the input string where this spec begins
+157|    location: usize,
+158|}
+159|
+160|impl FormatSpec {
+161|    // Format the given value according to this spec
+162|    fn format(&self, val: &Value) -> Result<String, Error> {
+163|        if let Ok(boolean) = bool::try_from(val.clone()) {
+164|            self.format_bool(boolean)
+165|        } else if let Some((number, is_negative)) = Self::cast_to_abs_integer(val) {
+166|            self.format_integer(number, is_negative)
+167|        } else if let Ok(fp) = f64::try_from(val.clone()) {
+168|            self.format_float(fp)
+169|        } else {
+170|            self.format_str(val.to_string())
+171|        }
+172|    }
+173|
+174|    fn type_conversion_err(&self, val_kind: &str, ty: Type) -> Error {
+175|        Error::new(
+176|            ErrorKind::InvalidOperation,
+177|            format!(
+178|                "invalid format spec at offset {}; '{}' cannot be formatted in {}",
+179|                self.location,
+180|                val_kind,
+181|                ty.description()
+182|            ),
+183|        )
+184|    }
+185|
+186|    // Returns absolute value of the integer and a boolean indicating if it's a
+187|    // negative integer, if the Value is an integer; otherwise returns None.
+188|    fn cast_to_abs_integer(val: &Value) -> Option<(u128, bool)> {
+189|        if !val.is_integer() {
+190|            return None;
+191|        }
+192|
+193|        if let Ok(i) = i128::try_from(val.clone()) {
+194|            Some((i.unsigned_abs(), i.is_negative()))
+195|        } else if let Ok(u) = u128::try_from(val.clone()) {
+196|            Some((u, false))
+197|        } else {
+198|            None
+199|        }
+200|    }
+201|
+202|    fn format_bool(&self, val: bool) -> Result<String, Error> {
+203|        let treat_as_integer = self.fill_align.is_some()
+204|            || self.print_sign
+205|            || self.alternate_form
+206|            || self.zero_padded
+207|            || self.width.is_some()
+208|            || self.precision.is_some();
+209|
+210|        match self.ty {
+211|            Type::Default if !treat_as_integer => {
+212|                // Format "True" or "False" as a regular string, ignoring the
+213|                // precision (i.e. without truncating)
+214|                let text = if val { "True" } else { "False" };
+215|                Ok(self.apply_padding(text.to_owned(), Align::Left))
+216|            }
+217|            Type::String => match self.format_style {
+218|                FormatStyle::Printf => {
+219|                    let text = if val { "True" } else { "False" };
+220|                    Ok(self.apply_padding(text.to_owned(), Align::Right))
+221|                }
+222|                FormatStyle::StrFormat => Err(self.type_conversion_err("bool", Type::String)),
+223|            },
+224|            Type::Default
+225|            | Type::Binary
+226|            | Type::Decimal
+227|            | Type::Octal
+228|            | Type::LowerHex
+229|            | Type::UpperHex
+230|            | Type::LowerE
+231|            | Type::UpperE
+232|            | Type::LowerF
+233|            | Type::UpperF
+234|            | Type::LowerG
+235|            | Type::UpperG
+236|            | Type::Char => self.format_integer(if val { 1 } else { 0 }, false),
+237|        }
+238|    }
+239|
+240|    fn format_str(&self, text: String) -> Result<String, Error> {
+241|        match self.ty {
+242|            Type::Default | Type::String => {
+243|                let default_align = match self.format_style {
+244|                    FormatStyle::Printf => Align::Right,
+245|                    FormatStyle::StrFormat => Align::Left,
+246|                };
+247|
+248|                if let Some(p) = self.precision {
+249|                    if let Some((offset, _)) = text.char_indices().nth(p) {
+250|                        return Ok(self.apply_padding(text[..offset].to_string(), default_align));
+251|                    }
+252|                }
+253|                Ok(self.apply_padding(text, default_align))
+254|            }
+255|            Type::Char => match self.format_style {
+256|                // this is to keep consitency with errors in corresponding python functions used by jinja2
+257|                FormatStyle::StrFormat => Err(self.type_conversion_err("string", self.ty)),
+258|                FormatStyle::Printf => {
+259|                    let mut chars = text.chars();
+260|                    match (chars.next(), chars.next()) {
+261|                        (Some(c), None) => Ok(self.format_char(c)),
+262|                        _ => Err(Error::new(
+263|                            ErrorKind::InvalidOperation,
+264|                            format!("{} requires integer or char", self.ty.description()),
+265|                        )),
+266|                    }
+267|                }
+268|            },
+269|            Type::Binary
+270|            | Type::Decimal
+271|            | Type::Octal
+272|            | Type::LowerHex
+273|            | Type::UpperHex
+274|            | Type::LowerE
+275|            | Type::UpperE
+276|            | Type::LowerF
+277|            | Type::UpperF
+278|            | Type::LowerG
+279|            | Type::UpperG => Err(self.type_conversion_err("string", self.ty)),
+280|        }
+281|    }
+282|
+283|    // Format the number in scientific form, and extract mantissa and exponent
+284|    // parts. Exponent produced by Rust's fmt lib doesn't exactly match the format
+285|    // used by Python's formatting utils, so this function returns it as an integer
+286|    // and callers format it further. Also, the integer exponent is used to decide
+287|    // `f` vs. `e` formats when the general format (`g`) is used.
+288|    fn mantissa_and_exp<T: LowerExp>(val: T, precision: usize) -> (String, i32) {
+289|        format!("{val:.precision$e}")
+290|            .rsplit_once('e')
+291|            .map(|(m, e)| {
+292|                (
+293|                    m.to_owned(),
+294|                    e.parse::<i32>().expect("exponent must be an integer"),
+295|                )
+296|            })
+297|            .expect("scientific number must of XXeYY form")
+298|    }
+299|
+300|    // If precision is zero, the decimal point is omitted unless `#` option is used
+301|    fn fix_decimal_point(&self, mut num: String) -> String {
+302|        if let Some(0) = self.precision {
+303|            if self.alternate_form {
+304|                num.push('.');
+305|            }
+306|        }
+307|        num
+308|    }
+309|
+310|    // If '#' option is not used, remove insignificant trailing zeros from the
+311|    // floating point number for the general format. Also remove the decimal point if
+312|    // there are no significant digits left after it.
+313|    fn remove_insignificants<'a>(&self, num: &'a str) -> &'a str {
+314|        if !self.alternate_form && num.contains('.') {
+315|            num.trim_end_matches('0').trim_end_matches('.')
+316|        } else {
+317|            num
+318|        }
+319|    }
+320|
+321|    fn number_in_general_format<T: Display + LowerExp + Copy>(
+322|        &self,
+323|        val: T,
+324|        is_uppercase: bool,
+325|    ) -> String {
+326|        let precision = self
+327|            .precision
+328|            .map(|p| if p == 0 { 1 } else { p })
+329|            .unwrap_or(6);
+330|
+331|        let (manti, exp) = Self::mantissa_and_exp(val, precision - 1);
+332|        if exp >= -4 && exp < precision as i32 {
+333|            let decimal_places = (precision as i32 - 1 - exp) as usize;
+334|            let num = format!("{val:.decimal_places$}");
+335|            self.group_decimal_num(self.remove_insignificants(&num).to_owned())
+336|        } else {
+337|            let manti = self.group_decimal_num(self.remove_insignificants(&manti).to_owned());
+338|            format!("{manti}{}{exp:+03}", if is_uppercase { 'E' } else { 'e' })
+339|        }
+340|    }
+341|
+342|    // Group the digits in a given number into chunks of size `group_size`, separated
+343|    // by the given `separator` char. The function doesn't interpret the number
+344|    // string in any way, so the caller must make sure that it contains only [0-9]
+345|    // digits to avoid malformed grouping.
+346|    fn group(num: &str, separator: char, group_size: usize) -> String {
+347|        let prefix_len = num.len() % group_size;
+348|        let mut grouped = num[0..prefix_len].to_string();
+349|        let mut digits = num[prefix_len..].chars();
+350|
+351|        while digits.as_str() != "" {
+352|            if !grouped.is_empty() {
+353|                grouped.push(separator);
+354|            }
+355|            grouped.extend(digits.by_ref().take(group_size));
+356|        }
+357|        grouped
+358|    }
+359|
+360|    // Group the digits of a given number according to the requested format. The
+361|    // number string is assumed to be in one of the binary encoding formats: `b`,
+362|    // `o`, `x` or `X`.
+363|    fn group_binary_num(&self, number: String) -> Result<String, Error> {
+364|        let (separator, size) = match self.integer_grouping {
+365|            Some(Separator::Comma) => {
+366|                return Err(Error::new(
+367|                    ErrorKind::InvalidOperation,
+368|                    format!(
+369|                        "invalid format spec at offset {}; ',' cannot be specified with {}",
+370|                        self.location,
+371|                        self.ty.description()
+372|                    ),
+373|                ))
+374|            }
+375|            Some(Separator::Underscore) => ('_', 4),
+376|            None => return Ok(number),
+377|        };
+378|
+379|        Ok(Self::group(&number, separator, size))
+380|    }
+381|
+382|    // Group the digits of a given number according to the requested format. The
+383|    // number string is assumed to be in decimal form: `xxx[. [yyy] ]`. This means in
+384|    // case of scientific form (`e` or `E`), only the mantissa should be passed.
+385|    fn group_decimal_num(&self, number: String) -> String {
+386|        let separator = match self.integer_grouping {
+387|            Some(Separator::Comma) => ',',
+388|            Some(Separator::Underscore) => '_',
+389|            None => return number,
+390|        };
+391|
+392|        let mut has_decimal_point = true;
+393|        let (integer, fraction) = number.split_once('.').unwrap_or_else(|| {
+394|            has_decimal_point = false;
+395|            (&number, "")
+396|        });
+397|
+398|        let integer = Self::group(integer, separator, 3);
+399|
+400|        if has_decimal_point {
+(more lines below)

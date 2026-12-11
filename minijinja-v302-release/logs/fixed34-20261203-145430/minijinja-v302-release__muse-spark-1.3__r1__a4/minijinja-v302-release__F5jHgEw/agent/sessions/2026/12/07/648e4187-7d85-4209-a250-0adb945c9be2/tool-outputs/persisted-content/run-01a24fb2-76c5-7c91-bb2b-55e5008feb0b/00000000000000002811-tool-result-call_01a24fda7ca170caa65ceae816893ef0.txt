@@ -1,0 +1,112 @@
+edited
+changed lines: lines 465-515
+--- original
++++ updated
+@@
+-    pub fn join(
+-        state: &State,
+-        value: &Value,
+-        joiner: Option<StringInput<'_>>,
+-    ) -> Result<Value, Error> {
+-        fn join_plain(iter: impl Iterator<Item = Value>, joiner: &str) -> String {
+-            let mut output = String::new();
+-            for (idx, item) in iter.enumerate() {
+-                if idx > 0 {
+-                    output.push_str(joiner);
+-                }
+-                if let Some(string) = item.as_str() {
+-                    output.push_str(string);
+-                } else {
+-                    write!(output, "{item}").ok();
+-                }
+-            }
+-            output
+-        }
+-
+-        fn join_safe(
+-            state: &State,
+-            iter: impl Iterator<Item = Value>,
+-            joiner: &str,
+-        ) -> Result<String, Error> {
+-            let mut output = String::new();
+-            for (idx, item) in iter.enumerate() {
+-                if idx > 0 {
+-                    output.push_str(joiner);
+-                }
+-                if item.is_safe() {
+-                    output.push_str(item.as_str().unwrap());
+-                } else {
+-                    output.push_str(&ok!(state.format(item)));
+-                }
+-            }
+-            Ok(output)
+-        }
+-
+-        let joiner_str = joiner.as_ref().map(StringInput::as_str).unwrap_or_default();
+-        let iter = ok!(value.try_iter().map_err(|err| {
+-            Error::new(
+-                ErrorKind::InvalidOperation,
+-                format!("cannot join value of type {}", value.kind()),
+-            )
+-            .with_source(err)
+-        }));
+-
+-        if matches!(state.auto_escape(), AutoEscape::None) {
+-            return Ok(Value::from(join_plain(iter, joiner_str)));
+-        }
++    pub fn join(
++        state: &mut State,
++        value: &Value,
++        joiner: Option<StringInput<'_>>,
++    ) -> Result<Value, Error> {
++        fn join_plain(
++            iter: impl Iterator<Item = Value>,
++            joiner: &str,
++        ) -> Result<String, Error> {
++            let mut output = String::new();
++            for (idx, item) in iter.enumerate() {
++                let item = ok!(item.validate());
++                if idx > 0 {
++                    output.push_str(joiner);
++                }
++                if let Some(string) = item.as_str() {
++                    output.push_str(string);
++                } else {
++                    write!(output, "{item}").ok();
++                }
++            }
++            Ok(output)
++        }
++
++        fn join_safe(
++            state: &mut State,
++            iter: impl Iterator<Item = Value>,
++            joiner: &str,
++        ) -> Result<String, Error> {
++            let mut output = String::new();
++            for (idx, item) in iter.enumerate() {
++                let item = ok!(item.validate());
++                if idx > 0 {
++                    output.push_str(joiner);
++                }
++                if item.is_safe() {
++                    output.push_str(item.as_str().unwrap());
++                } else {
++                    output.push_str(&ok!(state.format(item)));
++                }
++            }
++            Ok(output)
++        }
++
++        let joiner_str = joiner.as_ref().map(StringInput::as_str).unwrap_or_default();
++        let iter = ok!(value.try_iter().map_err(|err| {
++            Error::new(
++                ErrorKind::InvalidOperation,
++                format!("cannot join value of type {}", value.kind()),
++            )
++            .with_source(err)
++        }));
++
++        if matches!(state.auto_escape(), AutoEscape::None) {
++            return Ok(Value::from(ok!(join_plain(iter, joiner_str))));
++        }

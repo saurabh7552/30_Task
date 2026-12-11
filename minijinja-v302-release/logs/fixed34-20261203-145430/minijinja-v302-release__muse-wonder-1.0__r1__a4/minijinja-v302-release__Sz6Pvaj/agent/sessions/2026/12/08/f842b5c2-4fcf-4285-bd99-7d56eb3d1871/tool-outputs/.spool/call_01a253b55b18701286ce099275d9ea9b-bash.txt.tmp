@@ -1,0 +1,71 @@
+test test_join_streams_when_safety_is_known ... FAILED
+test test_safe_format_escapes_without_autoescape ... ok
+test test_sort_attribute_list_reverse ... FAILED
+test test_sort_attribute_list ... FAILED
+test test_sort_attribute_list_single ... FAILED
+test test_sort_strings ... FAILED
+test test_string_filters_preserve_safety ... ok
+test test_sort_stable_reverse ... FAILED
+test test_zip_basic ... FAILED
+test test_zip_empty_list ... ok
+test test_zip_different_lengths ... FAILED
+test test_zip_non_iterable_error ... ok
+test test_zip_multiple_iterables ... FAILED
+test test_zip_single_iterable ... FAILED
+test test_zip_with_iteration ... ok
+
+failures:
+
+---- test_chain_dicts stdout ----
+
+thread 'test_chain_dicts' (27595) panicked at tests/test_filters.rs:393:5:
+--
+---- test_join_streams_when_safety_is_known stdout ----
+
+thread 'test_join_streams_when_safety_is_known' (27607) panicked at tests/test_filters.rs:290:25:
+assertion failed: dropped.load(Ordering::SeqCst)
+
+---- test_sort_attribute_list_reverse stdout ----
+
+thread 'test_sort_attribute_list_reverse' (27610) panicked at tests/test_filters.rs:543:35:
+called `Result::unwrap()` on an `Err` value: Error { kind: InvalidOperation, detail: "cannot convert kwargs to value", name: "<string>", line: 1 }
+
+---------------------------------- <string> -----------------------------------
+   1 > {{ cities | sort(attribute='name, country', reverse=true) | map(attribute='country')}}
+     i                                                             ^^^^^^^^^^^^^^^^^^^^^^^^ invalid operation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Referenced variables: {
+    cities: [
+        {
+            'name': 'Sydney',
+265:fn test_join_streams_when_safety_is_known() {
+266-    use std::sync::atomic::{AtomicBool, Ordering};
+267-    use std::sync::Arc;
+268-
+269-    use minijinja::value::Object;
+270-
+271-    #[derive(Debug)]
+272-    struct DropSignal(Arc<AtomicBool>);
+273-
+274-    impl Object for DropSignal {}
+275-
+276-    impl Drop for DropSignal {
+277-        fn drop(&mut self) {
+278-            self.0.store(true, Ordering::SeqCst);
+279-        }
+280-    }
+281-
+282-    fn make_iterable() -> Value {
+283-        Value::make_iterable(|| {
+284-            let dropped = Arc::new(AtomicBool::new(false));
+285-            let mut index = 0;
+286-            std::iter::from_fn(move || {
+287-                let item = match index {
+288-                    0 => Value::from_object(DropSignal(dropped.clone())),
+289-                    1 => {
+290-                        assert!(dropped.load(Ordering::SeqCst));
+291-                        Value::from("done")
+292-                    }
+293-                    _ => return None,
+294-                };
+295-                index += 1;

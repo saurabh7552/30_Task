@@ -1,0 +1,554 @@
+Read text file `/workspace/repo/minijinja/src/compiler/codegen.rs`.
+1|use std::cell::RefCell;
+2|use std::collections::BTreeMap;
+3|use std::mem;
+4|
+5|use crate::compiler::ast;
+6|use crate::compiler::instructions::{
+7|    CompareOp, Instruction, Instructions, LocalId, LOOP_FLAG_RECURSIVE, LOOP_FLAG_WITH_LOOP_VAR,
+8|    MAX_LOCALS,
+9|};
+10|use crate::compiler::tokens::Span;
+11|use crate::output::CaptureMode;
+12|use crate::value::ops::neg;
+13|use crate::value::{Kwargs, UndefinedType, Value, ValueMap, ValueRepr};
+14|
+15|#[cfg(test)]
+16|use similar_asserts::assert_eq;
+17|
+18|#[cfg(feature = "macros")]
+19|type Caller<'source> = ast::Spanned<ast::Macro<'source>>;
+20|
+21|#[cfg(not(feature = "macros"))]
+22|type Caller<'source> = std::marker::PhantomData<&'source ()>;
+23|
+24|/// For the first `MAX_LOCALS` filters/tests, an ID is returned for faster lookups from the stack.
+25|fn get_local_id<'source>(ids: &mut BTreeMap<&'source str, LocalId>, name: &'source str) -> LocalId {
+26|    if let Some(id) = ids.get(name) {
+27|        *id
+28|    } else if ids.len() >= MAX_LOCALS {
+29|        !0
+30|    } else {
+31|        let next_id = ids.len() as LocalId;
+32|        ids.insert(name, next_id);
+33|        next_id
+34|    }
+35|}
+36|
+37|fn compare_op(op: ast::CompareOpKind) -> CompareOp {
+38|    match op {
+39|        ast::CompareOpKind::Eq => CompareOp::Eq,
+40|        ast::CompareOpKind::Ne => CompareOp::Ne,
+41|        ast::CompareOpKind::Lt => CompareOp::Lt,
+42|        ast::CompareOpKind::Lte => CompareOp::Lte,
+43|        ast::CompareOpKind::Gt => CompareOp::Gt,
+44|        ast::CompareOpKind::Gte => CompareOp::Gte,
+45|        ast::CompareOpKind::In => CompareOp::In,
+46|        ast::CompareOpKind::NotIn => CompareOp::NotIn,
+47|    }
+48|}
+49|
+50|/// Represents an open block of code that does not yet have updated
+51|/// jump targets.
+52|enum PendingBlock {
+53|    Branch {
+54|        jump_instr: u32,
+55|    },
+56|    Loop {
+57|        iter_instr: u32,
+58|        jump_instrs: Vec<u32>,
+59|    },
+60|    ScBool {
+61|        jump_instrs: Vec<u32>,
+62|    },
+63|}
+64|
+65|const CODEGEN_POOL_MAX_ITEMS: usize = 64;
+66|const CODEGEN_POOLED_MAX_CAPACITY: usize = 64;
+67|
+68|thread_local! {
+69|    static PENDING_BLOCK_POOL: RefCell<Vec<Vec<PendingBlock>>> = const { RefCell::new(Vec::new()) };
+70|    static SPAN_STACK_POOL: RefCell<Vec<Vec<Span>>> = const { RefCell::new(Vec::new()) };
+71|}
+72|
+73|#[inline(always)]
+74|fn take_pending_block_buffer() -> Vec<PendingBlock> {
+75|    let mut buf = PENDING_BLOCK_POOL
+76|        .with(|pool| pool.borrow_mut().pop())
+77|        .unwrap_or_else(|| Vec::with_capacity(8));
+78|    buf.clear();
+79|    buf
+80|}
+81|
+82|#[inline(always)]
+83|fn take_span_stack_buffer() -> Vec<Span> {
+84|    let mut buf = SPAN_STACK_POOL
+85|        .with(|pool| pool.borrow_mut().pop())
+86|        .unwrap_or_else(|| Vec::with_capacity(8));
+87|    buf.clear();
+88|    buf
+89|}
+90|
+91|#[inline(always)]
+92|fn recycle_pending_block_buffer(mut buf: Vec<PendingBlock>) {
+93|    if buf.capacity() <= CODEGEN_POOLED_MAX_CAPACITY {
+94|        buf.clear();
+95|        PENDING_BLOCK_POOL.with(|pool| {
+96|            let mut pool = pool.borrow_mut();
+97|            if pool.len() < CODEGEN_POOL_MAX_ITEMS {
+98|                pool.push(buf);
+99|            }
+100|        });
+101|    }
+102|}
+103|
+104|#[inline(always)]
+105|fn recycle_span_stack_buffer(mut buf: Vec<Span>) {
+106|    if buf.capacity() <= CODEGEN_POOLED_MAX_CAPACITY {
+107|        buf.clear();
+108|        SPAN_STACK_POOL.with(|pool| {
+109|            let mut pool = pool.borrow_mut();
+110|            if pool.len() < CODEGEN_POOL_MAX_ITEMS {
+111|                pool.push(buf);
+112|            }
+113|        });
+114|    }
+115|}
+116|
+117|/// Provides a convenient interface to creating instructions for the VM.
+118|pub struct CodeGenerator<'source> {
+119|    instructions: Instructions<'source>,
+120|    blocks: BTreeMap<&'source str, Instructions<'source>>,
+121|    pending_block: Vec<PendingBlock>,
+122|    current_line: u16,
+123|    span_stack: Vec<Span>,
+124|    filter_local_ids: BTreeMap<&'source str, LocalId>,
+125|    test_local_ids: BTreeMap<&'source str, LocalId>,
+126|    raw_template_bytes: usize,
+127|}
+128|
+129|impl<'source> CodeGenerator<'source> {
+130|    /// Creates a new code generator.
+131|    pub fn new(file: &'source str, source: &'source str) -> CodeGenerator<'source> {
+132|        CodeGenerator {
+133|            instructions: Instructions::new(file, source),
+134|            blocks: BTreeMap::new(),
+135|            pending_block: take_pending_block_buffer(),
+136|            current_line: 0,
+137|            span_stack: take_span_stack_buffer(),
+138|            filter_local_ids: BTreeMap::new(),
+139|            test_local_ids: BTreeMap::new(),
+140|            raw_template_bytes: 0,
+141|        }
+142|    }
+143|
+144|    /// Sets the current location's line.
+145|    pub fn set_line(&mut self, lineno: u16) {
+146|        self.current_line = lineno;
+147|    }
+148|
+149|    /// Sets line from span.
+150|    pub fn set_line_from_span(&mut self, span: Span) {
+151|        self.set_line(span.start_line);
+152|    }
+153|
+154|    /// Pushes a span to the stack
+155|    pub fn push_span(&mut self, span: Span) {
+156|        self.span_stack.push(span);
+157|        self.set_line_from_span(span);
+158|    }
+159|
+160|    /// Pops a span from the stack.
+161|    pub fn pop_span(&mut self) {
+162|        self.span_stack.pop();
+163|    }
+164|
+165|    /// Add a simple instruction with the current location.
+166|    pub fn add(&mut self, instr: Instruction<'source>) -> u32 {
+167|        if let Some(span) = self.span_stack.last() {
+168|            if span.start_line == self.current_line {
+169|                return self.instructions.add_with_span(instr, *span);
+170|            }
+171|        }
+172|        self.instructions.add_with_line(instr, self.current_line)
+173|    }
+174|
+175|    /// Add a simple instruction with other location.
+176|    pub fn add_with_span(&mut self, instr: Instruction<'source>, span: Span) -> u32 {
+177|        self.instructions.add_with_span(instr, span)
+178|    }
+179|
+180|    /// Returns the next instruction index.
+181|    pub fn next_instruction(&self) -> u32 {
+182|        self.instructions.len() as u32
+183|    }
+184|
+185|    /// Creates a sub generator.
+186|    #[cfg(feature = "multi_template")]
+187|    fn new_subgenerator(&self) -> CodeGenerator<'source> {
+188|        let mut sub = CodeGenerator::new(self.instructions.name(), self.instructions.source());
+189|        sub.current_line = self.current_line;
+190|        sub.span_stack = self.span_stack.last().copied().into_iter().collect();
+191|        sub
+192|    }
+193|
+194|    /// Finishes a sub generator and syncs it back.
+195|    #[cfg(feature = "multi_template")]
+196|    fn finish_subgenerator(&mut self, sub: CodeGenerator<'source>) -> Instructions<'source> {
+197|        self.current_line = sub.current_line;
+198|        let (instructions, blocks) = sub.finish();
+199|        self.blocks.extend(blocks);
+200|        instructions
+201|    }
+202|
+203|    /// Starts a for loop
+204|    pub fn start_for_loop(&mut self, with_loop_var: bool, recursive: bool) {
+205|        let mut flags = 0;
+206|        if with_loop_var {
+207|            flags |= LOOP_FLAG_WITH_LOOP_VAR;
+208|        }
+209|        if recursive {
+210|            flags |= LOOP_FLAG_RECURSIVE;
+211|        }
+212|        self.add(Instruction::PushLoop(flags));
+213|        let instr = self.add(Instruction::Iterate(!0));
+214|        self.pending_block.push(PendingBlock::Loop {
+215|            iter_instr: instr,
+216|            jump_instrs: Vec::new(),
+217|        });
+218|    }
+219|
+220|    /// Ends the open for loop
+221|    pub fn end_for_loop(&mut self, push_did_not_iterate: bool) {
+222|        if let Some(PendingBlock::Loop {
+223|            iter_instr,
+224|            jump_instrs,
+225|        }) = self.pending_block.pop()
+226|        {
+227|            self.add(Instruction::Jump(iter_instr));
+228|            let loop_end = self.next_instruction();
+229|            if push_did_not_iterate {
+230|                self.add(Instruction::PushDidNotIterate);
+231|            };
+232|            self.add(Instruction::PopLoopFrame);
+233|            for instr in jump_instrs.into_iter().chain(Some(iter_instr)) {
+234|                match self.instructions.get_mut(instr) {
+235|                    Some(&mut Instruction::Iterate(ref mut jump_target))
+236|                    | Some(&mut Instruction::Jump(ref mut jump_target)) => {
+237|                        *jump_target = loop_end;
+238|                    }
+239|                    _ => unreachable!(),
+240|                }
+241|            }
+242|        } else {
+243|            unreachable!()
+244|        }
+245|    }
+246|
+247|    /// Begins an if conditional
+248|    pub fn start_if(&mut self) {
+249|        let jump_instr = self.add(Instruction::JumpIfFalse(!0));
+250|        self.pending_block.push(PendingBlock::Branch { jump_instr });
+251|    }
+252|
+253|    /// Begins an else conditional
+254|    pub fn start_else(&mut self) {
+255|        let jump_instr = self.add(Instruction::Jump(!0));
+256|        self.end_condition(jump_instr + 1);
+257|        self.pending_block.push(PendingBlock::Branch { jump_instr });
+258|    }
+259|
+260|    /// Closes the current if block.
+261|    pub fn end_if(&mut self) {
+262|        self.end_condition(self.next_instruction());
+263|    }
+264|
+265|    /// Starts a short-circuited bool block.
+266|    pub fn start_sc_bool(&mut self) {
+267|        self.pending_block.push(PendingBlock::ScBool {
+268|            jump_instrs: Vec::new(),
+269|        });
+270|    }
+271|
+272|    /// Emits a short-circuited bool operator.
+273|    pub fn sc_bool(&mut self, and: bool) {
+274|        if let Some(&mut PendingBlock::ScBool {
+275|            ref mut jump_instrs,
+276|        }) = self.pending_block.last_mut()
+277|        {
+278|            jump_instrs.push(self.instructions.add(if and {
+279|                Instruction::JumpIfFalseOrPop(!0)
+280|            } else {
+281|                Instruction::JumpIfTrueOrPop(!0)
+282|            }));
+283|        } else {
+284|            unreachable!();
+285|        }
+286|    }
+287|
+288|    /// Ends a short-circuited bool block.
+289|    pub fn end_sc_bool(&mut self) {
+290|        let end = self.next_instruction();
+291|        if let Some(PendingBlock::ScBool { jump_instrs }) = self.pending_block.pop() {
+292|            for instr in jump_instrs {
+293|                match self.instructions.get_mut(instr) {
+294|                    Some(&mut Instruction::JumpIfFalseOrPop(ref mut target))
+295|                    | Some(&mut Instruction::JumpIfTrueOrPop(ref mut target)) => {
+296|                        *target = end;
+297|                    }
+298|                    _ => unreachable!(),
+299|                }
+300|            }
+301|        }
+302|    }
+303|
+304|    fn end_condition(&mut self, new_jump_instr: u32) {
+305|        match self.pending_block.pop() {
+306|            Some(PendingBlock::Branch { jump_instr }) => {
+307|                match self.instructions.get_mut(jump_instr) {
+308|                    Some(&mut Instruction::JumpIfFalse(ref mut target))
+309|                    | Some(&mut Instruction::Jump(ref mut target)) => {
+310|                        *target = new_jump_instr;
+311|                    }
+312|                    _ => {}
+313|                }
+314|            }
+315|            _ => unreachable!(),
+316|        }
+317|    }
+318|
+319|    /// Compiles a statement.
+320|    pub fn compile_stmt(&mut self, stmt: &ast::Stmt<'source>) {
+321|        match stmt {
+322|            ast::Stmt::Template(t) => {
+323|                self.set_line_from_span(t.span());
+324|                for node in &t.children {
+325|                    self.compile_stmt(node);
+326|                }
+327|            }
+328|            ast::Stmt::EmitExpr(expr) => {
+329|                self.compile_emit_expr(expr);
+330|            }
+331|            ast::Stmt::EmitRaw(raw) => {
+332|                self.set_line_from_span(raw.span());
+333|                self.add(Instruction::EmitRaw(raw.raw));
+334|                self.raw_template_bytes += raw.raw.len();
+335|            }
+336|            ast::Stmt::ForLoop(for_loop) => {
+337|                self.compile_for_loop(for_loop);
+338|            }
+339|            ast::Stmt::IfCond(if_cond) => {
+340|                self.compile_if_stmt(if_cond);
+341|            }
+342|            ast::Stmt::WithBlock(with_block) => {
+343|                self.set_line_from_span(with_block.span());
+344|                self.add(Instruction::PushWith);
+345|                for (target, expr) in &with_block.assignments {
+346|                    self.compile_expr(expr);
+347|                    self.compile_assignment(target);
+348|                }
+349|                for node in &with_block.body {
+350|                    self.compile_stmt(node);
+351|                }
+352|                self.add(Instruction::PopFrame);
+353|            }
+354|            ast::Stmt::Set(set) => {
+355|                self.set_line_from_span(set.span());
+356|                self.compile_expr(&set.expr);
+357|                self.compile_assignment(&set.target);
+358|            }
+359|            ast::Stmt::SetBlock(set_block) => {
+360|                self.set_line_from_span(set_block.span());
+361|                self.add(Instruction::BeginCapture(CaptureMode::Capture));
+362|                for node in &set_block.body {
+363|                    self.compile_stmt(node);
+364|                }
+365|                self.add(Instruction::EndCapture);
+366|                if let Some(ref filter) = set_block.filter {
+367|                    self.compile_expr(filter);
+368|                }
+369|                self.compile_assignment(&set_block.target);
+370|            }
+371|            ast::Stmt::AutoEscape(auto_escape) => {
+372|                self.set_line_from_span(auto_escape.span());
+373|                self.compile_expr(&auto_escape.enabled);
+374|                self.add(Instruction::PushAutoEscape);
+375|                for node in &auto_escape.body {
+376|                    self.compile_stmt(node);
+377|                }
+378|                self.add(Instruction::PopAutoEscape);
+379|            }
+380|            ast::Stmt::FilterBlock(filter_block) => {
+381|                self.set_line_from_span(filter_block.span());
+382|                self.add(Instruction::BeginCapture(CaptureMode::Capture));
+383|                for node in &filter_block.body {
+384|                    self.compile_stmt(node);
+385|                }
+386|                self.add(Instruction::EndCapture);
+387|                self.compile_expr(&filter_block.filter);
+388|                self.add(Instruction::Emit);
+389|            }
+390|            #[cfg(feature = "multi_template")]
+391|            ast::Stmt::Block(block) => {
+392|                self.compile_block(block);
+393|            }
+394|            #[cfg(feature = "multi_template")]
+395|            ast::Stmt::Import(import) => {
+396|                self.add(Instruction::BeginCapture(CaptureMode::Capture));
+397|                self.add(Instruction::PushWith);
+398|                self.compile_expr(&import.expr);
+399|                self.add_with_span(Instruction::Include(false), import.span());
+400|                self.add(Instruction::EndCapture);
+401|                self.add(Instruction::ExportLocals);
+402|                self.add(Instruction::PopFrame);
+403|                self.compile_assignment(&import.name);
+404|            }
+405|            #[cfg(feature = "multi_template")]
+406|            ast::Stmt::FromImport(from_import) => {
+407|                self.add(Instruction::BeginCapture(CaptureMode::Discard));
+408|                self.add(Instruction::PushWith);
+409|                self.compile_expr(&from_import.expr);
+410|                self.add_with_span(Instruction::Include(false), from_import.span());
+411|                for (name, _) in &from_import.names {
+412|                    self.compile_expr(name);
+413|                }
+414|                self.add(Instruction::PopFrame);
+415|                for (name, alias) in from_import.names.iter().rev() {
+416|                    self.compile_assignment(alias.as_ref().unwrap_or(name));
+417|                }
+418|                self.add(Instruction::EndCapture);
+419|            }
+420|            #[cfg(feature = "multi_template")]
+421|            ast::Stmt::Extends(extends) => {
+422|                self.set_line_from_span(extends.span());
+423|                self.compile_expr(&extends.name);
+424|                self.add_with_span(Instruction::LoadBlocks, extends.span());
+425|            }
+426|            #[cfg(feature = "multi_template")]
+427|            ast::Stmt::Include(include) => {
+428|                self.set_line_from_span(include.span());
+429|                self.compile_expr(&include.name);
+430|                self.add_with_span(Instruction::Include(include.ignore_missing), include.span());
+431|            }
+432|            #[cfg(feature = "macros")]
+433|            ast::Stmt::Macro(macro_decl) => {
+434|                self.compile_macro(macro_decl);
+435|            }
+436|            #[cfg(feature = "macros")]
+437|            ast::Stmt::CallBlock(call_block) => {
+438|                self.compile_call_block(call_block);
+439|            }
+440|            #[cfg(feature = "loop_controls")]
+441|            ast::Stmt::Continue(cont) => {
+442|                self.set_line_from_span(cont.span());
+443|                for pending_block in self.pending_block.iter().rev() {
+444|                    if let PendingBlock::Loop { iter_instr, .. } = pending_block {
+445|                        self.add(Instruction::Jump(*iter_instr));
+446|                        break;
+447|                    }
+448|                }
+449|            }
+450|            #[cfg(feature = "loop_controls")]
+451|            ast::Stmt::Break(brk) => {
+452|                self.set_line_from_span(brk.span());
+453|                let instr = self.add(Instruction::Jump(0));
+454|                for pending_block in self.pending_block.iter_mut().rev() {
+455|                    if let &mut PendingBlock::Loop {
+456|                        ref mut jump_instrs,
+457|                        ..
+458|                    } = pending_block
+459|                    {
+460|                        jump_instrs.push(instr);
+461|                        break;
+462|                    }
+463|                }
+464|            }
+465|            ast::Stmt::Do(do_tag) => {
+466|                self.compile_do(do_tag);
+467|            }
+468|        }
+469|    }
+470|
+471|    #[cfg(feature = "multi_template")]
+472|    fn compile_block(&mut self, block: &ast::Spanned<ast::Block<'source>>) {
+473|        self.set_line_from_span(block.span());
+474|        let mut sub = self.new_subgenerator();
+475|        for node in &block.body {
+476|            sub.compile_stmt(node);
+477|        }
+478|        sub.instructions.mark_required_block(block.required);
+479|        let instructions = self.finish_subgenerator(sub);
+480|        self.blocks.insert(block.name, instructions);
+481|        self.add(Instruction::CallBlock(block.name));
+482|    }
+483|
+484|    #[cfg(feature = "macros")]
+485|    fn compile_macro_expression(&mut self, macro_decl: &ast::Spanned<ast::Macro<'source>>) {
+486|        use crate::compiler::instructions::MACRO_CALLER;
+487|        self.set_line_from_span(macro_decl.span());
+488|        let instr = self.add(Instruction::Jump(!0));
+489|        let mut defaults_iter = macro_decl.defaults.iter().rev();
+490|        for arg in macro_decl.args.iter().rev() {
+491|            if let Some(default) = defaults_iter.next() {
+492|                self.add(Instruction::DupTop);
+493|                self.add(Instruction::IsUndefined);
+494|                self.start_if();
+495|                self.add(Instruction::DiscardTop);
+496|                self.compile_expr(default);
+497|                self.end_if();
+498|            }
+499|            self.compile_assignment(arg);
+500|        }
+501|        for node in &macro_decl.body {
+502|            self.compile_stmt(node);
+503|        }
+504|        self.add(Instruction::Return);
+505|        let mut undeclared = crate::compiler::meta::find_macro_closure(macro_decl);
+506|        let caller_reference = undeclared.remove("caller");
+507|        let macro_instr = self.next_instruction();
+508|        for name in &undeclared {
+509|            self.add(Instruction::Enclose(name));
+510|        }
+511|        self.add(Instruction::GetClosure);
+512|        self.add(Instruction::LoadConst(Value::from_object(
+513|            macro_decl
+514|                .args
+515|                .iter()
+516|                .map(|x| match x {
+517|                    ast::Expr::Var(var) => Value::from(var.id),
+518|                    _ => unreachable!(),
+519|                })
+520|                .collect::<Vec<Value>>(),
+521|        )));
+522|        let mut flags = 0;
+523|        if caller_reference {
+524|            flags |= MACRO_CALLER;
+525|        }
+526|        self.add(Instruction::BuildMacro(macro_decl.name, instr + 1, flags));
+527|        if let Some(&mut Instruction::Jump(ref mut target)) = self.instructions.get_mut(instr) {
+528|            *target = macro_instr;
+529|        } else {
+530|            unreachable!();
+531|        }
+532|    }
+533|
+534|    #[cfg(feature = "macros")]
+535|    fn compile_macro(&mut self, macro_decl: &ast::Spanned<ast::Macro<'source>>) {
+536|        self.compile_macro_expression(macro_decl);
+537|        self.add(Instruction::StoreLocal(macro_decl.name));
+538|    }
+539|
+540|    #[cfg(feature = "macros")]
+541|    fn compile_call_block(&mut self, call_block: &ast::Spanned<ast::CallBlock<'source>>) {
+542|        self.compile_call(&call_block.call, Some(&call_block.macro_decl));
+543|        self.add(Instruction::Emit);
+544|    }
+545|
+546|    fn compile_do(&mut self, do_tag: &ast::Spanned<ast::Do<'source>>) {
+547|        self.compile_call(&do_tag.call, None);
+548|    }
+549|
+550|    fn compile_if_stmt(&mut self, if_cond: &ast::Spanned<ast::IfCond<'source>>) {
+551|        self.set_line_from_span(if_cond.span());
+552|        self.push_span(if_cond.expr.span());
+(more lines below)

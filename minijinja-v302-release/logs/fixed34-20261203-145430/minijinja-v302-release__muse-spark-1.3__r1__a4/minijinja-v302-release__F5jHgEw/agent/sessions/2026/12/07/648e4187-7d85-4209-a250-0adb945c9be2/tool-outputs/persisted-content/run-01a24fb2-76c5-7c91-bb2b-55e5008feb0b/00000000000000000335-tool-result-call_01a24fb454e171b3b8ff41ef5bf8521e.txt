@@ -1,0 +1,502 @@
+Read text file `/workspace/repo/minijinja/src/syntax.rs`.
+1|#![cfg_attr(
+2|    feature = "custom_syntax",
+3|    doc = "Documents the syntax for templates and provides ways to reconfigure it."
+4|)]
+5|#![cfg_attr(
+6|    not(feature = "custom_syntax"),
+7|    doc = "Documents the syntax for templates."
+8|)]
+9|//!
+10|//! <details><summary><strong style="cursor: pointer">Table of Contents</strong></summary>
+11|//!
+12|//! - [Synopsis](#synopsis)
+13|//! - [Trailing Newlines](#trailing-newlines)
+14|//! - [Expressions](#expressions)
+15|//!   - [Literals](#literals)
+16|//!   - [Math](#math)
+17|//!   - [Comparisons](#comparisons)
+18|//!   - [Logic](#logic)
+19|//!   - [Other Operators](#other-operators)
+20|//!   - [If Expressions](#if-expressions)
+21|//! - [Tags](#tags)
+22|//!   - [`{% for %}`](#-for-)
+23|//!   - [`{% if %}`](#-if-)
+24|//!   - [`{% extends %}`](#-extends-)
+25|//!   - [`{% block %}`](#-block-)
+26|//!   - [`{% include %}`](#-include-)
+27|//!   - [`{% import %}`](#-import-)
+28|//!   - [`{% with %}`](#-with-)
+29|//!   - [`{% set %}`](#-set-)
+30|//!   - [`{% filter %}`](#-filter-)
+31|//!   - [`{% macro %}`](#-macro-)
+32|//!   - [`{% call %}`](#-call-)
+33|//!   - [`{% do %}`](#-do-)
+34|//!   - [`{% autoescape %}`](#-autoescape-)
+35|//!   - [`{% raw %}`](#-raw-)
+36|//!   - [`{% break %} / {% continue %}`](#-break----continue-)
+37|#![cfg_attr(
+38|    feature = "custom_syntax",
+39|    doc = "- [Custom Delimiters](#custom-delimiters)"
+40|)]
+41|//! - [Whitespace Control](#whitespace-control)
+42|//!
+43|//! </details>
+44|//!
+45|//! # Synopsis
+46|//!
+47|//! A MiniJinja template is simply a text file.  MiniJinja can generate any text-based
+48|//! format (HTML, XML, CSV, LaTeX, etc.).  A template doesn’t need to have a specific extension
+49|//! and in fact MiniJinja does not understand much about the file system.  However the default
+50|//! configuration for [auto escaping](crate::Environment::set_auto_escape_callback) uses file
+51|//! extensions to configure the initial behavior.
+52|//!
+53|//! A template contains [**expressions**](#expressions), which get replaced with values when a
+54|//! template is rendered; and [**tags**](#tags), which control the logic of the template.  The
+55|//! template syntax is heavily inspired by Jinja2, Django and Python.
+56|//!
+57|//! This is a minimal template that illustrates a few basics:
+58|//!
+59|//! ```jinja
+60|//! <!doctype html>
+61|//! <title>{% block title %}My Website{% endblock %}</title>
+62|//! <ul id="navigation">
+63|//! {% for item in navigation %}
+64|//!     <li><a href="{{ item.href }}">{{ item.caption }}</a></li>
+65|//! {% endfor %}
+66|//! </ul>
+67|//!
+68|//! <h1>My Webpage</h1>
+69|//! {% block body %}{% endblock %}
+70|//!
+71|//! {# a comment #}
+72|//! ```
+73|//!
+74|//! # Trailing Newlines
+75|//!
+76|//! MiniJinja, like Jinja2, will remove one trailing newline from the end of the file automatically
+77|//! on parsing.  This lets templates produce a consistent output no matter if the editor adds a
+78|//! trailing newline or not.  If one wants a trailing newline an extra newline can be added or the
+79|//! code rendering it adds it manually.
+80|//!
+81|//! # Expressions
+82|//!
+83|//! MiniJinja allows basic expressions everywhere. These work largely as you expect from Jinja2.
+84|//! Even if you have not used Jinja2 you should feel comfortable with it.  To output the result
+85|//! of an expression wrap it in `{{ .. }}`.
+86|//!
+87|//! ## Literals
+88|//!
+89|//! The simplest form of expressions are literals. Literals are representations for
+90|//! objects such as strings and numbers. The following literals exist:
+91|//!
+92|//! - `"Hello World"`: Everything between two double or single quotes is a string. They are
+93|//!   useful whenever you need a string in the template (e.g. as arguments to function calls
+94|//!   and filters, or just to extend or include a template).
+95|//! - `42`: Integers are whole numbers without a decimal part.  They can be prefixed with
+96|//!   `0b` to indicate binary, `0o` to indicate octal and `0x` to indicate hexadecimal.
+97|//!   Underscores are tolerated (and ignored) everywhere a digit is except in the last place.
+98|//! - `42.0`: Floating point numbers can be written using a `.` as a decimal mark.
+99|//!   Underscores are tolerated (and ignored) everywhere a digit is except in the last place.
+100|//! - `['list', 'of', 'objects']`: Everything between two brackets is a list. Lists are useful
+101|//!   for storing sequential data to be iterated over.
+102|//!   for compatibility with Jinja2 `('list', 'of', 'objects')` is also allowed.
+103|//! - `{'map': 'of', 'key': 'and', 'value': 'pairs'}`: A map is a structure that combines keys
+104|//!   and values. Keys must be unique and always have exactly one value. Maps are rarely
+105|//!   created in templates.
+106|//! - `true` / `false` / `none`: boolean values and the special `none` value which maps to the
+107|//!   unit type in Rust.
+108|//!
+109|//! ## Math
+110|//!
+111|//! MiniJinja allows you to calculate with values.  The following operators are supported:
+112|//!
+113|//! - ``+``: Adds two numbers up. ``{{ 1 + 1 }}`` is ``2``.
+114|//! - ``-``: Subtract the second number from the first one.  ``{{ 3 - 2 }}`` is ``1``.
+115|//! - ``/``: Divide two numbers. ``{{ 1 / 2 }}`` is ``0.5``.  See note on divisions below.
+116|//! - ``//``: Integer divide two numbers. ``{{ 5 // 3 }}`` is ``1``.  See note on divisions below.
+117|//! - ``%``: Calculate the remainder of an integer division.  ``{{ 11 % 7 }}`` is ``4``.
+118|//! - ``*``: Multiply the left operand with the right one.  ``{{ 2 * 2 }}`` would return ``4``.
+119|//! - ``**``: Raise the left operand to the power of the right operand.  ``{{ 2**3 }}``
+120|//!   would return ``8``.
+121|//!
+122|//! Note on divisions: divisions in Jinja2 are flooring, divisions in MiniJinja
+123|//! are at present using euclidean division.  They are almost the same but not quite.
+124|//!
+125|//! ## Comparisons
+126|//!  
+127|//! - ``==``: Compares two objects for equality.
+128|//! - ``!=``: Compares two objects for inequality.
+129|//! - ``>``: ``true`` if the left hand side is greater than the right hand side.
+130|//! - ``>=``: ``true`` if the left hand side is greater or equal to the right hand side.
+131|//! - ``<``:``true`` if the left hand side is less than the right hand side.
+132|//! - ``<=``: ``true`` if the left hand side is less or equal to the right hand side.
+133|//!
+134|//! ## Logic
+135|//!
+136|//! For ``if`` statements it can be useful to combine multiple expressions:
+137|//!
+138|//! - ``and``: Return true if the left and the right operand are true.
+139|//! - ``or``: Return true if the left or the right operand are true.
+140|//! - ``not``: negate a statement (see below).
+141|//! - ``(expr)``: Parentheses group an expression.
+142|//!
+143|//! ## Other Operators
+144|//!
+145|//! The following operators are very useful but don't fit into any of the other
+146|//! two categories:
+147|//!
+148|//! - ``is``/``is not``: Performs a [test](crate::tests).
+149|//! - ``in``/``not in``: Performs a containment check.
+150|//! - ``|`` (pipe, vertical bar): Applies a [filter](crate::filters).
+151|//! - ``~`` (tilde): Converts all operands into strings and concatenates them.
+152|//!   ``{{ "Hello " ~ name ~ "!" }}`` would return (assuming `name` is set
+153|//!   to ``'John'``) ``Hello John!``.
+154|//! - ``()``: Call a callable: ``{{ super() }}``.  Inside of the parentheses you
+155|//!   can use positional arguments.  Additionally keyword arguments are supported
+156|//!   which are treated like a dict syntax.  Eg: `foo(a=1, b=2)` is the same as
+157|//!   `foo({"a": 1, "b": 2})`.
+158|//! - ``.`` / ``[]``: Get an attribute of an object.  If an object does not have a specific
+159|//!   attribute or item then `undefined` is returned.  Accessing a property of an already
+160|//!   undefined value will result in an error.
+161|//! - ``[start:stop]`` / ``[start:stop:step]``: slices a list or string.  All three expressions
+162|//!   are optional (`start`, `stop`, `step`).  For instance ``"Hello World"[:5]`` will return
+163|//!   just `"Hello"`.  Likewise ``"Hello"[1:-1]`` will return `"ell"`.  The step component can
+164|//!   be used to change the step size.  `"12345"[::2]` will return `"135"`.
+165|//!
+166|//! ### If Expressions
+167|//!
+168|//! It is also possible to use inline _if_ expressions. These are useful in some situations.
+169|//! For example, you can use this to extend from one template if a variable is defined,
+170|//! otherwise from the default layout template:
+171|//!
+172|//! ```jinja
+173|//! {% extends layout_template if layout_template is defined else 'default.html' %}
+174|//! ```
+175|//!
+176|//! The `else` part is optional. If not provided, the else block implicitly evaluates
+177|//! into an undefined value:
+178|//!
+179|//! ```jinja
+180|//! {{ title|upper if title }}
+181|//! ```
+182|//!
+183|//! Note that for compatibility with Jinja2, when the `else` block is missing the undefined
+184|//! value will be marked as "silent".  This means even if strict undefined behavior is
+185|//! requested, this undefined value will print to an empty string.  This means
+186|//! that this is always valid:
+187|//!
+188|//! ```jinja
+189|//! {{ value if false }} -> prints an empty string (silent undefined returned from else)
+190|//! ```
+191|//!
+192|//! # Tags
+193|//!
+194|//! Tags control logic in templates.  The following tags exist:
+195|//!
+196|//! ## `{% for %}`
+197|//!
+198|//! The for tag loops over each item in a sequence.  For example, to display a list
+199|//! of users provided in a variable called `users`:
+200|//!
+201|//! ```jinja
+202|//! <h1>Members</h1>
+203|//! <ul>
+204|//! {% for user in users %}
+205|//!   <li>{{ user.username }}</li>
+206|//! {% endfor %}
+207|//! </ul>
+208|//! ```
+209|//!
+210|//! It's also possible to unpack tuples while iterating:
+211|//!
+212|//! ```jinja
+213|//! <h1>Members</h1>
+214|//! <ul>
+215|//! {% for (key, value) in list_of_pairs %}
+216|//!   <li>{{ key }}: {{ value }}</li>
+217|//! {% endfor %}
+218|//! </ul>
+219|//! ```
+220|//!
+221|//! Inside of the for block you can access some special variables:
+222|//!
+223|//! - `loop.index`: The current iteration of the loop. (1 indexed)
+224|//! - `loop.index0`: The current iteration of the loop. (0 indexed)
+225|//! - `loop.revindex`: The number of iterations from the end of the loop (1 indexed)
+226|//! - `loop.revindex0`: The number of iterations from the end of the loop (0 indexed)
+227|//! - `loop.first`: True if this is the first iteration.
+228|//! - `loop.last`: True if this is the last iteration.
+229|//! - `loop.length`: The number of items in the sequence.
+230|//! - `loop.cycle`: A helper function to cycle between a list of sequences. See the explanation below.
+231|//! - `loop.depth`: Indicates how deep in a recursive loop the rendering currently is. Starts at level 1
+232|//! - `loop.depth0`: Indicates how deep in a recursive loop the rendering currently is. Starts at level 0
+233|//! - `loop.previtem`: The item from the previous iteration of the loop. `Undefined` during the first iteration.
+234|//! - `loop.nextitem`: The item from the previous iteration of the loop. `Undefined` during the last iteration.
+235|//! - `loop.changed(...args)`: Returns true if the passed values have changed since the last time it was called with the same arguments.
+236|//! - `loop.cycle(...args)`: Returns a value from the passed sequence in a cycle.
+237|//!
+238|//! A special note on iterators: in the current version of MiniJinja, some sequences are actually
+239|//! lazy iterators.  They behave a bit like sequences not not entirely.  They can be iterated over,
+240|//! will happily serialize once into a a list etc.  However when iterating over an actual iterator,
+241|//! `last`, `revindex` and `revindex0` will always be undefined.
+242|//!
+243|//! Within a for-loop, it’s possible to cycle among a list of strings/variables each time through
+244|//! the loop by using the special `loop.cycle` helper:
+245|//!
+246|//! ```jinja
+247|//! {% for row in rows %}
+248|//!   <li class="{{ loop.cycle('odd', 'even') }}">{{ row }}</li>
+249|//! {% endfor %}
+250|//! ```
+251|//!
+252|//! A `loop.changed()` helper is also available which can be used to detect when
+253|//! a value changes between the last iteration and the current one.  The method
+254|//! takes one or more arguments that are all compared.
+255|//!
+256|//! ```jinja
+257|//! {% for entry in entries %}
+258|//!   {% if loop.changed(entry.category) %}
+259|//!     <h2>{{ entry.category }}</h2>
+260|//!   {% endif %}
+261|//!   <p>{{ entry.message }}</p>
+262|//! {% endfor %}
+263|//! ```
+264|//!
+265|//! Unlike in Rust or Python, it’s not possible to break or continue in a loop. You can,
+266|//! however, filter the sequence during iteration, which allows you to skip items.  The
+267|//! following example skips all the users which are hidden:
+268|//!
+269|//! ```jinja
+270|//! {% for user in users if not user.hidden %}
+271|//!   <li>{{ user.username }}</li>
+272|//! {% endfor %}
+273|//! ```
+274|//!
+275|//! If no iteration took place because the sequence was empty or the filtering
+276|//! removed all the items from the sequence, you can render a default block by
+277|//! using else:
+278|//!
+279|//! ```jinja
+280|//! <ul>
+281|//! {% for user in users %}
+282|//!   <li>{{ user.username }}</li>
+283|//! {% else %}
+284|//!   <li><em>no users found</em></li>
+285|//! {% endfor %}
+286|//! </ul>
+287|//! ```
+288|//!
+289|//! It is also possible to use loops recursively. This is useful if you are
+290|//! dealing with recursive data such as sitemaps. To use loops recursively, you
+291|//! basically have to add the ``recursive`` modifier to the loop definition and
+292|//! call the loop variable with the new iterable where you want to recurse.
+293|//!
+294|//! ```jinja
+295|//! <ul class="menu">
+296|//! {% for item in menu recursive %}
+297|//!   <li><a href="{{ item.href }}">{{ item.title }}</a>
+298|//!   {% if item.children %}
+299|//!     <ul class="submenu">{{ loop(item.children) }}</ul>
+300|//!   {% endif %}</li>
+301|//! {% endfor %}
+302|//! </ul>
+303|//! ```
+304|//!
+305|//! **Special note:** the `previtem` and `nextitem` attributes are available by default
+306|//! but can be disabled by removing the `adjacent_loop_items` crate feature.  Removing
+307|//! these attributes can provide meaningful speedups for templates with a lot of loops.
+308|//!
+309|//! ## `{% if %}`
+310|//!
+311|//! The `if` statement is comparable with the Python if statement. In the simplest form,
+312|//! you can use it to test if a variable is defined, not empty and not false:
+313|//!
+314|//! ```jinja
+315|//! {% if users %}
+316|//!   <ul>
+317|//!   {% for user in users %}
+318|//!     <li>{{ user.username }}</li>
+319|//!   {% endfor %}
+320|//!   </ul>
+321|//! {% endif %}
+322|//! ```
+323|//!
+324|//! For multiple branches, `elif` and `else` can be used like in Python.  You can use more
+325|//! complex expressions there too:
+326|//!
+327|//! ```jinja
+328|//! {% if kenny.sick %}
+329|//!   Kenny is sick.
+330|//! {% elif kenny.dead %}
+331|//!   You killed Kenny!  You bastard!!!
+332|//! {% else %}
+333|//!   Kenny looks okay --- so far
+334|//! {% endif %}
+335|//! ```
+336|//!
+337|//! ## `{% extends %}`
+338|//!
+339|//! **Feature:** `multi_template` (included by default)
+340|//!
+341|//! The `extends` tag can be used to extend one template from another.  You can have multiple
+342|//! `extends` tags in a file, but only one of them may be executed at a time.  For more
+343|//! information see [block](#-block-).
+344|//!
+345|//! ## `{% block %}`
+346|//!
+347|//! Blocks are used for inheritance and act as both placeholders and replacements at the
+348|//! same time:
+349|//!
+350|//! The most powerful part of MiniJinja is template inheritance. Template inheritance allows
+351|//! you to build a base "skeleton" template that contains all the common elements of your
+352|//! site and defines **blocks** that child templates can override.
+353|//!
+354|//! **Base Template:**
+355|//!
+356|//! This template, which we'll call ``base.html``, defines a simple HTML skeleton
+357|//! document that you might use for a simple two-column page. It's the job of
+358|//! "child" templates to fill the empty blocks with content:
+359|//!
+360|//! ```jinja
+361|//! <!doctype html>
+362|//! {% block head %}
+363|//! <title>{% block title %}{% endblock %}</title>
+364|//! {% endblock %}
+365|//! {% block body %}{% endblock %}
+366|//! ```
+367|//!
+368|//! **Child Template:**
+369|//!
+370|//! ```jinja
+371|//! {% extends "base.html" %}
+372|//! {% block title %}Index{% endblock %}
+373|//! {% block head %}
+374|//!   {{ super() }}
+375|//!   <style type="text/css">
+376|//!     .important { color: #336699; }
+377|//!   </style>
+378|//! {% endblock %}
+379|//! {% block body %}
+380|//!   <h1>Index</h1>
+381|//!   <p class="important">
+382|//!     Welcome to my awesome homepage.
+383|//!   </p>
+384|//! {% endblock %}
+385|//! ```
+386|//!
+387|//! The ``{% extends %}`` tag is the key here. It tells the template engine that
+388|//! this template "extends" another template.  When the template system evaluates
+389|//! this template, it first locates the parent.  The extends tag should be the
+390|//! first tag in the template.
+391|//!
+392|//! As you can see it's also possible to render the contents of the parent block by calling
+393|//! ``super()``. You can’t define multiple ``{% block %}`` tags with the same name in
+394|//! the same template. This limitation exists because a block tag works in “both”
+395|//! directions. That is, a block tag doesn’t just provide a placeholder to fill -
+396|//! it also defines the content that fills the placeholder in the parent. If
+397|//! there were two similarly-named ``{% block %}`` tags in a template, that
+398|//! template’s parent wouldn’t know which one of the blocks’ content to use.
+399|//!
+400|//! If you want to print a block multiple times, you can, however, use the
+401|//! special self variable and call the block with that name:
+402|//!
+403|//! ```jinja
+404|//! <title>{% block title %}{% endblock %}</title>
+405|//! <h1>{{ self.title() }}</h1>
+406|//! {% block body %}{% endblock %}
+407|//! ```
+408|//!
+409|//! MiniJinja allows you to put the name of the block after the end tag for better
+410|//! readability:
+411|//!
+412|//! ```jinja
+413|//! {% block sidebar %}
+414|//!   {% block inner_sidebar %}
+415|//!     ...
+416|//!   {% endblock inner_sidebar %}
+417|//! {% endblock sidebar %}
+418|//! ```
+419|//!
+420|//! However, the name after the `endblock` word must match the block name.
+421|//!
+422|//! ## `{% include %}`
+423|//!
+424|//! **Feature:** `multi_template` (included by default)
+425|//!  
+426|//! The `include` tag is useful to include a template and return the rendered contents of that file
+427|//! into the current namespace:
+428|//!  
+429|//! ```jinja
+430|//! {% include 'header.html' %}
+431|//!   Body
+432|//! {% include 'footer.html' %}
+433|//! ```
+434|//!
+435|//! Optionally `ignore missing` can be added in which case non existing templates
+436|//! are silently ignored.
+437|//!
+438|//! ```jinja
+439|//! {% include 'customization.html' ignore missing %}
+440|//! ```
+441|//!
+442|//! You can also provide a list of templates that are checked for existence
+443|//! before inclusion. The first template that exists will be included. If `ignore
+444|//! missing` is set, it will fall back to rendering nothing if none of the
+445|//! templates exist, otherwise it will fail with an error.
+446|//!
+447|//! ```jinja
+448|//! {% include ['page_detailed.html', 'page.html'] %}
+449|//! {% include ['special_sidebar.html', 'sidebar.html'] ignore missing %}
+450|//! ```
+451|//!  
+452|//! Included templates have access to the variables of the active context.
+453|//!
+454|//! ## `{% import %}`
+455|//!
+456|//! **Feature:** `multi_template` (included by default)
+457|//!
+458|//! MiniJinja supports the `{% import %}` and `{% from ... import ... %}`
+459|//! syntax.  With it variables or macros can be included from other templates:
+460|//!
+461|//! ```jinja
+462|//! {% from "my_template.html" import my_macro, my_variable %}
+463|//! ```
+464|//!
+465|//! Imports can also be aliased:
+466|//!
+467|//! ```jinja
+468|//! {% from "my_template.html" import my_macro as other_name %}
+469|//! {{ other_name() }}
+470|//! ```
+471|//!
+472|//! Full modules can be imported with `{% import ... as ... %}`:
+473|//!
+474|//! ```jinja
+475|//! {% import "my_template.html" as helpers %}
+476|//! {{ helpers.my_macro() }}
+477|//! ```
+478|//!
+479|//! Note that unlike Jinja2, exported modules do not contain any template code.  Only
+480|//! variables and macros that are defined can be imported.  Also imports unlike in Jinja2
+481|//! are not cached and they get access to the full template context.
+482|//!
+483|//! ## `{% with %}`
+484|//!
+485|//! The with statement makes it possible to create a new inner scope.  Variables set within
+486|//! this scope are not visible outside of the scope:
+487|//!
+488|//! ```jinja
+489|//! {% with foo = 42 %}
+490|//!   {{ foo }}           foo is 42 here
+491|//! {% endwith %}
+492|//! foo is not visible here any longer
+493|//! ```
+494|//!
+495|//! Multiple variables can be set at once and unpacking is supported:
+496|//!
+497|//! ```jinja
+498|//! {% with a = 1, (b, c) = [2, 3] %}
+499|//!   {{ a }}, {{ b }}, {{ c }}  (outputs 1, 2, 3)
+500|//! {% endwith %}
+(more lines below)

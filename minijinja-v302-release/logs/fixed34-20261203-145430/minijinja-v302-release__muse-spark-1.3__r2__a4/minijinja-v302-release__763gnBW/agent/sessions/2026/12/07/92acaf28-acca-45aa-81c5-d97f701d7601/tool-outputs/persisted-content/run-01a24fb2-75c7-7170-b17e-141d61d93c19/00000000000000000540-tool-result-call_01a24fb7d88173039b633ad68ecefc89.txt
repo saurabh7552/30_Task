@@ -1,0 +1,213 @@
+Read text file `/workspace/repo/minijinja/src/vm/mod.rs`.
+(149 line(s) above)
+150|                #[cfg(feature = "fuel")]
+151|                fuel_tracker: state.fuel_tracker.clone(),
+152|            },
+153|            out,
+154|            Stack::from(args),
+155|            *pc,
+156|        )
+157|    }
+158|
+159|    /// This is the actual evaluation loop that works with a specific context.
+160|    #[inline(always)]
+161|    fn eval_state(
+162|        &self,
+163|        state: &mut State<'_, 'env>,
+164|        out: &mut Output,
+165|    ) -> Result<Option<Value>, Error> {
+166|        self.do_eval(state, out, Stack::default(), 0)
+167|    }
+168|
+169|    /// Performs the actual evaluation, optionally with stack growth functionality.
+170|    fn do_eval(
+171|        &self,
+172|        state: &mut State<'_, 'env>,
+173|        out: &mut Output,
+174|        stack: Stack,
+175|        pc: u32,
+176|    ) -> Result<Option<Value>, Error> {
+177|        #[cfg(feature = "stacker")]
+178|        {
+179|            stacker::maybe_grow(32 * 1024, 1024 * 1024, || {
+180|                self.eval_impl(state, out, stack, pc)
+181|            })
+182|        }
+183|        #[cfg(not(feature = "stacker"))]
+184|        {
+185|            self.eval_impl(state, out, stack, pc)
+186|        }
+187|    }
+188|
+189|    #[inline]
+190|    fn eval_impl(
+191|        &self,
+192|        state: &mut State<'_, 'env>,
+193|        out: &mut Output,
+194|        mut stack: Stack,
+195|        mut pc: u32,
+196|    ) -> Result<Option<Value>, Error> {
+197|        let initial_auto_escape = state.auto_escape.get();
+198|        let undefined_behavior = state.undefined_behavior();
+199|        let strict_undefined = matches!(
+200|            undefined_behavior,
+201|            UndefinedBehavior::Strict | UndefinedBehavior::SemiStrict
+202|        );
+203|        let mut auto_escape_stack = vec![];
+204|        let mut next_loop_recursion_jump = None;
+205|        let mut loaded_filters = [None; MAX_LOCALS];
+206|        let mut loaded_tests = [None; MAX_LOCALS];
+207|
+208|        // If we are extending we are holding the instructions of the target parent
+209|        // template here.  This is used to detect multiple extends and the evaluation
+210|        // uses these instructions when it makes it to the end of the instructions.
+211|        #[cfg(feature = "multi_template")]
+212|        let mut parent_instructions = None;
+213|
+214|        macro_rules! recurse_loop {
+215|            ($capture:expr, $loop_object:expr) => {{
+216|                let Some(jump_target) = $loop_object.recurse_jump_target else {
+217|                    bail!(Error::new(
+218|                        ErrorKind::InvalidOperation,
+219|                        "cannot recurse outside of recursive loop",
+220|                    ))
+221|                };
+222|                // the way this works is that we remember the next instruction
+223|                // as loop exit jump target.  Whenever a loop is pushed, it
+224|                // memorizes the value in `next_loop_iteration_jump` to jump
+225|                // to.
+226|                next_loop_recursion_jump = Some((pc + 1, $capture));
+227|                if $capture {
+228|                    out.begin_capture(CaptureMode::Capture);
+229|                }
+230|                pc = jump_target;
+231|                continue;
+232|            }};
+233|        }
+234|
+235|        // looks nicer this way
+236|        #[allow(clippy::while_let_loop)]
+237|        loop {
+238|            let instr = match state.instructions.get(pc) {
+239|                Some(instr) => instr,
+240|                #[cfg(not(feature = "multi_template"))]
+241|                None => break,
+242|                #[cfg(feature = "multi_template")]
+243|                None => {
+244|                    // when an extends statement appears in a template, when we hit the
+245|                    // last instruction we need to check if parent instructions were
+246|                    // stashed away (which means we found an extends tag which invoked
+247|                    // `LoadBlocks`).  If we do find instructions, we reset back to 0
+248|                    // from the new instructions.
+249|                    state.instructions = match parent_instructions.take() {
+250|                        Some(instr) => instr,
+251|                        None => break,
+252|                    };
+253|                    out.end_capture(AutoEscape::None);
+254|                    pc = 0;
+255|                    // because we swap out the instructions we also need to unload all
+256|                    // the filters and tests to ensure that we are not accidentally
+257|                    // reusing the local_ids for completely different filters.
+258|                    loaded_filters = [None; MAX_LOCALS];
+259|                    loaded_tests = [None; MAX_LOCALS];
+260|                    continue;
+261|                }
+262|            };
+263|
+264|            // if we only have two arguments that we pull from the stack, we
+265|            // can assign them to a and b.  This slightly reduces the amount of
+266|            // code bloat generated here.  Same with the error.
+267|            let a;
+268|            let b;
+269|            let mut err;
+270|
+271|            macro_rules! func_binop {
+272|                ($method:ident) => {{
+273|                    b = stack.pop();
+274|                    a = stack.pop();
+275|                    stack.push(ctx_ok!(ops::$method(&a, &b)));
+276|                }};
+277|            }
+278|
+279|            macro_rules! op_binop {
+280|                ($op:tt) => {{
+281|                    b = stack.pop();
+282|                    a = stack.pop();
+283|                    ctx_ok!(undefined_behavior.assert_value_not_undefined(&a));
+284|                    ctx_ok!(undefined_behavior.assert_value_not_undefined(&b));
+285|                    stack.push(Value::from(a $op b));
+286|                }};
+287|            }
+288|
+289|            macro_rules! bail {
+290|                ($err:expr) => {{
+291|                    err = $err;
+292|                    process_err(&mut err, pc, state);
+293|                    return Err(err);
+294|                }};
+295|            }
+296|
+297|            macro_rules! ctx_ok {
+298|                ($expr:expr) => {
+299|                    match $expr {
+300|                        Ok(rv) => rv,
+301|                        Err(err) => bail!(err),
+302|                    }
+303|                };
+304|            }
+305|
+306|            macro_rules! assert_valid {
+307|                ($expr:expr) => {{
+308|                    let val = $expr;
+309|                    match val.validate() {
+310|                        Ok(val) => val,
+311|                        Err(err) => bail!(err),
+312|                    }
+313|                }};
+314|            }
+315|
+316|            // if the fuel consumption feature is enabled, track the fuel
+317|            // consumption here.
+318|            #[cfg(feature = "fuel")]
+319|            if let Some(ref tracker) = state.fuel_tracker {
+320|                ctx_ok!(tracker.track(instr));
+321|            }
+322|
+323|            match instr {
+324|                Instruction::Swap => {
+325|                    a = stack.pop();
+326|                    b = stack.pop();
+327|                    stack.push(a);
+328|                    stack.push(b);
+329|                }
+330|                Instruction::EmitRaw(val) => {
+331|                    // this only produces a format error, no need to attach
+332|                    // location information.
+333|                    ok!(out.write_str(val).map_err(Error::from));
+334|                }
+335|                Instruction::Emit => {
+336|                    let value = stack.pop();
+337|                    if self.env.is_default_formatter() {
+338|                        if strict_undefined
+339|                            && matches!(value.0, ValueRepr::Undefined(UndefinedType::Default))
+340|                        {
+341|                            bail!(Error::from(ErrorKind::UndefinedError));
+342|                        }
+343|                        ctx_ok!(write_escaped(out, state.auto_escape.get(), &value));
+344|                    } else {
+345|                        ctx_ok!(self.env.format(&value, state, out));
+346|                    }
+347|                }
+348|                Instruction::StoreLocal(name) => {
+349|                    state.ctx.store(name, stack.pop());
+350|                }
+351|                Instruction::Lookup(name) => {
+352|                    stack.push(assert_valid!(state
+353|                        .lookup(name)
+354|                        .unwrap_or(Value::UNDEFINED)));
+355|                }
+356|                Instruction::GetAttr(name) => {
+357|                    a = stack.pop();
+358|                    // This is a common enough operation that it's interesting to consider a fast
+359|                    // path here.  This is slightly faster than the regular attr lookup because we
+(more lines below)

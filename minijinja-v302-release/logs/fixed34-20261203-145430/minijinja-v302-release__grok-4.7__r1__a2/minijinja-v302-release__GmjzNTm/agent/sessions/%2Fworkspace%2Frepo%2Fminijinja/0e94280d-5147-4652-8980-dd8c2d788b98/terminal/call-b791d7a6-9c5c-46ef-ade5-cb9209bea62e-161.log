@@ -1,0 +1,108 @@
+ .../snapshots/test_templates__vm@filters.txt.snap  | 78 +++++++++++-----------
+ .../test_templates__vm@float_div_by_zero.txt.snap  | 16 ++++-
+ .../test_templates__vm@groupby-filter.txt.snap     |  2 +-
+ .../test_templates__vm@import_all.txt.snap         |  2 +-
+ ...test_templates__vm@include_choice_none.txt.snap |  5 +-
+ .../test_templates__vm@include_missing.txt.snap    |  7 +-
+ .../snapshots/test_templates__vm@literals.txt.snap |  3 +-
+ ...est_templates__vm@loop-recursion-error.txt.snap | 14 +++-
+ .../test_templates__vm@loop_bad_unpacking.txt.snap | 14 +++-
+ ...lates__vm@loop_bad_unpacking_wrong_len.txt.snap | 14 +++-
+ .../test_templates__vm@macro_basic.txt.snap        |  3 +-
+ ...est_templates__vm@macro_caller_methods.txt.snap | 10 +--
+ .../test_templates__vm@macro_import.txt.snap       |  3 +-
+ .../test_templates__vm@macro_import2.txt.snap      |  7 +-
+ .../test_templates__vm@macro_include.txt.snap      |  6 +-
+ .../test_templates__vm@macro_kwargs.txt.snap       |  3 +-
+ .../test_templates__vm@namespace.txt.snap          |  9 ++-
+ .../test_templates__vm@opfilters.txt.snap          | 27 ++++----
+ .../snapshots/test_templates__vm@tojson.txt.snap   |  2 +-
+ 53 files changed, 319 insertions(+), 179 deletions(-)
+--- unexpected error snaps still failing content? sample undefined ---
+diff --git a/minijinja/tests/snapshots/test_templates__vm@err_bad_recursion.txt.snap b/minijinja/tests/snapshots/test_templates__vm@err_bad_recursion.txt.snap
+index d827f41..2c4d211 100755
+--- a/minijinja/tests/snapshots/test_templates__vm@err_bad_recursion.txt.snap
++++ b/minijinja/tests/snapshots/test_templates__vm@err_bad_recursion.txt.snap
+@@ -27,7 +27,19 @@ invalid operation: cannot recurse because of non-iterable value (in err_bad_recu
+    3 | {% endfor %}
+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ Referenced variables: {
+-    loop: <loop 0/3>,
++    loop: {
++        'index0': 0,
++        'index': 1,
++        'length': 3,
++        'revindex': 3,
++        'revindex0': 2,
++        'first': True,
++        'last': False,
++        'depth': 1,
++        'depth0': 0,
++        'previtem': undefined,
++        ...: 1 more,
++    },
+     x: 1,
+ }
+ -------------------------------------------------------------------------------
+@@ -40,6 +52,18 @@ caused by: invalid operation: number is not iterable (in err_bad_recursion.txt:1
+    3 | {% endfor %}
+ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ Referenced variables: {
+-    loop: <loop 0/3>,
++    loop: {
++        'index0': 0,
++        'index': 1,
++        'length': 3,
++        'revindex': 3,
++        'revindex0': 2,
++        'first': True,
++        'last': False,
++        'depth': 1,
++        'depth0': 0,
++        'previtem': undefined,
++        ...: 1 more,
++    },
+ }
+ -------------------------------------------------------------------------------
+--- new files ---
+ M minijinja/tests/snapshots/test_compiler__const.snap
+ M minijinja/tests/snapshots/test_lexer__lexer@line-comment.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@escape.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@extends.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@getitem.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@imports.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@include.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@map.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@set.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@string-implicit-concat.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@string_unescape.txt.snap
+ M minijinja/tests/snapshots/test_parser__parser@tuples.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@calls-and-literals.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@dict.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_bad_nested_subtraction.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_bad_recursion.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_bad_test.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_bad_test_arguments.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_duplicate_macro_arg.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_extends_twice.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_in_include.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_repeat_true_iterator.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_self_macro_call.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_strict_undefined_for.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_strict_undefined_for_filter.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_strict_undefined_if.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_strict_undefined_print.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_too_many_macro_args.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_too_many_macro_kwargs.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_too_many_macro_kwargs2.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_undefined_attr.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_undefined_item.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_undefined_nested_attr.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@err_unexpected_caller_macro.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@filters.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@float_div_by_zero.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@groupby-filter.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@import_all.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@include_choice_none.txt.snap
+ M minijinja/tests/snapshots/test_templates__vm@include_missing.txt.snap
+find: ‘tests’: No such file or directory

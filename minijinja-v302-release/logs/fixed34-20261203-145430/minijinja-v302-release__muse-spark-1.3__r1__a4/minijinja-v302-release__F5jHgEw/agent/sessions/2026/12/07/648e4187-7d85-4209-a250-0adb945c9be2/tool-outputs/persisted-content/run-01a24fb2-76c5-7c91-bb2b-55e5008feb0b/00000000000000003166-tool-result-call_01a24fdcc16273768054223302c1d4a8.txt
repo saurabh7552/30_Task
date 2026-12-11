@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/minijinja/src/value/object.rs`.
+(494 line(s) above)
+495|            f.write_str(": ")?;
+496|            write_repr_value_indented(f, value, indent)?;
+497|        }
+498|        f.write_str("}")
+499|    }
+500|}
+501|
+502|macro_rules! impl_object_helpers {
+503|    ($vis:vis $self_ty: ty) => {
+504|        /// Iterates over this object.
+505|        ///
+506|        /// If this returns `None` then the default object iteration as defined by
+507|        /// the object's `enumeration` is used.
+508|        $vis fn try_iter(self: $self_ty) -> Option<Box<dyn Iterator<Item = Value> + Send + Sync>>
+509|        where
+510|            Self: 'static,
+511|        {
+512|            match self.enumerate() {
+513|                Enumerator::NonEnumerable => None,
+514|                Enumerator::Empty => Some(Box::new(None::<Value>.into_iter())),
+515|                Enumerator::Seq(l) => {
+516|                    let self_clone = self.clone();
+517|                    Some(Box::new((0..l).map(move |idx| {
+518|                        self_clone.get_value(&Value::from(idx)).unwrap_or_default()
+519|                    })))
+520|                }
+521|                Enumerator::Iter(iter) => Some(iter),
+522|                Enumerator::KeyValueIter(iter) => {
+523|                    if let ObjectRepr::Map = self.repr() {
+524|                        Some(Box::new(iter.map(|(key, _)| key)))
+525|                    } else {
+526|                        Some(Box::new(iter.map(|(key, val)| [key, val].into())))
+527|                    }
+528|                }
+529|                Enumerator::RevIter(iter) => Some(Box::new(iter)),
+530|                Enumerator::RevKeyValueIter(iter) => {
+531|                    if let ObjectRepr::Map = self.repr() {
+532|                        Some(Box::new(iter.map(|(key, _)| key)))
+533|                    } else {
+534|                        Some(Box::new(iter.map(|(key, val)| [key, val].into())))
+535|                    }
+536|                }
+537|                Enumerator::Str(s) => Some(Box::new(s.iter().copied().map(Value::from))),
+538|                Enumerator::Values(v) => Some(Box::new(v.into_iter())),
+539|            }
+540|        }
+541|
+542|        /// Iterate over key and value at once.
+543|        $vis fn try_iter_pairs(
+544|            self: $self_ty,
+545|        ) -> Option<Box<dyn Iterator<Item = (Value, Value)> + Send + Sync>> {
+546|            if let ObjectRepr::Map = self.repr() {
+547|                match self.enumerate() {
+548|                    Enumerator::KeyValueIter(iter) => Some(iter),
+549|                    Enumerator::RevKeyValueIter(iter) => Some(Box::new(iter)),
+550|                    _ => {
+551|                        let iter = some!(self.try_iter());
+552|                        let self_clone = self.clone();
+553|                        Some(Box::new(iter.map(move |key| {
+554|                            let value = self_clone.get_value(&key).unwrap_or_default();
+555|                            (key, value)
+556|                        })))
+557|                    }
+558|                }
+559|            } else {
+(more lines below)

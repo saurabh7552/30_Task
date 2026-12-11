@@ -1,0 +1,502 @@
+Read text file `/workspace/repo/minijinja/src/value/mod.rs`.
+1|//! Provides a dynamic value type abstraction.
+2|//!
+3|//! This module gives access to a dynamically typed value which is used by
+4|//! the template engine during execution.
+5|//!
+6|//! For the most part the existence of the value type can be ignored as
+7|//! MiniJinja will perform the necessary conversions for you.  For instance
+8|//! if you write a filter that converts a string you can directly declare the
+9|//! filter to take a [`String`].  However for some more advanced use cases it's
+10|//! useful to know that this type exists.
+11|//!
+12|//! # Basic Value Conversions
+13|//!
+14|//! Values are typically created via the [`From`] trait:
+15|//!
+16|//! ```
+17|//! use std::collections::BTreeMap;
+18|//! # use minijinja::value::Value;
+19|//! let int_value = Value::from(42);
+20|//! let none_value = Value::from(());
+21|//! let true_value = Value::from(true);
+22|//! let map = Value::from({
+23|//!     let mut m = BTreeMap::new();
+24|//!     m.insert("foo", 1);
+25|//!     m.insert("bar", 2);
+26|//!     m
+27|//! });
+28|//! ```
+29|//!
+30|//! Or via the [`FromIterator`] trait which can create sequences or maps.  When
+31|//! given a tuple it creates maps, otherwise it makes a sequence.
+32|//!
+33|//! ```
+34|//! # use minijinja::value::Value;
+35|//! // collection into a sequence
+36|//! let value: Value = (1..10).into_iter().collect();
+37|//!
+38|//! // collection into a map
+39|//! let value: Value = [("key", "value")].into_iter().collect();
+40|//! ```
+41|//!
+42|//! For certain types of iterators (`Send` + `Sync` + `'static`) it's also
+43|//! possible to make the value lazily iterate over the value by using the
+44|//! [`Value::make_iterable`] function instead.  Whenever the value requires
+45|//! iteration, the function is called to create that iterator.
+46|//!
+47|//! ```
+48|//! # use minijinja::value::Value;
+49|//! let value: Value = Value::make_iterable(|| 1..10);
+50|//! ```
+51|//!
+52|//! To to into the inverse directly the various [`TryFrom`]
+53|//! implementations can be used:
+54|//!
+55|//! ```
+56|//! # use minijinja::value::Value;
+57|//! use std::convert::TryFrom;
+58|//! let v = u64::try_from(Value::from(42)).unwrap();
+59|//! ```
+60|//!
+61|//! The special [`Undefined`](Value::UNDEFINED) value also exists but does not
+62|//! have a rust equivalent.  It can be created via the [`UNDEFINED`](Value::UNDEFINED)
+63|//! constant.
+64|//!
+65|//! # Collections
+66|//!
+67|//! The standard library's collection types such as
+68|//! [`HashMap`](std::collections::HashMap), [`Vec`] and various others from the
+69|//! collections module are implemented are objects.  There is a cavet here which is
+70|//! that maps can only have string or [`Value`] as key.  The values in the collections
+71|//! are lazily converted into value when accessed or iterated over.   These types can
+72|//! be constructed either from [`Value::from`] or [`Value::from_object`].  Because the
+73|//! types are boxed unchanged, you can also downcast them.
+74|//!
+75|//! ```rust
+76|//! # use minijinja::Value;
+77|//! let vec = Value::from(vec![1i32, 2, 3, 4]);
+78|//! let vec_ref = vec.downcast_object_ref::<Vec<i32>>().unwrap();
+79|//! assert_eq!(vec_ref, &vec![1, 2, 3, 4]);
+80|//! ```
+81|//!
+82|//! **Caveat:** for convenience reasons maps with `&str` keys can be stored.  The keys
+83|//! however are converted into `Arc<str>`.
+84|//!
+85|//! # Serde Conversions
+86|//!
+87|//! MiniJinja will usually however create values via an indirection via [`serde`] when
+88|//! a template is rendered or an expression is evaluated.  This can also be
+89|//! triggered manually by using the [`Value::from_serialize`] method:
+90|//!
+91|//! ```
+92|//! # use minijinja::value::Value;
+93|//! let value = Value::from_serialize(&[1, 2, 3]);
+94|//! ```
+95|//!
+96|//! The inverse of that operation is to pass a value directly as serializer to
+97|//! a type that supports deserialization.  This requires the `deserialization`
+98|//! feature.
+99|//!
+100|#![cfg_attr(
+101|    feature = "deserialization",
+102|    doc = r"
+103|```
+104|# use minijinja::value::Value;
+105|use serde::Deserialize;
+106|let value = Value::from(vec![1, 2, 3]);
+107|let vec = Vec::<i32>::deserialize(value).unwrap();
+108|```
+109|"
+110|)]
+111|//!
+112|//! # Value Function Arguments
+113|//!
+114|//! [Filters](crate::filters) and [tests](crate::tests) can take values as arguments
+115|//! but optionally also rust types directly.  This conversion for function arguments
+116|//! is performed by the [`FunctionArgs`] and related traits ([`ArgType`], [`FunctionResult`]).
+117|//!
+118|//! # Memory Management
+119|//!
+120|//! Values are immutable objects which are internally reference counted which
+121|//! means they can be copied relatively cheaply.  Special care must be taken
+122|//! so that cycles are not created to avoid causing memory leaks.
+123|//!
+124|//! # HTML Escaping
+125|//!
+126|//! MiniJinja inherits the general desire to be clever about escaping.  For this
+127|//! purpose a value will (when auto escaping is enabled) always be escaped.  To
+128|//! prevent this behavior the [`safe`](crate::filters::safe) filter can be used
+129|//! in the template.  Outside of templates the [`Value::from_safe_string`] method
+130|//! can be used to achieve the same result.
+131|//!
+132|//! # Dynamic Objects
+133|//!
+134|//! Values can also hold "dynamic" objects.  These are objects which implement the
+135|//! [`Object`] trait.  These can be used to implement dynamic functionality such
+136|//! as stateful values and more.  Dynamic objects are internally also used to
+137|//! implement the special `loop` variable, macros and similar things.
+138|//!
+139|//! To create a [`Value`] from a dynamic object use [`Value::from_object`],
+140|//! [`Value::from_dyn_object`]:
+141|//!
+142|//! ```rust
+143|//! # use std::sync::Arc;
+144|//! # use minijinja::value::{Value, Object, DynObject};
+145|//! #[derive(Debug)]
+146|//! struct Foo;
+147|//!
+148|//! impl Object for Foo {
+149|//!     /* implementation */
+150|//! }
+151|//!
+152|//! let value = Value::from_object(Foo);
+153|//! let value = Value::from_dyn_object(Arc::new(Foo));
+154|//! ```
+155|//!
+156|//! # Invalid Values
+157|//!
+158|//! MiniJinja knows the concept of an "invalid value".  These are rare in practice
+159|//! and should not be used, but they are needed in some situations.  An invalid value
+160|//! looks like a value but working with that value in the context of the engine will
+161|//! fail in most situations.  In principle an invalid value is a value that holds an
+162|//! error internally.  It's created with [`From`]:
+163|//!
+164|//! ```
+165|//! use minijinja::{Value, Error, ErrorKind};
+166|//! let error = Error::new(ErrorKind::InvalidOperation, "failed to generate an item");
+167|//! let invalid_value = Value::from(error);
+168|//! ```
+169|//!
+170|//! Invalid values are typically encountered in the following situations:
+171|//!
+172|//! - serialization fails with an error: this is the case when a value is crated
+173|//!   via [`Value::from_serialize`] and the underlying [`Serialize`] implementation
+174|//!   fails with an error.
+175|//! - fallible iteration: there might be situations where an iterator cannot indicate
+176|//!   failure ahead of iteration and must abort.  In that case the only option an
+177|//!   iterator in MiniJinja has is to create an invalid value.
+178|//!
+179|//! It's generally recommende to ignore the existence of invalid objects and let them
+180|//! fail naturally as they are encountered.
+181|//!
+182|//! # Notes on Bytes and Strings
+183|//!
+184|//! Usually one would pass strings to templates as Jinja is entirely based on string
+185|//! rendering.  However there are situations where it can be useful to pass bytes instead.
+186|//! As such MiniJinja allows a value type to carry bytes even though there is no syntax
+187|//! within the template language to create a byte literal.
+188|//!
+189|//! When rendering bytes as strings, MiniJinja will attempt to interpret them as
+190|//! lossy utf-8.  This is a bit different to Jinja2 which in Python 3 stopped
+191|//! rendering byte strings as strings.  This is an intentional change that was
+192|//! deemed acceptable given how infrequently bytes are used but how relatively
+193|//! commonly bytes are often holding "almost utf-8" in templates.  Most
+194|//! conversions to strings also will do almost the same.  The debug rendering of
+195|//! bytes however is different and bytes are not iterable.  Like strings however
+196|//! they can be sliced and indexed, but they will be sliced by bytes and not by
+197|//! characters.
+198|
+199|// this module is based on the content module in insta which in turn is based
+200|// on the content module in serde::private::ser.
+201|
+202|use core::str;
+203|use std::cell::{Cell, RefCell};
+204|use std::cmp::Ordering;
+205|use std::collections::BTreeMap;
+206|use std::fmt;
+207|use std::hash::{Hash, Hasher};
+208|use std::sync::{Arc, Mutex};
+209|
+210|use serde::ser::{Serialize, SerializeTupleStruct, Serializer};
+211|
+212|use crate::error::{Error, ErrorKind};
+213|use crate::functions;
+214|use crate::value::ops::as_f64;
+215|use crate::value::serialize::transform;
+216|use crate::vm::State;
+217|
+218|pub use crate::value::argtypes::{
+219|    from_args, ArgType, FunctionArgs, FunctionResult, Kwargs, Rest, StringInput,
+220|};
+221|pub use crate::value::merge_object::merge_maps;
+222|pub use crate::value::object::{DynObject, Enumerator, Object, ObjectExt, ObjectRepr};
+223|pub(crate) use crate::value::serialize::StaticKeyMap;
+224|
+225|#[macro_use]
+226|mod type_erase;
+227|mod argtypes;
+228|#[cfg(feature = "deserialization")]
+229|mod deserialize;
+230|pub(crate) mod merge_object;
+231|pub(crate) mod namespace_object;
+232|mod object;
+233|pub(crate) mod ops;
+234|mod serialize;
+235|
+236|#[cfg(feature = "deserialization")]
+237|pub use self::deserialize::ViaDeserialize;
+238|
+239|// We use in-band signalling to roundtrip some internal values.  This is
+240|// not ideal but unfortunately there is no better system in serde today.
+241|const VALUE_HANDLE_MARKER: &str = "\x01__minijinja_ValueHandle";
+242|
+243|#[cfg(feature = "preserve_order")]
+244|pub(crate) type ValueMap = indexmap::IndexMap<Value, Value>;
+245|
+246|#[cfg(not(feature = "preserve_order"))]
+247|pub(crate) type ValueMap = std::collections::BTreeMap<Value, Value>;
+248|
+249|#[inline(always)]
+250|pub(crate) fn value_map_with_capacity(capacity: usize) -> ValueMap {
+251|    #[cfg(not(feature = "preserve_order"))]
+252|    {
+253|        let _ = capacity;
+254|        ValueMap::new()
+255|    }
+256|    #[cfg(feature = "preserve_order")]
+257|    {
+258|        ValueMap::with_capacity(crate::utils::untrusted_size_hint(capacity))
+259|    }
+260|}
+261|
+262|pub(crate) struct ValueHandleRegistry {
+263|    single: Option<(u32, Value)>,
+264|    overflow: BTreeMap<u32, Value>,
+265|}
+266|
+267|impl ValueHandleRegistry {
+268|    const fn new() -> Self {
+269|        Self {
+270|            single: None,
+271|            overflow: BTreeMap::new(),
+272|        }
+273|    }
+274|
+275|    #[inline(always)]
+276|    pub(crate) fn insert(&mut self, handle: u32, value: Value) {
+277|        if self.single.is_none() && self.overflow.is_empty() {
+278|            self.single = Some((handle, value));
+279|            return;
+280|        }
+281|
+282|        if let Some((other_handle, other_value)) = self.single.take() {
+283|            self.overflow.insert(other_handle, other_value);
+284|        }
+285|        self.overflow.insert(handle, value);
+286|    }
+287|
+288|    #[inline(always)]
+289|    pub(crate) fn remove(&mut self, handle: u32) -> Option<Value> {
+290|        if let Some((single_handle, _)) = self.single {
+291|            if single_handle == handle {
+292|                return self.single.take().map(|(_, value)| value);
+293|            }
+294|        }
+295|        self.overflow.remove(&handle)
+296|    }
+297|}
+298|
+299|thread_local! {
+300|    static INTERNAL_SERIALIZATION: Cell<bool> = const { Cell::new(false) };
+301|
+302|    // This should be an AtomicU64 but sadly 32bit targets do not necessarily have
+303|    // AtomicU64 available.
+304|    static LAST_VALUE_HANDLE: Cell<u32> = const { Cell::new(0) };
+305|    static VALUE_HANDLES: RefCell<ValueHandleRegistry> = const { RefCell::new(ValueHandleRegistry::new()) };
+306|}
+307|
+308|/// Function that returns true when serialization for [`Value`] is taking place.
+309|///
+310|/// MiniJinja internally creates [`Value`] objects from all values passed to the
+311|/// engine.  It does this by going through the regular serde serialization trait.
+312|/// In some cases users might want to customize the serialization specifically for
+313|/// MiniJinja because they want to tune the object for the template engine
+314|/// independently of what is normally serialized to disk.
+315|///
+316|/// This function returns `true` when MiniJinja is serializing to [`Value`] and
+317|/// `false` otherwise.  You can call this within your own [`Serialize`]
+318|/// implementation to change the output format.
+319|///
+320|/// This is particularly useful as serialization for MiniJinja does not need to
+321|/// support deserialization.  So it becomes possible to completely change what
+322|/// gets sent there, even at the cost of serializing something that cannot be
+323|/// deserialized.
+324|pub fn serializing_for_value() -> bool {
+325|    INTERNAL_SERIALIZATION.with(|flag| flag.get())
+326|}
+327|
+328|struct InternalSerializationGuard<'a> {
+329|    flag: &'a Cell<bool>,
+330|    reset_on_drop: bool,
+331|}
+332|
+333|impl Drop for InternalSerializationGuard<'_> {
+334|    fn drop(&mut self) {
+335|        if self.reset_on_drop {
+336|            self.flag.set(false);
+337|        }
+338|    }
+339|}
+340|
+341|/// Describes the kind of value.
+342|#[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+343|#[non_exhaustive]
+344|pub enum ValueKind {
+345|    /// The value is undefined
+346|    Undefined,
+347|    /// The value is the none singleton (`()`)
+348|    None,
+349|    /// The value is a [`bool`]
+350|    Bool,
+351|    /// The value is a number of a supported type.
+352|    Number,
+353|    /// The value is a string.
+354|    String,
+355|    /// The value is a byte array.
+356|    Bytes,
+357|    /// The value is an array of other values.
+358|    Seq,
+359|    /// The value is a key/value mapping.
+360|    Map,
+361|    /// An iterable
+362|    Iterable,
+363|    /// A plain object without specific behavior.
+364|    Plain,
+365|    /// This value is invalid (holds an error).
+366|    ///
+367|    /// This can happen when a serialization error occurred or the engine
+368|    /// encountered a failure in a place where an error can otherwise not
+369|    /// be produced.  Interacting with such values in the context of the
+370|    /// template evaluation process will attempt to propagate the error.
+371|    Invalid,
+372|}
+373|
+374|impl fmt::Display for ValueKind {
+375|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+376|        f.write_str(match *self {
+377|            ValueKind::Undefined => "undefined",
+378|            ValueKind::None => "none",
+379|            ValueKind::Bool => "bool",
+380|            ValueKind::Number => "number",
+381|            ValueKind::String => "string",
+382|            ValueKind::Bytes => "bytes",
+383|            ValueKind::Seq => "sequence",
+384|            ValueKind::Map => "map",
+385|            ValueKind::Iterable => "iterator",
+386|            ValueKind::Plain => "plain object",
+387|            ValueKind::Invalid => "invalid value",
+388|        })
+389|    }
+390|}
+391|
+392|/// Type type of string
+393|#[derive(Copy, Clone, Debug)]
+394|pub(crate) enum StringType {
+395|    Normal,
+396|    Safe,
+397|}
+398|
+399|/// Type type of undefined
+400|#[derive(Copy, Clone, Debug)]
+401|pub(crate) enum UndefinedType {
+402|    Default,
+403|    Silent,
+404|}
+405|
+406|/// Wraps an internal copyable value but marks it as packed.
+407|///
+408|/// This is used for `i128`/`u128` in the value repr to avoid
+409|/// the excessive 16 byte alignment.
+410|#[derive(Copy, Debug)]
+411|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+412|#[repr(packed)]
+413|pub(crate) struct Packed<T: Copy>(pub T);
+414|
+415|impl<T: Copy> Clone for Packed<T> {
+416|    fn clone(&self) -> Self {
+417|        *self
+418|    }
+419|}
+420|
+421|/// Max size of a small str.
+422|///
+423|/// Logic: Value is 24 bytes. 1 byte is for the discriminant. One byte is
+424|/// needed for the small str length.
+425|const SMALL_STR_CAP: usize = 22;
+426|
+427|/// Helper to store string data inline.
+428|#[derive(Clone)]
+429|pub(crate) struct SmallStr {
+430|    len: u8,
+431|    buf: [u8; SMALL_STR_CAP],
+432|}
+433|
+434|impl SmallStr {
+435|    pub fn try_new(s: &str) -> Option<SmallStr> {
+436|        let len = s.len();
+437|        if len <= SMALL_STR_CAP {
+438|            let mut buf = [0u8; SMALL_STR_CAP];
+439|            buf[..len].copy_from_slice(s.as_bytes());
+440|            Some(SmallStr {
+441|                len: len as u8,
+442|                buf,
+443|            })
+444|        } else {
+445|            None
+446|        }
+447|    }
+448|
+449|    pub fn as_str(&self) -> &str {
+450|        // SAFETY: This is safe because we only place well-formed utf-8 strings
+451|        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len as usize]) }
+452|    }
+453|
+454|    pub fn is_empty(&self) -> bool {
+455|        self.len == 0
+456|    }
+457|}
+458|
+459|#[derive(Clone)]
+460|pub(crate) enum ValueRepr {
+461|    None,
+462|    Undefined(UndefinedType),
+463|    Bool(bool),
+464|    U64(u64),
+465|    I64(i64),
+466|    F64(f64),
+467|    Invalid(Arc<Error>),
+468|    U128(Packed<u128>),
+469|    I128(Packed<i128>),
+470|    String(Arc<str>, StringType),
+471|    SmallStr(SmallStr),
+472|    Bytes(Arc<Vec<u8>>),
+473|    Object(DynObject),
+474|}
+475|
+476|impl fmt::Debug for ValueRepr {
+477|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+478|        match *self {
+479|            ValueRepr::Undefined(_) => f.write_str("undefined"),
+480|            ValueRepr::Bool(val) => f.write_str(if val { "True" } else { "False" }),
+481|            ValueRepr::U64(ref val) => fmt::Debug::fmt(val, f),
+482|            ValueRepr::I64(ref val) => fmt::Debug::fmt(val, f),
+483|            ValueRepr::F64(ref val) => fmt::Debug::fmt(val, f),
+484|            ValueRepr::None => f.write_str("None"),
+485|            ValueRepr::Invalid(ref val) => write!(f, "<invalid value: {val}>"),
+486|            ValueRepr::U128(val) => fmt::Debug::fmt(&{ val.0 }, f),
+487|            ValueRepr::I128(val) => fmt::Debug::fmt(&{ val.0 }, f),
+488|            ValueRepr::String(ref val, _) => fmt::Debug::fmt(val, f),
+489|            ValueRepr::SmallStr(ref val) => fmt::Debug::fmt(val.as_str(), f),
+490|            ValueRepr::Bytes(ref val) => {
+491|                write!(f, "b'")?;
+492|                for &b in val.iter() {
+493|                    if b == b'"' {
+494|                        write!(f, "\"")?
+495|                    } else {
+496|                        write!(f, "{}", b.escape_ascii())?;
+497|                    }
+498|                }
+499|                write!(f, "'")
+500|            }
+(more lines below)

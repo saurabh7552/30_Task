@@ -1,0 +1,58 @@
+317:impl<V: Into<Value>> FromIterator<V> for Value {
+318-    fn from_iter<T: IntoIterator<Item = V>>(iter: T) -> Self {
+319-        Value::from_object(iter.into_iter().map(Into::into).collect::<Vec<Value>>())
+320-    }
+321-}
+322-
+323:impl<K: Into<Value>, V: Into<Value>> FromIterator<(K, V)> for Value {
+324-    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+325-        Value::from_object(
+326-            iter.into_iter()
+327-                .map(|(k, v)| (k.into(), v.into()))
+328-                .collect::<ValueMap>(),
+329-        )
+330-    }
+331-}
+332-
+333-macro_rules! value_from {
+334-    ($src:ty, $dst:ident) => {
+335-        impl From<$src> for Value {
+--
+857:/// [`FromIterator`]:
+858-///
+859-/// ```
+860-/// use minijinja::value::{Value, Kwargs};
+861-/// let kwargs = Kwargs::from_iter([
+862-///     ("foo", Value::from(true)),
+863-///     ("bar", Value::from(42)),
+864-/// ]);
+865-/// let value = Value::from(kwargs);
+866-/// assert!(value.is_kwargs());
+867-/// ```
+868-///
+869-/// When working with [`Rest`] you can use [`from_args`] to split all arguments into
+--
+1040:impl FromIterator<(String, Value)> for Kwargs {
+1041-    fn from_iter<T>(iter: T) -> Self
+1042-    where
+1043-        T: IntoIterator<Item = (String, Value)>,
+1044-    {
+1045-        Kwargs::new(Arc::new(KwargsValues(
+1046-            iter.into_iter().map(|(k, v)| (Value::from(k), v)).collect(),
+1047-        )))
+1048-    }
+1049-}
+1050-
+1051:impl<'a> FromIterator<(&'a str, Value)> for Kwargs {
+1052-    fn from_iter<T>(iter: T) -> Self
+1053-    where
+1054-        T: IntoIterator<Item = (&'a str, Value)>,
+1055-    {
+1056-        Kwargs::new(Arc::new(KwargsValues(
+1057-            iter.into_iter().map(|(k, v)| (Value::from(k), v)).collect(),
+1058-        )))
+1059-    }
+1060-}
+1061-
+1062-impl From<Kwargs> for Value {
+1063-    fn from(value: Kwargs) -> Self {

@@ -1,0 +1,65 @@
+edited
+changed lines: lines 794-824
+--- original
++++ updated
+@@
+-    fn parse_tuple_or_expression(&mut self, span: Span) -> Result<ast::Expr<'a>, Error> {
+-        // MiniJinja does not really have tuples, but it treats the tuple
+-        // syntax the same as lists.
+-        if skip_token!(self, Token::ParenClose) {
+-            return Ok(ast::Expr::List(Spanned::new(
+-                ast::List { items: vec![] },
+-                self.stream.expand_span(span),
+-            )));
+-        }
+-        let mut expr = ok!(self.parse_expr());
+-        if matches_token!(self, Token::Comma) {
+-            let mut items = vec![expr];
+-            loop {
+-                if skip_token!(self, Token::ParenClose) {
+-                    break;
+-                }
+-                expect_token!(self, Token::Comma, "`,`");
+-                if skip_token!(self, Token::ParenClose) {
+-                    break;
+-                }
+-                items.push(ok!(self.parse_expr()));
+-            }
+-            expr = ast::Expr::List(Spanned::new(
+-                ast::List { items },
+-                self.stream.expand_span(span),
+-            ));
+-        } else {
+-            expect_token!(self, Token::ParenClose, "`)`");
+-        }
+-        Ok(expr)
+-    }
++    fn parse_tuple_or_expression(&mut self, span: Span) -> Result<ast::Expr<'a>, Error> {
++        if skip_token!(self, Token::ParenClose) {
++            return Ok(ast::Expr::Tuple(Spanned::new(
++                ast::Tuple { items: vec![] },
++                self.stream.expand_span(span),
++            )));
++        }
++        let mut expr = ok!(self.parse_expr());
++        if matches_token!(self, Token::Comma) {
++            let mut items = vec![expr];
++            loop {
++                if skip_token!(self, Token::ParenClose) {
++                    break;
++                }
++                expect_token!(self, Token::Comma, "`,`");
++                if skip_token!(self, Token::ParenClose) {
++                    break;
++                }
++                items.push(ok!(self.parse_expr()));
++            }
++            expr = ast::Expr::Tuple(Spanned::new(
++                ast::Tuple { items },
++                self.stream.expand_span(span),
++            ));
++        } else {
++            expect_token!(self, Token::ParenClose, "`)`");
++        }
++        Ok(expr)
++    }

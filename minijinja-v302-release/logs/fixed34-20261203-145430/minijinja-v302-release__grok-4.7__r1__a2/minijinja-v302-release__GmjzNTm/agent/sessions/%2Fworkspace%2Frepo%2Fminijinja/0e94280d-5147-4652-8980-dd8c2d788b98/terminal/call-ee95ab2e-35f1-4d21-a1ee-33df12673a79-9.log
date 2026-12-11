@@ -1,0 +1,216 @@
+        }
+        Ok(rv)
+    }
+
+    /// Creates a new sequence of values that pass a test.
+    ///
+    /// Filters a sequence of objects by applying a test to each object.
+    /// Only values that pass the test are included.
+    ///
+    /// If no test is specified, each object will be evaluated as a boolean.
+    ///
+    /// ```jinja
+    /// {{ [1, 2, 3, 4]|select("odd") }} -> [1, 3]
+    /// {{ [false, null, 42]|select }} -> [42]
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn select(
+        state: &State,
+        value: Value,
+        test_name: Option<Cow<'_, str>>,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        select_or_reject(state, false, value, None, test_name, args)
+    }
+
+    /// Creates a new sequence of values of which an attribute passes a test.
+    ///
+    /// This functions like [`select`] but it will test an attribute of the
+    /// object itself:
+    ///
+    /// ```jinja
+    /// {{ users|selectattr("is_active") }} -> all users where x.is_active is true
+    /// {{ users|selectattr("id", "even") }} -> returns all users with an even id
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn selectattr(
+        state: &State,
+        value: Value,
+        attr: Cow<'_, str>,
+        test_name: Option<Cow<'_, str>>,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        select_or_reject(state, false, value, Some(attr), test_name, args)
+    }
+
+    /// Creates a new sequence of values that don't pass a test.
+    ///
+    /// This is the inverse of [`select`].
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn reject(
+        state: &State,
+        value: Value,
+        test_name: Option<Cow<'_, str>>,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        select_or_reject(state, true, value, None, test_name, args)
+    }
+
+    /// Creates a new sequence of values of which an attribute does not pass a test.
+    ///
+    /// This functions like [`select`] but it will test an attribute of the
+    /// object itself:
+    ///
+    /// ```jinja
+    /// {{ users|rejectattr("is_active") }} -> all users where x.is_active is false
+    /// {{ users|rejectattr("id", "even") }} -> returns all users with an odd id
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn rejectattr(
+        state: &State,
+        value: Value,
+        attr: Cow<'_, str>,
+        test_name: Option<Cow<'_, str>>,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        select_or_reject(state, true, value, Some(attr), test_name, args)
+    }
+
+    /// Applies a filter to a sequence of objects or looks up an attribute.
+    ///
+    /// This is useful when dealing with lists of objects but you are really
+    /// only interested in a certain value of it.
+    ///
+    /// The basic usage is mapping on an attribute. Given a list of users
+    /// you can for instance quickly select the username and join on it:
+    ///
+    /// ```jinja
+    /// {{ users|map(attribute='username')|join(', ') }}
+    /// ```
+    ///
+    /// You can specify a `default` value to use if an object in the list does
+    /// not have the given attribute.
+    ///
+    /// ```jinja
+    /// {{ users|map(attribute="username", default="Anonymous")|join(", ") }}
+    /// ```
+    ///
+    /// Alternatively you can have `map` invoke a filter by passing the name of the
+    /// filter and the arguments afterwards. A good example would be applying a
+    /// text conversion filter on a sequence:
+    ///
+    /// ```jinja
+    /// Users on this page: {{ titles|map('lower')|join(', ') }}
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn map(
+        state: &State,
+        value: Value,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        let mut rv = Vec::with_capacity(value.len().unwrap_or(0));
+
+        // attribute mapping
+        let (args, kwargs): (&[Value], Kwargs) = crate::value::from_args(&args)?;
+
+        if let Some(attr) = ok!(kwargs.get::<Option<Value>>("attribute")) {
+            if !args.is_empty() {
+                return Err(Error::from(ErrorKind::TooManyArguments));
+            }
+            let default = if kwargs.has("default") {
+                ok!(kwargs.get::<Value>("default"))
+            } else {
+                Value::UNDEFINED
+            };
+            for value in ok!(state.undefined_behavior().try_iter(value)) {
+                let sub_val = match attr.as_str() {
+                    Some(path) => value.get_path(path),
+                    None => value.get_item(&attr),
+                };
+                rv.push(match (sub_val, &default) {
+                    (Ok(attr), _) => {
+                        if attr.is_undefined() {
+                            default.clone()
+                        } else {
+                            attr
+                        }
+                    }
+                    (Err(_), default) if !default.is_undefined() => default.clone(),
+                    (Err(err), _) => return Err(err),
+                });
+            }
+            ok!(kwargs.assert_all_used());
+            return Ok(rv);
+        }
+
+        // filter mapping
+        let filter_name = ok!(args
+            .first()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "filter name is required")));
+        let filter_name = ok!(filter_name.as_str().ok_or_else(|| {
+            Error::new(ErrorKind::InvalidOperation, "filter name must be a string")
+        }));
+
+        let filter = ok!(state
+            .env()
+            .get_filter(filter_name)
+            .ok_or_else(|| Error::from(ErrorKind::UnknownFilter)));
+        for value in ok!(state.undefined_behavior().try_iter(value)) {
+            let new_args = Some(value.clone())
+                .into_iter()
+                .chain(args.iter().skip(1).cloned())
+                .collect::<Vec<_>>();
+            rv.push(ok!(filter.call(state, &new_args)));
+        }
+        Ok(rv)
+    }
+
+    /// Group a sequence of objects by an attribute.
+    ///
+    /// The attribute can use dot notation for nested access, like `"address.city"``.
+    /// The values are sorted first so only one group is returned for each unique value.
+    /// The attribute can be passed as first argument or as keyword argument named
+    /// `attribute`.
+    ///
+    /// For example, a list of User objects with a city attribute can be
+    /// rendered in groups. In this example, grouper refers to the city value of
+    /// the group.
+    ///
+    /// ```jinja
+    /// <ul>{% for city, items in users|groupby("city") %}
+    ///   <li>{{ city }}
+    ///   <ul>{% for user in items %}
+    ///     <li>{{ user.name }}
+    ///   {% endfor %}</ul>
+    /// </li>
+    /// {% endfor %}</ul>
+    /// ```
+    ///
+    /// groupby yields named tuples of `(grouper, list)``, which can be used instead
+    /// of the tuple unpacking above.  As such this example is equivalent:
+    ///
+    /// ```jinja
+    /// <ul>{% for group in users|groupby(attribute="city") %}
+    ///   <li>{{ group.grouper }}
+    ///   <ul>{% for user in group.list %}
+    ///     <li>{{ user.name }}
+    ///   {% endfor %}</ul>
+    /// </li>
+    /// {% endfor %}</ul>
+    /// ```
+    ///
+    /// You can specify a default value to use if an object in the list does not
+    /// have the given attribute.
+    ///
+    /// ```jinja
+    /// <ul>{% for city, items in users|groupby("city", default="NY") %}
+    ///   <li>{{ city }}: {{ items|map(attribute="name")|join(", ") }}</li>
+    /// {% endfor %}</ul>
+    /// ```
+    ///
+    /// Like the [`sort`] filter, sorting and grouping is case-insensitive by default.
+    /// The key for each group will have the case of the first item in that group
+    /// of values. For example, if a list of users has cities `["CA", "NY", "ca"]``,
+    /// the "CA" group will have two values.  This can be disabled by passing
+    /// `case_sensitive=True`.
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]

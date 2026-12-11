@@ -1,0 +1,120 @@
+Read text file `/workspace/repo/minijinja/src/expression.rs`.
+1|use std::collections::{BTreeMap, HashSet};
+2|use std::fmt;
+3|
+4|use serde::Serialize;
+5|
+6|use crate::compiler::ast;
+7|use crate::compiler::instructions::Instructions;
+8|use crate::compiler::meta::find_undeclared;
+9|use crate::compiler::parser::parse_expr;
+10|use crate::environment::Environment;
+11|use crate::error::Error;
+12|use crate::output::Output;
+13|use crate::value::Value;
+14|use crate::vm::Vm;
+15|
+16|/// A handle to a compiled expression.
+17|///
+18|/// An expression is created via the
+19|/// [`compile_expression`](Environment::compile_expression) method.  It provides
+20|/// a method to evaluate the expression and return the result as value object.
+21|/// This for instance can be used to evaluate simple expressions from user
+22|/// provided input to implement features such as dynamic filtering.
+23|///
+24|/// This is usually best paired with [`context`](crate::context!) to pass
+25|/// a single value to it.
+26|///
+27|/// # Example
+28|///
+29|/// ```rust
+30|/// # use minijinja::{Environment, context};
+31|/// let env = Environment::new();
+32|/// let expr = env.compile_expression("number > 10 and number < 20").unwrap();
+33|/// let rv = expr.eval(context!(number => 15)).unwrap();
+34|/// assert!(rv.is_true());
+35|/// ```
+36|pub struct Expression<'env, 'source> {
+37|    env: &'env Environment<'source>,
+38|    instr: ExpressionBacking<'source>,
+39|}
+40|
+41|enum ExpressionBacking<'source> {
+42|    Borrowed(Instructions<'source>),
+43|    Owned(crate::loader::OwnedInstructions),
+44|}
+45|
+46|impl fmt::Debug for Expression<'_, '_> {
+47|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+48|        f.debug_struct("Expression")
+49|            .field("env", &self.env)
+50|            .finish()
+51|    }
+52|}
+53|
+54|impl<'env, 'source> Expression<'env, 'source> {
+55|    pub(crate) fn new(
+56|        env: &'env Environment<'source>,
+57|        instructions: Instructions<'source>,
+58|    ) -> Expression<'env, 'source> {
+59|        Expression {
+60|            env,
+61|            instr: ExpressionBacking::Borrowed(instructions),
+62|        }
+63|    }
+64|
+65|    pub(crate) fn new_owned(
+66|        env: &'env Environment<'source>,
+67|        instructions: crate::loader::OwnedInstructions,
+68|    ) -> Expression<'env, 'source> {
+69|        Expression {
+70|            env,
+71|            instr: ExpressionBacking::Owned(instructions),
+72|        }
+73|    }
+74|
+75|    fn instructions(&self) -> &Instructions<'_> {
+76|        match self.instr {
+77|            ExpressionBacking::Borrowed(ref x) => x,
+78|            ExpressionBacking::Owned(ref x) => x.borrow_dependent(),
+79|        }
+80|    }
+81|
+82|    /// Evaluates the expression with some context.
+83|    ///
+84|    /// The result of the expression is returned as [`Value`].
+85|    pub fn eval<S: Serialize>(&self, ctx: S) -> Result<Value, Error> {
+86|        // reduce total amount of code falling under mono morphization into
+87|        // this function, and share the rest in _eval.
+88|        self._eval(Value::from_serialize(&ctx))
+89|    }
+90|
+91|    /// Returns a set of all undeclared variables in the expression.
+92|    ///
+93|    /// This works the same as
+94|    /// [`Template::undeclared_variables`](crate::Template::undeclared_variables).
+95|    pub fn undeclared_variables(&self, nested: bool) -> HashSet<String> {
+96|        match parse_expr(self.instructions().source()) {
+97|            Ok(expr) => find_undeclared(
+98|                &ast::Stmt::EmitExpr(ast::Spanned::new(
+99|                    ast::EmitExpr { expr },
+100|                    Default::default(),
+101|                )),
+102|                nested,
+103|            ),
+104|            Err(_) => HashSet::new(),
+105|        }
+106|    }
+107|
+108|    fn _eval(&self, root: Value) -> Result<Value, Error> {
+109|        Ok(ok!(Vm::new(self.env).eval(
+110|            self.instructions(),
+111|            root,
+112|            &BTreeMap::new(),
+113|            &mut Output::null(),
+114|            crate::AutoEscape::None,
+115|        ))
+116|        .0
+117|        .expect("expression evaluation did not leave value on stack"))
+118|    }
+119|}

@@ -1,0 +1,34 @@
+445:        insta::assert_snapshot!(rv, @r###"[true,"<foo>",null]"###);
+    struct MyStruct;
+
+    impl Object for MyStruct {
+        fn get_value(self: &Arc<Self>, name: &Value) -> Option<Value> {
+            match name.as_str()? {
+                "a" => Some(Value::from("A")),
+                "b" => Some(Value::from("B")),
+                _ => None,
+            }
+        }
+
+        fn enumerate(self: &Arc<Self>) -> Enumerator {
+            Enumerator::Str(&["b", "a"])
+        }
+    }
+
+    insta::assert_snapshot!(
+        minijinja::render!("{{ x|items }}", x => Value::from_object(MyStruct)),
+        @r###"[["b", "B"], ["a", "A"]]"###
+    );
+    insta::assert_snapshot!(
+        minijinja::render!("{{ x|dictsort }}", x => Value::from_object(MyStruct)),
+        @r###"[["a", "A"], ["b", "B"]]"###
+    );
+}
+
+#[test]
+fn test_urlencode_with_struct() {
+    #[derive(Debug, Clone)]
+    struct MyStruct;
+
+    0       │-[["b", "B"], ["a", "A"]]
+          0 │+[('b', 'B'), ('a', 'A')]

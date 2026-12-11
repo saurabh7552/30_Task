@@ -1,0 +1,31 @@
+345:    pub fn dictsort(v: &Value, kwargs: Kwargs) -> Result<Value, Error> {
+346-        if v.kind() != ValueKind::Map {
+347-            return Err(Error::new(
+348-                ErrorKind::InvalidOperation,
+349-                "cannot convert value into pair list",
+350-            ));
+351-        }
+352-
+353-        let by_value = matches!(ok!(kwargs.get("by")), Some("value"));
+354-        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
+355-        let reverse = ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false);
+356-        let mut rv: Vec<_> = if let Some(iter) = v.as_object().and_then(|v| v.try_iter_pairs()) {
+357-            iter.collect()
+358-        } else {
+359-            ok!(v.try_iter())
+360-                .map(|key| (key.clone(), v.get_item(&key).unwrap_or(Value::UNDEFINED)))
+361-                .collect()
+362-        };
+363-        safe_sort(&mut rv, |a, b| {
+364-            let (a, b) = if by_value { (&a.1, &b.1) } else { (&a.0, &b.0) };
+365-            cmp_helper(a, b, case_sensitive, reverse)
+366-        })?;
+367-        kwargs.assert_all_used()?;
+368-        Ok(rv
+369-            .into_iter()
+370-            .map(|(k, v)| Value::from(crate::value::Tuple::new(vec![k, v])))
+371-            .collect())
+372-    }
+373-
+374-    /// Returns an iterable of pairs (items) from a mapping.
+375-    ///

@@ -1,0 +1,113 @@
+Read text file `/workspace/repo/minijinja/src/syntax.rs`.
+(749 line(s) above)
+750|//! This is because accessing that attribute will peak into the iterator and
+751|//! there is no support for "putting values back".
+752|//!
+753|//! # Custom Delimiters
+754|//!
+755|//! It's possible to reconfigure the delimiters of the templates (see
+756|//! [`SyntaxConfig`]).  This is generally not recommended but it's useful for situations
+757|//! where Jinja templates are used to generate files with a syntax that would be
+758|//! conflicting for Jinja.  With custom delimiters it can for instance be more
+759|//! convenient to generate LaTeX files:
+760|
+761|```
+762|# use minijinja::{Environment, syntax::SyntaxConfig};
+763|let mut environment = Environment::new();
+764|environment.set_syntax(SyntaxConfig::builder()
+765|    .block_delimiters("\\BLOCK{", "}")
+766|    .variable_delimiters("\\VAR{", "}")
+767|    .comment_delimiters("\\#{", "}")
+768|    .build()
+769|    .unwrap()
+770|);
+771|```
+772|
+773|And then a template might look like this instead:
+774|
+775|```latex
+776|\begin{itemize}
+777|\BLOCK{for item in sequence}
+778|  \item \VAR{item}
+779|\BLOCK{endfor}
+780|\end{itemize}
+781|```
+782|
+783|# Line Statements and Comments
+784|
+785|MiniJinja supports line statements and comments like Jinja2 does.  Line statements
+786|and comments are an alternative syntax feature where blocks can be placed on their
+787|own line if they are opened with a configured prefix.  They must appear on their own
+788|line but can be prefixed with whitespace.  Line comments are similar but they can
+789|also be trailing.  These syntax features need to be configured explicitly.
+790|There are however small differences with regards to whitespace compared to
+791|Jinja2.
+792|
+793|To use line statements and comments the `custom_syntax` feature needs to be
+794|enabled and they need to be configured (see [`SyntaxConfig`]).
+795|
+796|```
+797|# use minijinja::{Environment, syntax::SyntaxConfig};
+798|let mut environment = Environment::new();
+799|environment.set_syntax(SyntaxConfig::builder()
+800|    .line_statement_prefix("#")
+801|    .line_comment_prefix("##")
+802|    .build()
+803|    .unwrap()
+804|);
+805|```
+806|
+807|With the above config you can render a template like this:
+808|
+809|```jinja
+810|## This block is
+811|## completely removed
+812|<ul>
+813|  # for item in [1, 2]
+814|    ## this is a comment that is also removed including leading whitespace
+815|    <li>{{ item }}
+816|  # endfor
+817|</ul>
+818|```
+819|
+820|Renders into the following HTML:
+821|
+822|```html
+823|<ul>
+824|    <li>1
+825|    <li>2
+826|</ul>
+827|```
+828|
+829|Note that this is slightly different than in Jinja2.  Specifically the following
+830|rules apply with regards to whitespace:
+831|
+832|* line statements remove all whitespace before and after including the newline
+833|* line comments remove the trailing newline and leading whitespace.
+834|
+835|This is different than in Jinja2 where empty lines can remain from line comments.
+836|Additionally whitespace control is not available for line statements.
+837|"###
+838|)]
+839|//! # Whitespace Control
+840|//!
+841|//! MiniJinja shares the same behavior with Jinja2 when it comes to
+842|//! whitespace handling.  By default a single trailing newline is stripped if present
+843|//! and all other whitespace is returned unchanged.
+844|//!
+845|//! If an application configures Jinja to [`trim_blocks`](crate::Environment::set_trim_blocks),
+846|//! the first newline after a template tag is removed automatically (like in PHP).  The
+847|//! [`lstrip_blocks`](crate::Environment::set_lstrip_blocks) option can also be set to strip
+848|//! tabs and spaces from the beginning of a line to the start of a block. (Nothing will be
+849|//! stripped if there are other characters before the start of the block.)
+850|//!
+851|//! With both `trim_blocks` and `lstrip_blocks` enabled, you can put block tags on their
+852|//! own lines, and the entire block line will be removed when rendered, preserving the
+853|//! whitespace of the contents.
+854|//!
+855|//! For example, without the `trim_blocks` and `lstrip_blocks` options, this template:
+856|//!
+857|//! ```jinja
+858|//! <div>
+859|//!   {% if True %}
+(more lines below)

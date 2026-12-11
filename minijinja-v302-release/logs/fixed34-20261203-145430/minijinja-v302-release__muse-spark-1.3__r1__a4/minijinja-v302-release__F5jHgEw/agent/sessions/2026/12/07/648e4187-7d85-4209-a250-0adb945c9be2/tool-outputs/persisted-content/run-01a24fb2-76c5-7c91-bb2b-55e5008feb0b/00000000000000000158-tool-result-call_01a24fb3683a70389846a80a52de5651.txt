@@ -1,0 +1,603 @@
+Read text file `/workspace/repo/minijinja/src/value/mod.rs`.
+(499 line(s) above)
+500|            }
+501|            ValueRepr::Object(ref val) => val.render(f),
+502|        }
+503|    }
+504|}
+505|
+506|impl Hash for Value {
+507|    fn hash<H: Hasher>(&self, state: &mut H) {
+508|        match self.0 {
+509|            ValueRepr::None | ValueRepr::Undefined(_) => 0u8.hash(state),
+510|            ValueRepr::String(ref s, _) => s.hash(state),
+511|            ValueRepr::SmallStr(ref s) => s.as_str().hash(state),
+512|            ValueRepr::Bool(b) => b.hash(state),
+513|            ValueRepr::Invalid(ref e) => (e.kind(), e.detail()).hash(state),
+514|            ValueRepr::Bytes(ref b) => b.hash(state),
+515|            ValueRepr::Object(ref d) => d.hash(state),
+516|            ValueRepr::U64(_)
+517|            | ValueRepr::I64(_)
+518|            | ValueRepr::F64(_)
+519|            | ValueRepr::U128(_)
+520|            | ValueRepr::I128(_) => {
+521|                if let Ok(val) = i64::try_from(self.clone()) {
+522|                    val.hash(state)
+523|                } else {
+524|                    as_f64(self, true).map(|x| x.to_bits()).hash(state)
+525|                }
+526|            }
+527|        }
+528|    }
+529|}
+530|
+531|/// Represents a dynamically typed value in the template engine.
+532|#[derive(Clone)]
+533|pub struct Value(pub(crate) ValueRepr);
+534|
+535|impl PartialEq for Value {
+536|    fn eq(&self, other: &Self) -> bool {
+537|        match (&self.0, &other.0) {
+538|            (&ValueRepr::None, &ValueRepr::None) => true,
+539|            (&ValueRepr::Undefined(_), &ValueRepr::Undefined(_)) => true,
+540|            (&ValueRepr::String(ref a, _), &ValueRepr::String(ref b, _)) => a == b,
+541|            (&ValueRepr::SmallStr(ref a), &ValueRepr::SmallStr(ref b)) => a.as_str() == b.as_str(),
+542|            (&ValueRepr::Bytes(ref a), &ValueRepr::Bytes(ref b)) => a == b,
+543|            _ => match ops::coerce(self, other, false) {
+544|                Some(ops::CoerceResult::F64(a, b)) => a == b,
+545|                Some(ops::CoerceResult::I128(a, b)) => a == b,
+546|                Some(ops::CoerceResult::Str(a, b)) => a == b,
+547|                None => {
+548|                    if let (Some(a), Some(b)) = (self.as_object(), other.as_object()) {
+549|                        if a.is_same_object(b) {
+550|                            return true;
+551|                        } else if a.is_same_object_type(b) {
+552|                            if let Some(rv) = a.custom_cmp(b) {
+553|                                return rv == Ordering::Equal;
+554|                            }
+555|                        }
+556|                        match (a.repr(), b.repr()) {
+557|                            (ObjectRepr::Map, ObjectRepr::Map) => {
+558|                                // only if we have known lengths can we compare the enumerators
+559|                                // ahead of time.  This function has a fallback for when a
+560|                                // map has an unknown length.  That's generally a bad idea, but
+561|                                // it makes sense supporting regardless as silent failures are
+562|                                // not a lot of fun.
+563|                                let mut need_length_fallback = true;
+564|                                if let (Some(a_len), Some(b_len)) =
+565|                                    (a.enumerator_len(), b.enumerator_len())
+566|                                {
+567|                                    if a_len != b_len {
+568|                                        return false;
+569|                                    }
+570|                                    need_length_fallback = false;
+571|                                }
+572|                                let mut a_count = 0;
+573|                                if !a.try_iter_pairs().is_some_and(|mut ak| {
+574|                                    ak.all(|(k, v1)| {
+575|                                        a_count += 1;
+576|                                        b.get_value(&k) == Some(v1)
+577|                                    })
+578|                                }) {
+579|                                    return false;
+580|                                }
+581|                                if !need_length_fallback {
+582|                                    true
+583|                                } else {
+584|                                    a_count == b.try_iter().map_or(0, |x| x.count())
+585|                                }
+586|                            }
+587|                            (
+588|                                ObjectRepr::Seq | ObjectRepr::Iterable,
+589|                                ObjectRepr::Seq | ObjectRepr::Iterable,
+590|                            ) => {
+591|                                if let (Some(ak), Some(bk)) = (a.try_iter(), b.try_iter()) {
+592|                                    ak.eq(bk)
+593|                                } else {
+594|                                    false
+595|                                }
+596|                            }
+597|                            // terrible fallback for plain objects
+598|                            (ObjectRepr::Plain, ObjectRepr::Plain) => {
+599|                                a.to_string() == b.to_string()
+600|                            }
+601|                            // should not happen
+602|                            (_, _) => false,
+603|                        }
+604|                    } else {
+605|                        false
+606|                    }
+607|                }
+608|            },
+609|        }
+610|    }
+611|}
+612|
+613|impl Eq for Value {}
+614|
+615|impl PartialOrd for Value {
+616|    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+617|        Some(self.cmp(other))
+618|    }
+619|}
+620|
+621|fn f64_total_cmp(left: f64, right: f64) -> Ordering {
+622|    // this is taken from f64::total_cmp on newer rust versions
+623|    let mut left = left.to_bits() as i64;
+624|    let mut right = right.to_bits() as i64;
+625|    left ^= (((left >> 63) as u64) >> 1) as i64;
+626|    right ^= (((right >> 63) as u64) >> 1) as i64;
+627|    left.cmp(&right)
+628|}
+629|
+630|fn cmp_f64(left: f64, right: f64) -> Ordering {
+631|    if left == right {
+632|        Ordering::Equal
+633|    } else {
+634|        f64_total_cmp(left, right)
+635|    }
+636|}
+637|
+638|#[derive(Copy, Clone)]
+639|enum Number {
+640|    I128(i128),
+641|    U128(u128),
+642|    F64(f64),
+643|}
+644|
+645|fn number(value: &Value) -> Option<Number> {
+646|    Some(match &value.0 {
+647|        ValueRepr::U64(x) => Number::U128(*x as u128),
+648|        ValueRepr::U128(x) => Number::U128(x.0),
+649|        ValueRepr::I64(x) => Number::I128(*x as i128),
+650|        ValueRepr::I128(x) => Number::I128(x.0),
+651|        ValueRepr::F64(x) => Number::F64(*x),
+652|        _ => return None,
+653|    })
+654|}
+655|
+656|fn cmp_i128_u128(left: i128, right: u128) -> Ordering {
+657|    if left < 0 {
+658|        Ordering::Less
+659|    } else {
+660|        (left as u128).cmp(&right)
+661|    }
+662|}
+663|
+664|fn cmp_f64_i128(left: f64, right: i128) -> Ordering {
+665|    match cmp_f64(left, right as f64) {
+666|        Ordering::Equal if left.is_finite() => {
+667|            if left >= i128::MAX as f64 {
+668|                Ordering::Greater
+669|            } else {
+670|                let trunc = left.trunc();
+671|                (trunc as i128)
+672|                    .cmp(&right)
+673|                    .then_with(|| left.partial_cmp(&trunc).unwrap())
+674|            }
+675|        }
+676|        rv => rv,
+677|    }
+678|}
+679|
+680|fn cmp_f64_u128(left: f64, right: u128) -> Ordering {
+681|    match cmp_f64(left, right as f64) {
+682|        Ordering::Equal if left.is_finite() => {
+683|            if left < 0.0 {
+684|                Ordering::Less
+685|            } else if left >= u128::MAX as f64 {
+686|                Ordering::Greater
+687|            } else {
+688|                (left as u128).cmp(&right)
+689|            }
+690|        }
+691|        rv => rv,
+692|    }
+693|}
+694|
+695|// This is only needed when `coerce` cannot find a common lossless numeric
+696|// representation.  Keep it out of line so the rare fallback does not bloat the
+697|// hot comparison path.
+698|#[cold]
+699|#[inline(never)]
+700|fn cmp_uncoercible_numbers(left: &Value, right: &Value) -> Ordering {
+701|    match (number(left).unwrap(), number(right).unwrap()) {
+702|        (Number::F64(a), Number::F64(b)) => cmp_f64(a, b),
+703|        (Number::F64(a), Number::I128(b)) => cmp_f64_i128(a, b),
+704|        (Number::I128(a), Number::F64(b)) => cmp_f64_i128(b, a).reverse(),
+705|        (Number::F64(a), Number::U128(b)) => cmp_f64_u128(a, b),
+706|        (Number::U128(a), Number::F64(b)) => cmp_f64_u128(b, a).reverse(),
+707|        (Number::I128(a), Number::I128(b)) => a.cmp(&b),
+708|        (Number::U128(a), Number::U128(b)) => a.cmp(&b),
+709|        (Number::I128(a), Number::U128(b)) => cmp_i128_u128(a, b),
+710|        (Number::U128(a), Number::I128(b)) => cmp_i128_u128(b, a).reverse(),
+711|    }
+712|}
+713|
+714|impl Ord for Value {
+715|    fn cmp(&self, other: &Self) -> Ordering {
+716|        let kind_ordering = self.kind().cmp(&other.kind());
+717|        if matches!(kind_ordering, Ordering::Less | Ordering::Greater) {
+718|            return kind_ordering;
+719|        }
+720|        match (&self.0, &other.0) {
+721|            (&ValueRepr::None, &ValueRepr::None) => Ordering::Equal,
+722|            (&ValueRepr::Undefined(_), &ValueRepr::Undefined(_)) => Ordering::Equal,
+723|            (&ValueRepr::String(ref a, _), &ValueRepr::String(ref b, _)) => a.cmp(b),
+724|            (&ValueRepr::SmallStr(ref a), &ValueRepr::SmallStr(ref b)) => {
+725|                a.as_str().cmp(b.as_str())
+726|            }
+727|            (&ValueRepr::Bytes(ref a), &ValueRepr::Bytes(ref b)) => a.cmp(b),
+728|            // `coerce` represents two u128 values as i128, which reverses the
+729|            // order if only one of them exceeds i128::MAX.
+730|            (&ValueRepr::U128(a), &ValueRepr::U128(b)) => { a.0 }.cmp(&{ b.0 }),
+731|            _ => match ops::coerce(self, other, false) {
+732|                Some(ops::CoerceResult::F64(a, b)) => cmp_f64(a, b),
+733|                Some(ops::CoerceResult::I128(a, b)) => a.cmp(&b),
+734|                Some(ops::CoerceResult::Str(a, b)) => a.cmp(b),
+735|                None => {
+736|                    if self.is_number() && other.is_number() {
+737|                        return cmp_uncoercible_numbers(self, other);
+738|                    }
+739|
+740|                    let a = self.as_object().unwrap();
+741|                    let b = other.as_object().unwrap();
+742|
+743|                    if a.is_same_object(b) {
+744|                        Ordering::Equal
+745|                    } else {
+746|                        // if there is a custom comparison, run it.
+747|                        if a.is_same_object_type(b) {
+748|                            if let Some(rv) = a.custom_cmp(b) {
+749|                                return rv;
+750|                            }
+751|                        }
+752|                        match (a.repr(), b.repr()) {
+753|                            (ObjectRepr::Map, ObjectRepr::Map) => {
+754|                                // This is not really correct.  Because the keys can be in arbitrary
+755|                                // order this could just sort really weirdly as a result.  However
+756|                                // we don't want to pay the cost of actually sorting the keys for
+757|                                // ordering so we just accept this for now.
+758|                                match (a.try_iter_pairs(), b.try_iter_pairs()) {
+759|                                    (Some(a), Some(b)) => a.cmp(b),
+760|                                    _ => unreachable!(),
+761|                                }
+762|                            }
+763|                            (
+764|                                ObjectRepr::Seq | ObjectRepr::Iterable,
+765|                                ObjectRepr::Seq | ObjectRepr::Iterable,
+766|                            ) => match (a.try_iter(), b.try_iter()) {
+767|                                (Some(a), Some(b)) => a.cmp(b),
+768|                                _ => unreachable!(),
+769|                            },
+770|                            // terrible fallback for plain objects
+771|                            (ObjectRepr::Plain, ObjectRepr::Plain) => {
+772|                                a.to_string().cmp(&b.to_string())
+773|                            }
+774|                            // should not happen
+775|                            (_, _) => unreachable!(),
+776|                        }
+777|                    }
+778|                }
+779|            },
+780|        }
+781|    }
+782|}
+783|
+784|impl fmt::Debug for Value {
+785|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
+786|        fmt::Debug::fmt(&self.0, f)
+787|    }
+788|}
+789|
+790|impl fmt::Display for Value {
+791|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+792|        match self.0 {
+793|            ValueRepr::Undefined(_) => Ok(()),
+794|            ValueRepr::Bool(val) => f.write_str(if val { "True" } else { "False" }),
+795|            ValueRepr::U64(val) => val.fmt(f),
+796|            ValueRepr::I64(val) => val.fmt(f),
+797|            ValueRepr::F64(val) => {
+798|                if val.is_nan() {
+799|                    f.write_str("NaN")
+800|                } else if val.is_infinite() {
+801|                    write!(f, "{}inf", if val.is_sign_negative() { "-" } else { "" })
+802|                } else {
+803|                    let mut num = val.to_string();
+804|                    if !num.contains('.') {
+805|                        num.push_str(".0");
+806|                    }
+807|                    write!(f, "{num}")
+808|                }
+809|            }
+810|            ValueRepr::None => f.write_str("None"),
+811|            ValueRepr::Invalid(ref val) => write!(f, "<invalid value: {val}>"),
+812|            ValueRepr::I128(val) => write!(f, "{}", { val.0 }),
+813|            ValueRepr::String(ref val, _) => write!(f, "{val}"),
+814|            ValueRepr::SmallStr(ref val) => write!(f, "{}", val.as_str()),
+815|            ValueRepr::Bytes(ref val) => write!(f, "{}", String::from_utf8_lossy(val)),
+816|            ValueRepr::U128(val) => write!(f, "{}", { val.0 }),
+817|            ValueRepr::Object(ref x) => write!(f, "{x}"),
+818|        }
+819|    }
+820|}
+821|
+822|impl Default for Value {
+823|    fn default() -> Value {
+824|        ValueRepr::Undefined(UndefinedType::Default).into()
+825|    }
+826|}
+827|
+828|#[doc(hidden)]
+829|#[deprecated = "This function no longer has an effect.  Use Arc::from directly."]
+830|pub fn intern(s: &str) -> Arc<str> {
+831|    Arc::from(s.to_string())
+832|}
+833|
+834|#[allow(clippy::len_without_is_empty)]
+835|impl Value {
+836|    /// The undefined value.
+837|    ///
+838|    /// This constant exists because the undefined type does not exist in Rust
+839|    /// and this is the only way to construct it.
+840|    pub const UNDEFINED: Value = Value(ValueRepr::Undefined(UndefinedType::Default));
+841|
+842|    /// Creates a value from something that can be serialized.
+843|    ///
+844|    /// This is the method that MiniJinja will generally use whenever a serializable
+845|    /// object is passed to one of the APIs that internally want to create a value.
+846|    /// For instance this is what [`context!`](crate::context) and
+847|    /// [`render`](crate::Template::render) will use.
+848|    ///
+849|    /// During serialization of the value, [`serializing_for_value`] will return
+850|    /// `true` which makes it possible to customize serialization for MiniJinja.
+851|    /// For more information see [`serializing_for_value`].
+852|    ///
+853|    /// ```
+854|    /// # use minijinja::value::Value;
+855|    /// let val = Value::from_serialize(&vec![1, 2, 3]);
+856|    /// ```
+857|    ///
+858|    /// This method does not fail but it might return a value that is not valid.  Such
+859|    /// values will when operated on fail in the template engine in most situations.
+860|    /// This for instance can happen if the underlying implementation of [`Serialize`]
+861|    /// fails.  There are also cases where invalid objects are silently hidden in the
+862|    /// engine today.  This is for instance the case for when keys are used in hash maps
+863|    /// that the engine cannot deal with.  Invalid values are considered an implementation
+864|    /// detail.  There is currently no API to validate a value.
+865|    ///
+866|    /// If the `deserialization` feature is enabled then the inverse of this method
+867|    /// is to use the [`Value`] type as serializer.  You can pass a value into the
+868|    /// [`deserialize`](serde::Deserialize::deserialize) method of a type that supports
+869|    /// serde deserialization.
+870|    pub fn from_serialize<T: Serialize>(value: T) -> Value {
+871|        INTERNAL_SERIALIZATION.with(|flag| {
+872|            let old = flag.replace(true);
+873|            let _serialization_guard = InternalSerializationGuard {
+874|                flag,
+875|                reset_on_drop: !old,
+876|            };
+877|            transform(value)
+878|        })
+879|    }
+880|
+881|    /// Extracts a contained error.
+882|    ///
+883|    /// An invalid value carres an error internally and will reveal that error
+884|    /// at a later point when interacted with.  This is used to carry
+885|    /// serialization errors or failures that happen when the engine otherwise
+886|    /// assumes an infallible operation such as iteration.
+887|    pub(crate) fn validate(self) -> Result<Value, Error> {
+888|        if let ValueRepr::Invalid(err) = self.0 {
+889|            // Today the API implies tghat errors are `Clone`, but we don't want to expose
+890|            // this as a functionality (yet?).
+891|            Err(Arc::try_unwrap(err).unwrap_or_else(|arc| (*arc).internal_clone()))
+892|        } else {
+893|            Ok(self)
+894|        }
+895|    }
+896|
+897|    /// Creates a value from a safe string.
+898|    ///
+899|    /// A safe string is one that will bypass auto escaping.  For instance if you
+900|    /// want to have the template engine render some HTML without the user having to
+901|    /// supply the `|safe` filter, you can use a value of this type instead.
+902|    ///
+903|    /// ```
+904|    /// # use minijinja::value::Value;
+905|    /// let val = Value::from_safe_string("<em>note</em>".into());
+906|    /// ```
+907|    pub fn from_safe_string(value: String) -> Value {
+908|        ValueRepr::String(Arc::from(value), StringType::Safe).into()
+909|    }
+910|
+911|    /// Creates a value from a byte vector.
+912|    ///
+913|    /// MiniJinja can hold on to bytes and has some limited built-in support for
+914|    /// working with them.  They are non iterable and not particularly useful
+915|    /// in the context of templates.  When they are stringified, they are assumed
+916|    /// to contain UTF-8 and will be treated as such.  They become more useful
+917|    /// when a filter can do something with them (eg: base64 encode them etc.).
+918|    ///
+919|    /// This method exists so that a value can be constructed as creating a
+920|    /// value from a `Vec<u8>` would normally just create a sequence.
+921|    pub fn from_bytes(value: Vec<u8>) -> Value {
+922|        ValueRepr::Bytes(value.into()).into()
+923|    }
+924|
+925|    /// Creates a value from a dynamic object.
+926|    ///
+927|    /// For more information see [`Object`].
+928|    ///
+929|    /// ```rust
+930|    /// # use minijinja::value::{Value, Object};
+931|    /// use std::fmt;
+932|    ///
+933|    /// #[derive(Debug)]
+934|    /// struct Thing {
+935|    ///     id: usize,
+936|    /// }
+937|    ///
+938|    /// impl Object for Thing {}
+939|    ///
+940|    /// let val = Value::from_object(Thing { id: 42 });
+941|    /// ```
+942|    pub fn from_object<T: Object + Send + Sync + 'static>(value: T) -> Value {
+943|        Value::from(ValueRepr::Object(DynObject::new(Arc::new(value))))
+944|    }
+945|
+946|    /// Like [`from_object`](Self::from_object) but for type erased dynamic objects.
+947|    ///
+948|    /// This especially useful if you have an object that has an `Arc<T>` to another
+949|    /// child object that you want to return as a `Arc<T>` turns into a [`DynObject`]
+950|    /// automatically.
+951|    ///
+952|    /// ```rust
+953|    /// # use std::sync::Arc;
+954|    /// # use minijinja::value::{Value, Object, Enumerator};
+955|    /// #[derive(Debug)]
+956|    /// pub struct HttpConfig {
+957|    ///     port: usize,
+958|    /// }
+959|    ///
+960|    /// #[derive(Debug)]
+961|    /// struct Config {
+962|    ///     http: Arc<HttpConfig>,
+963|    /// }
+964|    ///
+965|    /// impl Object for HttpConfig {
+966|    ///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+967|    ///         Enumerator::Str(&["port"])
+968|    ///     }
+969|    ///
+970|    ///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+971|    ///         match key.as_str()? {
+972|    ///             "port" => Some(Value::from(self.port)),
+973|    ///             _ => None,
+974|    ///         }
+975|    ///     }
+976|    /// }
+977|    ///
+978|    /// impl Object for Config {
+979|    ///     fn enumerate(self: &Arc<Self>) -> Enumerator {
+980|    ///         Enumerator::Str(&["http"])
+981|    ///     }
+982|    ///
+983|    ///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+984|    ///         match key.as_str()? {
+985|    ///             "http" => Some(Value::from_dyn_object(self.http.clone())),
+986|    ///             _ => None
+987|    ///         }
+988|    ///     }
+989|    /// }
+990|    /// ```
+991|    pub fn from_dyn_object<T: Into<DynObject>>(value: T) -> Value {
+992|        Value::from(ValueRepr::Object(value.into()))
+993|    }
+994|
+995|    /// Creates a value that is an iterable.
+996|    ///
+997|    /// The function is invoked to create a new iterator every time the value is
+998|    /// iterated over.
+999|    ///
+1000|    /// ```
+1001|    /// # use minijinja::value::Value;
+1002|    /// let val = Value::make_iterable(|| 0..10);
+1003|    /// ```
+1004|    ///
+1005|    /// Iterators that implement [`ExactSizeIterator`] or have a matching lower and upper
+1006|    /// bound on the [`Iterator::size_hint`] report a known `loop.length`.  Iterators that
+1007|    /// do not fulfill these requirements will not.  The same is true for `revindex` and
+1008|    /// similar properties.
+1009|    pub fn make_iterable<I, T, F>(maker: F) -> Value
+1010|    where
+1011|        I: Iterator<Item = T> + Send + Sync + 'static,
+1012|        T: Into<Value> + Send + Sync + 'static,
+1013|        F: Fn() -> I + Send + Sync + 'static,
+1014|    {
+1015|        Value::make_object_iterable((), move |_| Box::new(maker().map(Into::into)))
+1016|    }
+1017|
+1018|    /// Creates an iterable that iterates over the given value.
+1019|    ///
+1020|    /// This is similar to [`make_iterable`](Self::make_iterable) but it takes an extra
+1021|    /// reference to a value it can borrow out from.  It's a bit less generic in that it
+1022|    /// needs to return a boxed iterator of values directly.
+1023|    ///
+1024|    /// ```rust
+1025|    /// # use minijinja::value::Value;
+1026|    /// let val = Value::make_object_iterable(vec![1, 2, 3], |vec| {
+1027|    ///     Box::new(vec.iter().copied().map(Value::from))
+1028|    /// });
+1029|    /// assert_eq!(val.to_string(), "[1, 2, 3]");
+1030|    /// ````
+1031|    pub fn make_object_iterable<T, F>(object: T, maker: F) -> Value
+1032|    where
+1033|        T: Send + Sync + 'static,
+1034|        F: for<'a> Fn(&'a T) -> Box<dyn Iterator<Item = Value> + Send + Sync + 'a>
+1035|            + Send
+1036|            + Sync
+1037|            + 'static,
+1038|    {
+1039|        struct Iterable<T, F> {
+1040|            maker: F,
+1041|            object: T,
+1042|        }
+1043|
+1044|        impl<T, F> fmt::Debug for Iterable<T, F> {
+1045|            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+1046|                f.debug_struct("<iterator>").finish()
+1047|            }
+1048|        }
+1049|
+1050|        impl<T, F> Object for Iterable<T, F>
+1051|        where
+1052|            T: Send + Sync + 'static,
+1053|            F: for<'a> Fn(&'a T) -> Box<dyn Iterator<Item = Value> + Send + Sync + 'a>
+1054|                + Send
+1055|                + Sync
+1056|                + 'static,
+1057|        {
+1058|            fn repr(self: &Arc<Self>) -> ObjectRepr {
+1059|                ObjectRepr::Iterable
+1060|            }
+1061|
+1062|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+1063|                mapped_enumerator(self, |this| (this.maker)(&this.object))
+1064|            }
+1065|        }
+1066|
+1067|        Value::from_object(Iterable { maker, object })
+1068|    }
+1069|
+1070|    /// Creates an object projection onto a map.
+1071|    ///
+1072|    /// This is similar to [`make_object_iterable`](Self::make_object_iterable) but
+1073|    /// it creates a map rather than an iterable.  To accomplish this, it also
+1074|    /// requires two callbacks.  One for enumeration, and one for looking up
+1075|    /// attributes.
+1076|    ///
+1077|    /// # Example
+1078|    ///
+1079|    /// ```
+1080|    /// use std::collections::HashMap;
+1081|    /// use std::sync::Arc;
+1082|    /// use minijinja::value::{Value, Object, ObjectExt, Enumerator};
+1083|    ///
+1084|    /// #[derive(Debug)]
+1085|    /// struct Element {
+1086|    ///     tag: String,
+1087|    ///     attrs: HashMap<String, String>,
+1088|    /// }
+1089|    ///
+1090|    /// impl Object for Element {
+1091|    ///     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+1092|    ///         match key.as_str()? {
+1093|    ///             "tag" => Some(Value::from(&self.tag)),
+1094|    ///             "attrs" => Some(Value::make_object_map(
+1095|    ///                 self.clone(),
+1096|    ///                 |this| Box::new(this.attrs.keys().map(Value::from)),
+1097|    ///                 |this, key| this.attrs.get(key.as_str()?).map(Value::from),
+1098|    ///             )),
+1099|    ///             _ => None
+(more lines below)

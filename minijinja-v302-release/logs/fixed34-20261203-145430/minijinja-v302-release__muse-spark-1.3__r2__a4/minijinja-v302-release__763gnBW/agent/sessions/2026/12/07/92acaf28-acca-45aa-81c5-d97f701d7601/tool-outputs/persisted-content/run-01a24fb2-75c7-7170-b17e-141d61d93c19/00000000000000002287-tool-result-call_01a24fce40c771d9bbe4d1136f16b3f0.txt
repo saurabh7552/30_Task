@@ -1,0 +1,128 @@
+Read text file `/workspace/repo/minijinja/src/value/mod.rs`.
+(59 line(s) above)
+60|//!
+61|//! The special [`Undefined`](Value::UNDEFINED) value also exists but does not
+62|//! have a rust equivalent.  It can be created via the [`UNDEFINED`](Value::UNDEFINED)
+63|//! constant.
+64|//!
+65|//! # Collections
+66|//!
+67|//! The standard library's collection types such as
+68|//! [`HashMap`](std::collections::HashMap), [`Vec`] and various others from the
+69|//! collections module are implemented are objects.  There is a cavet here which is
+70|//! that maps can only have string or [`Value`] as key.  The values in the collections
+71|//! are lazily converted into value when accessed or iterated over.   These types can
+72|//! be constructed either from [`Value::from`] or [`Value::from_object`].  Because the
+73|//! types are boxed unchanged, you can also downcast them.
+74|//!
+75|//! ```rust
+76|//! # use minijinja::Value;
+77|//! let vec = Value::from(vec![1i32, 2, 3, 4]);
+78|//! let vec_ref = vec.downcast_object_ref::<Vec<i32>>().unwrap();
+79|//! assert_eq!(vec_ref, &vec![1, 2, 3, 4]);
+80|//! ```
+81|//!
+82|//! **Caveat:** for convenience reasons maps with `&str` keys can be stored.  The keys
+83|//! however are converted into `Arc<str>`.
+84|//!
+85|//! # Serde Conversions
+86|//!
+87|//! MiniJinja will usually however create values via an indirection via [`serde`] when
+88|//! a template is rendered or an expression is evaluated.  This can also be
+89|//! triggered manually by using the [`Value::from_serialize`] method:
+90|//!
+91|//! ```
+92|//! # use minijinja::value::Value;
+93|//! let value = Value::from_serialize(&[1, 2, 3]);
+94|//! ```
+95|//!
+96|//! The inverse of that operation is to pass a value directly as serializer to
+97|//! a type that supports deserialization.  This requires the `deserialization`
+98|//! feature.
+99|//!
+100|#![cfg_attr(
+101|    feature = "deserialization",
+102|    doc = r"
+103|```
+104|# use minijinja::value::Value;
+105|use serde::Deserialize;
+106|let value = Value::from(vec![1, 2, 3]);
+107|let vec = Vec::<i32>::deserialize(value).unwrap();
+108|```
+109|"
+110|)]
+111|//!
+112|//! # Value Function Arguments
+113|//!
+114|//! [Filters](crate::filters) and [tests](crate::tests) can take values as arguments
+115|//! but optionally also rust types directly.  This conversion for function arguments
+116|//! is performed by the [`FunctionArgs`] and related traits ([`ArgType`], [`FunctionResult`]).
+117|//!
+118|//! # Memory Management
+119|//!
+120|//! Values are immutable objects which are internally reference counted which
+121|//! means they can be copied relatively cheaply.  Special care must be taken
+122|//! so that cycles are not created to avoid causing memory leaks.
+123|//!
+124|//! # HTML Escaping
+125|//!
+126|//! MiniJinja inherits the general desire to be clever about escaping.  For this
+127|//! purpose a value will (when auto escaping is enabled) always be escaped.  To
+128|//! prevent this behavior the [`safe`](crate::filters::safe) filter can be used
+129|//! in the template.  Outside of templates the [`Value::from_safe_string`] method
+130|//! can be used to achieve the same result.
+131|//!
+132|//! # Dynamic Objects
+133|//!
+134|//! Values can also hold "dynamic" objects.  These are objects which implement the
+135|//! [`Object`] trait.  These can be used to implement dynamic functionality such
+136|//! as stateful values and more.  Dynamic objects are internally also used to
+137|//! implement the special `loop` variable, macros and similar things.
+138|//!
+139|//! To create a [`Value`] from a dynamic object use [`Value::from_object`],
+140|//! [`Value::from_dyn_object`]:
+141|//!
+142|//! ```rust
+143|//! # use std::sync::Arc;
+144|//! # use minijinja::value::{Value, Object, DynObject};
+145|//! #[derive(Debug)]
+146|//! struct Foo;
+147|//!
+148|//! impl Object for Foo {
+149|//!     /* implementation */
+150|//! }
+151|//!
+152|//! let value = Value::from_object(Foo);
+153|//! let value = Value::from_dyn_object(Arc::new(Foo));
+154|//! ```
+155|//!
+156|//! # Invalid Values
+157|//!
+158|//! MiniJinja knows the concept of an "invalid value".  These are rare in practice
+159|//! and should not be used, but they are needed in some situations.  An invalid value
+160|//! looks like a value but working with that value in the context of the engine will
+161|//! fail in most situations.  In principle an invalid value is a value that holds an
+162|//! error internally.  It's created with [`From`]:
+163|//!
+164|//! ```
+165|//! use minijinja::{Value, Error, ErrorKind};
+166|//! let error = Error::new(ErrorKind::InvalidOperation, "failed to generate an item");
+167|//! let invalid_value = Value::from(error);
+168|//! ```
+169|//!
+170|//! Invalid values are typically encountered in the following situations:
+171|//!
+172|//! - serialization fails with an error: this is the case when a value is crated
+173|//!   via [`Value::from_serialize`] and the underlying [`Serialize`] implementation
+174|//!   fails with an error.
+175|//! - fallible iteration: there might be situations where an iterator cannot indicate
+176|//!   failure ahead of iteration and must abort.  In that case the only option an
+177|//!   iterator in MiniJinja has is to create an invalid value.
+178|//!
+179|//! It's generally recommende to ignore the existence of invalid objects and let them
+180|//! fail naturally as they are encountered.
+181|//!
+182|//! # Notes on Bytes and Strings
+183|//!
+184|//! Usually one would pass strings to templates as Jinja is entirely based on string
+(more lines below)

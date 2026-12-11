@@ -1,0 +1,41 @@
+427:    fn parse_unary(&mut self) -> Result<ast::Expr<'a>, Error> {
+428-        let span = self.stream.current_span();
+429-        let mut expr = ok!(self.parse_unary_only());
+430-        expr = ok!(self.parse_postfix(expr, span));
+431-        self.parse_filter_expr(expr)
+432-    }
+433-
+434-    fn parse_postfix(
+435-        &mut self,
+436-        expr: ast::Expr<'a>,
+437-        mut span: Span,
+438-    ) -> Result<ast::Expr<'a>, Error> {
+439-        let mut expr = expr;
+440-        loop {
+441-            let next_span = self.stream.current_span();
+442-            match ok!(self.stream.current()) {
+443-                Some((Token::Dot, _)) => {
+444-                    ok!(self.stream.next());
+445-                    match ok!(self.stream.next()) {
+446-                        Some((Token::Ident(name), _)) => {
+447-                            expr = ast::Expr::GetAttr(Spanned::new(
+448-                                ast::GetAttr { name, expr },
+449-                                self.stream.expand_span(span),
+450-                            ));
+451-                        }
+452-                        Some((Token::Int(idx), idx_span)) => {
+453-                            expr = ast::Expr::GetItem(Spanned::new(
+454-                                ast::GetItem {
+455-                                    expr,
+456-                                    subscript_expr: make_const(Value::from(idx), idx_span),
+457-                                },
+458-                                self.stream.expand_span(span),
+459-                            ));
+460-                        }
+461-                        Some((Token::Int128(idx), idx_span)) => {
+462-                            expr = ast::Expr::GetItem(Spanned::new(
+463-                                ast::GetItem {
+464-                                    expr,
+465-                                    subscript_expr: make_const(Value::from(*idx), idx_span),
+466-                                },
+467-                                self.stream.expand_span(span),

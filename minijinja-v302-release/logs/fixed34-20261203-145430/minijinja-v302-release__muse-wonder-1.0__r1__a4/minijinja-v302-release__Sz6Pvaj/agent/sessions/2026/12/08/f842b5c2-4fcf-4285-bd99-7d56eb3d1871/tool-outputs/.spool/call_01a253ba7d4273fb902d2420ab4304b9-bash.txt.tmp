@@ -1,0 +1,110 @@
+                Enumerator::Str(&["b", "a"])
+            } else {
+                Enumerator::Str(&["a", "b"])
+            }
+        }
+    }
+
+    let t1 = Value::from_object(Thing { rev: false });
+    let t2 = Value::from_object(Thing { rev: true });
+
+    assert_snapshot!(t1.to_string(), @r###"{"a": 1, "b": 2}"###);
+    assert_snapshot!(t2.to_string(), @r###"{"b": 2, "a": 1}"###);
+    assert_eq!(t1, t2);
+}
+
+#[test]
+fn test_float_eq() {
+    let a = Value::from(2i128.pow(53));
+    let b = Value::from(2.0f64.powf(53.0));
+    assert_eq!(a, b);
+    let xa = Value::from(i64::MAX as i128);
+----
+    let rv = minijinja::render!(
+        "{{ val }}",
+        val => Value::from_object(vec![true, false]),
+    );
+    assert_snapshot!(rv, @r###"[True, False]"###);
+
+    let rv = minijinja::render!(
+        "{{ val }}",
+        val => Value::from_object(vec!["foo", "bar"]),
+    );
+    assert_snapshot!(rv, @r###"["foo", "bar"]"###);
+}
+
+#[test]
+fn test_value_object_interface() {
+    let val = Value::from_object(vec![1u32, 2, 3, 4]);
+    let obj = val.as_object().unwrap();
+    assert_eq!(obj.enumerator_len(), Some(4));
+    assert_eq!(obj.to_string(), "[1, 2, 3, 4]");
+}
+
+----
+
+    let value = Value::from(HashMap::from_iter([("foo", 1i32)]));
+    assert_eq!(
+        value
+            .try_iter()
+            .unwrap()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect::<Vec<_>>(),
+        vec!["foo"]
+    );
+    assert_eq!(value.to_string(), "{\"foo\": 1}");
+
+    let value = Value::from(HashMap::from_iter([(Value::from(true), 1i32)]));
+    assert_eq!(
+        value
+            .get_item(&Value::from(true))
+            .ok()
+            .and_then(|x| x.as_i64()),
+        Some(1)
+    );
+    assert_eq!(value.to_string(), "{True: 1}");
+}
+
+#[test]
+fn test_object_btree_map() {
+    let value = Value::from(BTreeMap::from_iter([("foo", 1i32), ("bar", 2)]));
+    assert_eq!(
+        value.downcast_object_ref::<BTreeMap<Arc<str>, i32>>(),
+        Some(&BTreeMap::from_iter([
+            (Arc::from("foo".to_string()), 1),
+            (Arc::from("bar".to_string()), 2),
+        ]))
+    );
+    let iter = value.try_iter().unwrap();
+    assert_eq!(iter.size_hint(), (2, Some(2)));
+
+    let value = Value::from(BTreeMap::from_iter([
+        ("foo".to_string(), 1i32),
+        ("bar".to_string(), 2),
+    ]));
+    assert_eq!(value.get_attr("foo").ok().and_then(|x| x.as_i64()), Some(1));
+    assert_eq!(
+        value.downcast_object_ref::<BTreeMap<String, i32>>(),
+        Some(&BTreeMap::from_iter([
+            ("foo".to_string(), 1),
+            ("bar".to_string(), 2),
+        ]))
+    );
+
+    let value = Value::from(BTreeMap::from_iter([("foo", 1i32)]));
+    assert_eq!(
+        value
+            .try_iter()
+            .unwrap()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect::<Vec<_>>(),
+        vec!["foo"]
+    );
+    assert_eq!(value.to_string(), "{\"foo\": 1}");
+
+    let value = Value::from(BTreeMap::from_iter([(Value::from(true), 1i32)]));
+    assert_eq!(
+        value
+            .get_item(&Value::from(true))
+            .ok()
+            .and_then(|x| x.as_i64()),

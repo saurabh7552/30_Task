@@ -1,0 +1,251 @@
+edited
+changed lines: lines 674-737
+--- original
++++ updated
+@@
+-    /// Converts a value into an integer.
+-    ///
+-    /// ```jinja
+-    /// {{ "42"|int == 42 }} -> true
+-    /// ```
+-    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+-    pub fn int(state: &State, value: &Value) -> Result<Value, Error> {
+-        match &value.0 {
+-            ValueRepr::Undefined(_) | ValueRepr::None => {
+-                ok!(state.undefined_behavior().assert_value_not_undefined(value));
+-                Ok(Value::from(0))
+-            }
+-            ValueRepr::Bool(x) => Ok(Value::from(*x as u64)),
+-            ValueRepr::U64(_) | ValueRepr::I64(_) | ValueRepr::U128(_) | ValueRepr::I128(_) => {
+-                Ok(value.clone())
+-            }
+-            ValueRepr::F64(v) => Ok(Value::from(*v as i128)),
+-            ValueRepr::String(..) | ValueRepr::SmallStr(_) => {
+-                let s = value.as_str().unwrap();
+-                if let Ok(i) = s.parse::<i128>() {
+-                    Ok(Value::from(i))
+-                } else {
+-                    match s.parse::<f64>() {
+-                        Ok(f) => Ok(Value::from(f as i128)),
+-                        Err(err) => Err(Error::new(ErrorKind::InvalidOperation, err.to_string())),
+-                    }
+-                }
+-            }
+-            ValueRepr::Bytes(_) | ValueRepr::Object(_) => Err(Error::new(
+-                ErrorKind::InvalidOperation,
+-                format!("cannot convert {} to integer", value.kind()),
+-            )),
+-            ValueRepr::Invalid(_) => value.clone().validate(),
+-        }
+-    }
+-
+-    /// Converts a value into a float.
+-    ///
+-    /// ```jinja
+-    /// {{ "42.5"|float == 42.5 }} -> true
+-    /// ```
+-    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+-    pub fn float(state: &State, value: &Value) -> Result<Value, Error> {
+-        match &value.0 {
+-            ValueRepr::Undefined(_) | ValueRepr::None => {
+-                ok!(state.undefined_behavior().assert_value_not_undefined(value));
+-                Ok(Value::from(0.0))
+-            }
+-            ValueRepr::Bool(x) => Ok(Value::from(*x as u64 as f64)),
+-            ValueRepr::String(..) | ValueRepr::SmallStr(_) => value
+-                .as_str()
+-                .unwrap()
+-                .parse::<f64>()
+-                .map(Value::from)
+-                .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string())),
+-            ValueRepr::Invalid(_) => value.clone().validate(),
+-            _ => as_f64(value, true).map(Value::from).ok_or_else(|| {
+-                Error::new(
+-                    ErrorKind::InvalidOperation,
+-                    format!("cannot convert {} to float", value.kind()),
+-                )
+-            }),
+-        }
+-    }
++    /// Converts a value into an integer.
++    ///
++    /// If the value cannot be converted and a `default` is given, it is
++    /// returned instead of failing.  The same default is used for none
++    /// values.  The `base` parameter can be used to parse strings with a
++    /// different base.
++    ///
++    /// ```jinja
++    /// {{ "42"|int == 42 }} -> true
++    /// ```
++    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
++    pub fn int(state: &State, value: &Value, args: Rest<Value>) -> Result<Value, Error> {
++        let (args, kwargs) = crate::value::from_args::<(&[Value], Kwargs)>(&args)?;
++        let default = match args.first() {
++            Some(value) => Some(value.clone()),
++            None => {
++                if kwargs.has("default") {
++                    Some(ok!(kwargs.get::<Value>("default")))
++                } else {
++                    None
++                }
++            }
++        };
++        let base: Option<i64> = match args.get(1) {
++            Some(value) => Some(ok!(i64::try_from(value.clone()))),
++            None => ok!(kwargs.get::<Option<i64>>("base")),
++        };
++        if args.len() > 2 {
++            return Err(Error::from(ErrorKind::TooManyArguments));
++        }
++        ok!(kwargs.assert_all_used());
++
++        if value.is_undefined() {
++            ok!(state.undefined_behavior().assert_value_not_undefined(value));
++            return Ok(default.unwrap_or_else(|| Value::from(0)));
++        }
++        if value.is_none() {
++            return Ok(default.unwrap_or_else(|| Value::from(0)));
++        }
++
++        let rv = match &value.0 {
++            ValueRepr::Bool(x) => Ok(Value::from(*x as u64)),
++            ValueRepr::U64(_) | ValueRepr::I64(_) | ValueRepr::U128(_) | ValueRepr::I128(_) => {
++                if base.is_some() {
++                    Err(Error::new(
++                        ErrorKind::InvalidOperation,
++                        "base can only be used for string conversion",
++                    ))
++                } else {
++                    Ok(value.clone())
++                }
++            }
++            ValueRepr::F64(v) => {
++                if base.is_some() {
++                    Err(Error::new(
++                        ErrorKind::InvalidOperation,
++                        "base can only be used for string conversion",
++                    ))
++                } else {
++                    Ok(Value::from(*v as i128))
++                }
++            }
++            ValueRepr::String(..) | ValueRepr::SmallStr(_) => {
++                let s = value.as_str().unwrap();
++                parse_int_string(s, base).map_err(|err| {
++                    Error::new(ErrorKind::InvalidOperation, err.to_string())
++                })
++            }
++            ValueRepr::Bytes(_) | ValueRepr::Object(_) => Err(Error::new(
++                ErrorKind::InvalidOperation,
++                format!("cannot convert {} to integer", value.kind()),
++            )),
++            ValueRepr::Undefined(_) | ValueRepr::None | ValueRepr::Invalid(_) => {
++                value.clone().validate()
++            }
++        };
++        match (rv, default) {
++            (Ok(rv), _) => Ok(rv),
++            (Err(_), Some(default)) => Ok(default),
++            (Err(err), None) => Err(err),
++        }
++    }
++
++    fn parse_int_string(s: &str, base: Option<i64>) -> Result<Value, std::num::ParseIntError> {
++        let s = s.trim().replace('_', "");
++        match base {
++            None | Some(10) => {
++                if let Ok(i) = s.parse::<i128>() {
++                    Ok(Value::from(i))
++                } else {
++                    // like Jinja2, fall back to float parsing
++                    s.parse::<f64>().map(|f| Value::from(f as i128))
++                }
++            }
++            Some(base) => {
++                let s = s.strip_prefix('+').unwrap_or(&s);
++                let (negative, s) = match s.strip_prefix('-') {
++                    Some(rest) => (true, rest),
++                    None => (false, s),
++                };
++                let (base, s) = if base == 0 {
++                    if let Some(rest) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
++                        (16, rest)
++                    } else if let Some(rest) = s.strip_prefix("0o").or_else(|| s.strip_prefix("0O")) {
++                        (8, rest)
++                    } else if let Some(rest) = s.strip_prefix("0b").or_else(|| s.strip_prefix("0B")) {
++                        (2, rest)
++                    } else {
++                        (10, s)
++                    }
++                } else {
++                    (base as u32, s)
++                };
++                i128::from_str_radix(s, base).map(|mut i| {
++                    if negative {
++                        i = -i;
++                    }
++                    Value::from(i)
++                })
++            }
++        }
++    }
++
++    /// Converts a value into a float.
++    ///
++    /// If the value cannot be converted and a `default` is given, it is
++    /// returned instead of failing.  The same default is used for none
++    /// values.
++    ///
++    /// ```jinja
++    /// {{ "42.5"|float == 42.5 }} -> true
++    /// ```
++    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
++    pub fn float(state: &State, value: &Value, args: Rest<Value>) -> Result<Value, Error> {
++        let (args, kwargs) = crate::value::from_args::<(&[Value], Kwargs)>(&args)?;
++        let default = match args.first() {
++            Some(value) => Some(value.clone()),
++            None => {
++                if kwargs.has("default") {
++                    Some(ok!(kwargs.get::<Value>("default")))
++                } else {
++                    None
++                }
++            }
++        };
++        if args.len() > 1 {
++            return Err(Error::from(ErrorKind::TooManyArguments));
++        }
++        ok!(kwargs.assert_all_used());
++
++        if value.is_undefined() {
++            ok!(state.undefined_behavior().assert_value_not_undefined(value));
++            return Ok(default.unwrap_or_else(|| Value::from(0.0)));
++        }
++        if value.is_none() {
++            return Ok(default.unwrap_or_else(|| Value::from(0.0)));
++        }
++
++        let rv = match &value.0 {
++            ValueRepr::Bool(x) => Ok(Value::from(*x as u64 as f64)),
++            ValueRepr::String(..) | ValueRepr::SmallStr(_) => value
++                .as_str()
++                .unwrap()
++                .parse::<f64>()
++                .map(Value::from)
++                .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string())),
++            ValueRepr::Undefined(_) | ValueRepr::None | ValueRepr::Invalid(_) => {
++                value.clone().validate()
++            }
++            _ => as_f64(value, true).map(Value::from).ok_or_else(|| {
++                Error::new(
++                    ErrorKind::InvalidOperation,
++                    format!("cannot convert {} to float", value.kind()),
++                )
++            }),
++        };
++        match (rv, default) {
++            (Ok(rv), _) => Ok(rv),
++            (Err(_), Some(default)) => Ok(default),
++            (Err(err), None) => Err(err),
++        }
++    }

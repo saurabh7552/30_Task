@@ -1,0 +1,155 @@
+edited
+changed lines: lines 1221-1240
+--- original
++++ updated
+@@
+-impl From<usize> for Value {
+-    fn from(val: usize) -> Self {
+-        Value::from(val as u64)
+-    }
+-}
+-
+-impl From<isize> for Value {
+-    fn from(val: isize) -> Self {
+-        Value::from(val as i64)
+-    }
+-}
+-
+-impl<I: Into<Value>> From<Option<I>> for Value {
+-    fn from(value: Option<I>) -> Self {
+-        match value {
+-            Some(value) => value.into(),
+-            None => Value::from(()),
+-        }
+-    }
+-}
++impl From<usize> for Value {
++    fn from(val: usize) -> Self {
++        Value::from(val as u64)
++    }
++}
++
++impl From<isize> for Value {
++    fn from(val: isize) -> Self {
++        Value::from(val as i64)
++    }
++}
++
++impl<I: Into<Value>> From<Option<I>> for Value {
++    fn from(value: Option<I>) -> Self {
++        match value {
++            Some(value) => value.into(),
++            None => Value::from(()),
++        }
++    }
++}
++
++macro_rules! value_from_ref {
++    ($src:ty) => {
++        impl<'a> From<&'a $src> for Value {
++            #[inline(always)]
++            fn from(val: &'a $src) -> Self {
++                Value::from(*val)
++            }
++        }
++    };
++}
++
++value_from_ref!(bool);
++value_from_ref!(u8);
++value_from_ref!(u16);
++value_from_ref!(u32);
++value_from_ref!(u64);
++value_from_ref!(u128);
++value_from_ref!(i8);
++value_from_ref!(i16);
++value_from_ref!(i32);
++value_from_ref!(i64);
++value_from_ref!(i128);
++value_from_ref!(f32);
++value_from_ref!(f64);
++value_from_ref!(char);
++value_from_ref!(usize);
++value_from_ref!(isize);
++
++impl From<&()> for Value {
++    #[inline(always)]
++    fn from(_: &()) -> Self {
++        Value::from(())
++    }
++}
++
++impl<'a, 'b> From<&'a Cow<'b, str>> for Value {
++    #[inline(always)]
++    fn from(val: &'a Cow<'b, str>) -> Self {
++        Value::from(val.clone())
++    }
++}
++
++impl<'a> From<&'a Arc<str>> for Value {
++    #[inline(always)]
++    fn from(val: &'a Arc<str>) -> Self {
++        Value::from(val.clone())
++    }
++}
++
++impl<'a> From<&'a Arc<Vec<u8>>> for Value {
++    #[inline(always)]
++    fn from(val: &'a Arc<Vec<u8>>) -> Self {
++        Value::from(val.clone())
++    }
++}
++
++impl<'a> From<&'a [Value]> for Value {
++    #[inline(always)]
++    fn from(val: &'a [Value]) -> Self {
++        Value::from(val.to_vec())
++    }
++}
++
++impl<'a> From<&'a Value> for Value {
++    #[inline(always)]
++    fn from(val: &'a Value) -> Self {
++        val.clone()
++    }
++}
++
++impl<'a, T: Into<Value> + Clone> From<&'a Option<T>> for Value {
++    #[inline(always)]
++    fn from(val: &'a Option<T>) -> Self {
++        val.clone().into()
++    }
++}
++
++impl<'a, T: Into<Value> + Clone, const N: usize> From<&'a [T; N]> for Value {
++    #[inline(always)]
++    fn from(val: &'a [T; N]) -> Self {
++        Value::from(val.iter().cloned().map(Into::into).collect::<Vec<_>>())
++    }
++}
++
++macro_rules! value_from_tuple {
++    ($($name:ident),*) => {
++        impl<$($name: Into<Value>),*> From<($($name,)*)> for Value {
++            #[inline(always)]
++            fn from(val: ($($name,)*)) -> Self {
++                #[allow(non_snake_case)]
++                let ($($name,)*) = val;
++                Value::from(Tuple::new(vec![$($name.into(),)*]))
++            }
++        }
++    };
++}
++
++value_from_tuple!(A);
++value_from_tuple!(A, B);
++value_from_tuple!(A, B, C);
++value_from_tuple!(A, B, C, D);
++value_from_tuple!(A, B, C, D, E);
++value_from_tuple!(A, B, C, D, E, F);
++value_from_tuple!(A, B, C, D, E, F, G);
++value_from_tuple!(A, B, C, D, E, F, G, H);
++value_from_tuple!(A, B, C, D, E, F, G, H, I);
++value_from_tuple!(A, B, C, D, E, F, G, H, I, J);
++value_from_tuple!(A, B, C, D, E, F, G, H, I, J, K);
++value_from_tuple!(A, B, C, D, E, F, G, H, I, J, K, L);

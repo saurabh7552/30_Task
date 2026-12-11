@@ -1,0 +1,197 @@
+// The Unicode lookup test intentionally uses Greek alpha, which is visually
+// confusable with an ASCII identifier elsewhere in this test crate.
+#![allow(confusable_idents, mixed_script_confusables)]
+#![cfg(all(
+    feature = "multi_template",
+    feature = "macros",
+    feature = "builtins",
+    feature = "adjacent_loop_items",
+    feature = "custom_syntax",
+    feature = "deserialization"
+))]
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::fs;
+use std::sync::Arc;
+
+use insta::assert_snapshot;
+use minijinja::syntax::SyntaxConfig;
+use minijinja::value::{Enumerator, Object, ObjectRepr, Rest, Value};
+use minijinja::{context, render, Environment, Error, ErrorKind, State, UndefinedBehavior};
+
+use serde::Deserialize;
+use similar_asserts::assert_eq;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TestSettings {
+    keep_trailing_newline: bool,
+    lstrip_blocks: bool,
+    trim_blocks: bool,
+    markers: Option<[String; 6]>,
+    line_statement_prefix: Option<String>,
+    line_comment_prefix: Option<String>,
+    undefined: Option<String>,
+}
+
+impl TestSettings {
+    pub fn into_syntax(self) -> SyntaxConfig {
+        let mut builder = SyntaxConfig::builder();
+        if let Some(ref markers) = self.markers {
+            builder
+                .block_delimiters(markers[0].to_string(), markers[1].to_string())
+                .variable_delimiters(markers[2].to_string(), markers[3].to_string())
+                .comment_delimiters(markers[4].to_string(), markers[5].to_string());
+        }
+        if let Some(prefix) = self.line_statement_prefix {
+            builder.line_statement_prefix(prefix);
+        }
+        if let Some(prefix) = self.line_comment_prefix {
+            builder.line_comment_prefix(prefix);
+        }
+        builder.build().unwrap()
+    }
+}
+
+#[test]
+fn test_vm() {
+    let mut refs = Vec::new();
+    insta::glob!("inputs/refs/*", |entry| {
+        let filename = entry.file_name().unwrap();
+                }
+            }
+        };
+
+        insta::with_settings!({
+            info => &ctx,
+            description => content.trim_end(),
+            omit_expression => true
+        }, {
+            insta::assert_snapshot!(&rendered);
+        });
+    });
+}
+
+#[test]
+fn test_custom_filter() {
+    fn test_filter(_: &State, value: String) -> Result<String, Error> {
+        Ok(format!("[{value}]"))
+    }
+
+    let mut ctx = BTreeMap::new();
+    ctx.insert("var", 42);
+
+    let mut env = Environment::new();
+    env.add_filter("test", test_filter);
+    env.add_template("test", "{{ var|test }}").unwrap();
+    let tmpl = env.get_template("test").unwrap();
+    let rv = tmpl.render(&ctx).unwrap();
+    assert_eq!(rv, "[42]");
+}
+
+#[test]
+fn test_dotted_integer_lookup() {
+    assert_eq!(render!("{{ [1, 2].0 }}"), "1");
+    assert_eq!(render!("{{ [1, 2].1 }}"), "2");
+}
+
+#[test]
+fn test_chained_comparisons() {
+    assert_eq!(
+        render!("{{ x not in y != z }}", x => "foo", y => "bar", z => "foo"),
+        "True"
+    );
+    assert_eq!(
+        render!("{{ x not in y != y }}", x => "foo", y => "bar"),
+        "False"
+    );
+    assert_eq!(
+        render!("{{ lhs != rhs != lhs }}", lhs => 1, rhs => 2),
+        "True"
+    );
+    assert_eq!(
+        render!("{{ needle in haystack in seq }}", needle => "o", haystack => "foo", seq => vec!["foo"]),
+        "True"
+    );
+    assert_eq!(
+        render!("{{ needle in haystack == true }}", needle => "f", haystack => "foo"),
+        "False"
+    );
+
+    fn inc(state: &State) -> Value {
+        let old = state
+            .get_temp("chained_comparison_counter")
+            .unwrap_or_else(|| Value::from(0i64));
+        let new = Value::from(i64::try_from(old).unwrap() + 1);
+        state.set_temp("chained_comparison_counter", new.clone());
+        new
+    }
+
+    let mut env = Environment::new();
+    env.add_function("inc", inc);
+    assert_eq!(env.render_str("{{ 0 < inc() < 2 }}", ()).unwrap(), "True");
+    assert_eq!(
+        env.render_str("{{ 2 < inc() < fail() }}", ()).unwrap(),
+        "False"
+    );
+}
+
+#[test]
+fn test_dotted_integer_lookup_midchain() {
+    assert_eq!(
+    };
+
+    let ctx = context!(good => context!(bad));
+    let env = Environment::new();
+
+    // this on the other hand is okay
+    let value = env.render_str("{{ good }}", ctx).unwrap();
+    assert_eq!(
+        value,
+        r#"{"bad": <invalid value: could not serialize to value: can only flatten structs and maps (got a tuple struct)>}"#
+    );
+}
+
+#[test]
+#[cfg(feature = "custom_syntax")]
+fn test_custom_syntax() {
+    let mut env = Environment::new();
+    env.set_syntax(
+        minijinja::syntax::SyntaxConfig::builder()
+            .block_delimiters("{", "}")
+            .variable_delimiters("${", "}")
+            .comment_delimiters("{*", "*}")
+            .build()
+            .unwrap(),
+    );
+
+    // this on the other hand is okay
+    let value = env
+        .render_str("{for x in range(3)}${x}{endfor}{* nothing *}", ())
+        .unwrap();
+    assert_eq!(value, r"012");
+}
+
+#[test]
+fn test_undeclared_variables() {
+    let mut env = Environment::new();
+    env.add_template(
+        "demo",
+        "{% set x = foo %}{{ x }}{{ bar.baz }}{{ bar.blub }}
+        {% macro blah() %}{{ macro_x }}{{ caller() }}{% endmacro %}",
+    )
+    .unwrap();
+    let tmpl = env.get_template("demo").unwrap();
+    let undeclared = tmpl.undeclared_variables(false);
+    assert_eq!(
+        undeclared,
+        ["foo", "bar", "macro_x"]
+            .into_iter()
+            .map(|x| x.to_string())
+            .collect()
+    );
+    let undeclared = tmpl.undeclared_variables(true);
+    assert_eq!(
+        undeclared,
+        ["foo", "bar.baz", "bar.blub", "macro_x"]
+            .into_iter()

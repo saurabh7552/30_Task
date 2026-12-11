@@ -1,0 +1,481 @@
+Read text file `/workspace/repo/minijinja/src/functions.rs`.
+1|//! Global functions and abstractions.
+2|//!
+3|//! This module provides the abstractions for functions that can registered as
+4|//! global functions to the environment via
+5|//! [`add_function`](crate::Environment::add_function).
+6|//!
+7|//! # Using Functions
+8|//!
+9|//! Functions can be called in any place where an expression is valid.  They
+10|//! are useful to retrieve data.  Some functions are special and provided
+11|//! by the engine (like `super`) within certain context, others are global.
+12|//!
+13|//! The following is a motivating example:
+14|//!
+15|//! ```jinja
+16|//! <pre>{{ debug() }}</pre>
+17|//! ```
+18|//!
+19|//! # Custom Functions
+20|//!
+21|//! A custom global function is just a simple rust function which accepts optional
+22|//! arguments and then returns a result.  Global functions are typically used to
+23|//! perform a data loading operation.  For instance these functions can be used
+24|//! to expose data to the template that hasn't been provided by the individual
+25|//! render invocation.
+26|//!
+27|//! ```rust
+28|//! # use minijinja::Environment;
+29|//! # let mut env = Environment::new();
+30|//! use minijinja::{Error, ErrorKind};
+31|//!
+32|//! fn include_file(name: String) -> Result<String, Error> {
+33|//!     std::fs::read_to_string(&name)
+34|//!         .map_err(|e| Error::new(
+35|//!             ErrorKind::InvalidOperation,
+36|//!             "cannot load file"
+37|//!         ).with_source(e))
+38|//! }
+39|//!
+40|//! env.add_function("include_file", include_file);
+41|//! ```
+42|//!
+43|#![cfg_attr(
+44|    feature = "deserialization",
+45|    doc = r#"
+46|# Arguments in Custom Functions
+47|
+48|All arguments in custom functions must implement the [`ArgType`] trait.
+49|Standard types, such as `String`, `i32`, `bool`, `f64`, etc, already implement this trait.
+50|There are also helper types that will make it easier to extract an arguments with custom types.
+51|The [`ViaDeserialize<T>`](crate::value::ViaDeserialize) type, for instance, can accept any
+52|type `T` that implements the `Deserialize` trait from `serde`.
+53|
+54|```rust
+55|# use minijinja::Environment;
+56|# use serde::Deserialize;
+57|# let mut env = Environment::new();
+58|use minijinja::value::ViaDeserialize;
+59|
+60|#[derive(Deserialize)]
+61|struct Person {
+62|    name: String,
+63|    age: i32,
+64|}
+65|
+66|fn is_adult(person: ViaDeserialize<Person>) -> bool {
+67|    person.age >= 18
+68|}
+69|
+70|env.add_function("is_adult", is_adult);
+71|```
+72|"#
+73|)]
+74|//!
+75|//! # Note on Keyword Arguments
+76|//!
+77|//! MiniJinja inherits a lot of the runtime model from Jinja2.  That includes support for
+78|//! keyword arguments.  These however are a concept not native to Rust which makes them
+79|//! somewhat uncomfortable to work with.  In MiniJinja keyword arguments are implemented by
+80|//! converting them into an extra parameter represented by a map.  That means if you call
+81|//! a function as `foo(1, 2, three=3, four=4)` the function gets three arguments:
+82|//!
+83|//! ```json
+84|//! [1, 2, {"three": 3, "four": 4}]
+85|//! ```
+86|//!
+87|//! If a function wants to disambiguate between a value passed as keyword argument or not,
+88|//! the [`Value::is_kwargs`] can be used which returns `true` if a value represents
+89|//! keyword arguments as opposed to just a map.  A more convenient way to work with keyword
+90|//! arguments is the [`Kwargs`](crate::value::Kwargs) type.
+91|//!
+92|//! # Built-in Functions
+93|//!
+94|//! When the `builtins` feature is enabled a range of built-in functions are
+95|//! automatically added to the environment.  These are also all provided in
+96|//! this module.  Note though that these functions are not to be
+97|//! called from Rust code as their exact interface (arguments and return types)
+98|//! might change from one MiniJinja version to another.
+99|use std::fmt;
+100|use std::sync::Arc;
+101|
+102|use crate::error::Error;
+103|use crate::utils::SealedMarker;
+104|use crate::value::{ArgType, FunctionArgs, FunctionResult, Object, ObjectRepr, Value};
+105|use crate::vm::State;
+106|
+107|type FuncFunc = dyn Fn(&State, &[Value]) -> Result<Value, Error> + Sync + Send + 'static;
+108|
+109|/// A boxed function.
+110|#[derive(Clone)]
+111|pub(crate) struct BoxedFunction(Arc<FuncFunc>, #[cfg(feature = "debug")] &'static str);
+112|
+113|/// A utility trait that represents global functions.
+114|///
+115|/// This trait is used by the [`add_function`](crate::Environment::add_function)
+116|/// method to abstract over different types of functions.
+117|///
+118|/// Functions which at the very least accept the [`State`] by reference as first
+119|/// parameter and additionally up to 4 further parameters.  They share much of
+120|/// their interface with [`filters`](crate::filters).
+121|///
+122|/// A function can return any of the following types:
+123|///
+124|/// * `Rv` where `Rv` implements `Into<Value>`
+125|/// * `Result<Rv, Error>` where `Rv` implements `Into<Value>`
+126|///
+127|/// The parameters can be marked optional by using `Option<T>`.  The last
+128|/// argument can also use [`Rest<T>`](crate::value::Rest) to capture the
+129|/// remaining arguments.  All types are supported for which
+130|/// [`ArgType`] is implemented.
+131|///
+132|/// For a list of built-in functions see [`functions`](crate::functions).
+133|///
+134|/// **Note:** this trait cannot be implemented and only exists drive the
+135|/// functionality of [`add_function`](crate::Environment::add_function)
+136|/// and [`from_function`](crate::value::Value::from_function).  If you want
+137|/// to implement a custom callable, you can directly implement
+138|/// [`Object::call`] which is what the engine actually uses internally.
+139|///
+140|/// This trait is also used for [`filters`](crate::filters) and
+141|/// [`tests`](crate::tests).
+142|///
+143|/// # Basic Example
+144|///
+145|/// ```rust
+146|/// # use minijinja::Environment;
+147|/// # let mut env = Environment::new();
+148|/// use minijinja::{Error, ErrorKind};
+149|///
+150|/// fn include_file(name: String) -> Result<String, Error> {
+151|///     std::fs::read_to_string(&name)
+152|///         .map_err(|e| Error::new(
+153|///             ErrorKind::InvalidOperation,
+154|///             "cannot load file"
+155|///         ).with_source(e))
+156|/// }
+157|///
+158|/// env.add_function("include_file", include_file);
+159|/// ```
+160|///
+161|/// ```jinja
+162|/// {{ include_file("filename.txt") }}
+163|/// ```
+164|///
+165|/// # Variadic
+166|///
+167|/// ```
+168|/// # use minijinja::Environment;
+169|/// # let mut env = Environment::new();
+170|/// use minijinja::value::Rest;
+171|///
+172|/// fn sum(values: Rest<i64>) -> i64 {
+173|///     values.iter().sum()
+174|/// }
+175|///
+176|/// env.add_function("sum", sum);
+177|/// ```
+178|///
+179|/// ```jinja
+180|/// {{ sum(1, 2, 3) }} -> 6
+181|/// ```
+182|///
+183|/// # Optional Arguments
+184|///
+185|/// ```
+186|/// # use minijinja::Environment;
+187|/// # let mut env = Environment::new();
+188|/// fn substr(value: String, start: u32, end: Option<u32>) -> String {
+189|///     let end = end.unwrap_or(value.len() as _);
+190|///     value.get(start as usize..end as usize).unwrap_or_default().into()
+191|/// }
+192|///
+193|/// env.add_filter("substr", substr);
+194|/// ```
+195|///
+196|/// ```jinja
+197|/// {{ "Foo Bar Baz"|substr(4) }} -> Bar Baz
+198|/// {{ "Foo Bar Baz"|substr(4, 7) }} -> Bar
+199|/// ```
+200|pub trait Function<Rv, Args: for<'a> FunctionArgs<'a>>: Send + Sync + 'static {
+201|    /// Calls a function with the given arguments.
+202|    #[doc(hidden)]
+203|    fn invoke(&self, args: <Args as FunctionArgs<'_>>::Output, _: SealedMarker) -> Rv;
+204|}
+205|
+206|// This is necessary to avoid a bug in the trait solver. See
+207|// https://github.com/mitsuhiko/minijinja/pull/787 for more details.
+208|trait FunctionHelper<Rv, Args> {
+209|    fn invoke_nested(&self, args: Args) -> Rv;
+210|}
+211|
+212|macro_rules! tuple_impls {
+213|    ( $( $name:ident )* ) => {
+214|        impl<Func, Rv, $($name),*> FunctionHelper<Rv, ($($name,)*)> for Func
+215|        where
+216|            Func: Fn($($name),*) -> Rv
+217|        {
+218|            fn invoke_nested(&self, args: ($($name,)*)) -> Rv {
+219|                #[allow(non_snake_case)]
+220|                let ($($name,)*) = args;
+221|                (self)($($name,)*)
+222|            }
+223|        }
+224|
+225|        impl<Func, Rv, $($name),*> Function<Rv, ($($name,)*)> for Func
+226|        where
+227|            Func: Send + Sync + 'static,
+228|            // the crazy bounds here exist to enable borrowing in closures
+229|            Func: Fn($($name),*) -> Rv + for<'a> FunctionHelper<Rv, ($(<$name as ArgType<'a>>::Output,)*)>,
+230|            Rv: FunctionResult,
+231|            $($name: for<'a> ArgType<'a>,)*
+232|        {
+233|            // Need to allow this lint for the one-element tuple case.
+234|            #[allow(clippy::needless_lifetimes)]
+235|            fn invoke<'a>(&self, args: ($(<$name as ArgType<'a>>::Output,)*), _: SealedMarker) -> Rv {
+236|                self.invoke_nested(args)
+237|            }
+238|        }
+239|    };
+240|}
+241|
+242|tuple_impls! {}
+243|tuple_impls! { A }
+244|tuple_impls! { A B }
+245|tuple_impls! { A B C }
+246|tuple_impls! { A B C D }
+247|tuple_impls! { A B C D E }
+248|
+249|impl BoxedFunction {
+250|    /// Creates a new boxed filter.
+251|    pub fn new<F, Rv, Args>(f: F) -> BoxedFunction
+252|    where
+253|        F: Function<Rv, Args>,
+254|        Rv: FunctionResult,
+255|        Args: for<'a> FunctionArgs<'a>,
+256|    {
+257|        BoxedFunction(
+258|            Arc::new(move |state, args| -> Result<Value, Error> {
+259|                f.invoke(ok!(Args::from_values(Some(state), args)), SealedMarker)
+260|                    .into_result()
+261|            }),
+262|            #[cfg(feature = "debug")]
+263|            std::any::type_name::<F>(),
+264|        )
+265|    }
+266|
+267|    /// Invokes the function.
+268|    pub fn invoke(&self, state: &State, args: &[Value]) -> Result<Value, Error> {
+269|        (self.0)(state, args)
+270|    }
+271|
+272|    /// Creates a value from a boxed function.
+273|    pub fn to_value(&self) -> Value {
+274|        Value::from_object(self.clone())
+275|    }
+276|}
+277|
+278|impl fmt::Debug for BoxedFunction {
+279|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+280|        #[cfg(feature = "debug")]
+281|        {
+282|            if !self.1.is_empty() {
+283|                return f.write_str(self.1);
+284|            }
+285|        }
+286|        f.write_str("function")
+287|    }
+288|}
+289|
+290|impl Object for BoxedFunction {
+291|    fn repr(self: &Arc<Self>) -> ObjectRepr {
+292|        ObjectRepr::Plain
+293|    }
+294|
+295|    fn call(self: &Arc<Self>, state: &State, args: &[Value]) -> Result<Value, Error> {
+296|        self.invoke(state, args)
+297|    }
+298|}
+299|
+300|#[cfg(feature = "builtins")]
+301|mod builtins {
+302|    use std::cmp::Ordering;
+303|
+304|    use super::*;
+305|
+306|    use crate::error::ErrorKind;
+307|    use crate::value::{Rest, ValueMap, ValueRepr};
+308|
+309|    /// Returns a range.
+310|    ///
+311|    /// Return a list containing an arithmetic progression of integers. `range(i,
+312|    /// j)` returns `[i, i+1, i+2, ..., j-1]`. `lower` defaults to 0. When `step` is
+313|    /// given, it specifies the increment (or decrement). For example, `range(4)`
+314|    /// and `range(0, 4, 1)` return `[0, 1, 2, 3]`. The end point is omitted.
+315|    ///
+316|    /// ```jinja
+317|    /// <ul>
+318|    /// {% for num in range(1, 11) %}
+319|    ///   <li>{{ num }}
+320|    /// {% endfor %}
+321|    /// </ul>
+322|    /// ```
+323|    ///
+324|    /// This function will refuse to create ranges over 10.000 items.
+325|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+326|    pub fn range(lower: isize, upper: Option<isize>, step: Option<isize>) -> Result<Value, Error> {
+327|        fn to_result<I: ExactSizeIterator<Item = isize> + Send + Sync + Clone + 'static>(
+328|            i: I,
+329|        ) -> Result<Value, Error> {
+330|            if i.len() > 100000 {
+331|                Err(Error::new(
+332|                    ErrorKind::InvalidOperation,
+333|                    "range has too many elements",
+334|                ))
+335|            } else {
+336|                Ok(Value::make_iterable(move || i.clone()))
+337|            }
+338|        }
+339|
+340|        let rng = match upper {
+341|            Some(upper) => lower..upper,
+342|            None => 0..lower,
+343|        };
+344|
+345|        let Some(step) = step else {
+346|            return to_result(rng);
+347|        };
+348|
+349|        match step.cmp(&0) {
+350|            Ordering::Equal => Err(Error::new(
+351|                ErrorKind::InvalidOperation,
+352|                "cannot create range with step of 0",
+353|            )),
+354|            Ordering::Greater => to_result(rng.step_by(step as usize)),
+355|            Ordering::Less => {
+356|                // handle negative steps
+357|                debug_assert!(step < 0);
+358|                let (start, end) = match upper {
+359|                    Some(upper) => (lower, upper),
+360|                    None => (0, lower),
+361|                };
+362|
+363|                let len = if start <= end {
+364|                    0
+365|                } else {
+366|                    ((start - end + (-step) - 1) / (-step)) as usize
+367|                };
+368|
+369|                let iter = (0..len).map(move |i| start + (i as isize) * step);
+370|                to_result(iter)
+371|            }
+372|        }
+373|    }
+374|
+375|    /// Creates a dictionary.
+376|    ///
+377|    /// This is a convenient alternative for a dictionary literal.
+378|    /// `{"foo": "bar"}` is the same as `dict(foo="bar")`.
+379|    ///
+380|    /// ```jinja
+381|    /// <script>const CONFIG = {{ dict(
+382|    ///   DEBUG=true,
+383|    ///   API_URL_PREFIX="/api"
+384|    /// )|tojson }};</script>
+385|    /// ```
+386|    ///
+387|    /// Additionally this can be used to merge objects by passing extra keyword
+388|    /// arguments:
+389|    ///
+390|    /// ```jinja
+391|    /// {% set new_dict = dict(old_dict, extra_value=2) %}
+392|    /// ```
+393|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+394|    pub fn dict(value: Option<Value>, update_with: crate::value::Kwargs) -> Result<Value, Error> {
+395|        let mut rv = match value {
+396|            None => ValueMap::default(),
+397|            Some(value) => match value.0 {
+398|                ValueRepr::Undefined(_) => ValueMap::default(),
+399|                ValueRepr::Object(obj) if obj.repr() == ObjectRepr::Map => {
+400|                    obj.try_iter_pairs().into_iter().flatten().collect()
+401|                }
+402|                _ => return Err(Error::from(ErrorKind::InvalidOperation)),
+403|            },
+404|        };
+405|
+406|        if update_with.values.is_true() {
+407|            rv.extend(
+408|                update_with
+409|                    .values
+410|                    .iter()
+411|                    .map(|(k, v)| (k.clone(), v.clone())),
+412|            );
+413|        }
+414|
+415|        Ok(Value::from_object(rv))
+416|    }
+417|
+418|    /// Outputs the current context or the arguments stringified.
+419|    ///
+420|    /// This is a useful function to quickly figure out the state of affairs
+421|    /// in a template.  It emits a stringified debug dump of the current
+422|    /// engine state including the layers of the context, the current block
+423|    /// and auto escaping setting.  The exact output is not defined and might
+424|    /// change from one version of Jinja2 to the next.
+425|    ///
+426|    /// ```jinja
+427|    /// <pre>{{ debug() }}</pre>
+428|    /// <pre>{{ debug(variable1, variable2) }}</pre>
+429|    /// ```
+430|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+431|    pub fn debug(state: &State, args: Rest<Value>) -> String {
+432|        if args.is_empty() {
+433|            format!("{state:#?}")
+434|        } else if args.len() == 1 {
+435|            format!("{:#?}", args.0[0])
+436|        } else {
+437|            format!("{:#?}", &args.0[..])
+438|        }
+439|    }
+440|
+441|    /// Creates a new container that allows attribute assignment using the `{% set %}` tag.
+442|    ///
+443|    /// ```jinja
+444|    /// {% set ns = namespace() %}
+445|    /// {% set ns.foo = 'bar' %}
+446|    /// ```
+447|    ///
+448|    /// The main purpose of this is to allow carrying a value from within a loop body
+449|    /// to an outer scope. Initial values can be provided as a dict, as keyword arguments,
+450|    /// or both (same behavior as [`dict`]).
+451|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+452|    pub fn namespace(defaults: Option<Value>) -> Result<Value, Error> {
+453|        let ns = crate::value::namespace_object::Namespace::default();
+454|        if let Some(defaults) = defaults {
+455|            if let Some(pairs) = defaults
+456|                .as_object()
+457|                .filter(|x| matches!(x.repr(), ObjectRepr::Map))
+458|                .and_then(|x| x.try_iter_pairs())
+459|            {
+460|                for (key, value) in pairs {
+461|                    if let Some(key) = key.as_str() {
+462|                        ns.set_value(key, value);
+463|                    }
+464|                }
+465|            } else {
+466|                return Err(Error::new(
+467|                    ErrorKind::InvalidOperation,
+468|                    format!(
+469|                        "expected object or keyword arguments, got {}",
+470|                        defaults.kind()
+471|                    ),
+472|                ));
+473|            }
+474|        }
+475|        Ok(Value::from_object(ns))
+476|    }
+477|}
+478|
+479|#[cfg(feature = "builtins")]
+480|pub use self::builtins::*;

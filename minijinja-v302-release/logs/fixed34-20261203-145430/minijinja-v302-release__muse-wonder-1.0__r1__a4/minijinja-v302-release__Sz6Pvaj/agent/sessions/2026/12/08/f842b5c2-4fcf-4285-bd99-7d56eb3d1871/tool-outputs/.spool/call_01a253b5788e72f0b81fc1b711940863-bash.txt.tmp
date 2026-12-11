@@ -1,0 +1,62 @@
+1707:    pub fn map(
+    pub fn map(
+        state: &mut State,
+        value: Value,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        let mut rv = Vec::with_capacity(value.len().unwrap_or(0));
+
+        // attribute mapping
+        let (args, kwargs): (&[Value], Kwargs) = crate::value::from_args(&args)?;
+
+        if let Some(attr) = ok!(kwargs.get::<Option<Value>>("attribute")) {
+            if !args.is_empty() {
+                return Err(Error::from(ErrorKind::TooManyArguments));
+            }
+            let default = if kwargs.has("default") {
+                ok!(kwargs.get::<Value>("default"))
+            } else {
+                Value::UNDEFINED
+            };
+            for value in ok!(state.undefined_behavior().try_iter(value)) {
+                let sub_val = match attr.as_str() {
+                    Some(path) => value.get_path(path),
+                    None => value.get_item(&attr),
+                };
+                rv.push(match (sub_val, &default) {
+                    (Ok(attr), _) => {
+                        if attr.is_undefined() {
+                            default.clone()
+                        } else {
+                            attr
+                        }
+                    }
+                    (Err(_), default) if !default.is_undefined() => default.clone(),
+                    (Err(err), _) => return Err(err),
+                });
+            }
+            ok!(kwargs.assert_all_used());
+            return Ok(rv);
+        }
+
+        // filter mapping
+        let filter_name = ok!(args
+            .first()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "filter name is required")));
+        let filter_name = ok!(filter_name.as_str().ok_or_else(|| {
+            Error::new(ErrorKind::InvalidOperation, "filter name must be a string")
+        }));
+
+        let filter = ok!(state
+            .env()
+            .get_filter(filter_name)
+            .ok_or_else(|| Error::from(ErrorKind::UnknownFilter)));
+        for value in ok!(state.undefined_behavior().try_iter(value)) {
+            let new_args = Some(value.clone())
+                .into_iter()
+                .chain(args.iter().skip(1).cloned())
+                .collect::<Vec<_>>();
+            rv.push(ok!(filter.call(state, &new_args)));
+        }
+        Ok(rv)
+    }

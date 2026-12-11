@@ -1,0 +1,44 @@
+598:    fn compile_for_loop(&mut self, for_loop: &ast::Spanned<ast::ForLoop<'source>>) {
+599-        self.set_line_from_span(for_loop.span());
+600-
+601-        // filter expressions work like a nested for loop without
+602-        // the special loop variable. in one loop, the condition is checked and
+603-        // passing items accumulated into a list. in the second, that list is
+604-        // iterated over normally
+605-        if let Some(ref filter_expr) = for_loop.filter_expr {
+606-            self.add(Instruction::LoadConst(Value::from(0usize)));
+607-            self.push_span(filter_expr.span());
+608-            self.compile_expr(&for_loop.iter);
+609-            self.start_for_loop(false, false);
+610-            self.add(Instruction::DupTop);
+611-            self.compile_assignment(&for_loop.target);
+612-            self.compile_expr(filter_expr);
+613-            self.start_if();
+614-            self.add(Instruction::Swap);
+615-            self.add(Instruction::LoadConst(Value::from(1usize)));
+616-            self.add(Instruction::Add);
+617-            self.start_else();
+618-            self.add(Instruction::DiscardTop);
+619-            self.end_if();
+620-            self.pop_span();
+621-            self.end_for_loop(false);
+622-            self.add(Instruction::BuildList(None));
+623-            self.start_for_loop(true, for_loop.recursive);
+624-        } else {
+625-            self.push_span(for_loop.iter.span());
+626-            self.compile_expr(&for_loop.iter);
+627-            self.start_for_loop(true, for_loop.recursive);
+628-            self.pop_span();
+629-        }
+630-
+631-        self.compile_assignment(&for_loop.target);
+632-        for node in &for_loop.body {
+633-            self.compile_stmt(node);
+634-        }
+635-        self.end_for_loop(!for_loop.else_body.is_empty());
+636-        if !for_loop.else_body.is_empty() {
+637-            self.start_if();
+638-            for node in &for_loop.else_body {
+9:    CompareOp, Instruction, Instructions, LOOP_FLAG_RECURSIVE, LOOP_FLAG_WITH_LOOP_VAR, MAX_LOCALS,
+1085:                flags & LOOP_FLAG_WITH_LOOP_VAR != 0,
+1086:                (flags & LOOP_FLAG_RECURSIVE != 0).then_some(pc),

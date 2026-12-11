@@ -1,0 +1,464 @@
+Read text file `/workspace/repo/minijinja/src/value/serialize.rs`.
+1|use std::collections::BTreeMap;
+2|use std::fmt;
+3|
+4|use serde::{ser, Serialize, Serializer};
+5|
+6|use crate::error::{Error, ErrorKind};
+7|use crate::utils::untrusted_size_hint;
+8|use crate::value::{
+9|    value_map_with_capacity, Arc, Enumerator, Object, Packed, Value, ValueMap, ValueRepr,
+10|    VALUE_HANDLES, VALUE_HANDLE_MARKER,
+11|};
+12|
+13|#[derive(Debug)]
+14|pub(crate) struct StaticKeyMap(pub(crate) Vec<(&'static str, Value)>);
+15|
+16|impl Object for StaticKeyMap {
+17|    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+18|        self.get_value_by_str(key.as_str()?)
+19|    }
+20|
+21|    fn get_value_by_str(self: &Arc<Self>, key: &str) -> Option<Value> {
+22|        self.0
+23|            .iter()
+24|            .find_map(|(map_key, value)| (*map_key == key).then(|| value.clone()))
+25|    }
+26|
+27|    fn enumerate(self: &Arc<Self>) -> Enumerator {
+28|        Enumerator::Values(self.0.iter().map(|(key, _)| Value::from(*key)).collect())
+29|    }
+30|
+31|    fn enumerator_len(self: &Arc<Self>) -> Option<usize> {
+32|        Some(self.0.len())
+33|    }
+34|}
+35|
+36|#[derive(Debug)]
+37|pub struct InvalidValue(String);
+38|
+39|impl std::error::Error for InvalidValue {}
+40|
+41|impl fmt::Display for InvalidValue {
+42|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+43|        self.0.fmt(f)
+44|    }
+45|}
+46|
+47|impl serde::ser::Error for InvalidValue {
+48|    fn custom<T>(msg: T) -> Self
+49|    where
+50|        T: fmt::Display,
+51|    {
+52|        InvalidValue(msg.to_string())
+53|    }
+54|}
+55|
+56|/// Transforms a serializable value to a value object.
+57|///
+58|/// This neither fails nor panics.  For objects that cannot be represented
+59|/// the value might be represented as a half broken error object.
+60|#[cold]
+61|fn to_invalid_value(invalid: InvalidValue) -> Value {
+62|    Value::from(Error::new(ErrorKind::BadSerialization, invalid.0))
+63|}
+64|
+65|pub fn transform<T: Serialize>(value: T) -> Value {
+66|    match value.serialize(ValueSerializer) {
+67|        Ok(rv) => rv,
+68|        Err(invalid) => to_invalid_value(invalid),
+69|    }
+70|}
+71|
+72|pub struct ValueSerializer;
+73|
+74|impl Serializer for ValueSerializer {
+75|    type Ok = Value;
+76|    type Error = InvalidValue;
+77|
+78|    type SerializeSeq = SerializeSeq;
+79|    type SerializeTuple = SerializeTuple;
+80|    type SerializeTupleStruct = SerializeTupleStruct;
+81|    type SerializeTupleVariant = SerializeTupleVariant;
+82|    type SerializeMap = SerializeMap;
+83|    type SerializeStruct = SerializeStruct;
+84|    type SerializeStructVariant = SerializeStructVariant;
+85|
+86|    fn serialize_bool(self, v: bool) -> Result<Value, InvalidValue> {
+87|        Ok(ValueRepr::Bool(v).into())
+88|    }
+89|
+90|    fn serialize_i8(self, v: i8) -> Result<Value, InvalidValue> {
+91|        Ok(ValueRepr::I64(v as i64).into())
+92|    }
+93|
+94|    fn serialize_i16(self, v: i16) -> Result<Value, InvalidValue> {
+95|        Ok(ValueRepr::I64(v as i64).into())
+96|    }
+97|
+98|    fn serialize_i32(self, v: i32) -> Result<Value, InvalidValue> {
+99|        Ok(ValueRepr::I64(v as i64).into())
+100|    }
+101|
+102|    fn serialize_i64(self, v: i64) -> Result<Value, InvalidValue> {
+103|        Ok(ValueRepr::I64(v).into())
+104|    }
+105|
+106|    fn serialize_i128(self, v: i128) -> Result<Value, InvalidValue> {
+107|        Ok(ValueRepr::I128(Packed(v)).into())
+108|    }
+109|
+110|    fn serialize_u8(self, v: u8) -> Result<Value, InvalidValue> {
+111|        Ok(ValueRepr::U64(v as u64).into())
+112|    }
+113|
+114|    fn serialize_u16(self, v: u16) -> Result<Value, InvalidValue> {
+115|        Ok(ValueRepr::U64(v as u64).into())
+116|    }
+117|
+118|    fn serialize_u32(self, v: u32) -> Result<Value, InvalidValue> {
+119|        Ok(ValueRepr::U64(v as u64).into())
+120|    }
+121|
+122|    fn serialize_u64(self, v: u64) -> Result<Value, InvalidValue> {
+123|        Ok(ValueRepr::U64(v).into())
+124|    }
+125|
+126|    fn serialize_u128(self, v: u128) -> Result<Value, InvalidValue> {
+127|        Ok(ValueRepr::U128(Packed(v)).into())
+128|    }
+129|
+130|    fn serialize_f32(self, v: f32) -> Result<Value, InvalidValue> {
+131|        Ok(ValueRepr::F64(v as f64).into())
+132|    }
+133|
+134|    fn serialize_f64(self, v: f64) -> Result<Value, InvalidValue> {
+135|        Ok(ValueRepr::F64(v).into())
+136|    }
+137|
+138|    fn serialize_char(self, v: char) -> Result<Value, InvalidValue> {
+139|        Ok(Value::from(v))
+140|    }
+141|
+142|    fn serialize_str(self, value: &str) -> Result<Value, InvalidValue> {
+143|        Ok(Value::from(value))
+144|    }
+145|
+146|    fn serialize_bytes(self, value: &[u8]) -> Result<Value, InvalidValue> {
+147|        Ok(ValueRepr::Bytes(Arc::new(value.to_owned())).into())
+148|    }
+149|
+150|    fn serialize_none(self) -> Result<Value, InvalidValue> {
+151|        Ok(ValueRepr::None.into())
+152|    }
+153|
+154|    fn serialize_some<T>(self, value: &T) -> Result<Value, InvalidValue>
+155|    where
+156|        T: Serialize + ?Sized,
+157|    {
+158|        Ok(transform(value))
+159|    }
+160|
+161|    fn serialize_unit(self) -> Result<Value, InvalidValue> {
+162|        Ok(ValueRepr::None.into())
+163|    }
+164|
+165|    fn serialize_unit_struct(self, _name: &'static str) -> Result<Value, InvalidValue> {
+166|        Ok(ValueRepr::None.into())
+167|    }
+168|
+169|    fn serialize_unit_variant(
+170|        self,
+171|        _name: &'static str,
+172|        _variant_index: u32,
+173|        variant: &'static str,
+174|    ) -> Result<Value, InvalidValue> {
+175|        Ok(Value::from(variant))
+176|    }
+177|
+178|    fn serialize_newtype_struct<T>(
+179|        self,
+180|        _name: &'static str,
+181|        value: &T,
+182|    ) -> Result<Value, InvalidValue>
+183|    where
+184|        T: Serialize + ?Sized,
+185|    {
+186|        Ok(transform(value))
+187|    }
+188|
+189|    fn serialize_newtype_variant<T>(
+190|        self,
+191|        _name: &'static str,
+192|        _variant_index: u32,
+193|        variant: &'static str,
+194|        value: &T,
+195|    ) -> Result<Value, InvalidValue>
+196|    where
+197|        T: Serialize + ?Sized,
+198|    {
+199|        let mut map = value_map_with_capacity(1);
+200|        map.insert(variant.into(), transform(value));
+201|        Ok(Value::from_object(map))
+202|    }
+203|
+204|    fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, InvalidValue> {
+205|        Ok(SerializeSeq {
+206|            elements: Vec::with_capacity(untrusted_size_hint(len.unwrap_or(0))),
+207|        })
+208|    }
+209|
+210|    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, InvalidValue> {
+211|        Ok(SerializeTuple {
+212|            elements: Vec::with_capacity(untrusted_size_hint(len)),
+213|        })
+214|    }
+215|
+216|    fn serialize_tuple_struct(
+217|        self,
+218|        name: &'static str,
+219|        len: usize,
+220|    ) -> Result<Self::SerializeTupleStruct, InvalidValue> {
+221|        Ok(if name == VALUE_HANDLE_MARKER {
+222|            SerializeTupleStruct::Handle(None)
+223|        } else {
+224|            SerializeTupleStruct::Fields(Vec::with_capacity(untrusted_size_hint(len)))
+225|        })
+226|    }
+227|
+228|    fn serialize_tuple_variant(
+229|        self,
+230|        _name: &'static str,
+231|        _variant_index: u32,
+232|        variant: &'static str,
+233|        len: usize,
+234|    ) -> Result<Self::SerializeTupleVariant, InvalidValue> {
+235|        Ok(SerializeTupleVariant {
+236|            name: variant,
+237|            fields: Vec::with_capacity(untrusted_size_hint(len)),
+238|        })
+239|    }
+240|
+241|    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, InvalidValue> {
+242|        Ok(SerializeMap {
+243|            entries: value_map_with_capacity(len.unwrap_or(0)),
+244|            key: None,
+245|        })
+246|    }
+247|
+248|    fn serialize_struct(
+249|        self,
+250|        _name: &'static str,
+251|        len: usize,
+252|    ) -> Result<Self::SerializeStruct, InvalidValue> {
+253|        Ok(SerializeStruct {
+254|            fields: Vec::with_capacity(untrusted_size_hint(len)),
+255|        })
+256|    }
+257|
+258|    fn serialize_struct_variant(
+259|        self,
+260|        _name: &'static str,
+261|        _variant_index: u32,
+262|        variant: &'static str,
+263|        len: usize,
+264|    ) -> Result<Self::SerializeStructVariant, InvalidValue> {
+265|        Ok(SerializeStructVariant {
+266|            variant,
+267|            map: value_map_with_capacity(len),
+268|        })
+269|    }
+270|}
+271|
+272|pub struct SerializeSeq {
+273|    elements: Vec<Value>,
+274|}
+275|
+276|impl ser::SerializeSeq for SerializeSeq {
+277|    type Ok = Value;
+278|    type Error = InvalidValue;
+279|
+280|    fn serialize_element<T>(&mut self, value: &T) -> Result<(), InvalidValue>
+281|    where
+282|        T: Serialize + ?Sized,
+283|    {
+284|        self.elements.push(transform(value));
+285|        Ok(())
+286|    }
+287|
+288|    fn end(self) -> Result<Value, InvalidValue> {
+289|        Ok(Value::from_object(self.elements))
+290|    }
+291|}
+292|
+293|pub struct SerializeTuple {
+294|    elements: Vec<Value>,
+295|}
+296|
+297|impl ser::SerializeTuple for SerializeTuple {
+298|    type Ok = Value;
+299|    type Error = InvalidValue;
+300|
+301|    fn serialize_element<T>(&mut self, value: &T) -> Result<(), InvalidValue>
+302|    where
+303|        T: Serialize + ?Sized,
+304|    {
+305|        self.elements.push(transform(value));
+306|        Ok(())
+307|    }
+308|
+309|    fn end(self) -> Result<Value, InvalidValue> {
+310|        Ok(Value::from_object(self.elements))
+311|    }
+312|}
+313|
+314|pub enum SerializeTupleStruct {
+315|    Handle(Option<u32>),
+316|    Fields(Vec<Value>),
+317|}
+318|
+319|impl ser::SerializeTupleStruct for SerializeTupleStruct {
+320|    type Ok = Value;
+321|    type Error = InvalidValue;
+322|
+323|    fn serialize_field<T>(&mut self, value: &T) -> Result<(), InvalidValue>
+324|    where
+325|        T: Serialize + ?Sized,
+326|    {
+327|        match self {
+328|            SerializeTupleStruct::Handle(ref mut handle) => {
+329|                *handle = transform(value).as_usize().map(|x| x as u32);
+330|            }
+331|            SerializeTupleStruct::Fields(ref mut fields) => {
+332|                fields.push(transform(value));
+333|            }
+334|        }
+335|        Ok(())
+336|    }
+337|
+338|    fn end(self) -> Result<Value, InvalidValue> {
+339|        match self {
+340|            SerializeTupleStruct::Handle(handle) => VALUE_HANDLES.with(|handles| {
+341|                handle
+342|                    .and_then(|h| handles.borrow_mut().remove(h))
+343|                    .ok_or_else(|| InvalidValue("value handle not in registry".into()))
+344|            }),
+345|            SerializeTupleStruct::Fields(fields) => Ok(Value::from_object(fields)),
+346|        }
+347|    }
+348|}
+349|
+350|pub struct SerializeTupleVariant {
+351|    name: &'static str,
+352|    fields: Vec<Value>,
+353|}
+354|
+355|impl ser::SerializeTupleVariant for SerializeTupleVariant {
+356|    type Ok = Value;
+357|    type Error = InvalidValue;
+358|
+359|    fn serialize_field<T>(&mut self, value: &T) -> Result<(), InvalidValue>
+360|    where
+361|        T: Serialize + ?Sized,
+362|    {
+363|        self.fields.push(transform(value));
+364|        Ok(())
+365|    }
+366|
+367|    fn end(self) -> Result<Value, InvalidValue> {
+368|        let mut map = value_map_with_capacity(1);
+369|        map.insert(self.name.into(), Value::from_object(self.fields));
+370|        Ok(Value::from_object(map))
+371|    }
+372|}
+373|
+374|pub struct SerializeMap {
+375|    entries: ValueMap,
+376|    key: Option<Value>,
+377|}
+378|
+379|impl ser::SerializeMap for SerializeMap {
+380|    type Ok = Value;
+381|    type Error = InvalidValue;
+382|
+383|    fn serialize_key<T>(&mut self, key: &T) -> Result<(), InvalidValue>
+384|    where
+385|        T: Serialize + ?Sized,
+386|    {
+387|        match key.serialize(ValueSerializer) {
+388|            Ok(key) => self.key = Some(key),
+389|            Err(_) => self.key = None,
+390|        }
+391|        Ok(())
+392|    }
+393|
+394|    fn serialize_value<T>(&mut self, value: &T) -> Result<(), InvalidValue>
+395|    where
+396|        T: Serialize + ?Sized,
+397|    {
+398|        if let Some(key) = self.key.take() {
+399|            self.entries.insert(key, transform(value));
+400|        }
+401|        Ok(())
+402|    }
+403|
+404|    fn end(self) -> Result<Value, InvalidValue> {
+405|        Ok(Value::from_object(self.entries))
+406|    }
+407|
+408|    fn serialize_entry<K, V>(&mut self, key: &K, value: &V) -> Result<(), InvalidValue>
+409|    where
+410|        K: Serialize + ?Sized,
+411|        V: Serialize + ?Sized,
+412|    {
+413|        if let Ok(key) = key.serialize(ValueSerializer) {
+414|            self.entries.insert(key, transform(value));
+415|        }
+416|        Ok(())
+417|    }
+418|}
+419|
+420|pub struct SerializeStruct {
+421|    fields: Vec<(&'static str, Value)>,
+422|}
+423|
+424|impl ser::SerializeStruct for SerializeStruct {
+425|    type Ok = Value;
+426|    type Error = InvalidValue;
+427|
+428|    fn serialize_field<T>(&mut self, key: &'static str, value: &T) -> Result<(), InvalidValue>
+429|    where
+430|        T: Serialize + ?Sized,
+431|    {
+432|        self.fields.push((key, transform(value)));
+433|        Ok(())
+434|    }
+435|
+436|    fn end(self) -> Result<Value, InvalidValue> {
+437|        Ok(Value::from_object(StaticKeyMap(self.fields)))
+438|    }
+439|}
+440|
+441|pub struct SerializeStructVariant {
+442|    variant: &'static str,
+443|    map: ValueMap,
+444|}
+445|
+446|impl ser::SerializeStructVariant for SerializeStructVariant {
+447|    type Ok = Value;
+448|    type Error = InvalidValue;
+449|
+450|    fn serialize_field<T>(&mut self, key: &'static str, value: &T) -> Result<(), InvalidValue>
+451|    where
+452|        T: Serialize + ?Sized,
+453|    {
+454|        self.map.insert(key.into(), transform(value));
+455|        Ok(())
+456|    }
+457|
+458|    fn end(self) -> Result<Value, InvalidValue> {
+459|        let mut rv = BTreeMap::new();
+460|        rv.insert(self.variant.to_string(), Value::from_object(self.map));
+461|        Ok(rv.into())
+462|    }
+463|}

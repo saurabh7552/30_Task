@@ -1,0 +1,243 @@
+Read text file `/workspace/repo/minijinja/src/functions.rs`.
+(239 line(s) above)
+240|}
+241|
+242|tuple_impls! {}
+243|tuple_impls! { A }
+244|tuple_impls! { A B }
+245|tuple_impls! { A B C }
+246|tuple_impls! { A B C D }
+247|tuple_impls! { A B C D E }
+248|
+249|impl BoxedFunction {
+250|    /// Creates a new boxed filter.
+251|    pub fn new<F, Rv, Args>(f: F) -> BoxedFunction
+252|    where
+253|        F: Function<Rv, Args>,
+254|        Rv: FunctionResult,
+255|        Args: for<'a> FunctionArgs<'a>,
+256|    {
+257|        BoxedFunction(
+258|            Arc::new(move |state, args| -> Result<Value, Error> {
+259|                f.invoke(ok!(Args::from_values(Some(state), args)), SealedMarker)
+260|                    .into_result()
+261|            }),
+262|            #[cfg(feature = "debug")]
+263|            std::any::type_name::<F>(),
+264|        )
+265|    }
+266|
+267|    /// Invokes the function.
+268|    pub fn invoke(&self, state: &State, args: &[Value]) -> Result<Value, Error> {
+269|        (self.0)(state, args)
+270|    }
+271|
+272|    /// Creates a value from a boxed function.
+273|    pub fn to_value(&self) -> Value {
+274|        Value::from_object(self.clone())
+275|    }
+276|}
+277|
+278|impl fmt::Debug for BoxedFunction {
+279|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+280|        #[cfg(feature = "debug")]
+281|        {
+282|            if !self.1.is_empty() {
+283|                return f.write_str(self.1);
+284|            }
+285|        }
+286|        f.write_str("function")
+287|    }
+288|}
+289|
+290|impl Object for BoxedFunction {
+291|    fn repr(self: &Arc<Self>) -> ObjectRepr {
+292|        ObjectRepr::Plain
+293|    }
+294|
+295|    fn call(self: &Arc<Self>, state: &State, args: &[Value]) -> Result<Value, Error> {
+296|        self.invoke(state, args)
+297|    }
+298|}
+299|
+300|#[cfg(feature = "builtins")]
+301|mod builtins {
+302|    use std::cmp::Ordering;
+303|
+304|    use super::*;
+305|
+306|    use crate::error::ErrorKind;
+307|    use crate::value::{Rest, ValueMap, ValueRepr};
+308|
+309|    /// Returns a range.
+310|    ///
+311|    /// Return a list containing an arithmetic progression of integers. `range(i,
+312|    /// j)` returns `[i, i+1, i+2, ..., j-1]`. `lower` defaults to 0. When `step` is
+313|    /// given, it specifies the increment (or decrement). For example, `range(4)`
+314|    /// and `range(0, 4, 1)` return `[0, 1, 2, 3]`. The end point is omitted.
+315|    ///
+316|    /// ```jinja
+317|    /// <ul>
+318|    /// {% for num in range(1, 11) %}
+319|    ///   <li>{{ num }}
+320|    /// {% endfor %}
+321|    /// </ul>
+322|    /// ```
+323|    ///
+324|    /// This function will refuse to create ranges over 10.000 items.
+325|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+326|    pub fn range(lower: isize, upper: Option<isize>, step: Option<isize>) -> Result<Value, Error> {
+327|        fn to_result<I: ExactSizeIterator<Item = isize> + Send + Sync + Clone + 'static>(
+328|            i: I,
+329|        ) -> Result<Value, Error> {
+330|            if i.len() > 100000 {
+331|                Err(Error::new(
+332|                    ErrorKind::InvalidOperation,
+333|                    "range has too many elements",
+334|                ))
+335|            } else {
+336|                Ok(Value::make_iterable(move || i.clone()))
+337|            }
+338|        }
+339|
+340|        let rng = match upper {
+341|            Some(upper) => lower..upper,
+342|            None => 0..lower,
+343|        };
+344|
+345|        let Some(step) = step else {
+346|            return to_result(rng);
+347|        };
+348|
+349|        match step.cmp(&0) {
+350|            Ordering::Equal => Err(Error::new(
+351|                ErrorKind::InvalidOperation,
+352|                "cannot create range with step of 0",
+353|            )),
+354|            Ordering::Greater => to_result(rng.step_by(step as usize)),
+355|            Ordering::Less => {
+356|                // handle negative steps
+357|                debug_assert!(step < 0);
+358|                let (start, end) = match upper {
+359|                    Some(upper) => (lower, upper),
+360|                    None => (0, lower),
+361|                };
+362|
+363|                let len = if start <= end {
+364|                    0
+365|                } else {
+366|                    ((start - end + (-step) - 1) / (-step)) as usize
+367|                };
+368|
+369|                let iter = (0..len).map(move |i| start + (i as isize) * step);
+370|                to_result(iter)
+371|            }
+372|        }
+373|    }
+374|
+375|    /// Creates a dictionary.
+376|    ///
+377|    /// This is a convenient alternative for a dictionary literal.
+378|    /// `{"foo": "bar"}` is the same as `dict(foo="bar")`.
+379|    ///
+380|    /// ```jinja
+381|    /// <script>const CONFIG = {{ dict(
+382|    ///   DEBUG=true,
+383|    ///   API_URL_PREFIX="/api"
+384|    /// )|tojson }};</script>
+385|    /// ```
+386|    ///
+387|    /// Additionally this can be used to merge objects by passing extra keyword
+388|    /// arguments:
+389|    ///
+390|    /// ```jinja
+391|    /// {% set new_dict = dict(old_dict, extra_value=2) %}
+392|    /// ```
+393|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+394|    pub fn dict(value: Option<Value>, update_with: crate::value::Kwargs) -> Result<Value, Error> {
+395|        let mut rv = match value {
+396|            None => ValueMap::default(),
+397|            Some(value) => match value.0 {
+398|                ValueRepr::Undefined(_) => ValueMap::default(),
+399|                ValueRepr::Object(obj) if obj.repr() == ObjectRepr::Map => {
+400|                    obj.try_iter_pairs().into_iter().flatten().collect()
+401|                }
+402|                _ => return Err(Error::from(ErrorKind::InvalidOperation)),
+403|            },
+404|        };
+405|
+406|        if update_with.values.is_true() {
+407|            rv.extend(
+408|                update_with
+409|                    .values
+410|                    .iter()
+411|                    .map(|(k, v)| (k.clone(), v.clone())),
+412|            );
+413|        }
+414|
+415|        Ok(Value::from_object(rv))
+416|    }
+417|
+418|    /// Outputs the current context or the arguments stringified.
+419|    ///
+420|    /// This is a useful function to quickly figure out the state of affairs
+421|    /// in a template.  It emits a stringified debug dump of the current
+422|    /// engine state including the layers of the context, the current block
+423|    /// and auto escaping setting.  The exact output is not defined and might
+424|    /// change from one version of Jinja2 to the next.
+425|    ///
+426|    /// ```jinja
+427|    /// <pre>{{ debug() }}</pre>
+428|    /// <pre>{{ debug(variable1, variable2) }}</pre>
+429|    /// ```
+430|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+431|    pub fn debug(state: &State, args: Rest<Value>) -> String {
+432|        if args.is_empty() {
+433|            format!("{state:#?}")
+434|        } else if args.len() == 1 {
+435|            format!("{:#?}", args.0[0])
+436|        } else {
+437|            format!("{:#?}", &args.0[..])
+438|        }
+439|    }
+440|
+441|    /// Creates a new container that allows attribute assignment using the `{% set %}` tag.
+442|    ///
+443|    /// ```jinja
+444|    /// {% set ns = namespace() %}
+445|    /// {% set ns.foo = 'bar' %}
+446|    /// ```
+447|    ///
+448|    /// The main purpose of this is to allow carrying a value from within a loop body
+449|    /// to an outer scope. Initial values can be provided as a dict, as keyword arguments,
+450|    /// or both (same behavior as [`dict`]).
+451|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+452|    pub fn namespace(defaults: Option<Value>) -> Result<Value, Error> {
+453|        let ns = crate::value::namespace_object::Namespace::default();
+454|        if let Some(defaults) = defaults {
+455|            if let Some(pairs) = defaults
+456|                .as_object()
+457|                .filter(|x| matches!(x.repr(), ObjectRepr::Map))
+458|                .and_then(|x| x.try_iter_pairs())
+459|            {
+460|                for (key, value) in pairs {
+461|                    if let Some(key) = key.as_str() {
+462|                        ns.set_value(key, value);
+463|                    }
+464|                }
+465|            } else {
+466|                return Err(Error::new(
+467|                    ErrorKind::InvalidOperation,
+468|                    format!(
+469|                        "expected object or keyword arguments, got {}",
+470|                        defaults.kind()
+471|                    ),
+472|                ));
+473|            }
+474|        }
+475|        Ok(Value::from_object(ns))
+476|    }
+477|}
+478|
+479|#[cfg(feature = "builtins")]
+(more lines below)

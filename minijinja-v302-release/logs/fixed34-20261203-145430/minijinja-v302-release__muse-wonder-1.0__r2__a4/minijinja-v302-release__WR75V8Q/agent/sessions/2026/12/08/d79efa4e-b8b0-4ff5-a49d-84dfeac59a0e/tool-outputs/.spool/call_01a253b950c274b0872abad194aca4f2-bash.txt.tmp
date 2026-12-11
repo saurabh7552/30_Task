@@ -1,0 +1,64 @@
+    enum SimpleEnum {
+        B,
+        C,
+        D,
+    }
+
+    #[derive(Debug, serde::Serialize, serde::Deserialize, Eq, PartialEq)]
+    enum TaggedUnion {
+        V(String),
+    }
+
+    #[derive(Debug, serde::Serialize, serde::Deserialize, Eq, PartialEq)]
+    struct UnitStruct(String);
+
+    let spe = Value::from_serialize(SimpleEnum::B);
+    let spu = Value::from_serialize(UnitStruct("hello".into()));
+    let spt = Value::from_serialize(TaggedUnion::V("workd".into()));
+
+    let a: (
+        ViaDeserialize<SimpleEnum>,
+        ViaDeserialize<UnitStruct>,
+        ViaDeserialize<TaggedUnion>,
+    ) = from_args(args!(spe, spu, spt)).unwrap();
+    assert_eq!((a.0).0, SimpleEnum::B);
+    assert_eq!((a.1).0, UnitStruct("hello".into()));
+    assert_eq!((a.2).0, TaggedUnion::V("workd".into()));
+}
+
+#[test]
+#[cfg(feature = "serde")]
+fn test_via_deserialize() {
+    use minijinja::value::ViaDeserialize;
+    use serde::Deserialize;
+
+    #[derive(Deserialize, Debug, PartialEq, Eq)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    fn foo(point: Serde<Point>) -> String {
+        format!("{}, {}", point.x, point.y)
+    }
+
+    let point_value = Value::from_pairs([("x", Value::from(42)), ("y", Value::from(-23))]);
+
+    let mut env = Environment::new();
+    env.add_filter("foo", foo);
+    let mut state = env.empty_state();
+
+    let rv = state.apply_filter("foo", args![point_value]).unwrap();
+    assert_eq!(rv.to_string(), "42, -23");
+}
+
+#[test]
+fn test_seq_custom_iter() {
+tests/test_value.rs:594:    let spe = Value::from_serialize(SimpleEnum::B);
+tests/test_value.rs:595:    let spu = Value::from_serialize(UnitStruct("hello".into()));
+tests/test_value.rs:596:    let spt = Value::from_serialize(TaggedUnion::V("workd".into()));
+tests/test_value.rs:599:        ViaDeserialize<SimpleEnum>,
+tests/test_value.rs:600:        ViaDeserialize<UnitStruct>,
+tests/test_value.rs:601:        ViaDeserialize<TaggedUnion>,
+tests/test_value.rs:611:    use minijinja::value::ViaDeserialize;
+tests/test_deserialization.rs:131:    let v = Value::from_serialize(X);

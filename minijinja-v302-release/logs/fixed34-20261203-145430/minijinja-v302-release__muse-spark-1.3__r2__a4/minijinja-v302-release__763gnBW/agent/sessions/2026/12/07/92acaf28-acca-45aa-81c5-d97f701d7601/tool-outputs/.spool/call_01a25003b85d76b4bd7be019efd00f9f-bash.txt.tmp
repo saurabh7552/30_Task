@@ -1,0 +1,85 @@
+src/value/mod.rs:1761:    /// # let mut state = tmpl.new_state();
+src/value/mod.rs:1783:    /// # let mut state = tmpl.new_state();
+src/macros.rs:207:/// # let mut state = env.empty_state();
+ok
+                }
+                ObjectRepr::Seq => {
+                    let idx = index(key, || dy.enumerator_len()).map(Value::from);
+                    dy.get_value(idx.as_ref().unwrap_or(key))
+                }
+            },
+            ValueRepr::String(ref s, _) => {
+                let idx = some!(index(key, || Some(s.chars().count())));
+                s.chars().nth(idx).map(Value::from)
+            }
+            ValueRepr::SmallStr(ref s) => {
+                let idx = some!(index(key, || Some(s.as_str().chars().count())));
+                s.as_str().chars().nth(idx).map(Value::from)
+            }
+            ValueRepr::Bytes(ref b) => {
+                let idx = some!(index(key, || Some(b.len())));
+                b.get(idx).copied().map(Value::from)
+            }
+            _ => None,
+        }
+    }
+
+    /// Calls the value directly.
+    ///
+    /// If the value holds a function or macro, this invokes it.  Note that in
+    /// MiniJinja there is a separate namespace for methods on objects and callable
+    /// items.  To call methods (which should be a rather rare occurrence) you
+    /// have to use [`call_method`](Self::call_method).
+    ///
+    /// The `args` slice is for the arguments of the function call.  To pass
+    /// keyword arguments use the [`Kwargs`] type.
+    ///
+    /// Usually the state is already available when it's useful to call this method,
+    /// but when it's not available you can get a fresh template state straight
+    /// from the [`Template`](crate::Template) via [`new_state`](crate::Template::new_state).
+    ///
+    /// ```
+    /// # use minijinja::{Environment, value::{Value, Kwargs}};
+    /// # let mut env = Environment::new();
+    /// # env.add_template("foo", "").unwrap();
+    /// # let tmpl = env.get_template("foo").unwrap();
+    /// # let mut state = tmpl.new_state();
+    /// let func = Value::from_function(|v: i64, kwargs: Kwargs| {
+    ///     v * kwargs.get::<i64>("mult").unwrap_or(1)
+    /// });
+    /// let rv = func.call(
+    ///     state,
+    ///     &[
+    ///         Value::from(42),
+    ///         Value::from(Kwargs::from_iter([("mult", Value::from(2))])),
+    ///     ],
+    /// ).unwrap();
+    /// assert_eq!(rv, Value::from(84));
+    /// ```
+    ///
+    /// With the [`args!`](crate::args) macro creating an argument slice is
+    /// simplified:
+    ///
+    /// ```
+    /// # use minijinja::{Environment, args, value::{Value, Kwargs}};
+    /// # let mut env = Environment::new();
+    /// # env.add_template("foo", "").unwrap();
+    /// # let tmpl = env.get_template("foo").unwrap();
+    /// # let mut state = tmpl.new_state();
+    /// let func = Value::from_function(|v: i64, kwargs: Kwargs| {
+    ///     v * kwargs.get::<i64>("mult").unwrap_or(1)
+    /// });
+    /// let rv = func.call(state, args!(42, mult => 2)).unwrap();
+    /// assert_eq!(rv, Value::from(84));
+    /// ```
+    pub fn call(&self, state: &mut State, args: &[Value]) -> Result<Value, Error> {
+        if let ValueRepr::Object(ref dy) = self.0 {
+            dy.call(state, args)
+        } else {
+            Err(Error::new(
+                ErrorKind::InvalidOperation,
+                format!("value of type {} is not callable", self.kind()),
+            ))
+        }
+    }
+

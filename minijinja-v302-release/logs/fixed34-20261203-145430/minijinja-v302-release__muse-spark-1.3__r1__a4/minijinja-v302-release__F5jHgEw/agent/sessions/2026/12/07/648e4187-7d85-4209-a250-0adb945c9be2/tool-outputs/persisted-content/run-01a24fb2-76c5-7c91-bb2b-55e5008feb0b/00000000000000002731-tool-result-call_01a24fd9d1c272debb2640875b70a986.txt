@@ -1,0 +1,116 @@
+edited
+changed lines: lines 129-184
+--- original
++++ updated
+@@
+-#[cfg(feature = "json")]
+-fn json_escape_write(out: &mut Output, value: &Value) -> Result<(), Error> {
+-    let value = ok!(serde_json::to_string(&value).map_err(|err| {
+-        Error::new(ErrorKind::BadSerialization, "unable to format to JSON").with_source(err)
+-    }));
+-    write!(out, "{value}").map_err(Error::from)
+-}
+-
+-#[inline(always)]
+-pub fn write_escaped(
+-    out: &mut Output,
+-    auto_escape: AutoEscape,
+-    value: &Value,
+-) -> Result<(), Error> {
+-    // string strings bypass all of this
+-    if let ValueRepr::String(ref s, StringType::Safe) = value.0 {
+-        return out.write_str(s).map_err(Error::from);
+-    }
+-
+-    match auto_escape {
+-        AutoEscape::None => write!(out, "{value}").map_err(Error::from),
+-        AutoEscape::Html => write_with_html_escaping(out, value).map_err(Error::from),
+-        #[cfg(feature = "json")]
+-        AutoEscape::Json => json_escape_write(out, value),
+-        AutoEscape::Custom(name) => invalid_autoescape(name),
+-    }
+-}
+-/// Controls the autoescaping behavior.
+-///
+-/// For more information see
+-/// [`set_auto_escape_callback`](crate::Environment::set_auto_escape_callback).
+-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+-#[non_exhaustive]
+-pub enum AutoEscape {
+-    /// Do not apply auto escaping.
+-    None,
+-    /// Use HTML auto escaping rules.
+-    ///
+-    /// Any value will be converted into a string and the following characters
+-    /// will be escaped in ways compatible to XML and HTML: `<`, `>`, `&`, `"`,
+-    /// `'`, and `/`.
+-    Html,
+-    /// Use escaping rules suitable for JSON/JavaScript or YAML.
+-    ///
+-    /// Any value effectively ends up being serialized to JSON upon printing.  The
+-    /// serialized values will be compatible with JavaScript and YAML as well.
+-    #[cfg(feature = "json")]
+-    #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
+-    Json,
+-    /// A custom auto escape format.
+-    ///
+-    /// The default formatter does not know how to deal with a custom escaping
+-    /// format and would error.  The use of these requires a custom formatter.
+-    /// See [`set_formatter`](crate::Environment::set_formatter).
+-    Custom(&'static str),
+-}
++#[cfg(feature = "json")]
++fn json_escape_write(out: &mut Output, value: &Value) -> Result<(), Error> {
++    crate::json::write_json(out, value, None)
++}
++
++#[inline(always)]
++pub fn write_escaped(
++    out: &mut Output,
++    auto_escape: &AutoEscape,
++    value: &Value,
++) -> Result<(), Error> {
++    // string strings bypass all of this
++    if let ValueRepr::String(ref s, StringType::Safe) = value.0 {
++        return out.write_str(s).map_err(Error::from);
++    }
++
++    match auto_escape {
++        AutoEscape::None => write!(out, "{value}").map_err(Error::from),
++        AutoEscape::Html => write_with_html_escaping(out, value).map_err(Error::from),
++        #[cfg(feature = "json")]
++        AutoEscape::Json => json_escape_write(out, value),
++        AutoEscape::Custom(name) => invalid_autoescape(name),
++    }
++}
++/// Controls the autoescaping behavior.
++///
++/// For more information see
++/// [`set_auto_escape_callback`](crate::Environment::set_auto_escape_callback).
++#[derive(Debug, Clone, PartialEq, Eq)]
++#[non_exhaustive]
++pub enum AutoEscape {
++    /// Do not apply auto escaping.
++    None,
++    /// Use HTML auto escaping rules.
++    ///
++    /// Any value will be converted into a string and the following characters
++    /// will be escaped in ways compatible to XML and HTML: `<`, `>`, `&`, `"`,
++    /// `'`, and `/`.
++    Html,
++    /// Use escaping rules suitable for JSON/JavaScript or YAML.
++    ///
++    /// Any value effectively ends up being serialized to JSON upon printing.  The
++    /// serialized values will be compatible with JavaScript and YAML as well.
++    #[cfg(feature = "json")]
++    #[cfg_attr(docsrs, doc(cfg(feature = "json")))]
++    Json,
++    /// A custom auto escape format.
++    ///
++    /// The default formatter does not know how to deal with a custom escaping
++    /// format and would error.  The use of these requires a custom formatter.
++    /// See [`set_formatter`](crate::Environment::set_formatter).
++    ///
++    /// The format name is determined at runtime, without leaking strings.
++    Custom(std::borrow::Cow<'static, str>),
++}

@@ -1,0 +1,59 @@
+edited
+changed lines: lines 405-415
+--- original
++++ updated
+@@
+-    fn eat_number(&mut self) -> Result<(Token<'s>, Span), Error> {
+-        #[derive(Copy, Clone)]
+-        enum State {
+-            RadixInteger, // 0x10
+-            Integer,      // 123
+-            Fraction,     // .123
+-            Exponent,     // E | e
+-            ExponentSign, // +|-
+-        }
+-
+-        let old_loc = self.loc();
++    fn eat_index_number(&mut self, old_loc: (u16, u16, u32)) -> Result<(Token<'s>, Span), Error> {
++        // A number right after a dot is always read as an item index, so that
++        // for instance `foo.1.0` is `foo[1][0]`.  Only plain decimal integers
++        // (with optional underscores) are recognized here.
++        let num_len = self
++            .rest_bytes()
++            .iter()
++            .take_while(|c| c.is_ascii_digit() || **c == b'_')
++            .count();
++        let mut num = Cow::Borrowed(self.advance(num_len));
++        if num.contains('_') {
++            if num.ends_with('_') {
++                return Err(self.syntax_error("'_' may not occur at end of number"));
++            }
++            num = Cow::Owned(num.replace('_', ""));
++        }
++        Ok((
++            ok!(if let Ok(int) = u64::from_str_radix(&num, 10) {
++                Ok(Token::Int(int))
++            } else {
++                u128::from_str_radix(&num, 10)
++                    .map(|x| Token::Int128(Box::new(x)))
++                    .map_err(|_| self.syntax_error("invalid integer (too large)"))
++            }),
++            self.span(old_loc),
++        ))
++    }
++
++    fn eat_number(&mut self) -> Result<(Token<'s>, Span), Error> {
++        #[derive(Copy, Clone)]
++        enum State {
++            RadixInteger, // 0x10
++            Integer,      // 123
++            Fraction,     // .123
++            Exponent,     // E | e
++            ExponentSign, // +|-
++        }
++
++        let old_loc = self.loc();
++
++        if std::mem::replace(&mut self.after_dot, false) {
++            return self.eat_index_number(old_loc);
++        }

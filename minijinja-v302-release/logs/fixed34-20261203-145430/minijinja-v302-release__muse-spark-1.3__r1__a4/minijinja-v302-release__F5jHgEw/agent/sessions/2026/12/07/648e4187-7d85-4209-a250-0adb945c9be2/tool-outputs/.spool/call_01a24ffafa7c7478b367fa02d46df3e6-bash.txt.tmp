@@ -1,0 +1,37 @@
+//!     m.insert("bar", 2);
+//!     m
+//! });
+//! ```
+//!
+//! Or via the [`FromIterator`] trait which can create sequences or maps.  When
+//! given a tuple it creates maps, otherwise it makes a sequence.
+//!
+//! ```
+//! # use minijinja::value::Value;
+//! // collection into a sequence
+//! let value: Value = (1..10).into_iter().collect();
+//!
+//! // collection into a map
+//! let value: Value = [("key", "value")].into_iter().collect();
+//! ```
+//!
+//! For certain types of iterators (`Send` + `Sync` + `'static`) it's also
+//! possible to make the value lazily iterate over the value by using the
+//! [`Value::make_iterable`] function instead.  Whenever the value requires
+//! iteration, the function is called to create that iterator.
+        ValueRepr::None.into()
+    }
+}
+
+impl<V: Into<Value>> FromIterator<V> for Value {
+    fn from_iter<T: IntoIterator<Item = V>>(iter: T) -> Self {
+        Value::from_object(iter.into_iter().map(Into::into).collect::<Vec<Value>>())
+    }
+}
+
+
+
+macro_rules! value_from {
+    ($src:ty, $dst:ident) => {
+        impl From<$src> for Value {
+            #[inline(always)]

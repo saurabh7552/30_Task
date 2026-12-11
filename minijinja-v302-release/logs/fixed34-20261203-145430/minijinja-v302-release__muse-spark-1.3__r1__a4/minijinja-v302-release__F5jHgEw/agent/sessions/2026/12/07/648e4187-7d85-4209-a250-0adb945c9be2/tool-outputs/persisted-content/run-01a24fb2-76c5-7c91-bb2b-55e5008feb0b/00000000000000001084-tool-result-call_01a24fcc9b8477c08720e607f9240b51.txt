@@ -1,0 +1,58 @@
+edited
+changed lines: lines 859-904
+--- original
++++ updated
+@@
+-    /// Creates a value from something that can be serialized.
+-    ///
+-    /// This is the method that MiniJinja will generally use whenever a serializable
+-    /// object is passed to one of the APIs that internally want to create a value.
+-    /// For instance this is what [`context!`](crate::context) and
+-    /// [`render`](crate::Template::render) will use.
+-    ///
+-    /// During serialization of the value, [`serializing_for_value`] will return
+-    /// `true` which makes it possible to customize serialization for MiniJinja.
+-    /// For more information see [`serializing_for_value`].
+-    ///
+-    /// ```
+-    /// # use minijinja::value::Value;
+-    /// let val = Value::from_serialize(&vec![1, 2, 3]);
+-    /// ```
+-    ///
+-    /// This method does not fail but it might return a value that is not valid.  Such
+-    /// values will when operated on fail in the template engine in most situations.
+-    /// This for instance can happen if the underlying implementation of [`Serialize`]
+-    /// fails.  There are also cases where invalid objects are silently hidden in the
+-    /// engine today.  This is for instance the case for when keys are used in hash maps
+-    /// that the engine cannot deal with.  Invalid values are considered an implementation
+-    /// detail.  There is currently no API to validate a value.
+-    ///
+-    /// If the `deserialization` feature is enabled then the inverse of this method
+-    /// is to use the [`Value`] type as serializer.  You can pass a value into the
+-    /// [`deserialize`](serde::Deserialize::deserialize) method of a type that supports
+-    /// serde deserialization.
+-    pub fn from_serialize<T: Serialize>(value: T) -> Value {
+-        INTERNAL_SERIALIZATION.with(|flag| {
+-            let old = flag.replace(true);
+-            let _serialization_guard = InternalSerializationGuard {
+-                flag,
+-                reset_on_drop: !old,
+-            };
+-            transform(value)
+-        })
+-    }
+-
+-    /// Extracts a contained error.
+-    ///
+-    /// An invalid value carres an error internally and will reveal that error
+-    /// at a later point when interacted with.  This is used to carry
+-    /// serialization errors or failures that happen when the engine otherwise
+-    /// assumes an infallible operation such as iteration.
+-    pub(crate) fn validate(self) -> Result<Value, Error> {
++    /// Extracts a contained error.
++    ///
++    /// An invalid value carres an error internally and will reveal that error
++    /// at a later point when interacted with.  This is used to carry
++    /// serialization errors or failures that happen when the engine otherwise
++    /// assumes an infallible operation such as iteration.
++    pub fn validate(self) -> Result<Value, Error> {

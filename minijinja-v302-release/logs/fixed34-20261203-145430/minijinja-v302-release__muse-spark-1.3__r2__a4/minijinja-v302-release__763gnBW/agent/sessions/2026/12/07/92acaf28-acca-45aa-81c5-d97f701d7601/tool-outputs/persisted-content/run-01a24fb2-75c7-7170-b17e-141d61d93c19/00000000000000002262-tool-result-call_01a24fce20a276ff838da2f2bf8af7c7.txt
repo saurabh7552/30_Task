@@ -1,0 +1,123 @@
+Read text file `/workspace/repo/minijinja/src/value/mod.rs`.
+(859 line(s) above)
+860|
+861|impl Default for Value {
+862|    fn default() -> Value {
+863|        ValueRepr::Undefined(UndefinedType::Default).into()
+864|    }
+865|}
+866|
+867|#[allow(clippy::len_without_is_empty)]
+868|impl Value {
+869|    /// The undefined value.
+870|    ///
+871|    /// This constant exists because the undefined type does not exist in Rust
+872|    /// and this is the only way to construct it.
+873|    pub const UNDEFINED: Value = Value(ValueRepr::Undefined(UndefinedType::Default));
+874|
+875|    /// Creates a value from something that can be serialized.
+876|    ///
+877|    /// This is the method that MiniJinja will generally use whenever a serializable
+878|    /// object is passed to one of the APIs that internally want to create a value.
+879|    /// For instance this is what [`context!`](crate::context) and
+880|    /// [`render`](crate::Template::render) will use.
+881|    ///
+882|    /// During serialization of the value, [`serializing_for_value`] will return
+883|    /// `true` which makes it possible to customize serialization for MiniJinja.
+884|    /// For more information see [`serializing_for_value`].
+885|    ///
+886|    /// ```
+887|    /// # use minijinja::value::Value;
+888|    /// let val = Value::from_serialize(&vec![1, 2, 3]);
+889|    /// ```
+890|    ///
+891|    /// This method does not fail but it might return a value that is not valid.  Such
+892|    /// values will when operated on fail in the template engine in most situations.
+893|    /// This for instance can happen if the underlying implementation of [`Serialize`]
+894|    /// fails.  There are also cases where invalid objects are silently hidden in the
+895|    /// engine today.  This is for instance the case for when keys are used in hash maps
+896|    /// that the engine cannot deal with.  Invalid values are considered an implementation
+897|    /// detail.  There is currently no API to validate a value.
+898|    ///
+899|    /// If the `deserialization` feature is enabled then the inverse of this method
+900|    /// is to use the [`Value`] type as serializer.  You can pass a value into the
+901|    /// [`deserialize`](serde::Deserialize::deserialize) method of a type that supports
+902|    /// serde deserialization.
+903|    pub fn from_serialize<T: Serialize>(value: T) -> Value {
+904|        INTERNAL_SERIALIZATION.with(|flag| {
+905|            let old = flag.replace(true);
+906|            let _serialization_guard = InternalSerializationGuard {
+907|                flag,
+908|                reset_on_drop: !old,
+909|            };
+910|            transform(value)
+911|        })
+912|    }
+913|
+914|    /// Extracts a contained error.
+915|    ///
+916|    /// An invalid value carres an error internally and will reveal that error
+917|    /// at a later point when interacted with.  This is used to carry
+918|    /// serialization errors or failures that happen when the engine otherwise
+919|    /// assumes an infallible operation such as iteration.
+920|    pub(crate) fn validate(self) -> Result<Value, Error> {
+921|        if let ValueRepr::Invalid(err) = self.0 {
+922|            // Today the API implies tghat errors are `Clone`, but we don't want to expose
+923|            // this as a functionality (yet?).
+924|            Err(Arc::try_unwrap(err).unwrap_or_else(|arc| (*arc).internal_clone()))
+925|        } else {
+926|            Ok(self)
+927|        }
+928|    }
+929|
+930|    /// Creates a value from a safe string.
+931|    ///
+932|    /// A safe string is one that will bypass auto escaping.  For instance if you
+933|    /// want to have the template engine render some HTML without the user having to
+934|    /// supply the `|safe` filter, you can use a value of this type instead.
+935|    ///
+936|    /// ```
+937|    /// # use minijinja::value::Value;
+938|    /// let val = Value::from_safe_string("<em>note</em>".into());
+939|    /// ```
+940|    pub fn from_safe_string(value: String) -> Value {
+941|        ValueRepr::String(Arc::from(value), StringType::Safe).into()
+942|    }
+943|
+944|    /// Creates a value from a byte vector.
+945|    ///
+946|    /// MiniJinja can hold on to bytes and has some limited built-in support for
+947|    /// working with them.  They are non iterable and not particularly useful
+948|    /// in the context of templates.  When they are stringified, they are assumed
+949|    /// to contain UTF-8 and will be treated as such.  They become more useful
+950|    /// when a filter can do something with them (eg: base64 encode them etc.).
+951|    ///
+952|    /// This method exists so that a value can be constructed as creating a
+953|    /// value from a `Vec<u8>` would normally just create a sequence.
+954|    pub fn from_bytes(value: Vec<u8>) -> Value {
+955|        ValueRepr::Bytes(value.into()).into()
+956|    }
+957|
+958|    /// Creates a value from a dynamic object.
+959|    ///
+960|    /// For more information see [`Object`].
+961|    ///
+962|    /// ```rust
+963|    /// # use minijinja::value::{Value, Object};
+964|    /// use std::fmt;
+965|    ///
+966|    /// #[derive(Debug)]
+967|    /// struct Thing {
+968|    ///     id: usize,
+969|    /// }
+970|    ///
+971|    /// impl Object for Thing {}
+972|    ///
+973|    /// let val = Value::from_object(Thing { id: 42 });
+974|    /// ```
+975|    pub fn from_object<T: Object + Send + Sync + 'static>(value: T) -> Value {
+976|        Value::from(ValueRepr::Object(DynObject::new(Arc::new(value))))
+977|    }
+978|
+979|    /// Like [`from_object`](Self::from_object) but for type erased dynamic objects.
+(more lines below)

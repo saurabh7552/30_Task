@@ -1,0 +1,318 @@
+Read text file `/workspace/repo/minijinja/src/defaults.rs`.
+1|use std::borrow::Cow;
+2|use std::collections::BTreeMap;
+3|use std::sync::{Arc, OnceLock};
+4|
+5|use crate::error::Error;
+6|use crate::filters;
+7|use crate::output::Output;
+8|use crate::tests;
+9|use crate::utils::{write_escaped, AutoEscape};
+10|use crate::value::Value;
+11|use crate::vm::State;
+12|
+13|pub(crate) fn no_auto_escape(_: &str) -> AutoEscape {
+14|    AutoEscape::None
+15|}
+16|
+17|/// These are extensions on template names that are ignored for the auto escape logic.
+18|const IGNORED_EXTENSIONS: [&str; 3] = [".j2", ".jinja2", ".jinja"];
+19|
+20|/// The default logic for auto escaping based on file extension.
+21|///
+22|/// * [`Html`](AutoEscape::Html): `.html`, `.htm`, `.xml`
+23|#[cfg_attr(
+24|    feature = "json",
+25|    doc = r" * [`Json`](AutoEscape::Json): `.json`, `.json5`, `.js`, `.yaml`, `.yml`"
+26|)]
+27|/// * [`None`](AutoEscape::None): _all others_
+28|///
+29|/// Additionally `.j2`, `.jinja` and `.jinja2` as final extension is ignored. So
+30|/// `.html.j2` is the considered the same as `.html`.
+31|pub fn default_auto_escape_callback(mut name: &str) -> AutoEscape {
+32|    for ext in IGNORED_EXTENSIONS {
+33|        if let Some(stripped) = name.strip_suffix(ext) {
+34|            name = stripped;
+35|            break;
+36|        }
+37|    }
+38|
+39|    match name.rsplit('.').next() {
+40|        Some("html" | "htm" | "xml") => AutoEscape::Html,
+41|        #[cfg(feature = "json")]
+42|        Some("json" | "json5" | "js" | "yaml" | "yml") => AutoEscape::Json,
+43|        _ => AutoEscape::None,
+44|    }
+45|}
+46|
+47|/// The default formatter.
+48|///
+49|/// This formatter takes a value and directly writes it into the output format
+50|/// while honoring the requested auto escape format of the state.  If the
+51|/// value is already marked as safe, it's handled as if no auto escaping
+52|/// was requested.
+53|///
+54|/// * [`Html`](AutoEscape::Html): performs HTML escaping
+55|#[cfg_attr(
+56|    feature = "json",
+57|    doc = r" * [`Json`](AutoEscape::Json): serializes values to JSON"
+58|)]
+59|/// * [`None`](AutoEscape::None): no escaping
+60|/// * [`Custom(..)`](AutoEscape::Custom): results in an error
+61|pub fn escape_formatter(out: &mut Output, state: &State, value: &Value) -> Result<(), Error> {
+62|    write_escaped(out, state.auto_escape(), value)
+63|}
+64|
+65|fn build_builtin_filters() -> BTreeMap<Cow<'static, str>, Value> {
+66|    let mut rv = BTreeMap::new();
+67|    rv.insert("safe".into(), Value::from_function(filters::safe));
+68|    let escape = Value::from_function(filters::escape);
+69|    rv.insert("escape".into(), escape.clone());
+70|    rv.insert("e".into(), escape);
+71|    #[cfg(feature = "builtins")]
+72|    {
+73|        rv.insert("lower".into(), Value::from_function(filters::lower));
+74|        rv.insert("upper".into(), Value::from_function(filters::upper));
+75|        rv.insert("title".into(), Value::from_function(filters::title));
+76|        rv.insert(
+77|            "capitalize".into(),
+78|            Value::from_function(filters::capitalize),
+79|        );
+80|        rv.insert("replace".into(), Value::from_function(filters::replace));
+81|        let length = Value::from_function(filters::length);
+82|        rv.insert("length".into(), length.clone());
+83|        rv.insert("count".into(), length);
+84|        rv.insert("dictsort".into(), Value::from_function(filters::dictsort));
+85|        rv.insert("items".into(), Value::from_function(filters::items));
+86|        rv.insert("reverse".into(), Value::from_function(filters::reverse));
+87|        rv.insert("trim".into(), Value::from_function(filters::trim));
+88|        rv.insert("join".into(), Value::from_function(filters::join));
+89|        rv.insert("split".into(), Value::from_function(filters::split));
+90|        rv.insert("lines".into(), Value::from_function(filters::lines));
+91|        rv.insert("default".into(), Value::from_function(filters::default));
+92|        rv.insert("d".into(), Value::from_function(filters::default));
+93|        rv.insert("round".into(), Value::from_function(filters::round));
+94|        rv.insert("abs".into(), Value::from_function(filters::abs));
+95|        rv.insert("int".into(), Value::from_function(filters::int));
+96|        rv.insert("float".into(), Value::from_function(filters::float));
+97|        rv.insert("attr".into(), Value::from_function(filters::attr));
+98|        rv.insert("first".into(), Value::from_function(filters::first));
+99|        rv.insert("last".into(), Value::from_function(filters::last));
+100|        rv.insert("min".into(), Value::from_function(filters::min));
+101|        rv.insert("max".into(), Value::from_function(filters::max));
+102|        rv.insert("sort".into(), Value::from_function(filters::sort));
+103|        rv.insert("list".into(), Value::from_function(filters::list));
+104|        rv.insert("string".into(), Value::from_function(filters::string));
+105|        rv.insert("bool".into(), Value::from_function(filters::bool));
+106|        rv.insert("batch".into(), Value::from_function(filters::batch));
+107|        rv.insert("slice".into(), Value::from_function(filters::slice));
+108|        rv.insert("sum".into(), Value::from_function(filters::sum));
+109|        rv.insert("indent".into(), Value::from_function(filters::indent));
+110|        rv.insert("select".into(), Value::from_function(filters::select));
+111|        rv.insert("reject".into(), Value::from_function(filters::reject));
+112|        rv.insert(
+113|            "selectattr".into(),
+114|            Value::from_function(filters::selectattr),
+115|        );
+116|        rv.insert(
+117|            "rejectattr".into(),
+118|            Value::from_function(filters::rejectattr),
+119|        );
+120|        rv.insert("map".into(), Value::from_function(filters::map));
+121|        rv.insert("groupby".into(), Value::from_function(filters::groupby));
+122|        rv.insert("unique".into(), Value::from_function(filters::unique));
+123|        rv.insert("chain".into(), Value::from_function(filters::chain));
+124|        rv.insert("zip".into(), Value::from_function(filters::zip));
+125|        rv.insert("pprint".into(), Value::from_function(filters::pprint));
+126|        rv.insert("format".into(), Value::from_function(filters::format));
+127|
+128|        #[cfg(feature = "json")]
+129|        {
+130|            rv.insert("tojson".into(), Value::from_function(filters::tojson));
+131|        }
+132|        #[cfg(feature = "urlencode")]
+133|        {
+134|            rv.insert("urlencode".into(), Value::from_function(filters::urlencode));
+135|        }
+136|    }
+137|
+138|    rv
+139|}
+140|
+141|pub(crate) fn get_builtin_filters() -> Arc<BTreeMap<Cow<'static, str>, Value>> {
+142|    static FILTERS: OnceLock<Arc<BTreeMap<Cow<'static, str>, Value>>> = OnceLock::new();
+143|    FILTERS
+144|        .get_or_init(|| Arc::new(build_builtin_filters()))
+145|        .clone()
+146|}
+147|
+148|fn build_builtin_tests() -> BTreeMap<Cow<'static, str>, Value> {
+149|    let mut rv = BTreeMap::new();
+150|    rv.insert(
+151|        "undefined".into(),
+152|        Value::from_function(tests::is_undefined),
+153|    );
+154|    rv.insert("defined".into(), Value::from_function(tests::is_defined));
+155|    rv.insert("none".into(), Value::from_function(tests::is_none));
+156|    let is_safe = Value::from_function(tests::is_safe);
+157|    rv.insert("safe".into(), is_safe.clone());
+158|    rv.insert("escaped".into(), is_safe);
+159|    #[cfg(feature = "builtins")]
+160|    {
+161|        rv.insert("boolean".into(), Value::from_function(tests::is_boolean));
+162|        rv.insert("odd".into(), Value::from_function(tests::is_odd));
+163|        rv.insert("even".into(), Value::from_function(tests::is_even));
+164|        rv.insert(
+165|            "divisibleby".into(),
+166|            Value::from_function(tests::is_divisibleby),
+167|        );
+168|        rv.insert("number".into(), Value::from_function(tests::is_number));
+169|        rv.insert("integer".into(), Value::from_function(tests::is_integer));
+170|        rv.insert("int".into(), Value::from_function(tests::is_integer));
+171|        rv.insert("float".into(), Value::from_function(tests::is_float));
+172|        rv.insert("string".into(), Value::from_function(tests::is_string));
+173|        rv.insert("sequence".into(), Value::from_function(tests::is_sequence));
+174|        rv.insert("iterable".into(), Value::from_function(tests::is_iterable));
+175|        rv.insert("mapping".into(), Value::from_function(tests::is_mapping));
+176|        rv.insert(
+177|            "startingwith".into(),
+178|            Value::from_function(tests::is_startingwith),
+179|        );
+180|        rv.insert(
+181|            "endingwith".into(),
+182|            Value::from_function(tests::is_endingwith),
+183|        );
+184|        rv.insert("lower".into(), Value::from_function(tests::is_lower));
+185|        rv.insert("upper".into(), Value::from_function(tests::is_upper));
+186|        rv.insert("sameas".into(), Value::from_function(tests::is_sameas));
+187|
+188|        // operators
+189|        let is_eq = Value::from_function(tests::is_eq);
+190|        rv.insert("eq".into(), is_eq.clone());
+191|        rv.insert("equalto".into(), is_eq.clone());
+192|        rv.insert("==".into(), is_eq);
+193|        let is_ne = Value::from_function(tests::is_ne);
+194|        rv.insert("ne".into(), is_ne.clone());
+195|        rv.insert("!=".into(), is_ne);
+196|        let is_lt = Value::from_function(tests::is_lt);
+197|        rv.insert("lt".into(), is_lt.clone());
+198|        rv.insert("lessthan".into(), is_lt.clone());
+199|        rv.insert("<".into(), is_lt);
+200|        let is_le = Value::from_function(tests::is_le);
+201|        rv.insert("le".into(), is_le.clone());
+202|        rv.insert("<=".into(), is_le);
+203|        let is_gt = Value::from_function(tests::is_gt);
+204|        rv.insert("gt".into(), is_gt.clone());
+205|        rv.insert("greaterthan".into(), is_gt.clone());
+206|        rv.insert(">".into(), is_gt);
+207|        let is_ge = Value::from_function(tests::is_ge);
+208|        rv.insert("ge".into(), is_ge.clone());
+209|        rv.insert(">=".into(), is_ge);
+210|        rv.insert("in".into(), Value::from_function(tests::is_in));
+211|        rv.insert("true".into(), Value::from_function(tests::is_true));
+212|        rv.insert("false".into(), Value::from_function(tests::is_false));
+213|        rv.insert("filter".into(), Value::from_function(tests::is_filter));
+214|        rv.insert("test".into(), Value::from_function(tests::is_test));
+215|    }
+216|    rv
+217|}
+218|
+219|pub(crate) fn get_builtin_tests() -> Arc<BTreeMap<Cow<'static, str>, Value>> {
+220|    static TESTS: OnceLock<Arc<BTreeMap<Cow<'static, str>, Value>>> = OnceLock::new();
+221|    TESTS
+222|        .get_or_init(|| Arc::new(build_builtin_tests()))
+223|        .clone()
+224|}
+225|
+226|fn build_globals() -> BTreeMap<Cow<'static, str>, Value> {
+227|    #[allow(unused_mut)]
+228|    let mut rv = BTreeMap::new();
+229|    #[cfg(feature = "builtins")]
+230|    {
+231|        use crate::functions::{self, BoxedFunction};
+232|        rv.insert(
+233|            "range".into(),
+234|            BoxedFunction::new(functions::range).to_value(),
+235|        );
+236|        rv.insert(
+237|            "dict".into(),
+238|            BoxedFunction::new(functions::dict).to_value(),
+239|        );
+240|        rv.insert(
+241|            "debug".into(),
+242|            BoxedFunction::new(functions::debug).to_value(),
+243|        );
+244|        rv.insert(
+245|            "namespace".into(),
+246|            BoxedFunction::new(functions::namespace).to_value(),
+247|        );
+248|    }
+249|
+250|    rv
+251|}
+252|
+253|pub(crate) fn get_globals() -> Arc<BTreeMap<Cow<'static, str>, Value>> {
+254|    static GLOBALS: OnceLock<Arc<BTreeMap<Cow<'static, str>, Value>>> = OnceLock::new();
+255|    GLOBALS.get_or_init(|| Arc::new(build_globals())).clone()
+256|}
+257|
+258|#[cfg(test)]
+259|mod unit_tests {
+260|    use super::*;
+261|
+262|    use similar_asserts::assert_eq;
+263|
+264|    #[test]
+265|    fn test_default_uto_escape() {
+266|        assert_eq!(default_auto_escape_callback("foo.html"), AutoEscape::Html);
+267|        assert_eq!(
+268|            default_auto_escape_callback("foo.html.j2"),
+269|            AutoEscape::Html
+270|        );
+271|        assert_eq!(default_auto_escape_callback("foo.htm"), AutoEscape::Html);
+272|        assert_eq!(default_auto_escape_callback("foo.htm.j2"), AutoEscape::Html);
+273|        assert_eq!(default_auto_escape_callback("foo.txt"), AutoEscape::None);
+274|        assert_eq!(default_auto_escape_callback("foo.txt.j2"), AutoEscape::None);
+275|
+276|        assert_eq!(
+277|            default_auto_escape_callback("foo.html.jinja"),
+278|            AutoEscape::Html
+279|        );
+280|        assert_eq!(
+281|            default_auto_escape_callback("foo.htm.jinja"),
+282|            AutoEscape::Html
+283|        );
+284|        assert_eq!(
+285|            default_auto_escape_callback("foo.txt.jinja"),
+286|            AutoEscape::None
+287|        );
+288|
+289|        assert_eq!(
+290|            default_auto_escape_callback("foo.html.jinja2"),
+291|            AutoEscape::Html
+292|        );
+293|        assert_eq!(
+294|            default_auto_escape_callback("foo.htm.jinja2"),
+295|            AutoEscape::Html
+296|        );
+297|        assert_eq!(
+298|            default_auto_escape_callback("foo.txt.jinja2"),
+299|            AutoEscape::None
+300|        );
+301|
+302|        // only one is removed
+303|        assert_eq!(
+304|            default_auto_escape_callback("foo.html.j2.jinja"),
+305|            AutoEscape::None
+306|        );
+307|
+308|        #[cfg(feature = "json")]
+309|        {
+310|            assert_eq!(default_auto_escape_callback("foo.yaml"), AutoEscape::Json);
+311|            assert_eq!(
+312|                default_auto_escape_callback("foo.json.j2"),
+313|                AutoEscape::Json
+314|            );
+315|        }
+316|    }
+317|}

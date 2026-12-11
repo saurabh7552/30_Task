@@ -1,0 +1,107 @@
+edited
+changed lines: lines 1012-1036
+--- original
++++ updated
+@@
+-    /// Returns the smallest item from an iterable.
+-    ///
+-    /// ```jinja
+-    /// {{ [1, 2, 3, 4]|min }} -> 1
+-    /// ```
+-    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+-    pub fn min(state: &State, value: Value) -> Result<Value, Error> {
+-        let iter = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
+-            Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
+-        }));
+-        Ok(iter.min().unwrap_or(Value::UNDEFINED))
+-    }
+-
+-    /// Returns the largest item from an iterable.
+-    ///
+-    /// ```jinja
+-    /// {{ [1, 2, 3, 4]|max }} -> 4
+-    /// ```
+-    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+-    pub fn max(state: &State, value: Value) -> Result<Value, Error> {
+-        let iter = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
+-            Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
+-        }));
+-        Ok(iter.max().unwrap_or(Value::UNDEFINED))
+-    }
++    /// Returns the smallest item from an iterable.
++    ///
++    /// Strings are compared case-insensitively by default.  The `attribute`
++    /// argument can be set to compare by an attribute instead, and
++    /// `case_sensitive` can be set to `true` to compare strings case
++    /// sensitively.
++    ///
++    /// ```jinja
++    /// {{ [1, 2, 3, 4]|min }} -> 1
++    /// ```
++    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
++    pub fn min(state: &State, value: Value, args: Rest<Value>) -> Result<Value, Error> {
++        min_max(state, value, args, false)
++    }
++
++    /// Returns the largest item from an iterable.
++    ///
++    /// Strings are compared case-insensitively by default.  The `attribute`
++    /// argument can be set to compare by an attribute instead, and
++    /// `case_sensitive` can be set to `true` to compare strings case
++    /// sensitively.
++    ///
++    /// ```jinja
++    /// {{ [1, 2, 3, 4]|max }} -> 4
++    /// ```
++    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
++    pub fn max(state: &State, value: Value, args: Rest<Value>) -> Result<Value, Error> {
++        min_max(state, value, args, true)
++    }
++
++    fn min_max(
++        state: &State,
++        value: Value,
++        args: Rest<Value>,
++        is_max: bool,
++    ) -> Result<Value, Error> {
++        let (args, kwargs) = crate::value::from_args::<(&[Value], Kwargs)>(&args)?;
++        let case_sensitive = match args.first() {
++            Some(value) => ok!(bool::try_from(value.clone())),
++            None => ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false),
++        };
++        let attribute: Option<Cow<'_, str>> = match args.get(1) {
++            Some(value) => Some(ok!(Cow::try_from(value.clone()))),
++            None => ok!(kwargs.get::<Option<Cow<'_, str>>>("attribute")),
++        };
++        if args.len() > 2 {
++            return Err(Error::from(ErrorKind::TooManyArguments));
++        }
++        ok!(kwargs.assert_all_used());
++
++        let iter = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
++            Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
++        }));
++        let mut best: Option<(Value, Value)> = None;
++        for item in iter.checked() {
++            let item = ok!(item);
++            let key = match attribute.as_deref() {
++                Some(attr) => item.get_path_or_default(attr, &Value::UNDEFINED),
++                None => item.clone(),
++            };
++            let is_better = match best {
++                None => true,
++                Some((_, ref best_key)) => {
++                    let ord = cmp_helper(&key, best_key, case_sensitive, false);
++                    if is_max {
++                        ord == Ordering::Greater
++                    } else {
++                        ord == Ordering::Less
++                    }
++                }
++            };
++            if is_better {
++                best = Some((item, key));
++            }
++        }
++        Ok(best.map(|x| x.0).unwrap_or(Value::UNDEFINED))
++    }

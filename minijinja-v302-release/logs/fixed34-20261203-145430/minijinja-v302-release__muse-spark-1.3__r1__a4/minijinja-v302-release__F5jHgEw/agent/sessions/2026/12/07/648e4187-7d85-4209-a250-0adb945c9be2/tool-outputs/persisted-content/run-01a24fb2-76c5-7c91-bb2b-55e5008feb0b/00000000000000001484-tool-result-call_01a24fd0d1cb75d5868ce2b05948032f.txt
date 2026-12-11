@@ -1,0 +1,168 @@
+edited
+changed lines: lines 39-75
+--- original
++++ updated
+@@
+-#[derive(Debug)]
+-pub struct InvalidValue(String);
+-
+-impl std::error::Error for InvalidValue {}
+-
+-impl fmt::Display for InvalidValue {
+-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        self.0.fmt(f)
+-    }
+-}
+-
+-impl serde::ser::Error for InvalidValue {
+-    fn custom<T>(msg: T) -> Self
+-    where
+-        T: fmt::Display,
+-    {
+-        InvalidValue(msg.to_string())
+-    }
+-}
+-
+-/// Transforms a serializable value to a value object.
+-///
+-/// This neither fails nor panics.  For objects that cannot be represented
+-/// the value might be represented as a half broken error object.
+-#[cold]
+-fn to_invalid_value(invalid: InvalidValue) -> Value {
+-    Value::from(Error::new(ErrorKind::BadSerialization, invalid.0))
+-}
+-
+-pub fn transform<T: Serialize>(value: T) -> Value {
+-    match value.serialize(ValueSerializer) {
+-        Ok(rv) => rv,
+-        Err(invalid) => to_invalid_value(invalid),
+-    }
+-}
+-
+-pub struct ValueSerializer;
++/// Explicit opt-in wrapper for [`serde`] based value conversions.
++///
++/// The main rendering APIs, [`context!`](crate::context) and
++/// [`args!`](crate::args) convert values exclusively through [`Into<Value>`].
++/// To convert a type that implements [`serde::Serialize`] (or to deserialize
++/// a function argument into a type that implements
++/// [`serde::Deserialize`]), wrap it in `Serde`:
++///
++/// ```
++/// # use minijinja::value::{Serde, Value};
++/// # use serde::Serialize;
++/// #[derive(Serialize)]
++/// struct Point {
++///     x: i32,
++///     y: i32,
++/// }
++///
++/// let value = Value::from(Serde(&Point { x: 1, y: 2 }));
++/// ```
++///
++/// The same wrapper deserializes function arguments into Rust types:
++///
++/// ```
++/// # use minijinja::Environment;
++/// use minijinja::value::Serde;
++///
++/// fn dirname(path: Serde<std::path::PathBuf>) -> String {
++///     path.display().to_string()
++/// }
++///
++/// # let mut env = Environment::new();
++/// env.add_filter("dirname", dirname);
++/// ```
++///
++/// The `Serde` wrapper is unavailable when the `serde` feature is disabled.
++#[cfg(feature = "serde")]
++#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
++pub struct Serde<T: ?Sized>(pub T);
++
++#[cfg(feature = "serde")]
++impl<T: Serialize + ?Sized> From<Serde<T>> for Value {
++    fn from(value: Serde<T>) -> Self {
++        transform(value.0)
++    }
++}
++
++#[cfg(feature = "serde")]
++impl<'a, T: serde::de::DeserializeOwned> crate::value::ArgType<'a> for Serde<T> {
++    type Output = Self;
++
++    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
++        match value {
++            Some(value) => {
++                if value.is_kwargs() {
++                    return Err(Error::new(
++                        ErrorKind::InvalidOperation,
++                        "cannot deserialize from kwargs",
++                    ));
++                }
++                T::deserialize(value).map(Serde)
++            }
++            None => Err(Error::from(crate::ErrorKind::MissingArgument)),
++        }
++    }
++}
++
++#[cfg(feature = "serde")]
++impl<T: ?Sized> std::ops::Deref for Serde<T> {
++    type Target = T;
++
++    fn deref(&self) -> &T {
++        &self.0
++    }
++}
++
++#[cfg(feature = "serde")]
++impl<T: ?Sized> std::ops::DerefMut for Serde<T> {
++    fn deref_mut(&mut self) -> &mut T {
++        &mut self.0
++    }
++}
++
++#[cfg(feature = "serde")]
++#[derive(Debug)]
++pub struct InvalidValue(String);
++
++#[cfg(feature = "serde")]
++impl std::error::Error for InvalidValue {}
++
++#[cfg(feature = "serde")]
++impl fmt::Display for InvalidValue {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        self.0.fmt(f)
++    }
++}
++
++#[cfg(feature = "serde")]
++impl serde::ser::Error for InvalidValue {
++    fn custom<T>(msg: T) -> Self
++    where
++        T: fmt::Display,
++    {
++        InvalidValue(msg.to_string())
++    }
++}
++
++/// Transforms a serializable value to a value object.
++///
++/// This neither fails nor panics.  For objects that cannot be represented
++/// the value might be represented as a half broken error object.
++#[cfg(feature = "serde")]
++#[cold]
++fn to_invalid_value(invalid: InvalidValue) -> Value {
++    Value::from(Error::new(ErrorKind::BadSerialization, invalid.0))
++}
++
++#[cfg(feature = "serde")]
++pub fn transform<T: Serialize>(value: T) -> Value {
++    match value.serialize(ValueSerializer) {
++        Ok(rv) => rv,
++        Err(invalid) => to_invalid_value(invalid),
++    }
++}
++
++#[cfg(feature = "serde")]
++pub struct ValueSerializer;

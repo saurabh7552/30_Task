@@ -1,0 +1,702 @@
+Read text file `/workspace/repo/minijinja/src/compiler/parser.rs`.
+1|use std::borrow::Cow;
+2|use std::collections::BTreeSet;
+3|use std::fmt;
+4|use std::mem;
+5|
+6|use crate::compiler::ast::{self, Spanned};
+7|use crate::compiler::lexer::{Tokenizer, WhitespaceConfig};
+8|use crate::compiler::tokens::{Span, Token};
+9|use crate::error::{Error, ErrorKind};
+10|use crate::syntax::SyntaxConfig;
+11|use crate::value::Value;
+12|
+13|const MAX_RECURSION: usize = 150;
+14|const RESERVED_NAMES: [&str; 8] = [
+15|    "true", "True", "false", "False", "none", "None", "loop", "self",
+16|];
+17|
+18|fn unexpected<D: fmt::Display>(unexpected: D, expected: &str) -> Error {
+19|    Error::new(
+20|        ErrorKind::SyntaxError,
+21|        format!("unexpected {unexpected}, expected {expected}"),
+22|    )
+23|}
+24|
+25|fn unexpected_eof(expected: &str) -> Error {
+26|    unexpected("end of input", expected)
+27|}
+28|
+29|fn make_const(value: Value, span: Span) -> ast::Expr<'static> {
+30|    ast::Expr::Const(Spanned::new(ast::Const { value }, span))
+31|}
+32|
+33|fn syntax_error(msg: Cow<'static, str>) -> Error {
+34|    Error::new(ErrorKind::SyntaxError, msg)
+35|}
+36|
+37|macro_rules! syntax_error {
+38|    ($msg:expr) => {{
+39|        return Err(syntax_error(Cow::Borrowed($msg)));
+40|    }};
+41|    ($msg:expr, $($tt:tt)*) => {{
+42|        return Err(syntax_error(Cow::Owned(format!($msg, $($tt)*))));
+43|    }};
+44|}
+45|
+46|macro_rules! expect_token {
+47|    ($parser:expr, $expectation:expr) => {{
+48|        match ok!($parser.stream.next()) {
+49|            Some(rv) => rv,
+50|            None => return Err(unexpected_eof($expectation)),
+51|        }
+52|    }};
+53|    ($parser:expr, $match:pat, $expectation:expr) => {{
+54|        match ok!($parser.stream.next()) {
+55|            Some((token @ $match, span)) => (token, span),
+56|            Some((token, _)) => return Err(unexpected(token, $expectation)),
+57|            None => return Err(unexpected_eof($expectation)),
+58|        }
+59|    }};
+60|    ($parser:expr, $match:pat => $target:expr, $expectation:expr) => {{
+61|        match ok!($parser.stream.next()) {
+62|            Some(($match, span)) => ($target, span),
+63|            Some((token, _)) => return Err(unexpected(token, $expectation)),
+64|            None => return Err(unexpected_eof($expectation)),
+65|        }
+66|    }};
+67|}
+68|
+69|macro_rules! matches_token {
+70|    ($p:expr, $match:pat) => {
+71|        match $p.stream.current() {
+72|            Err(err) => return Err(err),
+73|            Ok(Some(($match, _))) => true,
+74|            _ => false,
+75|        }
+76|    };
+77|}
+78|
+79|macro_rules! skip_token {
+80|    ($p:expr, $match:pat) => {
+81|        match $p.stream.current() {
+82|            Err(err) => return Err(err),
+83|            Ok(Some(($match, _))) => {
+84|                let _ = $p.stream.next();
+85|                true
+86|            }
+87|            _ => false,
+88|        }
+89|    };
+90|}
+91|
+92|enum SetParseResult<'a> {
+93|    Set(ast::Set<'a>),
+94|    SetBlock(ast::SetBlock<'a>),
+95|}
+96|
+97|struct TokenStream<'a> {
+98|    tokenizer: Tokenizer<'a>,
+99|    current: Result<Option<(Token<'a>, Span)>, Error>,
+100|    last_span: Span,
+101|}
+102|
+103|impl<'a> TokenStream<'a> {
+104|    /// Tokenize a template
+105|    pub fn new(
+106|        source: &'a str,
+107|        filename: &'a str,
+108|        in_expr: bool,
+109|        syntax_config: SyntaxConfig,
+110|        whitespace_config: WhitespaceConfig,
+111|    ) -> TokenStream<'a> {
+112|        let mut tokenizer =
+113|            Tokenizer::new(source, filename, in_expr, syntax_config, whitespace_config);
+114|        let current = tokenizer.next_token();
+115|        TokenStream {
+116|            tokenizer,
+117|            current,
+118|            last_span: Span::default(),
+119|        }
+120|    }
+121|
+122|    /// Advance the stream.
+123|    #[inline(always)]
+124|    pub fn next(&mut self) -> Result<Option<(Token<'a>, Span)>, Error> {
+125|        let rv = mem::replace(&mut self.current, self.tokenizer.next_token());
+126|        match rv {
+127|            Ok(Some((token, span))) => {
+128|                self.last_span = span;
+129|                Ok(Some((token, span)))
+130|            }
+131|            Ok(None) => Ok(None),
+132|            Err(err) => Err(err),
+133|        }
+134|    }
+135|
+136|    /// Look at the current token
+137|    #[inline(always)]
+138|    pub fn current(&mut self) -> Result<Option<(&Token<'a>, Span)>, Error> {
+139|        if self.current.is_err() {
+140|            return match mem::replace(&mut self.current, Ok(None)) {
+141|                Err(err) => Err(err),
+142|                _ => unreachable!(),
+143|            };
+144|        }
+145|
+146|        match self.current {
+147|            Ok(Some((ref token, span))) => Ok(Some((token, span))),
+148|            Ok(None) => Ok(None),
+149|            Err(_) => unreachable!(),
+150|        }
+151|    }
+152|
+153|    /// Expands the span
+154|    #[inline(always)]
+155|    pub fn expand_span(&self, mut span: Span) -> Span {
+156|        span.end_line = self.last_span.end_line;
+157|        span.end_col = self.last_span.end_col;
+158|        span.end_offset = self.last_span.end_offset;
+159|        span
+160|    }
+161|
+162|    /// Returns the current span.
+163|    #[inline(always)]
+164|    pub fn current_span(&self) -> Span {
+165|        match self.current {
+166|            Ok(Some((_, span))) => span,
+167|            _ => self.last_span,
+168|        }
+169|    }
+170|
+171|    /// Returns the last seen span.
+172|    #[inline(always)]
+173|    pub fn last_span(&self) -> Span {
+174|        self.last_span
+175|    }
+176|}
+177|
+178|struct Parser<'a> {
+179|    stream: TokenStream<'a>,
+180|    #[allow(unused)]
+181|    in_macro: bool,
+182|    #[allow(unused)]
+183|    in_loop: bool,
+184|    #[allow(unused)]
+185|    blocks: BTreeSet<&'a str>,
+186|    depth: usize,
+187|}
+188|
+189|macro_rules! binop {
+190|    ($func:ident, $next:ident, { $($tok:tt)* }) => {
+191|        fn $func(&mut self) -> Result<ast::Expr<'a>, Error> {
+192|            let span = self.stream.current_span();
+193|            let mut left = ok!(self.$next());
+194|            loop {
+195|                let op = match ok!(self.stream.current()) {
+196|                    $($tok)*
+197|                    _ => break,
+198|                };
+199|                ok!(self.stream.next());
+200|                let right = ok!(self.$next());
+201|                left = ast::Expr::BinOp(Spanned::new(
+202|                    ast::BinOp { op, left, right, },
+203|                    self.stream.expand_span(span),
+204|                ));
+205|            }
+206|            Ok(left)
+207|        }
+208|    };
+209|}
+210|
+211|macro_rules! unaryop {
+212|    ($func:ident, $next:ident, { $($tok:tt)* }) => {
+213|        fn $func(&mut self) -> Result<ast::Expr<'a>, Error> {
+214|            let span = self.stream.current_span();
+215|            let op = match ok!(self.stream.current()) {
+216|                $($tok)*
+217|                _ => return self.$next()
+218|            };
+219|            ok!(self.stream.next());
+220|            Ok(ast::Expr::UnaryOp(Spanned::new(
+221|                ast::UnaryOp {
+222|                    op,
+223|                    expr: ok!(self.$func()),
+224|                },
+225|                self.stream.expand_span(span),
+226|            )))
+227|        }
+228|    };
+229|}
+230|
+231|macro_rules! with_recursion_guard {
+232|    ($parser:expr, $expr:expr) => {{
+233|        $parser.depth += 1;
+234|        if $parser.depth > MAX_RECURSION {
+235|            return Err(syntax_error(Cow::Borrowed(
+236|                "template exceeds maximum recursion limits",
+237|            )));
+238|        }
+239|        let rv = $expr;
+240|        $parser.depth -= 1;
+241|        rv
+242|    }};
+243|}
+244|
+245|impl<'a> Parser<'a> {
+246|    /// Creates a new parser.
+247|    ///
+248|    /// `in_expr` is necessary to parse within an expression context.  Otherwise
+249|    /// the parser starts out in template context.  This means that when
+250|    /// [`parse`](Self::parse) is to be called, the `in_expr` argument must be
+251|    /// `false` and for [`parse_standalone_expr`](Self::parse_standalone_expr)
+252|    /// it must be `true`.
+253|    pub fn new(
+254|        source: &'a str,
+255|        filename: &'a str,
+256|        in_expr: bool,
+257|        syntax_config: SyntaxConfig,
+258|        whitespace_config: WhitespaceConfig,
+259|    ) -> Parser<'a> {
+260|        Parser {
+261|            stream: TokenStream::new(source, filename, in_expr, syntax_config, whitespace_config),
+262|            in_macro: false,
+263|            in_loop: false,
+264|            blocks: BTreeSet::new(),
+265|            depth: 0,
+266|        }
+267|    }
+268|
+269|    /// Parses a template.
+270|    pub fn parse(&mut self) -> Result<ast::Stmt<'a>, Error> {
+271|        let span = self.stream.last_span();
+272|        self.subparse(&|_| false)
+273|            .map(|children| {
+274|                ast::Stmt::Template(Spanned::new(
+275|                    ast::Template { children },
+276|                    self.stream.expand_span(span),
+277|                ))
+278|            })
+279|            .map_err(|err| self.attach_location_to_error(err))
+280|    }
+281|
+282|    /// Parses an expression and asserts that there is no more input after it.
+283|    pub fn parse_standalone_expr(&mut self) -> Result<ast::Expr<'a>, Error> {
+284|        self.parse_expr()
+285|            .and_then(|result| {
+286|                if ok!(self.stream.next()).is_some() {
+287|                    syntax_error!("unexpected input after expression")
+288|                } else {
+289|                    Ok(result)
+290|                }
+291|            })
+292|            .map_err(|err| self.attach_location_to_error(err))
+293|    }
+294|
+295|    /// Returns the current filename.
+296|    pub fn filename(&self) -> &str {
+297|        self.stream.tokenizer.filename()
+298|    }
+299|
+300|    fn parse_ifexpr(&mut self) -> Result<ast::Expr<'a>, Error> {
+301|        let mut span = self.stream.last_span();
+302|        let mut expr = ok!(self.parse_or());
+303|        loop {
+304|            if skip_token!(self, Token::Ident("if")) {
+305|                let expr2 = ok!(self.parse_or());
+306|                let expr3 = if skip_token!(self, Token::Ident("else")) {
+307|                    Some(ok!(self.parse_ifexpr()))
+308|                } else {
+309|                    None
+310|                };
+311|                expr = ast::Expr::IfExpr(Spanned::new(
+312|                    ast::IfExpr {
+313|                        test_expr: expr2,
+314|                        true_expr: expr,
+315|                        false_expr: expr3,
+316|                    },
+317|                    self.stream.expand_span(span),
+318|                ));
+319|                span = self.stream.last_span();
+320|            } else {
+321|                break;
+322|            }
+323|        }
+324|        Ok(expr)
+325|    }
+326|
+327|    binop!(parse_or, parse_and, {
+328|        Some((Token::Ident("or"), _)) => ast::BinOpKind::ScOr,
+329|    });
+330|    binop!(parse_and, parse_not, {
+331|        Some((Token::Ident("and"), _)) => ast::BinOpKind::ScAnd,
+332|    });
+333|    unaryop!(parse_not, parse_compare, {
+334|        Some((Token::Ident("not"), _)) => ast::UnaryOpKind::Not,
+335|    });
+336|
+337|    fn parse_compare(&mut self) -> Result<ast::Expr<'a>, Error> {
+338|        let span = self.stream.last_span();
+339|        let expr = ok!(self.parse_math1());
+340|        let mut ops = Vec::new();
+341|        loop {
+342|            let op = match ok!(self.stream.current()) {
+343|                Some((Token::Eq, _)) => ast::CompareOpKind::Eq,
+344|                Some((Token::Ne, _)) => ast::CompareOpKind::Ne,
+345|                Some((Token::Lt, _)) => ast::CompareOpKind::Lt,
+346|                Some((Token::Lte, _)) => ast::CompareOpKind::Lte,
+347|                Some((Token::Gt, _)) => ast::CompareOpKind::Gt,
+348|                Some((Token::Gte, _)) => ast::CompareOpKind::Gte,
+349|                Some((Token::Ident("in"), _)) => ast::CompareOpKind::In,
+350|                Some((Token::Ident("not"), _)) => {
+351|                    ok!(self.stream.next());
+352|                    expect_token!(self, Token::Ident("in"), "in");
+353|                    ast::CompareOpKind::NotIn
+354|                }
+355|                _ => break,
+356|            };
+357|            if !matches!(op, ast::CompareOpKind::NotIn) {
+358|                ok!(self.stream.next());
+359|            }
+360|            ops.push(ast::CompareOp {
+361|                op,
+362|                expr: ok!(self.parse_math1()),
+363|            });
+364|        }
+365|
+366|        Ok(match ops.len() {
+367|            0 => expr,
+368|            1 => {
+369|                let op = ops.pop().unwrap();
+370|                let (binop, negated) = match op.op {
+371|                    ast::CompareOpKind::Eq => (ast::BinOpKind::Eq, false),
+372|                    ast::CompareOpKind::Ne => (ast::BinOpKind::Ne, false),
+373|                    ast::CompareOpKind::Lt => (ast::BinOpKind::Lt, false),
+374|                    ast::CompareOpKind::Lte => (ast::BinOpKind::Lte, false),
+375|                    ast::CompareOpKind::Gt => (ast::BinOpKind::Gt, false),
+376|                    ast::CompareOpKind::Gte => (ast::BinOpKind::Gte, false),
+377|                    ast::CompareOpKind::In => (ast::BinOpKind::In, false),
+378|                    ast::CompareOpKind::NotIn => (ast::BinOpKind::In, true),
+379|                };
+380|                let expr = ast::Expr::BinOp(Spanned::new(
+381|                    ast::BinOp {
+382|                        op: binop,
+383|                        left: expr,
+384|                        right: op.expr,
+385|                    },
+386|                    self.stream.expand_span(span),
+387|                ));
+388|                if negated {
+389|                    ast::Expr::UnaryOp(Spanned::new(
+390|                        ast::UnaryOp {
+391|                            op: ast::UnaryOpKind::Not,
+392|                            expr,
+393|                        },
+394|                        self.stream.expand_span(span),
+395|                    ))
+396|                } else {
+397|                    expr
+398|                }
+399|            }
+400|            _ => ast::Expr::Compare(Spanned::new(
+401|                ast::Compare { expr, ops },
+402|                self.stream.expand_span(span),
+403|            )),
+404|        })
+405|    }
+406|
+407|    binop!(parse_math1, parse_concat, {
+408|        Some((Token::Plus, _)) => ast::BinOpKind::Add,
+409|        Some((Token::Minus, _)) => ast::BinOpKind::Sub,
+410|    });
+411|    binop!(parse_concat, parse_math2, {
+412|        Some((Token::Tilde, _)) => ast::BinOpKind::Concat,
+413|    });
+414|    binop!(parse_math2, parse_pow, {
+415|        Some((Token::Mul, _)) => ast::BinOpKind::Mul,
+416|        Some((Token::Div, _)) => ast::BinOpKind::Div,
+417|        Some((Token::FloorDiv, _)) => ast::BinOpKind::FloorDiv,
+418|        Some((Token::Mod, _)) => ast::BinOpKind::Rem,
+419|    });
+420|    binop!(parse_pow, parse_unary, {
+421|        Some((Token::Pow, _)) => ast::BinOpKind::Pow,
+422|    });
+423|    unaryop!(parse_unary_only, parse_primary, {
+424|        Some((Token::Minus, _)) => ast::UnaryOpKind::Neg,
+425|    });
+426|
+427|    fn parse_unary(&mut self) -> Result<ast::Expr<'a>, Error> {
+428|        let span = self.stream.current_span();
+429|        let mut expr = ok!(self.parse_unary_only());
+430|        expr = ok!(self.parse_postfix(expr, span));
+431|        self.parse_filter_expr(expr)
+432|    }
+433|
+434|    fn parse_postfix(
+435|        &mut self,
+436|        expr: ast::Expr<'a>,
+437|        mut span: Span,
+438|    ) -> Result<ast::Expr<'a>, Error> {
+439|        let mut expr = expr;
+440|        loop {
+441|            let next_span = self.stream.current_span();
+442|            match ok!(self.stream.current()) {
+443|                Some((Token::Dot, _)) => {
+444|                    ok!(self.stream.next());
+445|                    match ok!(self.stream.next()) {
+446|                        Some((Token::Ident(name), _)) => {
+447|                            expr = ast::Expr::GetAttr(Spanned::new(
+448|                                ast::GetAttr { name, expr },
+449|                                self.stream.expand_span(span),
+450|                            ));
+451|                        }
+452|                        Some((Token::Int(idx), idx_span)) => {
+453|                            expr = ast::Expr::GetItem(Spanned::new(
+454|                                ast::GetItem {
+455|                                    expr,
+456|                                    subscript_expr: make_const(Value::from(idx), idx_span),
+457|                                },
+458|                                self.stream.expand_span(span),
+459|                            ));
+460|                        }
+461|                        Some((Token::Int128(idx), idx_span)) => {
+462|                            expr = ast::Expr::GetItem(Spanned::new(
+463|                                ast::GetItem {
+464|                                    expr,
+465|                                    subscript_expr: make_const(Value::from(*idx), idx_span),
+466|                                },
+467|                                self.stream.expand_span(span),
+468|                            ));
+469|                        }
+470|                        Some((token, _)) => return Err(unexpected(token, "identifier or integer")),
+471|                        None => return Err(unexpected_eof("identifier or integer")),
+472|                    }
+473|                }
+474|                Some((Token::BracketOpen, _)) => {
+475|                    ok!(self.stream.next());
+476|
+477|                    let mut start = None;
+478|                    let mut stop = None;
+479|                    let mut step = None;
+480|                    let mut is_slice = false;
+481|
+482|                    if !matches_token!(self, Token::Colon) {
+483|                        start = Some(ok!(self.parse_expr()));
+484|                    }
+485|                    if skip_token!(self, Token::Colon) {
+486|                        is_slice = true;
+487|                        if !matches_token!(self, Token::BracketClose | Token::Colon) {
+488|                            stop = Some(ok!(self.parse_expr()));
+489|                        }
+490|                        if skip_token!(self, Token::Colon)
+491|                            && !matches_token!(self, Token::BracketClose)
+492|                        {
+493|                            step = Some(ok!(self.parse_expr()));
+494|                        }
+495|                    }
+496|                    expect_token!(self, Token::BracketClose, "`]`");
+497|
+498|                    if !is_slice {
+499|                        expr = ast::Expr::GetItem(Spanned::new(
+500|                            ast::GetItem {
+501|                                expr,
+502|                                subscript_expr: ok!(start.ok_or_else(|| {
+503|                                    syntax_error(Cow::Borrowed("empty subscript"))
+504|                                })),
+505|                            },
+506|                            self.stream.expand_span(span),
+507|                        ));
+508|                    } else {
+509|                        expr = ast::Expr::Slice(Spanned::new(
+510|                            ast::Slice {
+511|                                expr,
+512|                                start,
+513|                                stop,
+514|                                step,
+515|                            },
+516|                            self.stream.expand_span(span),
+517|                        ));
+518|                    }
+519|                }
+520|                Some((Token::ParenOpen, _)) => {
+521|                    let args = ok!(self.parse_args());
+522|                    expr = ast::Expr::Call(Spanned::new(
+523|                        ast::Call { expr, args },
+524|                        self.stream.expand_span(span),
+525|                    ));
+526|                }
+527|                _ => break,
+528|            }
+529|            span = next_span;
+530|        }
+531|        Ok(expr)
+532|    }
+533|
+534|    fn parse_filter_test_name(&mut self) -> Result<(&'a str, Span), Error> {
+535|        let (first_segment, span) = expect_token!(self, Token::Ident(name) => name, "identifier");
+536|        let start_offset = span.start_offset as usize;
+537|        let mut end_offset = span.end_offset as usize;
+538|        let mut is_dotted = false;
+539|
+540|        while skip_token!(self, Token::Dot) {
+541|            let (_, segment_span) = expect_token!(self, Token::Ident(name) => name, "identifier");
+542|            end_offset = segment_span.end_offset as usize;
+543|            is_dotted = true;
+544|        }
+545|
+546|        if is_dotted {
+547|            Ok((
+548|                &self.stream.tokenizer.source()[start_offset..end_offset],
+549|                self.stream.expand_span(span),
+550|            ))
+551|        } else {
+552|            Ok((first_segment, span))
+553|        }
+554|    }
+555|
+556|    fn parse_filter_expr(&mut self, expr: ast::Expr<'a>) -> Result<ast::Expr<'a>, Error> {
+557|        let mut expr = expr;
+558|        loop {
+559|            match ok!(self.stream.current()) {
+560|                Some((Token::Pipe, _)) => {
+561|                    ok!(self.stream.next());
+562|                    let (name, span) = ok!(self.parse_filter_test_name());
+563|                    let args = if matches_token!(self, Token::ParenOpen) {
+564|                        ok!(self.parse_args())
+565|                    } else {
+566|                        Vec::new()
+567|                    };
+568|                    expr = ast::Expr::Filter(Spanned::new(
+569|                        ast::Filter {
+570|                            name,
+571|                            expr: Some(expr),
+572|                            args,
+573|                        },
+574|                        self.stream.expand_span(span),
+575|                    ));
+576|                }
+577|                Some((Token::Ident("is"), _)) => {
+578|                    ok!(self.stream.next());
+579|                    let negated = skip_token!(self, Token::Ident("not"));
+580|                    let (name, span) = ok!(self.parse_filter_test_name());
+581|                    let args = if matches_token!(self, Token::ParenOpen) {
+582|                        ok!(self.parse_args())
+583|                    } else if matches_token!(
+584|                        self,
+585|                        Token::Ident(_)
+586|                            | Token::Str(_)
+587|                            | Token::String(_)
+588|                            | Token::Int(_)
+589|                            | Token::Int128(_)
+590|                            | Token::Float(_)
+591|                            | Token::Plus
+592|                            | Token::Minus
+593|                            | Token::BracketOpen
+594|                            | Token::BraceOpen
+595|                    ) && !matches_token!(
+596|                        self,
+597|                        Token::Ident("and")
+598|                            | Token::Ident("or")
+599|                            | Token::Ident("else")
+600|                            | Token::Ident("is")
+601|                    ) {
+602|                        let span = self.stream.current_span();
+603|                        let mut expr = ok!(self.parse_unary_only());
+604|                        expr = ok!(self.parse_postfix(expr, span));
+605|                        vec![ast::CallArg::Pos(expr)]
+606|                    } else {
+607|                        Vec::new()
+608|                    };
+609|                    expr = ast::Expr::Test(Spanned::new(
+610|                        ast::Test { name, expr, args },
+611|                        self.stream.expand_span(span),
+612|                    ));
+613|                    if negated {
+614|                        expr = ast::Expr::UnaryOp(Spanned::new(
+615|                            ast::UnaryOp {
+616|                                op: ast::UnaryOpKind::Not,
+617|                                expr,
+618|                            },
+619|                            self.stream.expand_span(span),
+620|                        ));
+621|                    }
+622|                }
+623|                _ => break,
+624|            }
+625|        }
+626|        Ok(expr)
+627|    }
+628|
+629|    fn parse_args(&mut self) -> Result<Vec<ast::CallArg<'a>>, Error> {
+630|        let mut args = Vec::new();
+631|        let mut first_span = None;
+632|        let mut has_kwargs = false;
+633|
+634|        enum ArgType {
+635|            Regular,
+636|            Splat,
+637|            KwargsSplat,
+638|        }
+639|
+640|        expect_token!(self, Token::ParenOpen, "`(`");
+641|        loop {
+642|            if skip_token!(self, Token::ParenClose) {
+643|                break;
+644|            }
+645|            if !args.is_empty() || has_kwargs {
+646|                expect_token!(self, Token::Comma, "`,`");
+647|                if skip_token!(self, Token::ParenClose) {
+648|                    break;
+649|                }
+650|            }
+651|
+652|            let arg_type = if skip_token!(self, Token::Pow) {
+653|                ArgType::KwargsSplat
+654|            } else if skip_token!(self, Token::Mul) {
+655|                ArgType::Splat
+656|            } else {
+657|                ArgType::Regular
+658|            };
+659|
+660|            let expr = ok!(self.parse_expr());
+661|
+662|            match arg_type {
+663|                ArgType::Regular => {
+664|                    // keyword argument
+665|                    match expr {
+666|                        ast::Expr::Var(ref var) if skip_token!(self, Token::Assign) => {
+667|                            if first_span.is_none() {
+668|                                first_span = Some(var.span());
+669|                            }
+670|                            has_kwargs = true;
+671|                            args.push(ast::CallArg::Kwarg(var.id, ok!(self.parse_expr())));
+672|                        }
+673|                        _ if has_kwargs => {
+674|                            return Err(syntax_error(Cow::Borrowed(
+675|                                "non-keyword arg after keyword arg",
+676|                            )));
+677|                        }
+678|                        _ => {
+679|                            args.push(ast::CallArg::Pos(expr));
+680|                        }
+681|                    }
+682|                }
+683|                ArgType::Splat => {
+684|                    args.push(ast::CallArg::PosSplat(expr));
+685|                }
+686|                ArgType::KwargsSplat => {
+687|                    args.push(ast::CallArg::KwargSplat(expr));
+688|                    has_kwargs = true;
+689|                }
+690|            }
+691|
+692|            // Set an arbitrary limit of max function parameters.  This is done
+693|            // in parts because the opcodes can only express 2**16 as argument
+694|            // count.
+695|            if args.len() > 2000 {
+696|                syntax_error!("Too many arguments in function call")
+697|            }
+698|        }
+699|
+700|        Ok(args)
+(more lines below)

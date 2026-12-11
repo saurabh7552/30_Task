@@ -1,0 +1,80 @@
+#![cfg(feature = "unstable_machinery")]
+use std::collections::BTreeMap;
+
+use minijinja::machinery::{make_string_output, CodeGenerator, Instruction, Instructions, Vm};
+use minijinja::value::Value;
+use minijinja::{AutoEscape, Environment, Error};
+
+use similar_asserts::assert_eq;
+
+pub fn simple_eval<S: serde::Serialize>(
+    instructions: &Instructions<'_>,
+    ctx: S,
+) -> Result<String, Error> {
+    let env = Environment::new();
+    let empty_blocks = BTreeMap::new();
+    let vm = Vm::new(&env);
+    let root = Value::from_serialize(&ctx);
+    let mut rv = String::new();
+    let mut output = make_string_output(&mut rv);
+    vm.eval(
+        instructions,
+        root,
+        &empty_blocks,
+        &mut output,
+        AutoEscape::None,
+    )?;
+    Ok(rv)
+}
+
+#[test]
+fn test_loop() {
+    let mut ctx = std::collections::BTreeMap::new();
+    ctx.insert("items", Value::from((1..=9).collect::<Vec<_>>()));
+
+    let mut c = CodeGenerator::new("<unknown>", "");
+    c.add(Instruction::Lookup("items"));
+    c.start_for_loop(false, false);
+    c.add(Instruction::Emit);
+    c.end_for_loop(false);
+    c.add(Instruction::EmitRaw("!"));
+
+    let output = simple_eval(&c.finish().0, ctx).unwrap();
+
+    assert_eq!(output, "123456789!");
+}
+
+#[test]
+fn test_if() {
+    for &(val, expectation) in [(true, "true"), (false, "false")].iter() {
+        let mut ctx = std::collections::BTreeMap::new();
+        ctx.insert("cond", Value::from(val));
+
+        let mut c = CodeGenerator::new("<unknown>", "");
+        c.add(Instruction::Lookup("cond"));
+        c.start_if();
+        c.add(Instruction::EmitRaw("true"));
+        c.start_else();
+        c.add(Instruction::EmitRaw("false"));
+        c.end_if();
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
+test test_const ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+test result: ok. 89 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 18.73s

@@ -1,0 +1,203 @@
+Read text file `/workspace/repo/minijinja/src/format_utils.rs`.
+(406 line(s) above)
+407|    fn format_integer(&self, val: u128, is_negative: bool) -> Result<String, Error> {
+408|        let mut sign = if is_negative {
+409|            "-"
+410|        } else if self.print_sign {
+411|            "+"
+412|        } else if self.space_before_positive_num {
+413|            " "
+414|        } else {
+415|            ""
+416|        };
+417|
+418|        let number = match self.ty {
+419|            Type::Binary => ok!(self.group_binary_num(format!("{val:b}"))),
+420|            Type::Octal => ok!(self.group_binary_num(format!("{val:o}"))),
+421|            Type::LowerHex => ok!(self.group_binary_num(format!("{val:x}"))),
+422|            Type::UpperHex => ok!(self.group_binary_num(format!("{val:X}"))),
+423|            Type::Default | Type::Decimal => self.group_decimal_num(format!("{val}")),
+424|            Type::Char => {
+425|                if is_negative {
+426|                    return Err(Error::new(
+427|                        ErrorKind::InvalidOperation,
+428|                        format!("{} arg not in range(0x110000)", self.ty.description()),
+429|                    ));
+430|                }
+431|                if self.format_style == FormatStyle::StrFormat {
+432|                    if self.print_sign || self.space_before_positive_num {
+433|                        return Err(Error::new(
+434|                            ErrorKind::InvalidOperation,
+435|                            format!("sign flags are not allowed with {}", self.ty.description()),
+436|                        ));
+437|                    }
+438|                    if self.alternate_form {
+439|                        return Err(Error::new(
+440|                            ErrorKind::InvalidOperation,
+441|                            format!(
+442|                                "invalid format spec at offset {}; '#' cannot be specified with {}",
+443|                                self.location,
+444|                                self.ty.description()
+445|                            ),
+446|                        ));
+447|                    }
+448|                    if let Some(sep) = self.integer_grouping {
+449|                        return Err(Error::new(
+450|                            ErrorKind::InvalidOperation,
+451|                            format!(
+452|                                "invalid format spec at offset {}; '{}' cannot be specified with {}",
+453|                                self.location,
+454|                                match sep {
+455|                                    Separator::Comma => ',',
+456|                                    Separator::Underscore => '_',
+457|                                },
+458|                                self.ty.description()
+459|                            ),
+460|                        ));
+461|                    }
+462|                }
+463|                let c = u32::try_from(val)
+464|                    .ok()
+465|                    .and_then(std::char::from_u32)
+466|                    .ok_or_else(|| {
+467|                        Error::new(
+468|                            ErrorKind::InvalidOperation,
+469|                            format!("{} arg not in range(0x110000)", self.ty.description()),
+470|                        )
+471|                    })?;
+472|                return Ok(self.format_char(c));
+473|            }
+474|            Type::String => {
+475|                if let FormatStyle::Printf = self.format_style {
+476|                    // printf-style formatting in Python ignores sign character flag
+477|                    // '+' when combined with 's' format.
+478|                    sign = if is_negative { "-" } else { "" };
+479|                    format!("{val}")
+480|                } else {
+481|                    return Err(self.type_conversion_err("integer", Type::String));
+482|                }
+483|            }
+484|            Type::LowerE => {
+485|                let (mant, exp) = Self::mantissa_and_exp(val, self.precision.unwrap_or(6));
+486|                let mant = self.group_decimal_num(self.fix_decimal_point(mant));
+487|                format!("{mant}e{exp:+03}")
+488|            }
+489|            Type::UpperE => {
+490|                let (mant, exp) = Self::mantissa_and_exp(val, self.precision.unwrap_or(6));
+491|                let mant = self.group_decimal_num(self.fix_decimal_point(mant));
+492|                format!("{mant}E{exp:+03}")
+493|            }
+494|            Type::LowerF | Type::UpperF => {
+495|                let prec = self.precision.unwrap_or(6);
+496|                let num = if prec != 0 {
+497|                    format!("{}.{:0prec$}", val, 0)
+498|                } else {
+499|                    format!("{}", val)
+500|                };
+501|                self.group_decimal_num(self.fix_decimal_point(num))
+502|            }
+503|            Type::LowerG | Type::UpperG => {
+504|                self.number_in_general_format(val, self.ty == Type::UpperG)
+505|            }
+506|        };
+507|
+508|        Ok(self.format_number(&number, sign))
+509|    }
+510|
+511|    fn format_float(&self, val: f64) -> Result<String, Error> {
+512|        let sign = if val.is_sign_negative() {
+513|            "-"
+514|        } else if self.print_sign && self.ty != Type::String {
+515|            "+"
+516|        } else if val.is_sign_positive() && self.space_before_positive_num {
+517|            " "
+518|        } else {
+519|            ""
+520|        };
+521|
+522|        match self.ty {
+523|            Type::String if FormatStyle::Printf != self.format_style => {
+524|                Err(self.type_conversion_err("float", Type::String))
+525|            }
+526|            Type::Default | Type::String => match val.classify() {
+527|                FpCategory::Nan => Ok(self.format_number("nan", "")),
+528|                FpCategory::Infinite => Ok(self.format_number("inf", sign)),
+529|                FpCategory::Zero => Ok(self.format_number("0", sign)),
+530|                FpCategory::Subnormal | FpCategory::Normal => {
+531|                    let mut num = self.number_in_general_format(val.abs(), false);
+532|                    if !num.contains(['.', 'e', 'E']) {
+533|                        num.push_str(".0");
+534|                    }
+535|                    Ok(self.format_number(&num, sign))
+536|                }
+537|            },
+538|            Type::LowerE => {
+539|                if val.is_nan() {
+540|                    // Sign has no meaning for NaN, so never print it
+541|                    Ok(self.format_number("nan", ""))
+542|                } else if val.is_infinite() {
+543|                    Ok(self.format_number("inf", sign))
+544|                } else {
+545|                    let precision = self.precision.unwrap_or(6);
+546|                    let (mant, exp) = Self::mantissa_and_exp(val.abs(), precision);
+547|                    let mant = self.group_decimal_num(self.fix_decimal_point(mant));
+548|                    let num = format!("{mant}e{exp:+03}");
+549|                    Ok(self.format_number(&num, sign))
+550|                }
+551|            }
+552|            Type::UpperE => {
+553|                if val.is_nan() {
+554|                    // Sign has no meaning for NaN, so never print it
+555|                    Ok(self.format_number("NAN", ""))
+556|                } else if val.is_infinite() {
+557|                    Ok(self.format_number("INF", sign))
+558|                } else {
+559|                    let precision = self.precision.unwrap_or(6);
+560|                    let (mant, exp) = Self::mantissa_and_exp(val.abs(), precision);
+561|                    let mant = self.group_decimal_num(self.fix_decimal_point(mant));
+562|                    let num = format!("{mant}E{exp:+03}");
+563|                    Ok(self.format_number(&num, sign))
+564|                }
+565|            }
+566|            Type::LowerF => {
+567|                if val.is_nan() {
+568|                    // Sign has no meaning for NaN, so never print it
+569|                    Ok(self.format_number("nan", ""))
+570|                } else if val.is_infinite() {
+571|                    Ok(self.format_number("inf", sign))
+572|                } else {
+573|                    let prec = self.precision.unwrap_or(6);
+574|                    let num = format!("{:.prec$}", val.abs());
+575|                    let num = self.group_decimal_num(self.fix_decimal_point(num));
+576|                    Ok(self.format_number(&num, sign))
+577|                }
+578|            }
+579|            Type::UpperF => {
+580|                if val.is_nan() {
+581|                    // Sign has no meaning for NaN, so never print it
+582|                    Ok(self.format_number("NAN", ""))
+583|                } else if val.is_infinite() {
+584|                    Ok(self.format_number("INF", sign))
+585|                } else {
+586|                    let prec = self.precision.unwrap_or(6);
+587|                    let num = format!("{:.prec$}", val.abs());
+588|                    let num = self.group_decimal_num(self.fix_decimal_point(num));
+589|                    Ok(self.format_number(&num, sign))
+590|                }
+591|            }
+592|
+593|            Type::LowerG => match val.classify() {
+594|                FpCategory::Nan => Ok(self.format_number("nan", "")),
+595|                FpCategory::Infinite => Ok(self.format_number("inf", sign)),
+596|                FpCategory::Zero => Ok(self.format_number("0", sign)),
+597|                FpCategory::Subnormal | FpCategory::Normal => {
+598|                    let num = self.number_in_general_format(val.abs(), false);
+599|                    Ok(self.format_number(&num, sign))
+600|                }
+601|            },
+602|            Type::UpperG => match val.classify() {
+603|                FpCategory::Nan => Ok(self.format_number("NAN", "")),
+604|                FpCategory::Infinite => Ok(self.format_number("INF", sign)),
+605|                FpCategory::Zero => Ok(self.format_number("0", sign)),
+606|                FpCategory::Subnormal | FpCategory::Normal => {
+(more lines below)

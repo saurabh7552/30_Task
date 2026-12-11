@@ -1,0 +1,53 @@
+    pub fn select(
+        state: &mut State,
+        value: Value,
+        test_name: Option<Cow<'_, str>>,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        select_or_reject(state, false, value, None, test_name, args)
+    }
+
+    /// Creates a new sequence of values of which an attribute passes a test.
+    ///
+    /// This functions like [`select`] but it will test an attribute of the
+    /// object itself:
+    ///
+    /// ```jinja
+    /// {{ users|selectattr("is_active") }} -> all users where x.is_active is true
+    /// {{ users|selectattr("id", "even") }} -> returns all users with an even id
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn selectattr(
+        state: &mut State,
+        value: Value,
+        attr: Cow<'_, str>,
+        test_name: Option<Cow<'_, str>>,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        select_or_reject(state, false, value, Some(attr), test_name, args)
+    }
+
+    /// Creates a new sequence of values that don't pass a test.
+    ///
+    /// This is the inverse of [`select`].
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn reject(
+        state: &mut State,
+        value: Value,
+        test_name: Option<Cow<'_, str>>,
+        args: crate::value::Rest<Value>,
+    ) -> Result<Vec<Value>, Error> {
+        select_or_reject(state, true, value, None, test_name, args)
+    }
+
+    /// Creates a new sequence of values of which an attribute does not pass a test.
+    ///
+    /// This functions like [`select`] but it will test an attribute of the
+    /// object itself:
+    ///
+    /// ```jinja
+    /// {{ users|rejectattr("is_active") }} -> all users where x.is_active is false
+    /// {{ users|rejectattr("id", "even") }} -> returns all users with an odd id
+    /// ```
+    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+    pub fn rejectattr(

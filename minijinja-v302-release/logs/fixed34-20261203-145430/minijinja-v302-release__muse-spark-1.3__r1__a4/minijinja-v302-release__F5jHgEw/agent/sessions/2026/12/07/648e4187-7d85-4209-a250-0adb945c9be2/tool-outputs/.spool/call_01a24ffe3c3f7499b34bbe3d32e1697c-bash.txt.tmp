@@ -1,0 +1,80 @@
+819:impl<'a> ArgType<'a> for StringInput<'_> {
+820-    type Output = StringInput<'a>;
+821-
+822-    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+823-        match value {
+824-            Some(value) => StringInput::from_value(value),
+825-            None => Err(Error::from(ErrorKind::MissingArgument)),
+826-        }
+827-    }
+828-
+829-    fn from_state_and_value(
+830-        state: Option<&'a State>,
+831-        value: Option<&'a Value>,
+832-    ) -> Result<(Self::Output, usize), Error> {
+833-        let value = value.ok_or_else(|| Error::from(ErrorKind::MissingArgument))?;
+834-        if let Some(state) = state {
+835-            ok!(state.undefined_behavior().assert_value_not_undefined(value));
+836-        }
+837-        Ok((ok!(StringInput::from_value(value)), 1))
+838-    }
+839-
+840-    fn from_state_and_value_mut(
+841-        state: Option<&State>,
+842-        value: Option<&'a Value>,
+843-    ) -> Result<(Self::Output, usize), Error> {
+844-        let value = value.ok_or_else(|| Error::from(ErrorKind::MissingArgument))?;
+845-        if let Some(state) = state {
+846-            ok!(state.undefined_behavior().assert_value_not_undefined(value));
+847-        }
+848-        Ok((ok!(StringInput::from_value(value)), 1))
+849-    }
+850-}
+851-
+852-impl<'a> ArgType<'a> for Cow<'_, str> {
+853-    type Output = Cow<'a, str>;
+854-
+855-    #[inline(always)]
+856-    fn from_value(value: Option<&'a Value>) -> Result<Cow<'a, str>, Error> {
+857-        match value {
+858-            Some(value) => value_to_string_cow(value),
+859-            None => Err(Error::from(ErrorKind::MissingArgument)),
+860-        }
+861-    }
+862-
+863-    fn from_state_and_value(
+864-        state: Option<&'a State>,
+865-        value: Option<&'a Value>,
+866-    ) -> Result<(Self::Output, usize), Error> {
+867-        if let (Some(state), Some(value)) = (state, value) {
+868-            ok!(state.undefined_behavior().assert_value_not_undefined(value));
+869-        }
+870-        Ok((ok!(Self::from_value(value)), 1))
+871-    }
+872-
+873-    fn from_state_and_value_mut(
+874-        state: Option<&State>,
+875-        value: Option<&'a Value>,
+876-    ) -> Result<(Self::Output, usize), Error> {
+877-        if let (Some(state), Some(value)) = (state, value) {
+878-            ok!(state.undefined_behavior().assert_value_not_undefined(value));
+879-        }
+--
+1413:impl<'a> ArgType<'a> for String {
+1414-    type Output = Self;
+1415-
+1416-    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+1417-        match value {
+1418-            Some(value) => {
+1419-                if value.is_kwargs() {
+1420-                    return Err(Error::new(
+1421-                        ErrorKind::InvalidOperation,
+1422-                        "cannot convert kwargs to string",
+1423-                    ));
+1424-                }
+1425-                Ok(value.to_string())
+1426-            }
+1427-            None => Err(Error::from(ErrorKind::MissingArgument)),
+1428-        }
+1429-    }
+1430-

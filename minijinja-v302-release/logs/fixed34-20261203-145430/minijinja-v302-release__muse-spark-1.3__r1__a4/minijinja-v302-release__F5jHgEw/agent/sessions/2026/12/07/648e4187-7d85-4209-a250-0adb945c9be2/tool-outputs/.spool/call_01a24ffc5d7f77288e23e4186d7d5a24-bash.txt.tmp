@@ -1,0 +1,21 @@
+            fn invoke_nested(&self, args: ($($name,)*)) -> Rv {
+                #[allow(non_snake_case)]
+                let ($($name,)*) = args;
+                (self)($($name,)*)
+            }
+        }
+
+        impl<Func, Rv, $($name),*> Function<Rv, ($($name,)*)> for Func
+        where
+            Func: Send + Sync + 'static,
+            // the crazy bounds here exist to enable borrowing in closures
+            Func: Fn($($name),*) -> Rv + for<'a> FunctionHelper<Rv, ($(<$name as ArgType<'a>>::Output,)*)>,
+            Rv: FunctionResult,
+            $($name: for<'a> ArgType<'a>,)*
+        {
+            // Need to allow this lint for the one-element tuple case.
+            #[allow(clippy::needless_lifetimes)]
+            fn invoke<'a>(&self, args: ($(<$name as ArgType<'a>>::Output,)*), _: SealedMarker) -> Rv {
+                self.invoke_nested(args)
+            }
+        }

@@ -1,0 +1,70 @@
+485:    fn compile_macro_expression(&mut self, macro_decl: &ast::Spanned<ast::Macro<'source>>) {
+486-        use crate::compiler::instructions::MACRO_CALLER;
+487-        self.set_line_from_span(macro_decl.span());
+488-        let instr = self.add(Instruction::Jump(!0));
+489-        let mut defaults_iter = macro_decl.defaults.iter().rev();
+490-        for arg in macro_decl.args.iter().rev() {
+491-            if let Some(default) = defaults_iter.next() {
+492-                self.add(Instruction::DupTop);
+493-                self.add(Instruction::IsUndefined);
+494-                self.start_if();
+495-                self.add(Instruction::DiscardTop);
+496-                self.compile_expr(default);
+497-                self.end_if();
+498-            }
+499-            self.compile_assignment(arg);
+500-        }
+501-        for node in &macro_decl.body {
+502-            self.compile_stmt(node);
+503-        }
+504-        self.add(Instruction::Return);
+505-        let mut undeclared = crate::compiler::meta::find_macro_closure(macro_decl);
+506-        let caller_reference = undeclared.remove("caller");
+507-        let macro_instr = self.next_instruction();
+508-        for name in &undeclared {
+509-            self.add(Instruction::Enclose(name));
+510-        }
+511-        self.add(Instruction::GetClosure);
+512-        self.add(Instruction::LoadConst(Value::from_object(
+513-            macro_decl
+514-                .args
+515-                .iter()
+516-                .map(|x| match x {
+517-                    ast::Expr::Var(var) => Value::from(var.id),
+518-                    _ => unreachable!(),
+519-                })
+520-                .collect::<Vec<Value>>(),
+521-        )));
+522-        let mut flags = 0;
+523-        if caller_reference {
+524-            flags |= MACRO_CALLER;
+525-        }
+526-        self.add(Instruction::BuildMacro(macro_decl.name, instr + 1, flags));
+527-        if let Some(&mut Instruction::Jump(ref mut target)) = self.instructions.get_mut(instr) {
+528-            *target = macro_instr;
+529-        } else {
+530-            unreachable!();
+531-        }
+532-    }
+533-
+534-    #[cfg(feature = "macros")]
+535-    fn compile_macro(&mut self, macro_decl: &ast::Spanned<ast::Macro<'source>>) {
+536:        self.compile_macro_expression(macro_decl);
+537-        self.add(Instruction::StoreLocal(macro_decl.name));
+538-    }
+539-
+540-    #[cfg(feature = "macros")]
+541-    fn compile_call_block(&mut self, call_block: &ast::Spanned<ast::CallBlock<'source>>) {
+542-        self.compile_call(&call_block.call, Some(&call_block.macro_decl));
+543-        self.add(Instruction::Emit);
+544-    }
+545-
+546-    fn compile_do(&mut self, do_tag: &ast::Spanned<ast::Do<'source>>) {
+547-        self.compile_call(&do_tag.call, None);
+548-    }
+549-
+550-    fn compile_if_stmt(&mut self, if_cond: &ast::Spanned<ast::IfCond<'source>>) {
+551-        self.set_line_from_span(if_cond.span());
+552-        self.push_span(if_cond.expr.span());
+553-        self.compile_expr(&if_cond.expr);
+554-        self.start_if();

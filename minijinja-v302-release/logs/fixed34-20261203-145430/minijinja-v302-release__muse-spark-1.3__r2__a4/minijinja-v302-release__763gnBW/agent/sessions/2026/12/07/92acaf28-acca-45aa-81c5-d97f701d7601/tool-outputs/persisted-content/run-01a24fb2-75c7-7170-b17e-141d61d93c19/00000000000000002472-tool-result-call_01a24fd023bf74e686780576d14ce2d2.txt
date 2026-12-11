@@ -1,0 +1,83 @@
+Read text file `/workspace/repo/minijinja/src/value/deserialize.rs`.
+(114 line(s) above)
+115|impl<'a, T: DeserializeOwned> ArgType<'a> for ViaDeserialize<T> {
+116|    type Output = Self;
+117|
+118|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+119|        match value {
+120|            Some(value) => {
+121|                if value.is_kwargs() {
+122|                    return Err(Error::new(
+123|                        ErrorKind::InvalidOperation,
+124|                        "cannot deserialize from kwargs",
+125|                    ));
+126|                }
+127|                T::deserialize(value).map(ViaDeserialize)
+128|            }
+129|            None => Err(Error::from(ErrorKind::MissingArgument)),
+130|        }
+131|    }
+132|}
+133|
+134|impl<T: DeserializeOwned> Deref for ViaDeserialize<T> {
+135|    type Target = T;
+136|
+137|    fn deref(&self) -> &T {
+138|        &self.0
+139|    }
+140|}
+141|
+142|impl<T: DeserializeOwned> DerefMut for ViaDeserialize<T> {
+143|    fn deref_mut(&mut self) -> &mut T {
+144|        &mut self.0
+145|    }
+146|}
+147|
+148|// this is a macro so that we don't accidentally diverge between
+149|// the Value and &Value deserializer
+150|macro_rules! common_forward {
+151|    () => {
+152|        forward_to_deserialize_any! {
+153|            bool u8 u16 u32 u64 i8 i16 i32 i64 f32 f64 char str string unit
+154|            seq bytes byte_buf map
+155|            tuple_struct struct tuple ignored_any identifier
+156|        }
+157|    };
+158|}
+159|
+160|#[cfg_attr(docsrs, doc(cfg(feature = "deserialization")))]
+161|impl IntoDeserializer<'_, Error> for Value {
+162|    type Deserializer = Value;
+163|
+164|    fn into_deserializer(self) -> Value {
+165|        self
+166|    }
+167|}
+168|
+169|#[cfg_attr(docsrs, doc(cfg(feature = "deserialization")))]
+170|impl<'de> Deserializer<'de> for Value {
+171|    type Error = Error;
+172|
+173|    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+174|        match self.0 {
+175|            ValueRepr::Invalid(ref error) => Err(de::Error::custom(error)),
+176|            ValueRepr::Bool(v) => visitor.visit_bool(v),
+177|            ValueRepr::U64(v) => visitor.visit_u64(v),
+178|            ValueRepr::I64(v) => visitor.visit_i64(v),
+179|            ValueRepr::I128(v) => visitor.visit_i128(v.0),
+180|            ValueRepr::U128(v) => visitor.visit_u128(v.0),
+181|            ValueRepr::F64(v) => visitor.visit_f64(v),
+182|            ValueRepr::String(ref v, _) => visitor.visit_str(v),
+183|            ValueRepr::SmallStr(v) => visitor.visit_str(v.as_str()),
+184|            ValueRepr::Undefined(_) | ValueRepr::None => visitor.visit_unit(),
+185|            ValueRepr::Bytes(ref v) => visitor.visit_bytes(v),
+186|            ValueRepr::Object(o) => match o.repr() {
+187|                ObjectRepr::Plain => Err(de::Error::custom("cannot deserialize plain objects")),
+188|                ObjectRepr::Seq | ObjectRepr::Iterable => {
+189|                    visitor.visit_seq(SeqDeserializer::new(o.try_iter().into_iter().flatten()))
+190|                }
+191|                ObjectRepr::Map => visitor.visit_map(MapDeserializer::new(
+192|                    o.try_iter_pairs().into_iter().flatten(),
+193|                )),
+194|            },
+(more lines below)

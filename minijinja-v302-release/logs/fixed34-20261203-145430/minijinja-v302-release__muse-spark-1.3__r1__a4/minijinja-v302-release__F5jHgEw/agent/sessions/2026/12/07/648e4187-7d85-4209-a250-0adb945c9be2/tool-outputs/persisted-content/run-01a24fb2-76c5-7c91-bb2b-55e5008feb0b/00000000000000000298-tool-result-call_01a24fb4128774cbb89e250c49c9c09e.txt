@@ -1,0 +1,661 @@
+Read text file `/workspace/repo/minijinja/src/vm/mod.rs`.
+(499 line(s) above)
+500|                        }
+501|                        CompareOp::Lte => {
+502|                            ctx_ok!(undefined_behavior.assert_value_not_undefined(&a));
+503|                            ctx_ok!(undefined_behavior.assert_value_not_undefined(&b));
+504|                            a <= b
+505|                        }
+506|                        CompareOp::Gt => {
+507|                            ctx_ok!(undefined_behavior.assert_value_not_undefined(&a));
+508|                            ctx_ok!(undefined_behavior.assert_value_not_undefined(&b));
+509|                            a > b
+510|                        }
+511|                        CompareOp::Gte => {
+512|                            ctx_ok!(undefined_behavior.assert_value_not_undefined(&a));
+513|                            ctx_ok!(undefined_behavior.assert_value_not_undefined(&b));
+514|                            a >= b
+515|                        }
+516|                        CompareOp::In | CompareOp::NotIn => {
+517|                            ctx_ok!(undefined_behavior.assert_iterable(&b));
+518|                            ctx_ok!(undefined_behavior.assert_value_not_undefined(&a));
+519|                            let contains = ctx_ok!(ops::contains(&b, &a)).is_true();
+520|                            if matches!(op, CompareOp::NotIn) {
+521|                                !contains
+522|                            } else {
+523|                                contains
+524|                            }
+525|                        }
+526|                    };
+527|                    stack.push(b);
+528|                    stack.push(Value::from(result));
+529|                }
+530|                Instruction::Neg => {
+531|                    a = stack.pop();
+532|                    stack.push(ctx_ok!(ops::neg(&a)));
+533|                }
+534|                Instruction::PushWith => {
+535|                    ctx_ok!(state.ctx.push_frame(Frame::default()));
+536|                }
+537|                Instruction::PopFrame => {
+538|                    state.ctx.pop_frame();
+539|                }
+540|                Instruction::PopLoopFrame => {
+541|                    let mut l = state.ctx.pop_frame().current_loop.unwrap();
+542|                    if let Some((target, end_capture)) = l.current_recursion_jump.take() {
+543|                        pc = target;
+544|                        if end_capture {
+545|                            stack.push(out.end_capture(state.auto_escape.get()));
+546|                        }
+547|                        continue;
+548|                    }
+549|                }
+550|                #[cfg(feature = "macros")]
+551|                Instruction::IsUndefined => {
+552|                    a = stack.pop();
+553|                    stack.push(Value::from(a.is_undefined()));
+554|                }
+555|                Instruction::PushLoop(flags) => {
+556|                    a = stack.pop();
+557|                    ctx_ok!(self.push_loop(state, a, *flags, pc, next_loop_recursion_jump.take()));
+558|                }
+559|                Instruction::Iterate(jump_target) => {
+560|                    match state.ctx.next_loop_item() {
+561|                        Some(item) => stack.push(assert_valid!(item)),
+562|                        None => {
+563|                            pc = *jump_target;
+564|                            continue;
+565|                        }
+566|                    };
+567|                }
+568|                Instruction::PushDidNotIterate => {
+569|                    stack.push(Value::from(
+570|                        state.ctx.current_loop().unwrap().did_not_iterate(),
+571|                    ));
+572|                }
+573|                Instruction::Jump(jump_target) => {
+574|                    pc = *jump_target;
+575|                    continue;
+576|                }
+577|                Instruction::JumpIfFalse(jump_target) => {
+578|                    a = stack.pop();
+579|                    if !ctx_ok!(undefined_behavior.is_true(&a)) {
+580|                        pc = *jump_target;
+581|                        continue;
+582|                    }
+583|                }
+584|                Instruction::JumpIfFalseOrPop(jump_target) => {
+585|                    if !ctx_ok!(undefined_behavior.is_true(stack.peek())) {
+586|                        pc = *jump_target;
+587|                        continue;
+588|                    } else {
+589|                        stack.pop();
+590|                    }
+591|                }
+592|                Instruction::JumpIfTrueOrPop(jump_target) => {
+593|                    if ctx_ok!(undefined_behavior.is_true(stack.peek())) {
+594|                        pc = *jump_target;
+595|                        continue;
+596|                    } else {
+597|                        stack.pop();
+598|                    }
+599|                }
+600|                Instruction::PushAutoEscape => {
+601|                    a = stack.pop();
+602|                    auto_escape_stack.push(state.auto_escape.get());
+603|                    state
+604|                        .auto_escape
+605|                        .set(ctx_ok!(self.derive_auto_escape(a, initial_auto_escape)));
+606|                }
+607|                Instruction::PopAutoEscape => {
+608|                    state.auto_escape.set(auto_escape_stack.pop().unwrap());
+609|                }
+610|                Instruction::BeginCapture(mode) => {
+611|                    out.begin_capture(*mode);
+612|                }
+613|                Instruction::EndCapture => {
+614|                    stack.push(out.end_capture(state.auto_escape.get()));
+615|                }
+616|                Instruction::ApplyFilter(name, arg_count, local_id) => {
+617|                    let normalized_name = normalize_filter_test_name(name);
+618|                    let filter =
+619|                        ctx_ok!(get_or_lookup_local(&mut loaded_filters, *local_id, || {
+620|                            state.env().get_filter(normalized_name.as_ref())
+621|                        })
+622|                        .ok_or_else(|| {
+623|                            Error::new(
+624|                                ErrorKind::UnknownFilter,
+625|                                format!("filter {} is unknown", normalized_name.as_ref()),
+626|                            )
+627|                        }));
+628|                    let args = stack.get_call_args(*arg_count);
+629|                    let arg_count = args.len();
+630|                    a = ctx_ok!(filter.call(state, args));
+631|                    stack.drop_top(arg_count);
+632|                    stack.push(a);
+633|                }
+634|                Instruction::PerformTest(name, arg_count, local_id) => {
+635|                    let normalized_name = normalize_filter_test_name(name);
+636|                    let test = ctx_ok!(get_or_lookup_local(&mut loaded_tests, *local_id, || {
+637|                        state.env().get_test(normalized_name.as_ref())
+638|                    })
+639|                    .ok_or_else(|| {
+640|                        Error::new(
+641|                            ErrorKind::UnknownTest,
+642|                            format!("test {} is unknown", normalized_name.as_ref()),
+643|                        )
+644|                    }));
+645|                    let args = stack.get_call_args(*arg_count);
+646|                    let arg_count = args.len();
+647|                    a = ctx_ok!(test.call(state, args));
+648|                    stack.drop_top(arg_count);
+649|                    stack.push(Value::from(a.is_true()));
+650|                }
+651|                Instruction::CallFunction(name, arg_count) => {
+652|                    let args = stack.get_call_args(*arg_count);
+653|                    // super is a special function reserved for super-ing into blocks.
+654|                    let rv = if *name == "super" {
+655|                        if !args.is_empty() {
+656|                            bail!(Error::new(
+657|                                ErrorKind::InvalidOperation,
+658|                                "super() takes no arguments",
+659|                            ));
+660|                        }
+661|                        ctx_ok!(self.perform_super(state, out, true))
+662|                    } else if let Some(func) = state.lookup(name) {
+663|                        // calling loops is a special operation that starts the recursion process.
+664|                        // this bypasses the actual `call` implementation which would just fail
+665|                        // with an error.
+666|                        if let Some(loop_object) = func.downcast_object_ref::<Loop>() {
+667|                            if args.len() != 1 {
+668|                                bail!(Error::new(
+669|                                    ErrorKind::InvalidOperation,
+670|                                    "loop() takes one argument"
+671|                                ));
+672|                            }
+673|                            recurse_loop!(true, loop_object);
+674|                        } else {
+675|                            ctx_ok!(func.call(state, args))
+676|                        }
+677|                    } else {
+678|                        bail!(Error::new(
+679|                            ErrorKind::UnknownFunction,
+680|                            format!("{name} is unknown"),
+681|                        ));
+682|                    };
+683|                    let arg_count = args.len();
+684|                    stack.drop_top(arg_count);
+685|                    stack.push(rv);
+686|                }
+687|                Instruction::CallMethod(name, arg_count) => {
+688|                    let args = stack.get_call_args(*arg_count);
+689|                    let arg_count = args.len();
+690|                    a = ctx_ok!(args[0].call_method(state, name, &args[1..]));
+691|                    stack.drop_top(arg_count);
+692|                    stack.push(a);
+693|                }
+694|                Instruction::CallObject(arg_count) => {
+695|                    let args = stack.get_call_args(*arg_count);
+696|                    let arg_count = args.len();
+697|                    a = ctx_ok!(args[0].call(state, &args[1..]));
+698|                    stack.drop_top(arg_count);
+699|                    stack.push(a);
+700|                }
+701|                Instruction::DupTop => {
+702|                    stack.push(stack.peek().clone());
+703|                }
+704|                Instruction::DiscardTop => {
+705|                    stack.pop();
+706|                }
+707|                Instruction::FastSuper => {
+708|                    ctx_ok!(self.perform_super(state, out, false));
+709|                }
+710|                Instruction::FastRecurse => match state.ctx.current_loop() {
+711|                    Some(l) => recurse_loop!(false, &l.object),
+712|                    None => bail!(Error::new(ErrorKind::UnknownFunction, "loop is unknown")),
+713|                },
+714|                // Explanation on the behavior of `LoadBlocks` and rendering of
+715|                // inherited templates:
+716|                //
+717|                // MiniJinja inherits the behavior from Jinja2 where extending
+718|                // loads the blocks (`LoadBlocks`) and the rest of the template
+719|                // keeps executing but with output disabled, only at the end the
+720|                // parent template is then invoked.  This has the effect that
+721|                // you can still set variables or declare macros and that they
+722|                // become visible in the blocks.
+723|                //
+724|                // This behavior has a few downsides.  First of all what happens
+725|                // in the parent template overrides what happens in the child.
+726|                // For instance if you declare a macro named `foo` after `{%
+727|                // extends %}` and then a variable with that named is also set
+728|                // in the parent template, then you won't be able to call that
+729|                // macro in the body.
+730|                //
+731|                // The reason for this is that blocks unlike macros do not have
+732|                // closures in Jinja2/MiniJinja.
+733|                //
+734|                // However for the common case this is convenient because it
+735|                // lets you put some imports there and for as long as you do not
+736|                // create name clashes this works fine.
+737|                #[cfg(feature = "multi_template")]
+738|                Instruction::LoadBlocks => {
+739|                    a = stack.pop();
+740|                    if parent_instructions.is_some() {
+741|                        bail!(Error::new(
+742|                            ErrorKind::InvalidOperation,
+743|                            "tried to extend a second time in a template"
+744|                        ));
+745|                    }
+746|                    parent_instructions = Some(ctx_ok!(self.load_blocks(a, state)));
+747|                    out.begin_capture(CaptureMode::Discard);
+748|                }
+749|                #[cfg(feature = "multi_template")]
+750|                Instruction::Include(ignore_missing) => {
+751|                    a = stack.pop();
+752|                    ctx_ok!(self.perform_include(a, state, out, *ignore_missing));
+753|                }
+754|                #[cfg(feature = "multi_template")]
+755|                Instruction::ExportLocals => {
+756|                    let captured = stack.pop();
+757|                    let locals = state.ctx.current_locals_mut();
+758|                    let mut values = value_map_with_capacity(locals.len());
+759|                    for (key, value) in locals.iter() {
+760|                        values.insert(Value::from(*key), value.clone());
+761|                    }
+762|                    stack.push(Value::from_object(crate::vm::module_object::Module::new(
+763|                        values, captured,
+764|                    )));
+765|                }
+766|                #[cfg(feature = "multi_template")]
+767|                Instruction::CallBlock(name) => {
+768|                    if parent_instructions.is_none() && !out.is_discarding() {
+769|                        ctx_ok!(self.call_block(name, state, out));
+770|                    }
+771|                }
+772|                #[cfg(feature = "macros")]
+773|                Instruction::BuildMacro(name, offset, flags) => {
+774|                    self.build_macro(&mut stack, state, *offset, name, *flags);
+775|                }
+776|                #[cfg(feature = "macros")]
+777|                Instruction::Return => break,
+778|                #[cfg(feature = "macros")]
+779|                Instruction::Enclose(name) => {
+780|                    // the first time we enclose a value, we need to create a closure
+781|                    // and store it on the context, and add it to the closure tracker
+782|                    // for cycle breaking.
+783|                    if state.ctx.closure().is_none() {
+784|                        let closure = Arc::new(Closure::default());
+785|                        state.closure_tracker.track_closure(closure.clone());
+786|                        state.ctx.reset_closure(Some(closure));
+787|                    }
+788|                    state.ctx.enclose(name);
+789|                }
+790|                #[cfg(feature = "macros")]
+791|                Instruction::GetClosure => {
+792|                    stack.push(
+793|                        state
+794|                            .ctx
+795|                            .closure()
+796|                            .map_or(Value::UNDEFINED, |x| Value::from_dyn_object(x.clone())),
+797|                    );
+798|                }
+799|            }
+800|            pc += 1;
+801|        }
+802|
+803|        Ok(stack.try_pop())
+804|    }
+805|
+806|    fn merge_kwargs(&self, values: Vec<Value>) -> Result<Value, Error> {
+807|        let mut rv = ValueMap::new();
+808|        for value in values {
+809|            ok!(self.env.undefined_behavior().assert_iterable(&value));
+810|            let iter = ok!(value
+811|                .as_object()
+812|                .filter(|x| x.repr() == ObjectRepr::Map)
+813|                .and_then(|x| x.try_iter_pairs())
+814|                .ok_or_else(|| {
+815|                    Error::new(
+816|                        ErrorKind::InvalidOperation,
+817|                        format!(
+818|                            "attempted to apply keyword arguments from non map (got {})",
+819|                            value.kind()
+820|                        ),
+821|                    )
+822|                }));
+823|            for (key, value) in iter {
+824|                rv.insert(key, value);
+825|            }
+826|        }
+827|        Ok(Kwargs::wrap(rv))
+828|    }
+829|
+830|    #[cfg(feature = "multi_template")]
+831|    fn perform_include(
+832|        &self,
+833|        name: Value,
+834|        state: &mut State<'_, 'env>,
+835|        out: &mut Output,
+836|        ignore_missing: bool,
+837|    ) -> Result<(), Error> {
+838|        let obj = name.as_object();
+839|        let choices = obj
+840|            .as_ref()
+841|            .and_then(|d| d.try_iter())
+842|            .into_iter()
+843|            .flatten()
+844|            .chain(obj.is_none().then(|| name.clone()));
+845|
+846|        let mut templates_tried = vec![];
+847|        for choice in choices {
+848|            let name = ok!(choice.as_str().ok_or_else(|| {
+849|                Error::new(
+850|                    ErrorKind::InvalidOperation,
+851|                    "template name was not a string",
+852|                )
+853|            }));
+854|            let tmpl = match state.get_template(name) {
+855|                Ok(tmpl) => tmpl,
+856|                Err(err) => {
+857|                    if err.kind() == ErrorKind::TemplateNotFound {
+858|                        templates_tried.push(choice);
+859|                    } else {
+860|                        return Err(err);
+861|                    }
+862|                    continue;
+863|                }
+864|            };
+865|
+866|            let (new_instructions, new_blocks) = ok!(tmpl.instructions_and_blocks());
+867|            let old_escape = state.auto_escape.replace(tmpl.initial_auto_escape());
+868|            let old_instructions = mem::replace(&mut state.instructions, new_instructions);
+869|            let old_blocks = mem::replace(&mut state.blocks, prepare_blocks(new_blocks));
+870|            // we need to make a copy of the loaded templates here as we want
+871|            // to forget about the templates that an include triggered by the
+872|            // time the include finishes.
+873|            let old_loaded_templates = state.loaded_templates.clone();
+874|            ok!(state.ctx.incr_depth(INCLUDE_RECURSION_COST));
+875|            let rv;
+876|            #[cfg(feature = "macros")]
+877|            {
+878|                let old_closure = state.ctx.take_closure();
+879|                rv = self.eval_state(state, out);
+880|                state.ctx.reset_closure(old_closure);
+881|            }
+882|            #[cfg(not(feature = "macros"))]
+883|            {
+884|                rv = self.eval_state(state, out);
+885|            }
+886|            state.ctx.decr_depth(INCLUDE_RECURSION_COST);
+887|            state.loaded_templates = old_loaded_templates;
+888|            state.auto_escape.set(old_escape);
+889|            state.instructions = old_instructions;
+890|            state.blocks = old_blocks;
+891|            ok!(rv.map_err(|err| {
+892|                Error::new(
+893|                    ErrorKind::BadInclude,
+894|                    format!("error in \"{}\"", tmpl.name()),
+895|                )
+896|                .with_source(err)
+897|            }));
+898|            return Ok(());
+899|        }
+900|        if !templates_tried.is_empty() && !ignore_missing {
+901|            Err(Error::new(
+902|                ErrorKind::TemplateNotFound,
+903|                if templates_tried.len() == 1 {
+904|                    format!(
+905|                        "tried to include non-existing template {:?}",
+906|                        templates_tried[0]
+907|                    )
+908|                } else {
+909|                    format!(
+910|                        "tried to include one of multiple templates, none of which existed {}",
+911|                        Value::from(templates_tried)
+912|                    )
+913|                },
+914|            ))
+915|        } else {
+916|            Ok(())
+917|        }
+918|    }
+919|
+920|    fn perform_super(
+921|        &self,
+922|        state: &mut State<'_, 'env>,
+923|        out: &mut Output,
+924|        capture: bool,
+925|    ) -> Result<Value, Error> {
+926|        let name = ok!(state.current_block.ok_or_else(|| {
+927|            Error::new(ErrorKind::InvalidOperation, "cannot super outside of block")
+928|        }));
+929|
+930|        let block_stack = state.blocks.get_mut(name).unwrap();
+931|        if !block_stack.push() {
+932|            return Err(Error::new(
+933|                ErrorKind::InvalidOperation,
+934|                "no parent block exists",
+935|            ));
+936|        }
+937|
+938|        if capture {
+939|            out.begin_capture(CaptureMode::Capture);
+940|        }
+941|
+942|        let old_instructions = mem::replace(&mut state.instructions, block_stack.instructions());
+943|        ok!(state.ctx.push_frame(Frame::default()));
+944|        let rv = self.eval_state(state, out);
+945|        state.ctx.pop_frame();
+946|        state.instructions = old_instructions;
+947|        state.blocks.get_mut(name).unwrap().pop();
+948|
+949|        ok!(rv.map_err(|err| {
+950|            Error::new(ErrorKind::EvalBlock, "error in super block").with_source(err)
+951|        }));
+952|        if capture {
+953|            Ok(out.end_capture(state.auto_escape.get()))
+954|        } else {
+955|            Ok(Value::UNDEFINED)
+956|        }
+957|    }
+958|
+959|    #[cfg(feature = "multi_template")]
+960|    fn load_blocks(
+961|        &self,
+962|        name: Value,
+963|        state: &mut State<'_, 'env>,
+964|    ) -> Result<&'env Instructions<'env>, Error> {
+965|        let Some(name) = name.as_str() else {
+966|            return Err(Error::new(
+967|                ErrorKind::InvalidOperation,
+968|                "template name was not a string",
+969|            ));
+970|        };
+971|        if state.loaded_templates.contains(&name) {
+972|            return Err(Error::new(
+973|                ErrorKind::InvalidOperation,
+974|                format!("cycle in template inheritance. {name:?} was referenced more than once"),
+975|            ));
+976|        }
+977|        let tmpl = ok!(state.get_template(name));
+978|        let (new_instructions, new_blocks) = ok!(tmpl.instructions_and_blocks());
+979|        state.loaded_templates.insert(new_instructions.name());
+980|        for (name, instr) in new_blocks.iter() {
+981|            state
+982|                .blocks
+983|                .entry(name)
+984|                .or_default()
+985|                .append_instructions(instr);
+986|        }
+987|        Ok(new_instructions)
+988|    }
+989|
+990|    #[cfg(feature = "multi_template")]
+991|    pub(crate) fn call_block(
+992|        &self,
+993|        name: &str,
+994|        state: &mut State<'_, 'env>,
+995|        out: &mut Output,
+996|    ) -> Result<Option<Value>, Error> {
+997|        if let Some((name, block_stack)) = state.blocks.get_key_value(name) {
+998|            if block_stack.len() == 1 && block_stack.instructions().is_required_block() {
+999|                return Err(Error::new(
+1000|                    ErrorKind::InvalidOperation,
+1001|                    format!("Required block '{name}' not found"),
+1002|                ));
+1003|            }
+1004|            let old_block = state.current_block.replace(name);
+1005|            let old_instructions =
+1006|                mem::replace(&mut state.instructions, block_stack.instructions());
+1007|            state.ctx.push_frame(Frame::default())?;
+1008|            let rv = self.eval_state(state, out);
+1009|            state.ctx.pop_frame();
+1010|            state.instructions = old_instructions;
+1011|            state.current_block = old_block;
+1012|            rv
+1013|        } else {
+1014|            Err(Error::new(
+1015|                ErrorKind::UnknownBlock,
+1016|                format!("block '{name}' not found"),
+1017|            ))
+1018|        }
+1019|    }
+1020|
+1021|    fn derive_auto_escape(
+1022|        &self,
+1023|        value: Value,
+1024|        initial_auto_escape: AutoEscape,
+1025|    ) -> Result<AutoEscape, Error> {
+1026|        match (value.as_str(), value == Value::from(true)) {
+1027|            (Some("html"), _) => Ok(AutoEscape::Html),
+1028|            #[cfg(feature = "json")]
+1029|            (Some("json"), _) => Ok(AutoEscape::Json),
+1030|            (Some("none"), _) | (None, false) => Ok(AutoEscape::None),
+1031|            (None, true) => Ok(if matches!(initial_auto_escape, AutoEscape::None) {
+1032|                AutoEscape::Html
+1033|            } else {
+1034|                initial_auto_escape
+1035|            }),
+1036|            _ => Err(Error::new(
+1037|                ErrorKind::InvalidOperation,
+1038|                "invalid value to autoescape tag",
+1039|            )),
+1040|        }
+1041|    }
+1042|
+1043|    fn push_loop(
+1044|        &self,
+1045|        state: &mut State<'_, 'env>,
+1046|        iterable: Value,
+1047|        flags: u8,
+1048|        pc: u32,
+1049|        current_recursion_jump: Option<(u32, bool)>,
+1050|    ) -> Result<(), Error> {
+1051|        let iter = ok!(state
+1052|            .undefined_behavior()
+1053|            .try_iter(iterable)
+1054|            .map_err(|mut err| {
+1055|                if let Some((jump_instr, _)) = current_recursion_jump {
+1056|                    // When a recursion error happens, we need to process the error at both the
+1057|                    // recursion call site and the loop definition.  This is because the error
+1058|                    // happens at the recursion call site, but the loop definition is where the
+1059|                    // recursion is defined.  This helps provide a more helpful error message.
+1060|                    // For better reporting we basically turn this around.  jump_pc - 1 is the
+1061|                    // location of FastRecurse or CallFunction.
+1062|                    process_err(&mut err, pc, state);
+1063|                    let mut call_err = Error::new(
+1064|                        ErrorKind::InvalidOperation,
+1065|                        "cannot recurse because of non-iterable value",
+1066|                    );
+1067|                    process_err(&mut call_err, jump_instr - 1, state);
+1068|                    call_err.with_source(err)
+1069|                } else {
+1070|                    err
+1071|                }
+1072|            }));
+1073|        let depth = state
+1074|            .ctx
+1075|            .current_loop()
+1076|            .filter(|x| x.object.recurse_jump_target.is_some())
+1077|            .map_or(0, |x| x.object.depth + 1);
+1078|        state.ctx.push_frame(Frame {
+1079|            current_loop: Some(LoopState::new(
+1080|                iter,
+1081|                depth,
+1082|                flags & LOOP_FLAG_WITH_LOOP_VAR != 0,
+1083|                (flags & LOOP_FLAG_RECURSIVE != 0).then_some(pc),
+1084|                current_recursion_jump,
+1085|            )),
+1086|            ..Frame::default()
+1087|        })
+1088|    }
+1089|
+1090|    fn unpack_list(&self, stack: &mut Stack, count: usize) -> Result<(), Error> {
+1091|        let top = stack.pop();
+1092|        let iter = ok!(top
+1093|            .as_object()
+1094|            .and_then(|x| x.try_iter())
+1095|            .ok_or_else(|| Error::new(ErrorKind::CannotUnpack, "value is not iterable")));
+1096|
+1097|        let mut n = 0;
+1098|        for item in iter {
+1099|            stack.push(item);
+1100|            n += 1;
+1101|        }
+1102|
+1103|        if n == count {
+1104|            stack.reverse_top(n);
+1105|            Ok(())
+1106|        } else {
+1107|            Err(Error::new(
+1108|                ErrorKind::CannotUnpack,
+1109|                format!("sequence of wrong length (expected {count}, got {n})",),
+1110|            ))
+1111|        }
+1112|    }
+1113|
+1114|    #[cfg(feature = "macros")]
+1115|    fn build_macro(
+1116|        &self,
+1117|        stack: &mut Stack,
+1118|        state: &mut State,
+1119|        offset: u32,
+1120|        name: &str,
+1121|        flags: u8,
+1122|    ) {
+1123|        use crate::{compiler::instructions::MACRO_CALLER, vm::macro_object::Macro};
+1124|
+1125|        let arg_spec = stack.pop().try_iter().unwrap().collect();
+1126|        let closure = stack.pop();
+1127|        let macro_ref_id = state.macros.len();
+1128|        Arc::make_mut(&mut state.macros).push((state.instructions, offset));
+1129|        stack.push(Value::from_object(Macro {
+1130|            name: Value::from(name),
+1131|            arg_spec,
+1132|            macro_ref_id,
+1133|            state_id: state.id,
+1134|            closure,
+1135|            caller_reference: (flags & MACRO_CALLER) != 0,
+1136|        }));
+1137|    }
+1138|}
+1139|
+1140|#[inline(never)]
+1141|#[cold]
+1142|fn process_err(err: &mut Error, pc: u32, state: &State) {
+1143|    // only attach line information if the error does not have line info yet.
+1144|    if err.line().is_none() {
+1145|        if let Some(span) = state.instructions.get_span(pc) {
+1146|            err.set_filename_and_span(state.instructions.name(), span);
+1147|        } else if let Some(lineno) = state.instructions.get_line(pc) {
+1148|            err.set_filename_and_line(state.instructions.name(), lineno);
+1149|        }
+1150|    }
+1151|    // only attach debug info if we don't have one yet and we are in debug mode.
+1152|    #[cfg(feature = "debug")]
+1153|    {
+1154|        if state.env().debug() && err.debug_info().is_none() {
+1155|            err.attach_debug_info(state.make_debug_info(pc, state.instructions));
+1156|        }
+1157|    }
+(more lines below)

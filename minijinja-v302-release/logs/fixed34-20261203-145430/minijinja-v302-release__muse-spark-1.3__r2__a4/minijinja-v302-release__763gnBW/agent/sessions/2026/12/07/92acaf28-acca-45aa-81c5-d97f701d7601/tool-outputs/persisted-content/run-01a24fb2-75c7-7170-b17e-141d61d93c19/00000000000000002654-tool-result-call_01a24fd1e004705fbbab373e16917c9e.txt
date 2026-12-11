@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/minijinja/src/vm/mod.rs`.
+(94 line(s) above)
+95|    /// Evaluates the given inputs.
+96|    ///
+97|    /// It returns both the last value left on the stack as well as the state
+98|    /// at the end of the evaluation.
+99|    pub fn eval<'template>(
+100|        &self,
+101|        instructions: &'template Instructions<'env>,
+102|        root: Value,
+103|        blocks: &'template BTreeMap<&'env str, Instructions<'env>>,
+104|        out: &mut Output,
+105|        auto_escape: AutoEscape,
+106|    ) -> Result<(Option<Value>, State<'template, 'env>), Error> {
+107|        let mut state = State::new(
+108|            Context::new_with_frame(self.env, ok!(Frame::new_checked(root))),
+109|            auto_escape,
+110|            instructions,
+111|            prepare_blocks(blocks),
+112|        );
+113|        self.eval_state(&mut state, out).map(|x| (x, state))
+114|    }
+115|
+116|    /// Evaluate a macro in a state.
+117|    #[cfg(feature = "macros")]
+118|    pub fn eval_macro(
+119|        &self,
+120|        state: &State,
+121|        macro_id: usize,
+122|        out: &mut Output,
+123|        closure: Value,
+124|        caller: Option<Value>,
+125|        args: Vec<Value>,
+126|    ) -> Result<Option<Value>, Error> {
+127|        let (instructions, pc) = &state.macros[macro_id];
+128|        let context_base = state.ctx.clone_base();
+129|        let mut ctx = Context::new_with_frame(self.env, Frame::new(context_base));
+130|        ok!(ctx.push_frame(Frame::new(closure)));
+131|        if let Some(caller) = caller {
+132|            ctx.store("caller", caller);
+133|        }
+134|        ok!(ctx.incr_depth(state.ctx.depth() + MACRO_RECURSION_COST));
+135|        self.do_eval(
+136|            &mut State {
+137|                ctx,
+138|                current_block: None,
+139|                auto_escape: std::cell::Cell::new(state.auto_escape()),
+140|                instructions,
+141|                blocks: BTreeMap::default(),
+142|                temps: state.temps.clone(),
+143|                loaded_templates: Default::default(),
+144|                #[cfg(feature = "macros")]
+145|                id: state.id,
+146|                #[cfg(feature = "macros")]
+147|                macros: state.macros.clone(),
+148|                #[cfg(feature = "macros")]
+149|                closure_tracker: state.closure_tracker.clone(),
+150|                #[cfg(feature = "fuel")]
+151|                fuel_tracker: state.fuel_tracker.clone(),
+152|            },
+153|            out,
+154|            Stack::from(args),
+155|            *pc,
+156|        )
+157|    }
+158|
+159|    /// This is the actual evaluation loop that works with a specific context.
+(more lines below)

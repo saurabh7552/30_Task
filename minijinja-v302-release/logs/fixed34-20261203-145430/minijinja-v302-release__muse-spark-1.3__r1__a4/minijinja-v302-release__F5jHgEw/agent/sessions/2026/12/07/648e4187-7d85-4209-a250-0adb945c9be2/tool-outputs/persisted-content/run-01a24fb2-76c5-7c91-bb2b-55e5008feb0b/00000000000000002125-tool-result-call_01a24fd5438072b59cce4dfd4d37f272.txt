@@ -1,0 +1,70 @@
+tool failed: no exact match found
+closest match: score 0.998, chars 25726..26643, line 783 to line 803
+snippet:
+        // special case for looking for the end of a line statements if there are no
+        // open parens, braces etc.  This can only happen with custom syntax
+        #[cfg(feature = "custom_syntax")]
+        {
+            if matches!(sentinel, BlockSentinel::LineStatement)
+                && self.paren_balance == 0
+                && self.syntax_config.line_statement_prefix().is_some()
+            {
+                let skip = rest
+                    .chars()
+                    .take_while(|&x| x.is_whitespace() && !is_nl(x))
+                    .map(|x| x.len_utf8())
+                    .sum();
+                let (was_nl, nl_skip) = skip_nl(&rest[skip..]);
+                if was_nl {
+                    self.advance(skip + nl_skip);
+                    self.stack.pop();
+                    return Ok(ControlFlow::Break((Token::BlockEnd, self.span(old_loc))));
+                }
+            }
+        }
+candidate diff:
+--- original
++++ updated
+@@
+-        // special case for looking for the end of line statements if there are no
+-        // open parens, braces etc.  This can only happen with custom syntax
+-        #[cfg(feature = "custom_syntax")]
+-        {
+-            if matches!(sentinel, BlockSentinel::LineStatement)
+-                && self.paren_balance == 0
+-                && self.syntax_config.line_statement_prefix().is_some()
+-            {
+-                let skip = rest
+-                    .chars()
+-                    .take_while(|&x| x.is_whitespace() && !is_nl(x))
+-                    .map(|x| x.len_utf8())
+-                    .sum();
+-                let (was_nl, nl_skip) = skip_nl(&rest[skip..]);
+-                if was_nl {
+-                    self.advance(skip + nl_skip);
+-                    self.stack.pop();
+-                    return Ok(ControlFlow::Break((Token::BlockEnd, self.span(old_loc))));
+-                }
+-            }
+-        }
++      // special case for looking for the end of a line statements if there are no
++        // open parens, braces etc.  This can only happen with custom syntax
++        #[cfg(feature = "custom_syntax")]
++        {
++            if matches!(sentinel, BlockSentinel::LineStatement)
++                && self.paren_balance == 0
++                && self.syntax_config.line_statement_prefix().is_some()
++            {
++                let skip = rest
++                    .chars()
++                    .take_while(|&x| x.is_whitespace() && !is_nl(x))
++                    .map(|x| x.len_utf8())
++                    .sum();
++                let (was_nl, nl_skip) = skip_nl(&rest[skip..]);
++                if was_nl {
++                    self.advance(skip + nl_skip);
++                    self.stack.pop();
++                    return Ok(ControlFlow::Break((Token::BlockEnd, self.span(old_loc))));
++                }
++            }
++        }

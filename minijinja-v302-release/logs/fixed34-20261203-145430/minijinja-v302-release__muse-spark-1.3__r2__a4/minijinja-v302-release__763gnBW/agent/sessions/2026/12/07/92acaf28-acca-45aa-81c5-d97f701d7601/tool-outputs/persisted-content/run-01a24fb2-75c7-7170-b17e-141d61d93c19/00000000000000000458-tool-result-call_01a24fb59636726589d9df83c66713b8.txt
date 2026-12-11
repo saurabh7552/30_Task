@@ -1,0 +1,556 @@
+Read text file `/workspace/repo/minijinja/src/value/mod.rs`.
+(1498 line(s) above)
+1499|    ///
+1500|    /// This is implemented for the following types with the following behaviors:
+1501|    ///
+1502|    /// * undefined or none: value returned unchanged.
+1503|    /// * string and bytes: returns a reversed version of that value
+1504|    /// * iterables: returns a reversed version of the iterable.  If the iterable is not
+1505|    ///   reversible itself, it consumes it and then reverses it.
+1506|    pub fn reverse(&self) -> Result<Value, Error> {
+1507|        match self.0 {
+1508|            ValueRepr::Undefined(_) | ValueRepr::None => Some(self.clone()),
+1509|            ValueRepr::String(ref s, _) => Some(Value::from(s.chars().rev().collect::<String>())),
+1510|            ValueRepr::SmallStr(ref s) => {
+1511|                // TODO: add small str optimization here
+1512|                Some(Value::from(s.as_str().chars().rev().collect::<String>()))
+1513|            }
+1514|            ValueRepr::Bytes(ref b) => Some(Value::from_bytes(
+1515|                b.iter().rev().copied().collect::<Vec<_>>(),
+1516|            )),
+1517|            ValueRepr::Object(ref o) => match o.enumerate() {
+1518|                Enumerator::NonEnumerable => None,
+1519|                Enumerator::Empty => Some(Value::make_iterable(|| None::<Value>.into_iter())),
+1520|                Enumerator::Seq(l) => {
+1521|                    let self_clone = o.clone();
+1522|                    Some(Value::make_iterable(move || {
+1523|                        let self_clone = self_clone.clone();
+1524|                        (0..l).rev().map(move |idx| {
+1525|                            self_clone.get_value(&Value::from(idx)).unwrap_or_default()
+1526|                        })
+1527|                    }))
+1528|                }
+1529|                Enumerator::Iter(iter) => {
+1530|                    let mut v = iter.collect::<Vec<_>>();
+1531|                    v.reverse();
+1532|                    Some(Value::make_object_iterable(v, move |v| {
+1533|                        Box::new(v.iter().cloned())
+1534|                    }))
+1535|                }
+1536|                Enumerator::KeyValueIter(iter) => {
+1537|                    let mut v = if let ObjectRepr::Map = o.repr() {
+1538|                        iter.map(|(k, _)| k).collect::<Vec<_>>()
+1539|                    } else {
+1540|                        iter.map(|(k, v)| [k, v].into()).collect::<Vec<_>>()
+1541|                    };
+1542|                    v.reverse();
+1543|                    Some(Value::make_object_iterable(v, move |v| {
+1544|                        Box::new(v.iter().cloned())
+1545|                    }))
+1546|                }
+1547|                Enumerator::RevIter(rev_iter) => {
+1548|                    let for_restart = self.clone();
+1549|                    let iter = Mutex::new(Some(rev_iter));
+1550|                    Some(Value::make_iterable(move || {
+1551|                        if let Some(iter) = iter.lock().unwrap().take() {
+1552|                            Box::new(iter) as Box<dyn Iterator<Item = Value> + Send + Sync>
+1553|                        } else {
+1554|                            match for_restart.reverse().and_then(|x| x.try_iter()) {
+1555|                                Ok(iterable) => Box::new(iterable)
+1556|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1557|                                Err(err) => Box::new(Some(Value::from(err)).into_iter())
+1558|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1559|                            }
+1560|                        }
+1561|                    }))
+1562|                }
+1563|                Enumerator::RevKeyValueIter(rev_iter) => {
+1564|                    let for_restart = self.clone();
+1565|                    let iter = Mutex::new(Some(rev_iter));
+1566|                    let repr = o.repr();
+1567|                    Some(Value::make_iterable(move || {
+1568|                        if let Some(iter) = iter.lock().unwrap().take() {
+1569|                            if let ObjectRepr::Map = repr {
+1570|                                Box::new(iter.map(|(k, _)| k))
+1571|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>
+1572|                            } else {
+1573|                                Box::new(iter.map(|(k, v)| [k, v].into()))
+1574|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>
+1575|                            }
+1576|                        } else {
+1577|                            match for_restart.reverse().and_then(|x| x.try_iter()) {
+1578|                                Ok(iterable) => Box::new(iterable)
+1579|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1580|                                Err(err) => Box::new(Some(Value::from(err)).into_iter())
+1581|                                    as Box<dyn Iterator<Item = Value> + Send + Sync>,
+1582|                            }
+1583|                        }
+1584|                    }))
+1585|                }
+1586|                Enumerator::Str(s) => Some(Value::make_iterable(move || s.iter().rev().copied())),
+1587|                Enumerator::Values(mut v) => {
+1588|                    v.reverse();
+1589|                    Some(Value::make_object_iterable(v, move |v| {
+1590|                        Box::new(v.iter().cloned())
+1591|                    }))
+1592|                }
+1593|            },
+1594|            _ => None,
+1595|        }
+1596|        .ok_or_else(|| {
+1597|            Error::new(
+1598|                ErrorKind::InvalidOperation,
+1599|                format!("cannot reverse values of type {}", self.kind()),
+1600|            )
+1601|        })
+1602|    }
+1603|
+1604|    /// Returns some reference to the boxed object if it is of type `T`, or None if it isn’t.
+1605|    ///
+1606|    /// This is basically the "reverse" of [`from_object`](Self::from_object)
+1607|    /// and [`from_dyn_object`](Self::from_dyn_object). It's also a shortcut for
+1608|    /// [`downcast_ref`](DynObject::downcast_ref) on the return value of
+1609|    /// [`as_object`](Self::as_object).
+1610|    ///
+1611|    /// # Example
+1612|    ///
+1613|    /// ```rust
+1614|    /// # use minijinja::value::{Value, Object};
+1615|    /// use std::fmt;
+1616|    ///
+1617|    /// #[derive(Debug)]
+1618|    /// struct Thing {
+1619|    ///     id: usize,
+1620|    /// }
+1621|    ///
+1622|    /// impl Object for Thing {}
+1623|    ///
+1624|    /// let x_value = Value::from_object(Thing { id: 42 });
+1625|    /// let thing = x_value.downcast_object_ref::<Thing>().unwrap();
+1626|    /// assert_eq!(thing.id, 42);
+1627|    /// ```
+1628|    pub fn downcast_object_ref<T: 'static>(&self) -> Option<&T> {
+1629|        match self.0 {
+1630|            ValueRepr::Object(ref o) => o.downcast_ref(),
+1631|            _ => None,
+1632|        }
+1633|    }
+1634|
+1635|    /// Like [`downcast_object_ref`](Self::downcast_object_ref) but returns
+1636|    /// the actual object.
+1637|    pub fn downcast_object<T: 'static>(&self) -> Option<Arc<T>> {
+1638|        match self.0 {
+1639|            ValueRepr::Object(ref o) => o.downcast(),
+1640|            _ => None,
+1641|        }
+1642|    }
+1643|
+1644|    pub(crate) fn get_item_opt(&self, key: &Value) -> Option<Value> {
+1645|        fn index(value: &Value, len: impl Fn() -> Option<usize>) -> Option<usize> {
+1646|            match value.as_i64().and_then(|v| isize::try_from(v).ok()) {
+1647|                Some(i) if i < 0 => some!(len()).checked_sub(i.unsigned_abs()),
+1648|                Some(i) => Some(i as usize),
+1649|                None => None,
+1650|            }
+1651|        }
+1652|
+1653|        match self.0 {
+1654|            ValueRepr::Object(ref dy) => match dy.repr() {
+1655|                ObjectRepr::Map | ObjectRepr::Plain => dy.get_value(key),
+1656|                ObjectRepr::Iterable => {
+1657|                    if let Some(rv) = dy.get_value(key) {
+1658|                        return Some(rv);
+1659|                    }
+1660|                    // The default behavior is to try to index into the iterable
+1661|                    // as if nth() was called.  This lets one slice an array and
+1662|                    // then index into it.
+1663|                    if let Some(idx) = index(key, || dy.enumerator_len()) {
+1664|                        if let Some(mut iter) = dy.try_iter() {
+1665|                            if let Some(rv) = iter.nth(idx) {
+1666|                                return Some(rv);
+1667|                            }
+1668|                        }
+1669|                    }
+1670|                    None
+1671|                }
+1672|                ObjectRepr::Seq => {
+1673|                    let idx = index(key, || dy.enumerator_len()).map(Value::from);
+1674|                    dy.get_value(idx.as_ref().unwrap_or(key))
+1675|                }
+1676|            },
+1677|            ValueRepr::String(ref s, _) => {
+1678|                let idx = some!(index(key, || Some(s.chars().count())));
+1679|                s.chars().nth(idx).map(Value::from)
+1680|            }
+1681|            ValueRepr::SmallStr(ref s) => {
+1682|                let idx = some!(index(key, || Some(s.as_str().chars().count())));
+1683|                s.as_str().chars().nth(idx).map(Value::from)
+1684|            }
+1685|            ValueRepr::Bytes(ref b) => {
+1686|                let idx = some!(index(key, || Some(b.len())));
+1687|                b.get(idx).copied().map(Value::from)
+1688|            }
+1689|            _ => None,
+1690|        }
+1691|    }
+1692|
+1693|    /// Calls the value directly.
+1694|    ///
+1695|    /// If the value holds a function or macro, this invokes it.  Note that in
+1696|    /// MiniJinja there is a separate namespace for methods on objects and callable
+1697|    /// items.  To call methods (which should be a rather rare occurrence) you
+1698|    /// have to use [`call_method`](Self::call_method).
+1699|    ///
+1700|    /// The `args` slice is for the arguments of the function call.  To pass
+1701|    /// keyword arguments use the [`Kwargs`] type.
+1702|    ///
+1703|    /// Usually the state is already available when it's useful to call this method,
+1704|    /// but when it's not available you can get a fresh template state straight
+1705|    /// from the [`Template`](crate::Template) via [`new_state`](crate::Template::new_state).
+1706|    ///
+1707|    /// ```
+1708|    /// # use minijinja::{Environment, value::{Value, Kwargs}};
+1709|    /// # let mut env = Environment::new();
+1710|    /// # env.add_template("foo", "").unwrap();
+1711|    /// # let tmpl = env.get_template("foo").unwrap();
+1712|    /// # let state = tmpl.new_state(); let state = &state;
+1713|    /// let func = Value::from_function(|v: i64, kwargs: Kwargs| {
+1714|    ///     v * kwargs.get::<i64>("mult").unwrap_or(1)
+1715|    /// });
+1716|    /// let rv = func.call(
+1717|    ///     state,
+1718|    ///     &[
+1719|    ///         Value::from(42),
+1720|    ///         Value::from(Kwargs::from_iter([("mult", Value::from(2))])),
+1721|    ///     ],
+1722|    /// ).unwrap();
+1723|    /// assert_eq!(rv, Value::from(84));
+1724|    /// ```
+1725|    ///
+1726|    /// With the [`args!`](crate::args) macro creating an argument slice is
+1727|    /// simplified:
+1728|    ///
+1729|    /// ```
+1730|    /// # use minijinja::{Environment, args, value::{Value, Kwargs}};
+1731|    /// # let mut env = Environment::new();
+1732|    /// # env.add_template("foo", "").unwrap();
+1733|    /// # let tmpl = env.get_template("foo").unwrap();
+1734|    /// # let state = tmpl.new_state(); let state = &state;
+1735|    /// let func = Value::from_function(|v: i64, kwargs: Kwargs| {
+1736|    ///     v * kwargs.get::<i64>("mult").unwrap_or(1)
+1737|    /// });
+1738|    /// let rv = func.call(state, args!(42, mult => 2)).unwrap();
+1739|    /// assert_eq!(rv, Value::from(84));
+1740|    /// ```
+1741|    pub fn call(&self, state: &State, args: &[Value]) -> Result<Value, Error> {
+1742|        if let ValueRepr::Object(ref dy) = self.0 {
+1743|            dy.call(state, args)
+1744|        } else {
+1745|            Err(Error::new(
+1746|                ErrorKind::InvalidOperation,
+1747|                format!("value of type {} is not callable", self.kind()),
+1748|            ))
+1749|        }
+1750|    }
+1751|
+1752|    /// Calls a method on the value.
+1753|    ///
+1754|    /// The name of the method is `name`, the arguments passed are in the `args`
+1755|    /// slice.  Method lookup first tries methods implemented by the object, then
+1756|    /// the environment's unknown method callback, and finally a callable value
+1757|    /// stored under `name` on the object.
+1758|    pub fn call_method(&self, state: &State, name: &str, args: &[Value]) -> Result<Value, Error> {
+1759|        match self._call_method(state, name, args) {
+1760|            Ok(rv) => Ok(rv),
+1761|            Err(mut err) => {
+1762|                if err.kind() == ErrorKind::UnknownMethod {
+1763|                    if let Some(ref callback) = state.env().unknown_method_callback {
+1764|                        match callback(state, self, name, args) {
+1765|                            Ok(result) => return Ok(result),
+1766|                            Err(callback_err) => {
+1767|                                // if the callback fails with the same error, we
+1768|                                // want to also attach the default detail if
+1769|                                // it's missing
+1770|                                if callback_err.kind() == ErrorKind::UnknownMethod {
+1771|                                    err = callback_err;
+1772|                                } else {
+1773|                                    return Err(callback_err);
+1774|                                }
+1775|                            }
+1776|                        }
+1777|                    }
+1778|                    // Calling values stored on objects by using method syntax is
+1779|                    // supported as a fallback.  This must happen after the unknown
+1780|                    // method callback so that type methods take precedence over
+1781|                    // same-named items, as they do in Jinja2.
+1782|                    if let Some(value) = self
+1783|                        .as_object()
+1784|                        .and_then(|object| object.get_value(&Value::from(name)))
+1785|                    {
+1786|                        return value.call(state, args);
+1787|                    }
+1788|
+1789|                    if err.detail().is_none() {
+1790|                        err.set_detail(format!("{} has no method named {}", self.kind(), name));
+1791|                    }
+1792|                }
+1793|                Err(err)
+1794|            }
+1795|        }
+1796|    }
+1797|
+1798|    fn _call_method(&self, state: &State, name: &str, args: &[Value]) -> Result<Value, Error> {
+1799|        if let Some(object) = self.as_object() {
+1800|            object.call_method(state, name, args)
+1801|        } else {
+1802|            Err(Error::from(ErrorKind::UnknownMethod))
+1803|        }
+1804|    }
+1805|
+1806|    #[cfg(feature = "builtins")]
+1807|    pub(crate) fn get_path(&self, path: &str) -> Result<Value, Error> {
+1808|        let mut rv = self.clone();
+1809|        for part in path.split('.') {
+1810|            if let Ok(num) = part.parse::<usize>() {
+1811|                rv = ok!(rv.get_item_by_index(num));
+1812|            } else {
+1813|                rv = ok!(rv.get_attr(part));
+1814|            }
+1815|        }
+1816|        Ok(rv)
+1817|    }
+1818|
+1819|    #[cfg(feature = "builtins")]
+1820|    pub(crate) fn get_path_or_default(&self, path: &str, default: &Value) -> Value {
+1821|        match self.get_path(path) {
+1822|            Err(_) => default.clone(),
+1823|            Ok(val) if val.is_undefined() => default.clone(),
+1824|            Ok(val) => val,
+1825|        }
+1826|    }
+1827|}
+1828|
+1829|impl Serialize for Value {
+1830|    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+1831|    where
+1832|        S: Serializer,
+1833|    {
+1834|        // enable round tripping of values
+1835|        if serializing_for_value() {
+1836|            let handle = LAST_VALUE_HANDLE.with(|x| {
+1837|                // we are okay with overflowing the handle here because these values only
+1838|                // live for a very short period of time and it's not likely that you run out
+1839|                // of an entire u32 worth of handles in a single serialization operation.
+1840|                let rv = x.get().wrapping_add(1);
+1841|                x.set(rv);
+1842|                rv
+1843|            });
+1844|            VALUE_HANDLES.with(|handles| handles.borrow_mut().insert(handle, self.clone()));
+1845|
+1846|            // we serialize this into a tuple struct as a form of in-band signalling
+1847|            // we can detect.  This also will fail with a somewhat acceptable error
+1848|            // for flattening operations.  See https://github.com/mitsuhiko/minijinja/issues/222
+1849|            let mut s = ok!(serializer.serialize_tuple_struct(VALUE_HANDLE_MARKER, 1));
+1850|            ok!(s.serialize_field(&handle));
+1851|            return s.end();
+1852|        }
+1853|
+1854|        match self.0 {
+1855|            ValueRepr::Bool(b) => serializer.serialize_bool(b),
+1856|            ValueRepr::U64(u) => serializer.serialize_u64(u),
+1857|            ValueRepr::I64(i) => serializer.serialize_i64(i),
+1858|            ValueRepr::F64(f) => serializer.serialize_f64(f),
+1859|            ValueRepr::None | ValueRepr::Undefined(_) | ValueRepr::Invalid(_) => {
+1860|                serializer.serialize_unit()
+1861|            }
+1862|            ValueRepr::U128(u) => serializer.serialize_u128(u.0),
+1863|            ValueRepr::I128(i) => serializer.serialize_i128(i.0),
+1864|            ValueRepr::String(ref s, _) => serializer.serialize_str(s),
+1865|            ValueRepr::SmallStr(ref s) => serializer.serialize_str(s.as_str()),
+1866|            ValueRepr::Bytes(ref b) => serializer.serialize_bytes(b),
+1867|            ValueRepr::Object(ref o) => match o.repr() {
+1868|                ObjectRepr::Plain => serializer.serialize_str(&o.to_string()),
+1869|                ObjectRepr::Seq | ObjectRepr::Iterable => {
+1870|                    use serde::ser::SerializeSeq;
+1871|                    let mut seq = ok!(serializer.serialize_seq(o.enumerator_len()));
+1872|                    if let Some(iter) = o.try_iter() {
+1873|                        for item in iter {
+1874|                            ok!(seq.serialize_element(&item));
+1875|                        }
+1876|                    }
+1877|
+1878|                    seq.end()
+1879|                }
+1880|                ObjectRepr::Map => {
+1881|                    use serde::ser::SerializeMap;
+1882|                    let mut map = ok!(serializer.serialize_map(None));
+1883|                    if let Some(iter) = o.try_iter_pairs() {
+1884|                        for (key, value) in iter {
+1885|                            ok!(map.serialize_entry(&key, &value));
+1886|                        }
+1887|                    }
+1888|
+1889|                    map.end()
+1890|                }
+1891|            },
+1892|        }
+1893|    }
+1894|}
+1895|
+1896|/// Helper to create an iterator proxy that borrows from an object.
+1897|pub(crate) fn mapped_enumerator<F, T>(obj: &Arc<T>, maker: F) -> Enumerator
+1898|where
+1899|    T: Object + 'static,
+1900|    F: for<'a> FnOnce(&'a T) -> Box<dyn Iterator<Item = Value> + Send + Sync + 'a>,
+1901|{
+1902|    struct Iter {
+1903|        iter: Box<dyn Iterator<Item = Value> + Send + Sync + 'static>,
+1904|        _object: DynObject,
+1905|    }
+1906|
+1907|    impl Iterator for Iter {
+1908|        type Item = Value;
+1909|
+1910|        fn next(&mut self) -> Option<Self::Item> {
+1911|            self.iter.next()
+1912|        }
+1913|
+1914|        fn size_hint(&self) -> (usize, Option<usize>) {
+1915|            self.iter.size_hint()
+1916|        }
+1917|    }
+1918|
+1919|    // SAFETY: this is safe because the object is kept alive by the iter
+1920|    let iter = unsafe {
+1921|        std::mem::transmute::<Box<dyn Iterator<Item = _>>, Box<dyn Iterator<Item = _> + Send + Sync>>(
+1922|            maker(obj),
+1923|        )
+1924|    };
+1925|    let _object = DynObject::new(obj.clone());
+1926|    Enumerator::Iter(Box::new(Iter { iter, _object }))
+1927|}
+1928|
+1929|/// Utility to iterate over values.
+1930|pub struct ValueIter {
+1931|    imp: ValueIterImpl,
+1932|}
+1933|
+1934|impl Iterator for ValueIter {
+1935|    type Item = Value;
+1936|
+1937|    fn next(&mut self) -> Option<Self::Item> {
+1938|        match self.imp {
+1939|            ValueIterImpl::Empty => None,
+1940|            ValueIterImpl::Chars(ref mut offset, ref mut len, ref s) => {
+1941|                (s as &str)[*offset..].chars().next().map(|c| {
+1942|                    *offset += c.len_utf8();
+1943|                    *len -= 1;
+1944|                    Value::from(c)
+1945|                })
+1946|            }
+1947|            ValueIterImpl::Dyn(ref mut iter) => iter.next(),
+1948|        }
+1949|    }
+1950|
+1951|    fn size_hint(&self) -> (usize, Option<usize>) {
+1952|        match self.imp {
+1953|            ValueIterImpl::Empty => (0, Some(0)),
+1954|            ValueIterImpl::Chars(_, len, _) => (0, Some(len)),
+1955|            ValueIterImpl::Dyn(ref iter) => iter.size_hint(),
+1956|        }
+1957|    }
+1958|}
+1959|
+1960|impl fmt::Debug for ValueIter {
+1961|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+1962|        f.debug_struct("ValueIterator").finish()
+1963|    }
+1964|}
+1965|
+1966|enum ValueIterImpl {
+1967|    Empty,
+1968|    Chars(usize, usize, Arc<str>),
+1969|    Dyn(Box<dyn Iterator<Item = Value> + Send + Sync>),
+1970|}
+1971|
+1972|impl From<Error> for Value {
+1973|    fn from(value: Error) -> Self {
+1974|        Value(ValueRepr::Invalid(Arc::new(value)))
+1975|    }
+1976|}
+1977|
+1978|#[cfg(test)]
+1979|mod tests {
+1980|    use super::*;
+1981|
+1982|    use similar_asserts::assert_eq;
+1983|
+1984|    #[test]
+1985|    fn test_dynamic_object_roundtrip() {
+1986|        use std::sync::atomic::{self, AtomicUsize};
+1987|
+1988|        #[derive(Debug, Clone)]
+1989|        struct X(Arc<AtomicUsize>);
+1990|
+1991|        impl Object for X {
+1992|            fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+1993|                match key.as_str()? {
+1994|                    "value" => Some(Value::from(self.0.load(atomic::Ordering::Relaxed))),
+1995|                    _ => None,
+1996|                }
+1997|            }
+1998|
+1999|            fn enumerate(self: &Arc<Self>) -> Enumerator {
+2000|                Enumerator::Str(&["value"])
+2001|            }
+2002|
+2003|            fn render(self: &Arc<Self>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+2004|                write!(f, "{}", self.0.load(atomic::Ordering::Relaxed))
+2005|            }
+2006|        }
+2007|
+2008|        let x = Arc::new(X(Default::default()));
+2009|        let x_value = Value::from_dyn_object(x.clone());
+2010|        x.0.fetch_add(42, atomic::Ordering::Relaxed);
+2011|        let x_clone = Value::from_serialize(&x_value);
+2012|        x.0.fetch_add(23, atomic::Ordering::Relaxed);
+2013|
+2014|        assert_eq!(x_value.to_string(), "65");
+2015|        assert_eq!(x_clone.to_string(), "65");
+2016|    }
+2017|
+2018|    #[test]
+2019|    fn test_string_char() {
+2020|        let val = Value::from('a');
+2021|        assert_eq!(char::try_from(val).unwrap(), 'a');
+2022|        let val = Value::from("a");
+2023|        assert_eq!(char::try_from(val).unwrap(), 'a');
+2024|        let val = Value::from("wat");
+2025|        assert!(char::try_from(val).is_err());
+2026|    }
+2027|
+2028|    #[test]
+2029|    #[cfg(target_pointer_width = "64")]
+2030|    fn test_sizes() {
+2031|        assert_eq!(std::mem::size_of::<Value>(), 24);
+2032|    }
+2033|
+2034|    #[test]
+2035|    fn test_cmp_number_no_exact_coercion() {
+2036|        let pow53 = 9007199254740992_i64;
+2037|        let value = Value::from(pow53 + 1);
+2038|
+2039|        assert!(Value::from(1.0) < value);
+2040|        assert!(value > Value::from(1.0));
+2041|
+2042|        let exact_float = Value::from(pow53 as f64);
+2043|        let exact_int = Value::from(pow53);
+2044|        assert_eq!(exact_float.cmp(&exact_int), Ordering::Equal);
+2045|        assert_eq!(exact_float.cmp(&value), Ordering::Less);
+2046|        assert_eq!(exact_int.cmp(&value), Ordering::Less);
+2047|
+2048|        let huge = Value::from(u128::MAX);
+2049|        assert!(Value::from(0_u128) < huge);
+2050|        assert!(Value::from(1_i64) < huge);
+2051|    }
+2052|}

@@ -1,0 +1,104 @@
+edited
+changed lines: lines 1126-1169
+--- original
++++ updated
+@@
+-    /// The delimiter configuration for the environment and the parser.
+-    ///
+-    /// Custom syntax configurations require the `custom_syntax` feature.
+-    /// Otherwise just the default syntax is available.
+-    ///
+-    /// You can  override the syntax configuration for templates by setting different
+-    /// delimiters.  The end markers can be shared, but the start markers need to be
+-    /// distinct.  It would thus not be valid to configure `{{` to be the marker for
+-    /// both variables and blocks.
+-    ///
+-    /// ```
+-    /// # use minijinja::{Environment, syntax::SyntaxConfig};
+-    /// let mut environment = Environment::new();
+-    /// environment.set_syntax(
+-    ///     SyntaxConfig::builder()
+-    ///         .block_delimiters("\\BLOCK{", "}")
+-    ///         .variable_delimiters("\\VAR{", "}")
+-    ///         .comment_delimiters("\\#{", "}")
+-    ///         .build()
+-    ///         .unwrap()
+-    /// );
+-    #[derive(Clone, Debug)]
+-    pub struct SyntaxConfig {
+-        delims: Arc<Delims>,
+-        pub(crate) aho_corasick: Option<aho_corasick::AhoCorasick>,
+-    }
+-
+-    impl Default for SyntaxConfig {
+-        fn default() -> Self {
+-            Self {
+-                delims: default_delims(),
+-                aho_corasick: None,
+-            }
+-        }
+-    }
+-
+-    impl SyntaxConfig {
+-        /// Creates a syntax builder.
+-        #[cfg_attr(docsrs, doc(cfg(feature = "custom_syntax")))]
+-        pub fn builder() -> SyntaxConfigBuilder {
+-            SyntaxConfigBuilder {
+-                delims: default_delims(),
+-            }
+-        }
++    /// The delimiter configuration for the environment and the parser.
++    ///
++    /// You can override the syntax configuration for templates by setting different
++    /// delimiters.  The end markers can be shared, but the start markers need to be
++    /// distinct.  It would thus not be valid to configure `{{` to be the marker for
++    /// both variables and blocks.
++    ///
++    /// ```
++    /// # use minijinja::{Environment, syntax::SyntaxConfig};
++    /// let mut environment = Environment::new();
++    /// environment.set_syntax(
++    ///     SyntaxConfig::builder()
++    ///         .block_delimiters("\\BLOCK{", "}")
++    ///         .variable_delimiters("\\VAR{", "}")
++    ///         .comment_delimiters("\\#{", "}")
++    ///         .build()
++    ///         .unwrap()
++    /// );
++    #[derive(Clone, Debug)]
++    pub struct SyntaxConfig {
++        delims: Arc<Delims>,
++    }
++
++    impl Default for SyntaxConfig {
++        fn default() -> Self {
++            Self {
++                delims: default_delims(),
++            }
++        }
++    }
++
++    impl SyntaxConfig {
++        /// Creates a syntax builder.
++        pub fn builder() -> SyntaxConfigBuilder {
++            SyntaxConfigBuilder {
++                delims: default_delims(),
++            }
++        }
++
++        /// Creates a builder from the current configuration.
++        ///
++        /// This can be used to change a single setting while retaining the
++        /// rest of the current configuration:
++        ///
++        /// ```
++        /// # use minijinja::Environment;
++        /// # let mut env = Environment::new();
++        /// let syntax = env.syntax().to_builder().trim_blocks(true).build().unwrap();
++        /// env.set_syntax(syntax);
++        /// ```
++        pub fn to_builder(&self) -> SyntaxConfigBuilder {
++            SyntaxConfigBuilder {
++                delims: self.delims.clone(),
++            }
++        }

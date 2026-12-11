@@ -1,0 +1,109 @@
+        Value::from(99i128),
+        Value::from(1000f32),
+    ];
+    v.sort();
+    insta::assert_debug_snapshot!(&v, @r###"
+    [
+        False,
+        True,
+        30,
+        80,
+        99,
+        100,
+        1000.0,
+    ]
+    "###);
+}
+
+#[test]
+fn test_sort_different_types() {
+    let mut v = vec![
+        Value::from(100u64),
+        Value::from("bar"),
+        Value::from(1),
+        Value::from_iter([1, 2]),
+        Value::from(80u32),
+        Value::from(30i16),
+        Value::from_iter([("a", 3)]),
+        Value::from_iter([("a", 2)]),
+        Value::from_iter([("b", 0)]),
+        Value::from_iter([("b", 3)]),
+        Value::from_iter([0, 2]),
+        Value::from(true),
+        Value::UNDEFINED,
+        Value::from("zzz"),
+        Value::from(false),
+        Value::from(-100),
+        Value::from(-50.0f64),
+        Value::from(-75.0f32),
+        Value::from(99i128),
+        Value::from(1000f32),
+        Value::from_iter([0, 1]),
+        Value::from_iter([1, 1]),
+        Value::from("foo"),
+        Value::from(()),
+        Value::from(0),
+        Value::from(-f64::INFINITY),
+        Value::from(f64::NAN),
+        Value::from(f64::INFINITY),
+    ];
+    v.sort();
+    insta::assert_debug_snapshot!(&v, @r###"
+
+    let rv = minijinja::render!(
+        "{{ [point[0], point[2], point[42]] }}",
+        point => Value::from_object(Point(1, 2, 3))
+    );
+    assert_snapshot!(rv, @"[1, 3, undefined]");
+}
+
+#[test]
+fn test_builtin_seq_objects() {
+    let rv = minijinja::render!(
+        "{{ val }}",
+        val => Value::from_object(vec![true, false]),
+    );
+    assert_snapshot!(rv, @r###"[True, False]"###);
+
+    let rv = minijinja::render!(
+        "{{ val }}",
+        val => Value::from_object(vec!["foo", "bar"]),
+    );
+    assert_snapshot!(rv, @r###"["foo", "bar"]"###);
+}
+
+#[test]
+fn test_value_object_interface() {
+    let val = Value::from_object(vec![1u32, 2, 3, 4]);
+                Enumerator::Str(&["b", "a"])
+            } else {
+                Enumerator::Str(&["a", "b"])
+            }
+        }
+    }
+
+    let t1 = Value::from_object(Thing { rev: false });
+    let t2 = Value::from_object(Thing { rev: true });
+
+    assert_snapshot!(t1.to_string(), @r###"{"a": 1, "b": 2}"###);
+    assert_snapshot!(t2.to_string(), @r###"{"b": 2, "a": 1}"###);
+    assert_eq!(t1, t2);
+}
+
+#[test]
+fn test_float_eq() {
+    let a = Value::from(2i128.pow(53));
+    let b = Value::from(2.0f64.powf(53.0));
+    assert_eq!(a, b);
+    let xa = Value::from(i64::MAX as i128);
+    assert_snapshot!(Value::from_iter(0..3).reverse().unwrap(), @"[2, 1, 0]");
+    // regular iterators (non reversible)
+    assert_snapshot!(Value::make_iterable(|| 0..3).reverse().unwrap(), @"[2, 1, 0]");
+    // strings
+    assert_snapshot!(Value::from("abc").reverse().unwrap(), @"cba");
+    // bytes
+    assert_snapshot!(Value::from_bytes(b"abc".to_vec()).reverse().unwrap(), @"[99, 98, 97]");
+    // undefined
+    assert!(Value::UNDEFINED.reverse().unwrap().is_undefined());
+    // none
+    assert!(Value::from(()).reverse().unwrap().is_none());

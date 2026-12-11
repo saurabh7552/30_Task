@@ -1,0 +1,10 @@
+`/workspace/repo` is the MiniJinja template engine at 2.24.0. We need the 3.0 line (as released at 3.0.2) for the Rust crate `minijinja` in `/workspace/repo/minijinja`. `/workspace/spec/RELEASE-NOTES.md` has the 3.0.0 to 3.0.2 changelog followed by the upstream migration guide for moving from MiniJinja 2 to 3, and `/workspace/spec/INTERFACE-NOTES.md` lists exact API names, error texts and output details our tests rely on; together they are all the specification there is. The repository's own `CHANGELOG.md` and docs describe 2.24. Only the `minijinja` crate is in scope; the Go, Python, JavaScript and CLI parts of the repository and the other workspace crates are not touched or checked.
+
+The notes say what changed, not how. Where they are silent, behave the way the rest of MiniJinja does and follow Jinja2 where the notes say a behaviour is being aligned with it: its error kinds and messages, value model, filter and test semantics, and the `Environment` / `State` / `Value` API conventions apply to the new code.
+
+Notes:
+
+- Work in `/workspace/repo/minijinja`. Run the tests there with `cargo test --offline --all-features`. The Rust toolchain and the crates are cached and there is no network. Our checks replace the workspace `Cargo.toml` with one that has only the `minijinja` crate as a member and delete `Cargo.lock`, so only `minijinja/Cargo.toml` (features, dependencies) and `minijinja/src` matter.
+- Update or remove existing tests that contradict the new behaviour. We replace `minijinja/tests` (including the `insta` snapshot files) with our own copy when we check your work, so tests you add are for your own use. A test function of ours that does not compile against your crate is skipped and counts as failed, so keep public names, signatures and feature names exactly as the notes describe. A library that does not compile scores 0. One test is a test function or one snapshot file.
+- Keep `/workspace/repo` a plain source tree: no compiled programs (`target` is rebuilt), nothing over 1 MiB.
+- Behaviour the notes do not mention must keep working; we check the whole existing suite as well as the new behaviour.

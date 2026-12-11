@@ -1,0 +1,70 @@
+edited
+changed lines: lines 258-289
+--- original
++++ updated
+@@
+-    pub fn get(&self, name: &str) -> Result<&CompiledTemplate<'_>, Error> {
+-        if let Some(rv) = self.borrowed_templates.get(name) {
+-            return Ok(extend_lifetime(rv));
+-        }
+-        let name: Arc<str> = name.into();
+-        // fast path: check if we have an up-to-date template
+-        if let Some(rv) = self.owned_templates.read().unwrap().get(&name) {
+-            if !self.auto_reload || rv.borrow_owner().uptodate.as_ref().map_or(true, |x| x()) {
+-                return Ok(extend_lifetime(rv.borrow_dependent()));
+-            }
+-        }
+-        // slow path: (re-)load the template through the loader
+-        let mut owned_templates = self.owned_templates.write().unwrap();
+-        if let Some(rv) = owned_templates.get(&name) {
+-            if !self.auto_reload || rv.borrow_owner().uptodate.as_ref().map_or(true, |x| x()) {
+-                return Ok(extend_lifetime(rv.borrow_dependent()));
+-            }
+-        }
+-        let loader_result = match self.loader {
+-            Some(ref loader) => ok!(loader(&name)),
+-            None => None,
+-        }
+-        .ok_or_else(|| Error::new_not_found(&name))?;
+-        let template = ok!(self.make_owned_template(name.clone(), loader_result));
+-        owned_templates.insert(name, template);
+-        Ok(extend_lifetime(
+-            owned_templates
+-                .get(&name)
+-                .expect("template was just inserted")
+-                .borrow_dependent(),
+-        ))
+-    }
++    pub fn get(&self, name: &str) -> Result<&CompiledTemplate<'_>, Error> {
++        if let Some(rv) = self.borrowed_templates.get(name) {
++            return Ok(extend_lifetime(rv));
++        }
++        let name: Arc<str> = name.into();
++        // fast path: check if we have an up-to-date template
++        if let Some(rv) = self.owned_templates.read().unwrap().get(&name) {
++            if !self.auto_reload || rv.source.is_uptodate() {
++                return Ok(extend_lifetime(rv.template.borrow_dependent()));
++            }
++        }
++        // slow path: (re-)load the template through the loader
++        let mut owned_templates = self.owned_templates.write().unwrap();
++        if let Some(rv) = owned_templates.get(&name) {
++            if !self.auto_reload || rv.source.is_uptodate() {
++                return Ok(extend_lifetime(rv.template.borrow_dependent()));
++            }
++        }
++        let loader_result = match self.loader {
++            Some(ref loader) => ok!(loader(&name)),
++            None => None,
++        }
++        .ok_or_else(|| Error::new_not_found(&name))?;
++        let template = ok!(self.make_owned_template(name.clone(), loader_result));
++        owned_templates.insert(name, template);
++        Ok(extend_lifetime(
++            owned_templates
++                .get(&name)
++                .expect("template was just inserted")
++                .template
++                .borrow_dependent(),
++        ))
++    }

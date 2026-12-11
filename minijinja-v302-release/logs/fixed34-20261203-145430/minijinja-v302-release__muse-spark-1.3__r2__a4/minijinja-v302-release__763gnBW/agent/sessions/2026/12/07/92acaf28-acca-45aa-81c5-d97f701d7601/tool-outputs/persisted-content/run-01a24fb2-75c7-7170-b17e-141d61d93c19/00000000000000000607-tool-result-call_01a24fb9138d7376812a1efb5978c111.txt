@@ -1,0 +1,443 @@
+Read text file `/workspace/repo/minijinja/src/value/argtypes.rs`.
+(399 line(s) above)
+400|        }
+401|
+402|        impl<'a> ArgType<'a> for $ty {
+403|            type Output = Self;
+404|            fn from_value(value: Option<&Value>) -> Result<Self, Error> {
+405|                match value {
+406|                    Some(value) => TryFrom::try_from(value.clone()),
+407|                    None => Err(Error::from(ErrorKind::MissingArgument))
+408|                }
+409|            }
+410|
+411|            fn from_value_owned(value: Value) -> Result<Self, Error> {
+412|                TryFrom::try_from(value)
+413|            }
+414|        }
+415|    }
+416|}
+417|
+418|macro_rules! primitive_int_try_from {
+419|    ($ty:ident) => {
+420|        primitive_try_from!($ty, {
+421|            ValueRepr::Bool(val) => val as usize,
+422|            ValueRepr::I64(val) => val,
+423|            ValueRepr::U64(val) => val,
+424|            // for the intention here see Key::from_borrowed_value
+425|            ValueRepr::F64(val) if (val as i64 as f64 == val) => val as i64,
+426|            ValueRepr::I128(val) => val.0,
+427|            ValueRepr::U128(val) => val.0,
+428|        });
+429|    }
+430|}
+431|
+432|primitive_int_try_from!(u8);
+433|primitive_int_try_from!(u16);
+434|primitive_int_try_from!(u32);
+435|primitive_int_try_from!(u64);
+436|primitive_int_try_from!(u128);
+437|primitive_int_try_from!(i8);
+438|primitive_int_try_from!(i16);
+439|primitive_int_try_from!(i32);
+440|primitive_int_try_from!(i64);
+441|primitive_int_try_from!(i128);
+442|primitive_int_try_from!(usize);
+443|primitive_int_try_from!(isize);
+444|
+445|primitive_try_from!(bool, {
+446|    ValueRepr::Bool(val) => val,
+447|});
+448|primitive_try_from!(char, {
+449|    ValueRepr::String(ref val, _) => {
+450|        let mut char_iter = val.chars();
+451|        ok!(char_iter.next().filter(|_| char_iter.next().is_none()).ok_or_else(|| {
+452|            unsupported_conversion(ValueKind::String, "non single character string")
+453|        }))
+454|    },
+455|    ValueRepr::SmallStr(ref val) => {
+456|        let mut char_iter = val.as_str().chars();
+457|        ok!(char_iter.next().filter(|_| char_iter.next().is_none()).ok_or_else(|| {
+458|            unsupported_conversion(ValueKind::String, "non single character string")
+459|        }))
+460|    },
+461|});
+462|primitive_try_from!(f32, {
+463|    ValueRepr::U64(val) => val as f32,
+464|    ValueRepr::I64(val) => val as f32,
+465|    ValueRepr::U128(val) => val.0 as f32,
+466|    ValueRepr::I128(val) => val.0 as f32,
+467|    ValueRepr::F64(val) => val as f32,
+468|});
+469|primitive_try_from!(f64, {
+470|    ValueRepr::U64(val) => val as f64,
+471|    ValueRepr::I64(val) => val as f64,
+472|    ValueRepr::U128(val) => val.0 as f64,
+473|    ValueRepr::I128(val) => val.0 as f64,
+474|    ValueRepr::F64(val) => val,
+475|});
+476|
+477|impl<'a> ArgType<'a> for &str {
+478|    type Output = &'a str;
+479|
+480|    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+481|        match value {
+482|            Some(value) => value
+483|                .as_str()
+484|                .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "value is not a string")),
+485|            None => Err(Error::from(ErrorKind::MissingArgument)),
+486|        }
+487|    }
+488|}
+489|
+490|impl TryFrom<Value> for Arc<str> {
+491|    type Error = Error;
+492|
+493|    fn try_from(value: Value) -> Result<Self, Self::Error> {
+494|        match value.0 {
+495|            ValueRepr::String(x, _) => Ok(x),
+496|            ValueRepr::SmallStr(x) => Ok(Arc::from(x.as_str())),
+497|            ValueRepr::Bytes(ref x) => Ok(Arc::from(String::from_utf8_lossy(x))),
+498|            _ => Err(Error::new(
+499|                ErrorKind::InvalidOperation,
+500|                "value is not a string",
+501|            )),
+502|        }
+503|    }
+504|}
+505|
+506|impl<'a> ArgType<'a> for Arc<str> {
+507|    type Output = Arc<str>;
+508|
+509|    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+510|        match value {
+511|            Some(value) => TryFrom::try_from(value.clone()),
+512|            None => Err(Error::from(ErrorKind::MissingArgument)),
+513|        }
+514|    }
+515|}
+516|
+517|impl<'a> ArgType<'a> for &[u8] {
+518|    type Output = &'a [u8];
+519|
+520|    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+521|        match value {
+522|            Some(value) => value
+523|                .as_bytes()
+524|                .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "value is not in bytes")),
+525|            None => Err(Error::from(ErrorKind::MissingArgument)),
+526|        }
+527|    }
+528|}
+529|
+530|impl<'a, T: ArgType<'a>> ArgType<'a> for Option<T> {
+531|    type Output = Option<T::Output>;
+532|
+533|    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+534|        match value {
+535|            Some(value) => {
+536|                if value.is_undefined() || value.is_none() {
+537|                    Ok(None)
+538|                } else {
+539|                    T::from_value(Some(value)).map(Some)
+540|                }
+541|            }
+542|            None => Ok(None),
+543|        }
+544|    }
+545|
+546|    fn from_value_owned(value: Value) -> Result<Self::Output, Error> {
+547|        if value.is_undefined() || value.is_none() {
+548|            Ok(None)
+549|        } else {
+550|            T::from_value_owned(value).map(Some)
+551|        }
+552|    }
+553|}
+554|
+555|fn value_to_string_cow(value: &Value) -> Result<Cow<'_, str>, Error> {
+556|    Ok(match value.0 {
+557|        ValueRepr::String(ref s, _) => Cow::Borrowed(s as &str),
+558|        ValueRepr::SmallStr(ref s) => Cow::Borrowed(s.as_str()),
+559|        ValueRepr::U64(v) => Cow::Owned(v.to_string()),
+560|        ValueRepr::I64(v) => Cow::Owned(v.to_string()),
+561|        ValueRepr::Bool(v) => Cow::Borrowed(if v { "True" } else { "False" }),
+562|        _ => {
+563|            if value.is_kwargs() {
+564|                return Err(Error::new(
+565|                    ErrorKind::InvalidOperation,
+566|                    "cannot convert kwargs to string",
+567|                ));
+568|            }
+569|            Cow::Owned(value.to_string())
+570|        }
+571|    })
+572|}
+573|
+574|/// A string coerced from a value together with its safety provenance.
+575|///
+576|/// `StringInput` can be used as an argument to filters and functions when a
+577|/// string transformation needs to account for whether the input value was
+578|/// marked safe.  Unlike [`String`] and [`Cow<str>`], it retains that information
+579|/// during argument conversion.
+580|///
+581|/// It intentionally does not dereference to `str`, since doing so would make it
+582|/// easy to apply a string transformation and accidentally discard the safety
+583|/// provenance.
+584|///
+585|/// ```
+586|/// # use minijinja::{Environment, Value};
+587|/// use minijinja::value::StringInput;
+588|///
+589|/// fn shout(value: StringInput<'_>) -> Value {
+590|///     let output = value.as_str().to_uppercase();
+591|///     value.preserve_safety(output)
+592|/// }
+593|///
+594|/// # let mut env = Environment::new();
+595|/// env.add_filter("shout", shout);
+596|/// ```
+597|#[derive(Debug)]
+598|pub struct StringInput<'a> {
+599|    value: Cow<'a, str>,
+600|    safe: bool,
+601|}
+602|
+603|impl<'a> StringInput<'a> {
+604|    /// Coerces a value into a string while retaining its safety provenance.
+605|    ///
+606|    /// This applies the state's undefined behavior in the same way as automatic
+607|    /// string argument conversion.
+608|    pub fn new(state: &State, value: &'a Value) -> Result<Self, Error> {
+609|        ok!(state.undefined_behavior().assert_value_not_undefined(value));
+610|        Self::from_value(value)
+611|    }
+612|
+613|    fn from_value(value: &'a Value) -> Result<Self, Error> {
+614|        Ok(StringInput {
+615|            value: ok!(value_to_string_cow(value)),
+616|            safe: value.is_safe(),
+617|        })
+618|    }
+619|
+620|    /// Returns the coerced string.
+621|    pub fn as_str(&self) -> &str {
+622|        &self.value
+623|    }
+624|
+625|    /// Returns `true` if the original value was marked safe.
+626|    pub fn is_safe(&self) -> bool {
+627|        self.safe
+628|    }
+629|
+630|    /// Formats the string for insertion into a safe result.
+631|    ///
+632|    /// Safe inputs are returned unchanged.  Other inputs are escaped in the
+633|    /// same way as the [`escape`](crate::filters::escape) filter.
+634|    pub fn format(&self, state: &State) -> Result<Cow<'_, str>, Error> {
+635|        if self.safe {
+636|            Ok(Cow::Borrowed(self.as_str()))
+637|        } else {
+638|            Ok(Cow::Owned(
+639|                crate::filters::escape(state, &Value::from(self.as_str()))?
+640|                    .as_str()
+641|                    .unwrap()
+642|                    .to_string(),
+643|            ))
+644|        }
+645|    }
+646|
+647|    /// Wraps a derived string while preserving the input's safety.
+648|    ///
+649|    /// This should only be used when the output is derived entirely from this
+650|    /// input and does not introduce other potentially unsafe content.
+651|    pub fn preserve_safety(&self, value: String) -> Value {
+652|        if self.safe {
+653|            Value::from_safe_string(value)
+654|        } else {
+655|            Value::from(value)
+656|        }
+657|    }
+658|}
+659|
+660|impl<'a> ArgType<'a> for StringInput<'_> {
+661|    type Output = StringInput<'a>;
+662|
+663|    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+664|        match value {
+665|            Some(value) => StringInput::from_value(value),
+666|            None => Err(Error::from(ErrorKind::MissingArgument)),
+667|        }
+668|    }
+669|
+670|    fn from_state_and_value(
+671|        state: Option<&'a State>,
+672|        value: Option<&'a Value>,
+673|    ) -> Result<(Self::Output, usize), Error> {
+674|        let value = value.ok_or_else(|| Error::from(ErrorKind::MissingArgument))?;
+675|        if let Some(state) = state {
+676|            ok!(state.undefined_behavior().assert_value_not_undefined(value));
+677|        }
+678|        Ok((ok!(StringInput::from_value(value)), 1))
+679|    }
+680|}
+681|
+682|impl<'a> ArgType<'a> for Cow<'_, str> {
+683|    type Output = Cow<'a, str>;
+684|
+685|    #[inline(always)]
+686|    fn from_value(value: Option<&'a Value>) -> Result<Cow<'a, str>, Error> {
+687|        match value {
+688|            Some(value) => value_to_string_cow(value),
+689|            None => Err(Error::from(ErrorKind::MissingArgument)),
+690|        }
+691|    }
+692|
+693|    fn from_state_and_value(
+694|        state: Option<&'a State>,
+695|        value: Option<&'a Value>,
+696|    ) -> Result<(Self::Output, usize), Error> {
+697|        if let (Some(state), Some(value)) = (state, value) {
+698|            ok!(state.undefined_behavior().assert_value_not_undefined(value));
+699|        }
+700|        Ok((ok!(Self::from_value(value)), 1))
+701|    }
+702|}
+703|
+704|impl<'a> ArgType<'a> for &Value {
+705|    type Output = &'a Value;
+706|
+707|    #[inline(always)]
+708|    fn from_value(value: Option<&'a Value>) -> Result<&'a Value, Error> {
+709|        match value {
+710|            Some(value) => Ok(value),
+711|            None => Err(Error::from(ErrorKind::MissingArgument)),
+712|        }
+713|    }
+714|}
+715|
+716|impl<'a> ArgType<'a> for &[Value] {
+717|    type Output = &'a [Value];
+718|
+719|    #[inline(always)]
+720|    fn from_value(value: Option<&'a Value>) -> Result<&'a [Value], Error> {
+721|        match value {
+722|            Some(value) => Ok(std::slice::from_ref(value)),
+723|            None => Err(Error::from(ErrorKind::MissingArgument)),
+724|        }
+725|    }
+726|
+727|    fn from_state_and_values(
+728|        _state: Option<&'a State>,
+729|        values: &'a [Value],
+730|        offset: usize,
+731|    ) -> Result<(&'a [Value], usize), Error> {
+732|        let args = values.get(offset..).unwrap_or_default();
+733|        Ok((args, args.len()))
+734|    }
+735|}
+736|
+737|impl<'a, T: Object + 'static> ArgType<'a> for &T {
+738|    type Output = &'a T;
+739|
+740|    #[inline(always)]
+741|    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+742|        match value {
+743|            Some(value) => value
+744|                .downcast_object_ref()
+745|                .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "expected object")),
+746|            None => Err(Error::from(ErrorKind::MissingArgument)),
+747|        }
+748|    }
+749|}
+750|
+751|impl<'a, T: Object + 'static> ArgType<'a> for Arc<T> {
+752|    type Output = Arc<T>;
+753|
+754|    #[inline(always)]
+755|    fn from_value(value: Option<&'a Value>) -> Result<Self::Output, Error> {
+756|        match value {
+757|            Some(value) => value
+758|                .downcast_object()
+759|                .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "expected object")),
+760|            None => Err(Error::from(ErrorKind::MissingArgument)),
+761|        }
+762|    }
+763|}
+764|
+765|/// Utility type to capture remaining arguments.
+766|///
+767|/// In some cases you might want to have a variadic function.  In that case
+768|/// you can define the last argument to a [`Function`](crate::functions::Function)
+769|/// this way.  The `Rest<T>` type will collect all the remaining arguments
+770|/// here.  It's implemented for all [`ArgType`]s.  The type itself deref's
+771|/// into the inner vector.
+772|///
+773|/// ```
+774|/// # use minijinja::Environment;
+775|/// # let mut env = Environment::new();
+776|/// use minijinja::State;
+777|/// use minijinja::value::Rest;
+778|///
+779|/// fn sum(_state: &State, values: Rest<i64>) -> i64 {
+780|///     values.iter().sum()
+781|/// }
+782|/// ```
+783|#[derive(Debug)]
+784|pub struct Rest<T>(pub Vec<T>);
+785|
+786|impl<T> Deref for Rest<T> {
+787|    type Target = Vec<T>;
+788|
+789|    fn deref(&self) -> &Self::Target {
+790|        &self.0
+791|    }
+792|}
+793|
+794|impl<T> DerefMut for Rest<T> {
+795|    fn deref_mut(&mut self) -> &mut Self::Target {
+796|        &mut self.0
+797|    }
+798|}
+799|
+800|impl<'a, T: ArgType<'a, Output = T>> ArgType<'a> for Rest<T> {
+801|    type Output = Self;
+802|
+803|    fn from_value(value: Option<&'a Value>) -> Result<Self, Error> {
+804|        Ok(Rest(ok!(value
+805|            .iter()
+806|            .map(|v| T::from_value(Some(v)))
+807|            .collect::<Result<_, _>>())))
+808|    }
+809|
+810|    fn from_state_and_values(
+811|        state: Option<&'a State>,
+812|        values: &'a [Value],
+813|        offset: usize,
+814|    ) -> Result<(Self, usize), Error> {
+815|        let args = values.get(offset..).unwrap_or_default();
+816|        Ok((
+817|            Rest(ok!(args
+818|                .iter()
+819|                .map(|v| T::from_state_and_value(state, Some(v)).map(|x| x.0))
+820|                .collect::<Result<_, _>>())),
+821|            args.len(),
+822|        ))
+823|    }
+824|}
+825|
+826|/// Utility to accept keyword arguments.
+827|///
+828|/// Keyword arguments are represented as regular values as the last argument
+829|/// in an argument list.  This can be quite complex to use manually so this
+830|/// type is added as a utility.  You can use [`get`](Self::get) to fetch a
+831|/// single keyword argument and then use [`assert_all_used`](Self::assert_all_used)
+832|/// to make sure extra arguments create an error.
+833|///
+834|/// Here an example of a function modifying values in different ways.
+835|///
+836|/// ```
+837|/// use minijinja::value::{Value, Kwargs};
+838|/// use minijinja::Error;
+839|///
+(more lines below)

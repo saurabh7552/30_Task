@@ -1,0 +1,202 @@
+edited
+changed lines: lines 200-276
+--- original
++++ updated
+@@
+-pub trait Function<Rv, Args: for<'a> FunctionArgs<'a>>: Send + Sync + 'static {
+-    /// Calls a function with the given arguments.
+-    #[doc(hidden)]
+-    fn invoke(&self, args: <Args as FunctionArgs<'_>>::Output, _: SealedMarker) -> Rv;
+-}
+-
+-// This is necessary to avoid a bug in the trait solver. See
+-// https://github.com/mitsuhiko/minijinja/pull/787 for more details.
+-trait FunctionHelper<Rv, Args> {
+-    fn invoke_nested(&self, args: Args) -> Rv;
+-}
+-
+-macro_rules! tuple_impls {
+-    ( $( $name:ident )* ) => {
+-        impl<Func, Rv, $($name),*> FunctionHelper<Rv, ($($name,)*)> for Func
+-        where
+-            Func: Fn($($name),*) -> Rv
+-        {
+-            fn invoke_nested(&self, args: ($($name,)*)) -> Rv {
+-                #[allow(non_snake_case)]
+-                let ($($name,)*) = args;
+-                (self)($($name,)*)
+-            }
+-        }
+-
+-        impl<Func, Rv, $($name),*> Function<Rv, ($($name,)*)> for Func
+-        where
+-            Func: Send + Sync + 'static,
+-            // the crazy bounds here exist to enable borrowing in closures
+-            Func: Fn($($name),*) -> Rv + for<'a> FunctionHelper<Rv, ($(<$name as ArgType<'a>>::Output,)*)>,
+-            Rv: FunctionResult,
+-            $($name: for<'a> ArgType<'a>,)*
+-        {
+-            // Need to allow this lint for the one-element tuple case.
+-            #[allow(clippy::needless_lifetimes)]
+-            fn invoke<'a>(&self, args: ($(<$name as ArgType<'a>>::Output,)*), _: SealedMarker) -> Rv {
+-                self.invoke_nested(args)
+-            }
+-        }
+-    };
+-}
+-
+-tuple_impls! {}
+-tuple_impls! { A }
+-tuple_impls! { A B }
+-tuple_impls! { A B C }
+-tuple_impls! { A B C D }
+-tuple_impls! { A B C D E }
+-
+-impl BoxedFunction {
+-    /// Creates a new boxed filter.
+-    pub fn new<F, Rv, Args>(f: F) -> BoxedFunction
+-    where
+-        F: Function<Rv, Args>,
+-        Rv: FunctionResult,
+-        Args: for<'a> FunctionArgs<'a>,
+-    {
+-        BoxedFunction(
+-            Arc::new(move |state, args| -> Result<Value, Error> {
+-                f.invoke(ok!(Args::from_values(Some(state), args)), SealedMarker)
+-                    .into_result()
+-            }),
+-            #[cfg(feature = "debug")]
+-            std::any::type_name::<F>(),
+-        )
+-    }
+-
+-    /// Invokes the function.
+-    pub fn invoke(&self, state: &State, args: &[Value]) -> Result<Value, Error> {
+-        (self.0)(state, args)
+-    }
+-
+-    /// Creates a value from a boxed function.
+-    pub fn to_value(&self) -> Value {
+-        Value::from_object(self.clone())
+-    }
+-}
++pub trait Function<Rv, Args: for<'a> FunctionArgs<'a>>: Send + Sync + 'static {
++    /// Calls a function with the given arguments.
++    #[doc(hidden)]
++    fn invoke(&self, state: &mut State, args: <Args as FunctionArgs<'_>>::Output, _: SealedMarker) -> Rv;
++}
++
++// This is necessary to avoid a bug in the trait solver. See
++// https://github.com/mitsuhiko/minijinja/pull/787 for more details.
++trait FunctionHelper<Rv, Args> {
++    fn invoke_nested(&self, args: Args) -> Rv;
++}
++
++// Helper for functions that take `&mut State` as first parameter.
++trait FunctionHelperMut<Rv, Args> {
++    fn invoke_nested(&self, state: &mut State, args: Args) -> Rv;
++}
++
++macro_rules! tuple_impls {
++    ( $( $name:ident )* ) => {
++        impl<Func, Rv, $($name),*> FunctionHelper<Rv, ($($name,)*)> for Func
++        where
++            Func: Fn($($name),*) -> Rv
++        {
++            fn invoke_nested(&self, args: ($($name,)*)) -> Rv {
++                #[allow(non_snake_case)]
++                let ($($name,)*) = args;
++                (self)($($name,)*)
++            }
++        }
++
++        impl<Func, Rv, $($name),*> Function<Rv, ($($name,)*)> for Func
++        where
++            Func: Send + Sync + 'static,
++            // the crazy bounds here exist to enable borrowing in closures
++            Func: Fn($($name),*) -> Rv + for<'a> FunctionHelper<Rv, ($(<$name as ArgType<'a>>::Output,)*)>,
++            Rv: FunctionResult,
++            $($name: for<'a> ArgType<'a>,)*
++        {
++            // Need to allow this lint for the one-element tuple case.
++            #[allow(clippy::needless_lifetimes)]
++            fn invoke<'a>(&self, _state: &mut State, args: ($(<$name as ArgType<'a>>::Output,)*), _: SealedMarker) -> Rv {
++                self.invoke_nested(args)
++            }
++        }
++    };
++}
++
++tuple_impls! {}
++tuple_impls! { A }
++tuple_impls! { A B }
++tuple_impls! { A B C }
++tuple_impls! { A B C D }
++tuple_impls! { A B C D E }
++
++macro_rules! tuple_impls_mut {
++    ( $( $name:ident )* ) => {
++        impl<Func, Rv, $($name),*> FunctionHelperMut<Rv, ($($name,)*)> for Func
++        where
++            Func: Fn(&mut State, $($name),*) -> Rv
++        {
++            fn invoke_nested(&self, state: &mut State, args: ($($name,)*)) -> Rv {
++                #[allow(non_snake_case)]
++                let ($($name,)*) = args;
++                (self)(state, $($name,)*)
++            }
++        }
++
++        impl<Func, Rv, $($name),*> Function<Rv, (crate::value::MutStateArg, $($name,)*)> for Func
++        where
++            Func: Send + Sync + 'static,
++            // the crazy bounds here exist to enable borrowing in closures
++            Func: Fn(&mut State, $($name),*) -> Rv + for<'a> FunctionHelperMut<Rv, ($(<$name as ArgType<'a>>::Output,)*)>,
++            Rv: FunctionResult,
++            $($name: for<'a> ArgType<'a>,)*
++        {
++            // Need to allow this lint for the one-element tuple case.
++            #[allow(clippy::needless_lifetimes)]
++            fn invoke<'a>(&self, state: &mut State, args: (crate::value::MutStateArg, $(<$name as ArgType<'a>>::Output,)*), _: SealedMarker) -> Rv {
++                let (_, $($name,)*) = args;
++                self.invoke_nested(state, ($($name,)*))
++            }
++        }
++    };
++}
++
++tuple_impls_mut! {}
++tuple_impls_mut! { A }
++tuple_impls_mut! { A B }
++tuple_impls_mut! { A B C }
++tuple_impls_mut! { A B C D }
++tuple_impls_mut! { A B C D E }
++
++impl BoxedFunction {
++    /// Creates a new boxed filter.
++    pub fn new<F, Rv, Args>(f: F) -> BoxedFunction
++    where
++        F: Function<Rv, Args>,
++        Rv: FunctionResult,
++        Args: for<'a> FunctionArgs<'a>,
++    {
++        BoxedFunction(
++            Arc::new(move |state: &mut State, args: &[Value]| -> Result<Value, Error> {
++                f.invoke(state, ok!(Args::from_values_mut(state, args)), SealedMarker)
++                    .into_result()
++            }),
++            #[cfg(feature = "debug")]
++            std::any::type_name::<F>(),
++        )
++    }
++
++    /// Invokes the function.
++    pub fn invoke(&self, state: &mut State, args: &[Value]) -> Result<Value, Error> {
++        (self.0)(state, args)
++    }
++
++    /// Creates a value from a boxed function.
++    pub fn to_value(&self) -> Value {
++        Value::from_object(self.clone())
++    }
++}

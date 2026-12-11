@@ -1,0 +1,31 @@
+430:    pub(crate) fn make_debug_info(
+431-        &self,
+432-        pc: u32,
+433-        instructions: &Instructions<'_>,
+434-    ) -> crate::debug::DebugInfo {
+435-        crate::debug::DebugInfo {
+436-            template_source: Some(instructions.source().to_string()),
+437-            referenced_locals: instructions
+438-                .get_referenced_names(pc)
+439-                .into_iter()
+440-                .filter_map(|n| Some((n.to_string(), some!(self.lookup(n)))))
+441-                .collect(),
+442-        }
+443-    }
+444-}
+445-
+446-impl<'a> ArgType<'a> for &State<'_, '_> {
+447-    type Output = &'a State<'a, 'a>;
+448-
+449-    fn from_value(_value: Option<&'a Value>) -> Result<Self::Output, Error> {
+450-        Err(Error::new(
+451-            ErrorKind::InvalidOperation,
+452-            "cannot use state type in this position",
+453-        ))
+454-    }
+455-
+456-    fn from_state_and_value(
+457-        state: Option<&'a State>,
+458-        _value: Option<&'a Value>,
+459-    ) -> Result<(Self::Output, usize), Error> {
+460-        match state {

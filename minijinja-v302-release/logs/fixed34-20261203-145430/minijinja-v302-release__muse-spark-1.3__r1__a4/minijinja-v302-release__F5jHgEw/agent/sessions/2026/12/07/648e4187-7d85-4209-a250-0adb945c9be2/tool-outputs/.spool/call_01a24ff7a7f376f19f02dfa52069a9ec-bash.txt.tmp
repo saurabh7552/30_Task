@@ -1,0 +1,41 @@
+118:pub struct CodeGenerator<'source> {
+119-    instructions: Instructions<'source>,
+120-    blocks: BTreeMap<&'source str, Instructions<'source>>,
+121-    pending_block: Vec<PendingBlock>,
+122-    current_line: u16,
+123-    span_stack: Vec<Span>,
+124-    filter_local_ids: BTreeMap<&'source str, LocalId>,
+125-    test_local_ids: BTreeMap<&'source str, LocalId>,
+126-    raw_template_bytes: usize,
+127-}
+128-
+129-impl<'source> CodeGenerator<'source> {
+130-    /// Creates a new code generator.
+131:    pub fn new(file: &'source str, source: &'source str) -> CodeGenerator<'source> {
+132-        CodeGenerator {
+133-            instructions: Instructions::new(file, source),
+134-            blocks: BTreeMap::new(),
+135-            pending_block: take_pending_block_buffer(),
+136-            current_line: 0,
+137-            span_stack: take_span_stack_buffer(),
+138-            filter_local_ids: BTreeMap::new(),
+139-            test_local_ids: BTreeMap::new(),
+140-            raw_template_bytes: 0,
+141-        }
+142-    }
+143-
+--
+196:    fn finish_subgenerator(&mut self, sub: CodeGenerator<'source>) -> Instructions<'source> {
+197-        self.current_line = sub.current_line;
+198-        let (instructions, blocks) = sub.finish();
+199-        self.blocks.extend(blocks);
+200-        instructions
+201-    }
+202-
+203-    /// Starts a for loop
+204-    pub fn start_for_loop(&mut self, with_loop_var: bool, recursive: bool) {
+205-        let mut flags = 0;
+206-        if with_loop_var {
+207-            flags |= LOOP_FLAG_WITH_LOOP_VAR;
+208-        }
+src/compiler/codegen.rs:133:            instructions: Instructions::new(file, source),

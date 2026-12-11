@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/minijinja/src/syntax.rs`.
+(933 line(s) above)
+934|#[cfg(feature = "custom_syntax")]
+935|mod imp {
+936|    use crate::compiler::lexer::StartMarker;
+937|    use crate::error::{Error, ErrorKind};
+938|    use aho_corasick::{AhoCorasick, PatternID};
+939|    use std::borrow::Cow;
+940|    use std::sync::{Arc, OnceLock};
+941|
+942|    #[derive(Debug, PartialEq, Clone)]
+943|    pub(crate) struct Delims {
+944|        block_start: Cow<'static, str>,
+945|        block_end: Cow<'static, str>,
+946|        variable_start: Cow<'static, str>,
+947|        variable_end: Cow<'static, str>,
+948|        comment_start: Cow<'static, str>,
+949|        comment_end: Cow<'static, str>,
+950|        line_statement_prefix: Cow<'static, str>,
+951|        line_comment_prefix: Cow<'static, str>,
+952|    }
+953|
+954|    const DEFAULT_DELIMS: Delims = Delims {
+955|        block_start: Cow::Borrowed("{%"),
+956|        block_end: Cow::Borrowed("%}"),
+957|        variable_start: Cow::Borrowed("{{"),
+958|        variable_end: Cow::Borrowed("}}"),
+959|        comment_start: Cow::Borrowed("{#"),
+960|        comment_end: Cow::Borrowed("#}"),
+961|        line_statement_prefix: Cow::Borrowed(""),
+962|        line_comment_prefix: Cow::Borrowed(""),
+963|    };
+964|
+965|    fn default_delims() -> Arc<Delims> {
+966|        static DEFAULT_DELIMS_ARC: OnceLock<Arc<Delims>> = OnceLock::new();
+967|        DEFAULT_DELIMS_ARC
+968|            .get_or_init(|| Arc::new(DEFAULT_DELIMS))
+969|            .clone()
+970|    }
+971|
+972|    impl Delims {
+973|        fn validated_start_delims(&self) -> Result<Vec<&str>, Error> {
+974|            let mut delims = Vec::with_capacity(5);
+975|            for (delim, required) in [
+976|                (&self.variable_start, true),
+977|                (&self.block_start, true),
+978|                (&self.comment_start, true),
+979|                (&self.line_statement_prefix, false),
+980|                (&self.line_comment_prefix, false),
+981|            ] {
+982|                let delim = delim as &str;
+983|                if delim.is_empty() {
+984|                    if required {
+985|                        return Err(ErrorKind::InvalidDelimiter.into());
+986|                    }
+987|                } else if delims.contains(&delim) {
+988|                    return Err(ErrorKind::InvalidDelimiter.into());
+989|                } else {
+990|                    delims.push(delim);
+991|                }
+992|            }
+993|
+994|            Ok(delims)
+995|        }
+996|    }
+997|
+998|    /// Builder helper to reconfigure the syntax.
+(more lines below)

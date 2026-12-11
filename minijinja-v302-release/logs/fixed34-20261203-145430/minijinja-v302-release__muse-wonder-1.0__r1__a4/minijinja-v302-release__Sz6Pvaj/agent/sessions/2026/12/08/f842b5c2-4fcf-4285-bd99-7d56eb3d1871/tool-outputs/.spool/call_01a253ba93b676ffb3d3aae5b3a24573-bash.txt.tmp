@@ -1,0 +1,132 @@
+        Value::from(99i128),
+        Value::from(1000f32),
+    ];
+    v.sort();
+    insta::assert_debug_snapshot!(&v, @r###"
+    [
+        False,
+        True,
+        30,
+        80,
+        99,
+        100,
+        1000.0,
+    ]
+    "###);
+}
+
+#[test]
+fn test_sort_different_types() {
+    let mut v = vec![
+        Value::from(100u64),
+        Value::from("bar"),
+        Value::from(1),
+        Value::from_iter([1, 2]),
+        Value::from(80u32),
+        Value::from(30i16),
+        Value::from_iter([("a", 3)]),
+        Value::from_iter([("a", 2)]),
+        Value::from_iter([("b", 0)]),
+        Value::from_iter([("b", 3)]),
+        Value::from_iter([0, 2]),
+        Value::from(true),
+        Value::UNDEFINED,
+        Value::from("zzz"),
+        Value::from(false),
+        Value::from(-100),
+        Value::from(-50.0f64),
+        Value::from(-75.0f32),
+        Value::from(99i128),
+        Value::from(1000f32),
+        Value::from_iter([0, 1]),
+        Value::from_iter([1, 1]),
+        Value::from("foo"),
+        Value::from(()),
+        Value::from(0),
+        Value::from(-f64::INFINITY),
+        Value::from(f64::NAN),
+        Value::from(f64::INFINITY),
+    ];
+    v.sort();
+    insta::assert_debug_snapshot!(&v, @r###"
+    [
+        undefined,
+        None,
+        False,
+        True,
+        -inf,
+        -100,
+        -75.0,
+        -50.0,
+        0,
+        Value::from(true),
+        Value::from(false),
+        Value::from(vec![1, 2, 3]),
+        Value::from(vec![1, 2, 3, 4]),
+        Value::from(vec![1]),
+        Value::from("whatever"),
+        Value::from("floats"),
+        Value::from("the"),
+        Value::from("boat"),
+        Value::UNDEFINED,
+        Value::from(()),
+        Value::from(Error::new(ErrorKind::InvalidOperation, "shit hit the fan")),
+    ];
+    values.sort();
+    assert_debug_snapshot!(&values, @r###"
+    [
+        undefined,
+        None,
+        False,
+        True,
+        -inf,
+        -5.0,
+        -2,
+        1.0,
+        32,
+        41,
+        42.0,
+        128,
+        inf,
+        NaN,
+        "boat",
+        "floats",
+        "the",
+        "whatever",
+        [
+            1,
+        ],
+        [
+            1,
+            2,
+            3,
+        ],
+        [
+            1,
+            2,
+            3,
+            4,
+        ],
+        <invalid value: invalid operation: shit hit the fan>,
+    ]
+    "###);
+}
+
+#[test]
+fn test_bytes() {
+    let bytes = vec![1u8, 2, 3, 4];
+    let byte_value = Value::from_bytes(bytes);
+    assert_eq!(byte_value.kind(), ValueKind::Bytes);
+    assert!(byte_value.try_iter().is_err());
+    assert_eq!(format!("{:?}", byte_value), "b'\\x01\\x02\\x03\\x04'");
+    assert_eq!(byte_value.get_item_by_index(0).ok(), Some(Value::from(1)));
+    assert_eq!(
+        byte_value.reverse().ok(),
+        Some(Value::from_bytes(vec![4, 3, 2, 1]))
+    );
+    assert_eq!(
+        render!("{{ x[1:-1] }}", x => Value::from_bytes(vec![1, 76, 65, 4])),
+        "LA"
+    );
+
+    let bytes = vec![1u8, 2, 3, 4];

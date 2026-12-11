@@ -1,0 +1,283 @@
+Read text file `/workspace/repo/minijinja/src/compiler/lexer.rs`.
+(299 line(s) above)
+300|        let mut stack = Vec::with_capacity(8);
+301|        stack.push(if in_expr {
+302|            LexerState::Variable
+303|        } else {
+304|            LexerState::Template
+305|        });
+306|
+307|        let mut source = input;
+308|        if !whitespace_config.keep_trailing_newline {
+309|            if source.ends_with('\n') {
+310|                source = &source[..source.len() - 1];
+311|            }
+312|            if source.ends_with('\r') {
+313|                source = &source[..source.len() - 1];
+314|            }
+315|        }
+316|        Tokenizer {
+317|            source,
+318|            filename,
+319|            stack,
+320|            current_line: 1,
+321|            current_col: 0,
+322|            current_offset: 0,
+323|            paren_balance: 0,
+324|            trim_leading_whitespace: false,
+325|            pending_start_marker: None,
+326|            syntax_config,
+327|            ws_config: whitespace_config,
+328|        }
+329|    }
+330|
+331|    /// Returns the current filename.
+332|    pub fn filename(&self) -> &str {
+333|        self.filename
+334|    }
+335|
+336|    /// Returns the source.
+337|    pub fn source(&self) -> &'s str {
+338|        self.source
+339|    }
+340|
+341|    /// Produces the next token from the tokenizer.
+342|    pub fn next_token(&mut self) -> Result<Option<(Token<'s>, Span)>, Error> {
+343|        loop {
+344|            if self.rest_bytes().is_empty() {
+345|                // line statements normally close with newlines.  At the end of the file
+346|                // however we need to use the stack to close out the block instead.
+347|                #[cfg(feature = "custom_syntax")]
+348|                {
+349|                    if matches!(self.stack.pop(), Some(LexerState::LineStatement)) {
+350|                        return Ok(Some((Token::BlockEnd, self.span(self.loc()))));
+351|                    }
+352|                }
+353|                return Ok(None);
+354|            }
+355|            let outcome = match self.stack.last() {
+356|                Some(LexerState::Template) => self.tokenize_root(),
+357|                Some(LexerState::Block) => self.tokenize_block_or_var(BlockSentinel::Block),
+358|                #[cfg(feature = "custom_syntax")]
+359|                Some(LexerState::LineStatement) => {
+360|                    self.tokenize_block_or_var(BlockSentinel::LineStatement)
+361|                }
+362|                Some(LexerState::Variable) => self.tokenize_block_or_var(BlockSentinel::Variable),
+363|                None => panic!("empty lexer stack"),
+364|            };
+365|            match ok!(outcome) {
+366|                ControlFlow::Break(rv) => return Ok(Some(rv)),
+367|                ControlFlow::Continue(()) => continue,
+368|            }
+369|        }
+370|    }
+371|
+372|    #[inline(always)]
+373|    fn rest(&self) -> &'s str {
+374|        &self.source[self.current_offset..]
+375|    }
+376|
+377|    #[inline(always)]
+378|    fn rest_bytes(&self) -> &'s [u8] {
+379|        &self.source.as_bytes()[self.current_offset..]
+380|    }
+381|
+382|    #[inline(always)]
+383|    fn advance(&mut self, bytes: usize) -> &'s str {
+384|        let skipped = &self.rest()[..bytes];
+385|        for c in skipped.chars() {
+386|            match c {
+387|                '\n' => {
+388|                    self.current_line = self.current_line.saturating_add(1);
+389|                    self.current_col = 0;
+390|                }
+391|                _ => self.current_col = self.current_col.saturating_add(1),
+392|            }
+393|        }
+394|        self.current_offset += bytes;
+395|        skipped
+396|    }
+397|
+398|    #[inline]
+399|    fn loc(&self) -> (u16, u16, u32) {
+400|        (
+401|            self.current_line,
+402|            self.current_col,
+403|            self.current_offset as u32,
+404|        )
+405|    }
+406|
+407|    #[inline]
+408|    fn span(&self, (start_line, start_col, start_offset): (u16, u16, u32)) -> Span {
+409|        Span {
+410|            start_line,
+411|            start_col,
+412|            start_offset,
+413|            end_line: self.current_line,
+414|            end_col: self.current_col,
+415|            end_offset: self.current_offset as u32,
+416|        }
+417|    }
+418|
+419|    #[inline]
+420|    fn syntax_error(&mut self, msg: &'static str) -> Error {
+421|        let mut span = self.span(self.loc());
+422|        if span.start_col == span.end_col {
+423|            span.end_col += 1;
+424|            span.end_offset += 1;
+425|        }
+426|        let mut err = Error::new(ErrorKind::SyntaxError, msg);
+427|        err.set_filename_and_span(self.filename, span);
+428|        err
+429|    }
+430|
+431|    fn eat_number(&mut self) -> Result<(Token<'s>, Span), Error> {
+432|        #[derive(Copy, Clone)]
+433|        enum State {
+434|            RadixInteger, // 0x10
+435|            Integer,      // 123
+436|            Fraction,     // .123
+437|            Exponent,     // E | e
+438|            ExponentSign, // +|-
+439|        }
+440|
+441|        let old_loc = self.loc();
+442|
+443|        let radix = match self.rest_bytes().get(..2) {
+444|            Some(b"0b" | b"0B") => 2,
+445|            Some(b"0o" | b"0O") => 8,
+446|            Some(b"0x" | b"0X") => 16,
+447|            _ => 10,
+448|        };
+449|
+450|        let mut state = if radix == 10 {
+451|            State::Integer
+452|        } else {
+453|            self.advance(2);
+454|            State::RadixInteger
+455|        };
+456|
+457|        let mut num_len = self
+458|            .rest_bytes()
+459|            .iter()
+460|            .take_while(|&c| c.is_ascii_digit())
+461|            .count();
+462|        let mut has_underscore = false;
+463|        for c in self.rest_bytes()[num_len..].iter().copied() {
+464|            state = match (c, state) {
+465|                (b'.', State::Integer) => {
+466|                    let bytes = self.rest_bytes();
+467|                    let is_exp = matches!(bytes.get(num_len + 1), Some(b'e' | b'E'))
+468|                        && matches!(bytes.get(num_len + 2), Some(b'+' | b'-' | b'0'..=b'9'));
+469|                    if !is_exp && lex_identifier(&self.rest()[num_len + 1..]) > 0 {
+470|                        break;
+471|                    }
+472|                    State::Fraction
+473|                }
+474|                (b'E' | b'e', State::Integer | State::Fraction) => State::Exponent,
+475|                (b'+' | b'-', State::Exponent) => State::ExponentSign,
+476|                (b'0'..=b'9', State::Exponent) => State::ExponentSign,
+477|                (b'0'..=b'9', state) => state,
+478|                (b'a'..=b'f' | b'A'..=b'F', State::RadixInteger) if radix == 16 => state,
+479|                (b'_', _) => {
+480|                    has_underscore = true;
+481|                    state
+482|                }
+483|                _ => break,
+484|            };
+485|            num_len += 1;
+486|        }
+487|        let is_float = !matches!(state, State::Integer | State::RadixInteger);
+488|
+489|        let mut num = Cow::Borrowed(self.advance(num_len));
+490|        if has_underscore {
+491|            if num.ends_with('_') {
+492|                return Err(self.syntax_error("'_' may not occur at end of number"));
+493|            }
+494|            num = Cow::Owned(num.replace('_', ""));
+495|        }
+496|
+497|        Ok((
+498|            ok!(if is_float {
+499|                num.parse()
+500|                    .map(Token::Float)
+501|                    .map_err(|_| self.syntax_error("invalid float"))
+502|            } else if let Ok(int) = u64::from_str_radix(&num, radix) {
+503|                Ok(Token::Int(int))
+504|            } else {
+505|                u128::from_str_radix(&num, radix)
+506|                    .map(|x| Token::Int128(Box::new(x)))
+507|                    .map_err(|_| self.syntax_error("invalid integer (too large)"))
+508|            }),
+509|            self.span(old_loc),
+510|        ))
+511|    }
+512|
+513|    fn eat_identifier(&mut self) -> Result<(Token<'s>, Span), Error> {
+514|        let ident_len = lex_identifier(self.rest());
+515|        if ident_len > 0 {
+516|            let old_loc = self.loc();
+517|            let ident = self.advance(ident_len);
+518|            Ok((Token::Ident(ident), self.span(old_loc)))
+519|        } else {
+520|            Err(self.syntax_error("unexpected character"))
+521|        }
+522|    }
+523|
+524|    fn eat_string(&mut self, delim: u8) -> Result<(Token<'s>, Span), Error> {
+525|        let old_loc = self.loc();
+526|        let mut escaped = false;
+527|        let mut has_escapes = false;
+528|        let str_len = self
+529|            .rest_bytes()
+530|            .iter()
+531|            .skip(1)
+532|            .take_while(|&&c| match (escaped, c) {
+533|                (true, _) => {
+534|                    escaped = false;
+535|                    true
+536|                }
+537|                (_, b'\\') => {
+538|                    escaped = true;
+539|                    has_escapes = true;
+540|                    true
+541|                }
+542|                (_, c) if c == delim => false,
+543|                _ => true,
+544|            })
+545|            .count();
+546|        if escaped || self.rest_bytes().get(str_len + 1) != Some(&delim) {
+547|            self.advance(str_len + 1);
+548|            return Err(self.syntax_error("unexpected end of string"));
+549|        }
+550|        let s = self.advance(str_len + 2);
+551|        Ok(if has_escapes {
+552|            (
+553|                Token::String(ok!(unescape(&s[1..s.len() - 1])).into_boxed_str()),
+554|                self.span(old_loc),
+555|            )
+556|        } else {
+557|            (Token::Str(&s[1..s.len() - 1]), self.span(old_loc))
+558|        })
+559|    }
+560|
+561|    fn skip_whitespace(&mut self) {
+562|        let skipped = self
+563|            .rest()
+564|            .chars()
+565|            .map_while(|c| c.is_whitespace().then(|| c.len_utf8()))
+566|            .sum();
+567|        if skipped > 0 {
+568|            self.advance(skipped);
+569|        }
+570|    }
+571|
+572|    fn skip_newline_if_trim_blocks(&mut self) {
+573|        if self.ws_config.trim_blocks {
+574|            if self.rest_bytes().get(0) == Some(&b'\r') {
+575|                self.advance(1);
+576|            }
+577|            if self.rest_bytes().get(0) == Some(&b'\n') {
+578|                self.advance(1);
+579|            }
+(more lines below)

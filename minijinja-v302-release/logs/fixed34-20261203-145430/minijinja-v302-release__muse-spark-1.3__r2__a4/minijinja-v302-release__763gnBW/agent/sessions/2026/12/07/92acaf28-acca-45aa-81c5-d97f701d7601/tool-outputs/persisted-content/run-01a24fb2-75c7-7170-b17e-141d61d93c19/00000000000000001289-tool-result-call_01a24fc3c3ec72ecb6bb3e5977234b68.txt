@@ -1,0 +1,110 @@
+edited
+changed lines: lines 351-401
+--- original
++++ updated
+@@
+-    /// Returns the instructions and blocks if the template is loaded from the
+-    /// environment.
+-    ///
+-    /// For templates loaded as string on the environment this API contract
+-    /// cannot be upheld because the template might not live long enough.  Under
+-    /// normal circumstances however such a template object would never make it
+-    /// to the callers of this API as this API is used for including or extending,
+-    /// both of which should only ever get access to a template from the environment
+-    /// which holds a borrowed ref.
+-    #[cfg(feature = "multi_template")]
+-    pub(crate) fn instructions_and_blocks(
+-        &self,
+-    ) -> Result<
+-        (
+-            &'env Instructions<'env>,
+-            &'env BTreeMap<&'env str, Instructions<'env>>,
+-        ),
+-        Error,
+-    > {
+-        match self.compiled {
+-            CompiledTemplateRef::Borrowed(x) => Ok((&x.instructions, &x.blocks)),
+-            CompiledTemplateRef::Owned(_) => Err(Error::new(
+-                crate::ErrorKind::InvalidOperation,
+-                "cannot extend or include template not borrowed from environment",
+-            )),
+-        }
+-    }
+-
+-    /// Returns the initial auto escape setting.
+-    #[cfg(feature = "multi_template")]
+-    pub(crate) fn initial_auto_escape(&self) -> AutoEscape {
+-        self.compiled.initial_auto_escape
+-    }
+-}
+-
+-#[derive(Clone)]
+-pub(crate) enum CompiledTemplateRef<'env: 'source, 'source> {
+-    Owned(Arc<CompiledTemplate<'source>>),
+-    Borrowed(&'env CompiledTemplate<'source>),
+-}
+-
+-impl<'source> Deref for CompiledTemplateRef<'_, 'source> {
+-    type Target = CompiledTemplate<'source>;
+-
+-    fn deref(&self) -> &Self::Target {
+-        match *self {
+-            CompiledTemplateRef::Owned(ref x) => x,
+-            CompiledTemplateRef::Borrowed(x) => x,
+-        }
+-    }
+-}
++    /// Returns the instructions and blocks if the template is loaded from the
++    /// environment.
++    ///
++    /// For templates loaded as string on the environment this API contract
++    /// cannot be upheld because the template might not live long enough.  Under
++    /// normal circumstances however such a template object would never make it
++    /// to the callers of this API as this API is used for including or extending,
++    /// both of which should only ever get access to a template from the environment
++    /// which holds a borrowed ref.
++    #[cfg(feature = "multi_template")]
++    pub(crate) fn instructions_and_blocks(
++        &self,
++    ) -> Result<
++        (
++            &Instructions<'_>,
++            &BTreeMap<&str, Instructions<'_>>,
++        ),
++        Error,
++    > {
++        match self.compiled {
++            CompiledTemplateRef::Borrowed(x) => Ok((&x.instructions, &x.blocks)),
++            CompiledTemplateRef::Shared(ref x) => Ok((&x.compiled.instructions, &x.compiled.blocks)),
++            CompiledTemplateRef::Owned(_) => Err(Error::new(
++                crate::ErrorKind::InvalidOperation,
++                "cannot extend or include template not borrowed from environment",
++            )),
++        }
++    }
++
++    /// Returns the initial auto escape setting.
++    #[cfg(feature = "multi_template")]
++    pub(crate) fn initial_auto_escape(&self) -> AutoEscape {
++        self.compiled.initial_auto_escape.clone()
++    }
++}
++
++#[derive(Clone)]
++pub(crate) enum CompiledTemplateRef<'env: 'source, 'source> {
++    Owned(Arc<CompiledTemplate<'source>>),
++    Borrowed(&'env CompiledTemplate<'source>),
++    Shared(Arc<crate::loader::OwnedTemplate>),
++}
++
++impl<'source> Deref for CompiledTemplateRef<'_, 'source> {
++    type Target = CompiledTemplate<'source>;
++
++    fn deref(&self) -> &Self::Target {
++        match *self {
++            CompiledTemplateRef::Owned(ref x) => x,
++            CompiledTemplateRef::Borrowed(x) => x,
++            CompiledTemplateRef::Shared(ref x) => &x.compiled,
++        }
++    }
++}

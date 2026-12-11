@@ -1,0 +1,41 @@
+181:    pub fn next_instruction(&self) -> u32 {
+182-        self.instructions.len() as u32
+183-    }
+184-
+185-    /// Creates a sub generator.
+186-    #[cfg(feature = "multi_template")]
+187-    fn new_subgenerator(&self) -> CodeGenerator<'source> {
+188-        let mut sub = CodeGenerator::new(self.instructions.name(), self.instructions.source());
+189-        sub.current_line = self.current_line;
+190-        sub.span_stack = self.span_stack.last().copied().into_iter().collect();
+191-        sub
+192-    }
+193-
+--
+204:    pub fn start_for_loop(&mut self, with_loop_var: bool, recursive: bool) {
+205-        let mut flags = 0;
+206-        if with_loop_var {
+207-            flags |= LOOP_FLAG_WITH_LOOP_VAR;
+208-        }
+209-        if recursive {
+210-            flags |= LOOP_FLAG_RECURSIVE;
+211-        }
+212-        self.add(Instruction::PushLoop(flags));
+213-        let instr = self.add(Instruction::Iterate(!0));
+214-        self.pending_block.push(PendingBlock::Loop {
+215-            iter_instr: instr,
+216-            jump_instrs: Vec::new(),
+--
+221:    pub fn end_for_loop(&mut self, push_did_not_iterate: bool) {
+222-        if let Some(PendingBlock::Loop {
+223-            iter_instr,
+224-            jump_instrs,
+225-        }) = self.pending_block.pop()
+226-        {
+227-            self.add(Instruction::Jump(iter_instr));
+228-            let loop_end = self.next_instruction();
+229-            if push_did_not_iterate {
+230-                self.add(Instruction::PushDidNotIterate);
+231-            };
+232-            self.add(Instruction::PopLoopFrame);
+233-            for instr in jump_instrs.into_iter().chain(Some(iter_instr)) {

@@ -1,0 +1,78 @@
+Read text file `/workspace/repo/minijinja/src/syntax.rs`.
+(754 line(s) above)
+755|
+756|When MiniJinja has been compiled with the `custom_syntax` feature (see
+757|[`SyntaxConfig`]), it's possible to reconfigure the delimiters of the
+758|templates.  This is generally not recommended but it's useful for situations
+759|where Jinja templates are used to generate files with a syntax that would be
+760|conflicting for Jinja.  With custom delimiters it can for instance be more
+761|convenient to generate LaTeX files:
+762|
+763|```
+764|# use minijinja::{Environment, syntax::SyntaxConfig};
+765|let mut environment = Environment::new();
+766|environment.set_syntax(SyntaxConfig::builder()
+767|    .block_delimiters("\\BLOCK{", "}")
+768|    .variable_delimiters("\\VAR{", "}")
+769|    .comment_delimiters("\\#{", "}")
+770|    .build()
+771|    .unwrap()
+772|);
+773|```
+774|
+775|And then a template might look like this instead:
+776|
+777|```latex
+778|\begin{itemize}
+779|\BLOCK{for item in sequence}
+780|  \item \VAR{item}
+781|\BLOCK{endfor}
+782|\end{itemize}
+783|```
+784|
+785|# Line Statements and Comments
+786|
+787|MiniJinja supports line statements and comments like Jinja2 does.  Line statements
+788|and comments are an alternative syntax feature where blocks can be placed on their
+789|own line if they are opened with a configured prefix.  They must appear on their own
+790|line but can be prefixed with whitespace.  Line comments are similar but they can
+791|also be trailing.  These syntax features need to be configured explicitly.
+792|There are however small differences with regards to whitespace compared to
+793|Jinja2.
+794|
+795|To use line statements and comments they need to be
+796|configured explicitly (see [`SyntaxConfig`]).
+797|
+798|```
+799|# use minijinja::{Environment, syntax::SyntaxConfig};
+800|let mut environment = Environment::new();
+801|environment.set_syntax(SyntaxConfig::builder()
+802|    .line_statement_prefix("#")
+803|    .line_comment_prefix("##")
+804|    .build()
+805|    .unwrap()
+806|);
+807|```
+808|
+809|With the above config you can render a template like this:
+810|
+811|```jinja
+812|## This block is
+813|## completely removed
+814|<ul>
+815|  # for item in [1, 2]
+816|    ## this is a comment that is also removed including leading whitespace
+817|    <li>{{ item }}
+818|  # endfor
+819|</ul>
+820|```
+821|
+822|Renders into the following HTML:
+823|
+824|```html
+825|<ul>
+826|    <li>1
+827|    <li>2
+828|</ul>
+829|```
+(more lines below)

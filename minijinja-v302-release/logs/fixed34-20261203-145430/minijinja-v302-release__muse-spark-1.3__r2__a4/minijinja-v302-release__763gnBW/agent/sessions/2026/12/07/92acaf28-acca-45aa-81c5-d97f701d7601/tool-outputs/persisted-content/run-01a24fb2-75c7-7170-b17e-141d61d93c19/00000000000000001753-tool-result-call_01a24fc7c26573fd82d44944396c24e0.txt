@@ -1,0 +1,332 @@
+Read text file `/workspace/repo/minijinja/src/value/ops.rs`.
+1|use crate::error::{Error, ErrorKind};
+2|use crate::value::merge_object::MergeSeq;
+3|use crate::value::{DynObject, ObjectRepr, Value, ValueKind, ValueRepr};
+4|
+5|const MIN_I128_AS_POS_U128: u128 = 170141183460469231731687303715884105728;
+6|const MAX_REPEATED_STRING_LEN: usize = 100_000_000;
+7|
+8|/// Iterator wrapper that provides exact size hints for iterators with known length.
+9|pub(crate) struct LenIterWrap<I: Send + Sync>(pub(crate) usize, pub(crate) I);
+10|
+11|impl<I: Iterator<Item = Value> + Send + Sync> Iterator for LenIterWrap<I> {
+12|    type Item = Value;
+13|
+14|    #[inline(always)]
+15|    fn next(&mut self) -> Option<Self::Item> {
+16|        self.1.next()
+17|    }
+18|
+19|    #[inline(always)]
+20|    fn size_hint(&self) -> (usize, Option<usize>) {
+21|        (self.0, Some(self.0))
+22|    }
+23|}
+24|
+25|pub enum CoerceResult<'a> {
+26|    I128(i128, i128),
+27|    F64(f64, f64),
+28|    Str(&'a str, &'a str),
+29|}
+30|
+31|pub(crate) fn as_f64(value: &Value, lossy: bool) -> Option<f64> {
+32|    macro_rules! checked {
+33|        ($expr:expr, $ty:ty) => {{
+34|            let rv = $expr as f64;
+35|            return if lossy || rv as $ty == $expr {
+36|                Some(rv)
+37|            } else {
+38|                None
+39|            };
+40|        }};
+41|    }
+42|
+43|    Some(match value.0 {
+44|        ValueRepr::Bool(x) => x as i64 as f64,
+45|        ValueRepr::U64(x) => checked!(x, u64),
+46|        ValueRepr::U128(x) => checked!(x.0, u128),
+47|        ValueRepr::I64(x) => checked!(x, i64),
+48|        ValueRepr::I128(x) => checked!(x.0, i128),
+49|        ValueRepr::F64(x) => x,
+50|        _ => return None,
+51|    })
+52|}
+53|
+54|pub fn coerce<'x>(a: &'x Value, b: &'x Value, lossy: bool) -> Option<CoerceResult<'x>> {
+55|    match (&a.0, &b.0) {
+56|        // equal mappings are trivial
+57|        (ValueRepr::U64(a), ValueRepr::U64(b)) => Some(CoerceResult::I128(*a as i128, *b as i128)),
+58|        (ValueRepr::U128(a), ValueRepr::U128(b)) => {
+59|            Some(CoerceResult::I128(a.0 as i128, b.0 as i128))
+60|        }
+61|        (ValueRepr::String(a, _), ValueRepr::String(b, _)) => Some(CoerceResult::Str(a, b)),
+62|        (ValueRepr::SmallStr(a), ValueRepr::SmallStr(b)) => {
+63|            Some(CoerceResult::Str(a.as_str(), b.as_str()))
+64|        }
+65|        (ValueRepr::SmallStr(a), ValueRepr::String(b, _)) => Some(CoerceResult::Str(a.as_str(), b)),
+66|        (ValueRepr::String(a, _), ValueRepr::SmallStr(b)) => Some(CoerceResult::Str(a, b.as_str())),
+67|        (ValueRepr::I64(a), ValueRepr::I64(b)) => Some(CoerceResult::I128(*a as i128, *b as i128)),
+68|        (ValueRepr::I128(a), ValueRepr::I128(b)) => Some(CoerceResult::I128(a.0, b.0)),
+69|        (ValueRepr::F64(a), ValueRepr::F64(b)) => Some(CoerceResult::F64(*a, *b)),
+70|
+71|        // are floats involved?
+72|        (ValueRepr::F64(a), _) => Some(CoerceResult::F64(*a, some!(as_f64(b, lossy)))),
+73|        (_, ValueRepr::F64(b)) => Some(CoerceResult::F64(some!(as_f64(a, lossy)), *b)),
+74|
+75|        // everything else goes up to i128
+76|        _ => Some(CoerceResult::I128(
+77|            some!(i128::try_from(a.clone()).ok()),
+78|            some!(i128::try_from(b.clone()).ok()),
+79|        )),
+80|    }
+81|}
+82|
+83|fn get_offset_and_len<F: FnOnce() -> usize>(
+84|    start: Option<i64>,
+85|    stop: Option<i64>,
+86|    end: F,
+87|) -> (usize, usize) {
+88|    let start = start.unwrap_or(0);
+89|    if start < 0 || stop.map_or(true, |x| x < 0) {
+90|        let end = end();
+91|        let start = if start < 0 {
+92|            std::cmp::max(0, end as i64 + start) as usize
+93|        } else {
+94|            start as usize
+95|        };
+96|        let stop = match stop {
+97|            None => end,
+98|            Some(x) if x < 0 => std::cmp::max(0, end as i64 + x) as usize,
+99|            Some(x) => x as usize,
+100|        };
+101|        (start, stop.saturating_sub(start))
+102|    } else {
+103|        (
+104|            start as usize,
+105|            (stop.unwrap() as usize).saturating_sub(start as usize),
+106|        )
+107|    }
+108|}
+109|
+110|fn range_step_backwards(
+111|    start: Option<i64>,
+112|    stop: Option<i64>,
+113|    step: usize,
+114|    end: usize,
+115|) -> impl Iterator<Item = usize> {
+116|    let start = match start {
+117|        None => end.saturating_sub(1),
+118|        Some(start) if start >= end as i64 => end.saturating_sub(1),
+119|        Some(start) if start >= 0 => start as usize,
+120|        Some(start) => (end as i64 + start).max(0) as usize,
+121|    };
+122|    let stop = match stop {
+123|        None => 0,
+124|        Some(stop) if stop < 0 => (end as i64 + stop).max(0) as usize,
+125|        Some(stop) => stop as usize,
+126|    };
+127|    let length = if stop == 0 {
+128|        (start + step) / step
+129|    } else {
+130|        (start - stop + step - 1) / step
+131|    };
+132|    (stop..=start).rev().step_by(step).take(length)
+133|}
+134|
+135|pub fn slice(value: Value, start: Value, stop: Value, step: Value) -> Result<Value, Error> {
+136|    let start = if start.is_none() {
+137|        None
+138|    } else {
+139|        Some(ok!(start.try_into()))
+140|    };
+141|    let stop = if stop.is_none() {
+142|        None
+143|    } else {
+144|        Some(ok!(i64::try_from(stop)))
+145|    };
+146|    let step = if step.is_none() {
+147|        1i64
+148|    } else {
+149|        ok!(i64::try_from(step))
+150|    };
+151|    if step == 0 {
+152|        return Err(Error::new(
+153|            ErrorKind::InvalidOperation,
+154|            "cannot slice by step size of 0",
+155|        ));
+156|    }
+157|
+158|    let kind = value.kind();
+159|    let error = Err(Error::new(
+160|        ErrorKind::InvalidOperation,
+161|        format!("value of type {kind} cannot be sliced"),
+162|    ));
+163|
+164|    match value.0 {
+165|        ValueRepr::String(..) | ValueRepr::SmallStr(_) => {
+166|            let s = value.as_str().unwrap();
+167|            if step > 0 {
+168|                let (start, len) = get_offset_and_len(start, stop, || s.chars().count());
+169|                Ok(Value::from(
+170|                    s.chars()
+171|                        .skip(start)
+172|                        .take(len)
+173|                        .step_by(step as usize)
+174|                        .collect::<String>(),
+175|                ))
+176|            } else {
+177|                let chars: Vec<char> = s.chars().collect();
+178|                Ok(Value::from(
+179|                    range_step_backwards(start, stop, -step as usize, chars.len())
+180|                        .map(move |i| chars[i])
+181|                        .collect::<String>(),
+182|                ))
+183|            }
+184|        }
+185|        ValueRepr::Bytes(ref b) => {
+186|            if step > 0 {
+187|                let (start, len) = get_offset_and_len(start, stop, || b.len());
+188|                Ok(Value::from_bytes(
+189|                    b.iter()
+190|                        .skip(start)
+191|                        .take(len)
+192|                        .step_by(step as usize)
+193|                        .copied()
+194|                        .collect(),
+195|                ))
+196|            } else {
+197|                Ok(Value::from_bytes(
+198|                    range_step_backwards(start, stop, -step as usize, b.len())
+199|                        .map(|i| b[i])
+200|                        .collect::<Vec<u8>>(),
+201|                ))
+202|            }
+203|        }
+204|        ValueRepr::Undefined(_) | ValueRepr::None => Ok(Value::from(Vec::<Value>::new())),
+205|        ValueRepr::Object(obj) if matches!(obj.repr(), ObjectRepr::Seq | ObjectRepr::Iterable) => {
+206|            if step > 0 {
+207|                let len = obj.enumerator_len().unwrap_or_default();
+208|                let (start, len) = get_offset_and_len(start, stop, || len);
+209|                Ok(Value::make_object_iterable(obj, move |obj| {
+210|                    if let Some(iter) = obj.try_iter() {
+211|                        Box::new(iter.skip(start).take(len).step_by(step as usize))
+212|                    } else {
+213|                        Box::new(None.into_iter())
+214|                    }
+215|                }))
+216|            } else {
+217|                Ok(Value::make_object_iterable(obj.clone(), move |obj| {
+218|                    if let Some(iter) = obj.try_iter() {
+219|                        let vec: Vec<Value> = iter.collect();
+220|                        Box::new(
+221|                            range_step_backwards(start, stop, -step as usize, vec.len())
+222|                                .map(move |i| vec[i].clone()),
+223|                        )
+224|                    } else {
+225|                        Box::new(None.into_iter())
+226|                    }
+227|                }))
+228|            }
+229|        }
+230|        _ => error,
+231|    }
+232|}
+233|
+234|fn int_as_value(val: i128) -> Value {
+235|    if val as i64 as i128 == val {
+236|        (val as i64).into()
+237|    } else {
+238|        val.into()
+239|    }
+240|}
+241|
+242|fn impossible_op(op: &str, lhs: &Value, rhs: &Value) -> Error {
+243|    Error::new(
+244|        ErrorKind::InvalidOperation,
+245|        format!(
+246|            "tried to use {} operator on unsupported types {} and {}",
+247|            op,
+248|            lhs.kind(),
+249|            rhs.kind()
+250|        ),
+251|    )
+252|}
+253|
+254|fn failed_op(op: &str, lhs: &Value, rhs: &Value) -> Error {
+255|    Error::new(
+256|        ErrorKind::InvalidOperation,
+257|        format!("unable to calculate {lhs} {op} {rhs}"),
+258|    )
+259|}
+260|
+261|macro_rules! math_binop {
+262|    ($name:ident, $int:ident, $float:tt) => {
+263|        pub fn $name(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+264|            match coerce(lhs, rhs, true) {
+265|                Some(CoerceResult::I128(a, b)) => match a.$int(b) {
+266|                    Some(val) => Ok(int_as_value(val)),
+267|                    None => Err(failed_op(stringify!($float), lhs, rhs))
+268|                },
+269|                Some(CoerceResult::F64(a, b)) => Ok((a $float b).into()),
+270|                _ => Err(impossible_op(stringify!($float), lhs, rhs))
+271|            }
+272|        }
+273|    }
+274|}
+275|
+276|fn seq_concat_len(lhs: &Value, rhs: &Value) -> Option<usize> {
+277|    lhs.len()?.checked_add(rhs.len()?)
+278|}
+279|
+280|fn materialize_seq_concat(lhs: &Value, rhs: &Value, len: usize) -> Result<Value, Error> {
+281|    let mut rv = Vec::with_capacity(len);
+282|    rv.extend(ok!(lhs.try_iter()));
+283|    rv.extend(ok!(rhs.try_iter()));
+284|    Ok(Value::from(rv))
+285|}
+286|
+287|pub fn add(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+288|    if matches!(lhs.kind(), ValueKind::Seq | ValueKind::Iterable)
+289|        && matches!(rhs.kind(), ValueKind::Seq | ValueKind::Iterable)
+290|    {
+291|        let values = vec![lhs.clone(), rhs.clone()];
+292|        let depth = MergeSeq::depth_for_values(&values);
+293|
+294|        // Keep sequence concatenation lazy by default.  The one case where we
+295|        // materialize eagerly is when repeated `seq = seq + [x]` has built a
+296|        // chain deep enough that later iteration or drop would risk one native
+297|        // stack frame per concatenation.  Only do that for sized operands;
+298|        // unsized iterables may represent streams and must not be consumed, so
+299|        // `MergeSeq` flattens only its own lazy structure instead.
+300|        if depth > MergeSeq::MAX_DEPTH {
+301|            if let Some(len) = seq_concat_len(lhs, rhs) {
+302|                return materialize_seq_concat(lhs, rhs, len);
+303|            }
+304|        }
+305|
+306|        return Ok(Value::from_object(MergeSeq::new_iterable(values)));
+307|    }
+308|    match coerce(lhs, rhs, true) {
+309|        Some(CoerceResult::I128(a, b)) => a
+310|            .checked_add(b)
+311|            .ok_or_else(|| failed_op("+", lhs, rhs))
+312|            .map(int_as_value),
+313|        Some(CoerceResult::F64(a, b)) => Ok((a + b).into()),
+314|        Some(CoerceResult::Str(a, b)) => Ok(Value::from([a, b].concat())),
+315|        _ => Err(impossible_op("+", lhs, rhs)),
+316|    }
+317|}
+318|
+319|math_binop!(sub, checked_sub, -);
+320|math_binop!(rem, checked_rem_euclid, %);
+321|
+322|pub fn mul(lhs: &Value, rhs: &Value) -> Result<Value, Error> {
+323|    if let Some((s, n)) = lhs
+324|        .as_str()
+325|        .map(|s| (s, rhs))
+326|        .or_else(|| rhs.as_str().map(|s| (s, lhs)))
+327|    {
+328|        let n = ok!(n.as_usize().ok_or_else(|| {
+329|            Error::new(
+330|                ErrorKind::InvalidOperation,
+(more lines below)

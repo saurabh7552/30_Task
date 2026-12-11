@@ -1,0 +1,502 @@
+Read text file `/workspace/repo/minijinja/src/compiler/instructions.rs`.
+1|#[cfg(feature = "internal_debug")]
+2|use std::fmt;
+3|
+4|use crate::compiler::tokens::Span;
+5|use crate::output::CaptureMode;
+6|use crate::value::Value;
+7|
+8|/// This loop has the loop var.
+9|pub const LOOP_FLAG_WITH_LOOP_VAR: u8 = 1;
+10|
+11|/// This loop is recursive.
+12|pub const LOOP_FLAG_RECURSIVE: u8 = 2;
+13|
+14|/// This macro uses the caller var.
+15|#[cfg(feature = "macros")]
+16|pub const MACRO_CALLER: u8 = 2;
+17|
+18|/// Rust type to represent locals.
+19|pub type LocalId = u8;
+20|
+21|/// The maximum number of filters/tests that can be cached.
+22|pub const MAX_LOCALS: usize = 50;
+23|
+24|/// A comparison operation.
+25|#[derive(Copy, Clone)]
+26|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+27|#[cfg_attr(feature = "unstable_machinery_serde", derive(serde::Serialize))]
+28|pub enum CompareOp {
+29|    Eq,
+30|    Ne,
+31|    Lt,
+32|    Lte,
+33|    Gt,
+34|    Gte,
+35|    In,
+36|    NotIn,
+37|}
+38|
+39|/// Represents an instruction for the VM.
+40|#[cfg_attr(feature = "internal_debug", derive(Debug))]
+41|#[cfg_attr(
+42|    feature = "unstable_machinery_serde",
+43|    derive(serde::Serialize),
+44|    serde(tag = "op", content = "arg")
+45|)]
+46|#[derive(Clone)]
+47|pub enum Instruction<'source> {
+48|    /// Emits raw source
+49|    EmitRaw(&'source str),
+50|
+51|    /// Stores a variable (only possible in for loops)
+52|    StoreLocal(&'source str),
+53|
+54|    /// Load a variable,
+55|    Lookup(&'source str),
+56|
+57|    /// Looks up an attribute.
+58|    GetAttr(&'source str),
+59|
+60|    /// Sets an attribute.
+61|    SetAttr(&'source str),
+62|
+63|    /// Looks up an item.
+64|    GetItem,
+65|
+66|    /// Performs a slice operation.
+67|    Slice,
+68|
+69|    /// Loads a constant value.
+70|    LoadConst(Value),
+71|
+72|    /// Builds a map of the last n pairs on the stack.
+73|    BuildMap(usize),
+74|
+75|    /// Builds a kwargs map of the last n pairs on the stack.
+76|    BuildKwargs(usize),
+77|
+78|    /// Merges N kwargs maps on the list into one.
+79|    MergeKwargs(usize),
+80|
+81|    /// Builds a list of the last n pairs on the stack.
+82|    BuildList(Option<usize>),
+83|
+84|    /// Unpacks a list into N stack items.
+85|    UnpackList(usize),
+86|
+87|    /// Unpacks N lists onto the stack and pushes the number of items there were unpacked.
+88|    UnpackLists(usize),
+89|
+90|    /// Add the top two values
+91|    Add,
+92|
+93|    /// Subtract the top two values
+94|    Sub,
+95|
+96|    /// Multiply the top two values
+97|    Mul,
+98|
+99|    /// Divide the top two values
+100|    Div,
+101|
+102|    /// Integer divide the top two values as "integer".
+103|    ///
+104|    /// Note that in MiniJinja this currently uses an euclidean
+105|    /// division to match the rem implementation.  In Python this
+106|    /// instead uses a flooring division and a flooring remainder.
+107|    IntDiv,
+108|
+109|    /// Calculate the remainder the top two values
+110|    Rem,
+111|
+112|    /// x to the power of y.
+113|    Pow,
+114|
+115|    /// Negates the value.
+116|    Neg,
+117|
+118|    /// `=` operator
+119|    Eq,
+120|
+121|    /// `!=` operator
+122|    Ne,
+123|
+124|    /// `>` operator
+125|    Gt,
+126|
+127|    /// `>=` operator
+128|    Gte,
+129|
+130|    /// `<` operator
+131|    Lt,
+132|
+133|    /// `<=` operator
+134|    Lte,
+135|
+136|    /// Unary not
+137|    Not,
+138|
+139|    /// String concatenation operator
+140|    StringConcat,
+141|
+142|    /// Performs a containment check
+143|    In,
+144|
+145|    /// Performs a comparison and preserves the right operand for chained comparisons.
+146|    CompareAndPreserve(CompareOp),
+147|
+148|    /// Apply a filter.
+149|    ApplyFilter(&'source str, Option<u16>, LocalId),
+150|
+151|    /// Perform a filter.
+152|    PerformTest(&'source str, Option<u16>, LocalId),
+153|
+154|    /// Emit the stack top as output
+155|    Emit,
+156|
+157|    /// Starts a loop
+158|    ///
+159|    /// The argument are loop flags.
+160|    PushLoop(u8),
+161|
+162|    /// Starts a with block.
+163|    PushWith,
+164|
+165|    /// Does a single loop iteration
+166|    ///
+167|    /// The argument is the jump target for when the loop
+168|    /// ends and must point to a `PopFrame` instruction.
+169|    Iterate(u32),
+170|
+171|    /// Push a bool that indicates that the loop iterated.
+172|    PushDidNotIterate,
+173|
+174|    /// Pops the topmost frame
+175|    PopFrame,
+176|
+177|    /// Pops the topmost frame and runs loop logic
+178|    PopLoopFrame,
+179|
+180|    /// Jump to a specific instruction
+181|    Jump(u32),
+182|
+183|    /// Jump if the stack top evaluates to false
+184|    JumpIfFalse(u32),
+185|
+186|    /// Jump if the stack top evaluates to false or pops the value
+187|    JumpIfFalseOrPop(u32),
+188|
+189|    /// Jump if the stack top evaluates to true or pops the value
+190|    JumpIfTrueOrPop(u32),
+191|
+192|    /// Sets the auto escape flag to the current value.
+193|    PushAutoEscape,
+194|
+195|    /// Resets the auto escape flag to the previous value.
+196|    PopAutoEscape,
+197|
+198|    /// Begins capturing of output (false) or discard (true).
+199|    BeginCapture(CaptureMode),
+200|
+201|    /// Ends capturing of output.
+202|    EndCapture,
+203|
+204|    /// Calls a global function
+205|    CallFunction(&'source str, Option<u16>),
+206|
+207|    /// Calls a method
+208|    CallMethod(&'source str, Option<u16>),
+209|
+210|    /// Calls an object
+211|    CallObject(Option<u16>),
+212|
+213|    /// Duplicates the top item
+214|    DupTop,
+215|
+216|    /// Discards the top item
+217|    DiscardTop,
+218|
+219|    /// A fast super instruction without intermediate capturing.
+220|    FastSuper,
+221|
+222|    /// A fast loop recurse instruction without intermediate capturing.
+223|    FastRecurse,
+224|
+225|    /// Swaps the top two items in the stack.
+226|    Swap,
+227|
+228|    /// Call into a block.
+229|    #[cfg(feature = "multi_template")]
+230|    CallBlock(&'source str),
+231|
+232|    /// Loads block from a template with name on stack ("extends")
+233|    #[cfg(feature = "multi_template")]
+234|    LoadBlocks,
+235|
+236|    /// Includes another template.
+237|    #[cfg(feature = "multi_template")]
+238|    Include(bool),
+239|
+240|    /// Builds a module
+241|    #[cfg(feature = "multi_template")]
+242|    ExportLocals,
+243|
+244|    /// Builds a macro on the stack.
+245|    #[cfg(feature = "macros")]
+246|    BuildMacro(&'source str, u32, u8),
+247|
+248|    /// Breaks from the interpreter loop (exists a function)
+249|    #[cfg(feature = "macros")]
+250|    Return,
+251|
+252|    /// True if the value is undefined
+253|    #[cfg(feature = "macros")]
+254|    IsUndefined,
+255|
+256|    /// Encloses a variable.
+257|    #[cfg(feature = "macros")]
+258|    Enclose(&'source str),
+259|
+260|    /// Returns the closure of this context level.
+261|    #[cfg(feature = "macros")]
+262|    GetClosure,
+263|}
+264|
+265|#[derive(Copy, Clone)]
+266|struct LineInfo {
+267|    first_instruction: u32,
+268|    line: u16,
+269|}
+270|
+271|#[cfg(feature = "debug")]
+272|#[derive(Copy, Clone)]
+273|struct SpanInfo {
+274|    first_instruction: u32,
+275|    span: Span,
+276|}
+277|
+278|/// Wrapper around instructions to help with location management.
+279|pub struct Instructions<'source> {
+280|    pub(crate) instructions: Vec<Instruction<'source>>,
+281|    line_infos: Vec<LineInfo>,
+282|    #[cfg(feature = "debug")]
+283|    span_infos: Vec<SpanInfo>,
+284|    name: &'source str,
+285|    source: &'source str,
+286|    #[cfg(feature = "multi_template")]
+287|    required_block: bool,
+288|}
+289|
+290|pub(crate) static EMPTY_INSTRUCTIONS: Instructions<'static> = Instructions {
+291|    instructions: Vec::new(),
+292|    line_infos: Vec::new(),
+293|    #[cfg(feature = "debug")]
+294|    span_infos: Vec::new(),
+295|    name: "<unknown>",
+296|    source: "",
+297|    #[cfg(feature = "multi_template")]
+298|    required_block: false,
+299|};
+300|
+301|impl<'source> Instructions<'source> {
+302|    /// Creates a new instructions object.
+303|    pub fn new(name: &'source str, source: &'source str) -> Instructions<'source> {
+304|        Instructions {
+305|            instructions: Vec::with_capacity(256),
+306|            line_infos: Vec::with_capacity(128),
+307|            #[cfg(feature = "debug")]
+308|            span_infos: Vec::with_capacity(128),
+309|            name,
+310|            source,
+311|            #[cfg(feature = "multi_template")]
+312|            required_block: false,
+313|        }
+314|    }
+315|
+316|    /// Returns the name of the template.
+317|    pub fn name(&self) -> &'source str {
+318|        self.name
+319|    }
+320|
+321|    /// Returns the source reference.
+322|    pub fn source(&self) -> &'source str {
+323|        self.source
+324|    }
+325|
+326|    /// Returns an instruction by index
+327|    #[inline(always)]
+328|    pub fn get(&self, idx: u32) -> Option<&Instruction<'source>> {
+329|        self.instructions.get(idx as usize)
+330|    }
+331|
+332|    /// Returns an instruction by index mutably
+333|    pub fn get_mut(&mut self, idx: u32) -> Option<&mut Instruction<'source>> {
+334|        self.instructions.get_mut(idx as usize)
+335|    }
+336|
+337|    /// Adds a new instruction
+338|    pub fn add(&mut self, instr: Instruction<'source>) -> u32 {
+339|        let rv = self.instructions.len();
+340|        self.instructions.push(instr);
+341|        rv as u32
+342|    }
+343|
+344|    #[cfg(feature = "multi_template")]
+345|    pub(crate) fn mark_required_block(&mut self, required: bool) {
+346|        self.required_block = required;
+347|    }
+348|
+349|    #[cfg(feature = "multi_template")]
+350|    pub(crate) fn is_required_block(&self) -> bool {
+351|        self.required_block
+352|    }
+353|
+354|    fn add_line_record(&mut self, instr: u32, line: u16) {
+355|        let same_loc = self
+356|            .line_infos
+357|            .last()
+358|            .is_some_and(|last_loc| last_loc.line == line);
+359|        if !same_loc {
+360|            self.line_infos.push(LineInfo {
+361|                first_instruction: instr,
+362|                line,
+363|            });
+364|        }
+365|    }
+366|
+367|    /// Adds a new instruction with line number.
+368|    pub fn add_with_line(&mut self, instr: Instruction<'source>, line: u16) -> u32 {
+369|        let rv = self.add(instr);
+370|        self.add_line_record(rv, line);
+371|
+372|        // if we follow up to a valid span with no more span, clear it out
+373|        #[cfg(feature = "debug")]
+374|        {
+375|            if self
+376|                .span_infos
+377|                .last()
+378|                .is_some_and(|x| x.span != Span::default())
+379|            {
+380|                self.span_infos.push(SpanInfo {
+381|                    first_instruction: rv,
+382|                    span: Span::default(),
+383|                });
+384|            }
+385|        }
+386|        rv
+387|    }
+388|
+389|    /// Adds a new instruction with span.
+390|    pub fn add_with_span(&mut self, instr: Instruction<'source>, span: Span) -> u32 {
+391|        let rv = self.add(instr);
+392|        #[cfg(feature = "debug")]
+393|        {
+394|            let same_loc = self
+395|                .span_infos
+396|                .last()
+397|                .is_some_and(|last_loc| last_loc.span == span);
+398|            if !same_loc {
+399|                self.span_infos.push(SpanInfo {
+400|                    first_instruction: rv,
+401|                    span,
+402|                });
+403|            }
+404|        }
+405|        self.add_line_record(rv, span.start_line);
+406|        rv
+407|    }
+408|
+409|    /// Looks up the line for an instruction
+410|    pub fn get_line(&self, idx: u32) -> Option<usize> {
+411|        let loc = match self
+412|            .line_infos
+413|            .binary_search_by_key(&idx, |x| x.first_instruction)
+414|        {
+415|            Ok(idx) => &self.line_infos[idx],
+416|            Err(0) => return None,
+417|            Err(idx) => &self.line_infos[idx - 1],
+418|        };
+419|        Some(loc.line as usize)
+420|    }
+421|
+422|    /// Looks up a span for an instruction.
+423|    pub fn get_span(&self, idx: u32) -> Option<Span> {
+424|        #[cfg(feature = "debug")]
+425|        {
+426|            let loc = match self
+427|                .span_infos
+428|                .binary_search_by_key(&idx, |x| x.first_instruction)
+429|            {
+430|                Ok(idx) => &self.span_infos[idx],
+431|                Err(0) => return None,
+432|                Err(idx) => &self.span_infos[idx - 1],
+433|            };
+434|            (loc.span != Span::default()).then_some(loc.span)
+435|        }
+436|        #[cfg(not(feature = "debug"))]
+437|        {
+438|            let _ = idx;
+439|            None
+440|        }
+441|    }
+442|
+443|    /// Returns a list of all names referenced in the current block backwards
+444|    /// from the given pc.
+445|    #[cfg(feature = "debug")]
+446|    pub fn get_referenced_names(&self, idx: u32) -> Vec<&'source str> {
+447|        let mut rv = Vec::new();
+448|        // make sure we don't crash on empty instructions
+449|        if self.instructions.is_empty() {
+450|            return rv;
+451|        }
+452|        let idx = (idx as usize).min(self.instructions.len() - 1);
+453|        for instr in self.instructions[..=idx].iter().rev() {
+454|            let name = match instr {
+455|                Instruction::Lookup(name)
+456|                | Instruction::StoreLocal(name)
+457|                | Instruction::CallFunction(name, _) => *name,
+458|                Instruction::PushLoop(flags) if flags & LOOP_FLAG_WITH_LOOP_VAR != 0 => "loop",
+459|                Instruction::PushLoop(_) | Instruction::PushWith => break,
+460|                _ => continue,
+461|            };
+462|            if !rv.contains(&name) {
+463|                rv.push(name);
+464|            }
+465|        }
+466|        rv
+467|    }
+468|
+469|    /// Returns the number of instructions
+470|    pub fn len(&self) -> usize {
+471|        self.instructions.len()
+472|    }
+473|
+474|    /// Do we have any instructions?
+475|    #[allow(unused)]
+476|    pub fn is_empty(&self) -> bool {
+477|        self.instructions.is_empty()
+478|    }
+479|}
+480|
+481|#[cfg(feature = "internal_debug")]
+482|impl fmt::Debug for Instructions<'_> {
+483|    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+484|        struct InstructionWrapper<'a>(usize, &'a Instruction<'a>, Option<usize>);
+485|
+486|        impl fmt::Debug for InstructionWrapper<'_> {
+487|            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+488|                ok!(write!(f, "{:>05} | {:?}", self.0, self.1,));
+489|                if let Some(line) = self.2 {
+490|                    ok!(write!(f, "  [line {line}]"));
+491|                }
+492|                Ok(())
+493|            }
+494|        }
+495|
+496|        let mut list = f.debug_list();
+497|        let mut last_line = None;
+498|        for (idx, instr) in self.instructions.iter().enumerate() {
+499|            let line = self.get_line(idx as u32);
+500|            list.entry(&InstructionWrapper(
+(more lines below)

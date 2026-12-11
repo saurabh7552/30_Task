@@ -1,0 +1,624 @@
+Read text file `/workspace/repo/minijinja/src/filters.rs`.
+(639 line(s) above)
+640|    /// Returns the absolute value of a number.
+641|    ///
+642|    /// ```jinja
+643|    /// |a - b| = {{ (a - b)|abs }}
+644|    ///   -> |2 - 4| = 2
+645|    /// ```
+646|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+647|    pub fn abs(value: Value) -> Result<Value, Error> {
+648|        match value.0 {
+649|            ValueRepr::U64(_) | ValueRepr::U128(_) => Ok(value),
+650|            ValueRepr::I64(x) => match x.checked_abs() {
+651|                Some(rv) => Ok(Value::from(rv)),
+652|                None => Ok(Value::from((x as i128).abs())), // this cannot overflow
+653|            },
+654|            ValueRepr::I128(x) => {
+655|                x.0.checked_abs()
+656|                    .map(Value::from)
+657|                    .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "overflow on abs"))
+658|            }
+659|            ValueRepr::F64(x) => Ok(Value::from(x.abs())),
+660|            _ => Err(Error::new(
+661|                ErrorKind::InvalidOperation,
+662|                "cannot get absolute value",
+663|            )),
+664|        }
+665|    }
+666|
+667|    /// Converts a value into an integer.
+668|    ///
+669|    /// ```jinja
+670|    /// {{ "42"|int == 42 }} -> true
+671|    /// ```
+672|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+673|    pub fn int(state: &State, value: &Value) -> Result<Value, Error> {
+674|        match &value.0 {
+675|            ValueRepr::Undefined(_) | ValueRepr::None => {
+676|                ok!(state.undefined_behavior().assert_value_not_undefined(value));
+677|                Ok(Value::from(0))
+678|            }
+679|            ValueRepr::Bool(x) => Ok(Value::from(*x as u64)),
+680|            ValueRepr::U64(_) | ValueRepr::I64(_) | ValueRepr::U128(_) | ValueRepr::I128(_) => {
+681|                Ok(value.clone())
+682|            }
+683|            ValueRepr::F64(v) => Ok(Value::from(*v as i128)),
+684|            ValueRepr::String(..) | ValueRepr::SmallStr(_) => {
+685|                let s = value.as_str().unwrap();
+686|                if let Ok(i) = s.parse::<i128>() {
+687|                    Ok(Value::from(i))
+688|                } else {
+689|                    match s.parse::<f64>() {
+690|                        Ok(f) => Ok(Value::from(f as i128)),
+691|                        Err(err) => Err(Error::new(ErrorKind::InvalidOperation, err.to_string())),
+692|                    }
+693|                }
+694|            }
+695|            ValueRepr::Bytes(_) | ValueRepr::Object(_) => Err(Error::new(
+696|                ErrorKind::InvalidOperation,
+697|                format!("cannot convert {} to integer", value.kind()),
+698|            )),
+699|            ValueRepr::Invalid(_) => value.clone().validate(),
+700|        }
+701|    }
+702|
+703|    /// Converts a value into a float.
+704|    ///
+705|    /// ```jinja
+706|    /// {{ "42.5"|float == 42.5 }} -> true
+707|    /// ```
+708|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+709|    pub fn float(state: &State, value: &Value) -> Result<Value, Error> {
+710|        match &value.0 {
+711|            ValueRepr::Undefined(_) | ValueRepr::None => {
+712|                ok!(state.undefined_behavior().assert_value_not_undefined(value));
+713|                Ok(Value::from(0.0))
+714|            }
+715|            ValueRepr::Bool(x) => Ok(Value::from(*x as u64 as f64)),
+716|            ValueRepr::String(..) | ValueRepr::SmallStr(_) => value
+717|                .as_str()
+718|                .unwrap()
+719|                .parse::<f64>()
+720|                .map(Value::from)
+721|                .map_err(|err| Error::new(ErrorKind::InvalidOperation, err.to_string())),
+722|            ValueRepr::Invalid(_) => value.clone().validate(),
+723|            _ => as_f64(value, true).map(Value::from).ok_or_else(|| {
+724|                Error::new(
+725|                    ErrorKind::InvalidOperation,
+726|                    format!("cannot convert {} to float", value.kind()),
+727|                )
+728|            }),
+729|        }
+730|    }
+731|
+732|    /// Sums up all the values in a sequence.
+733|    ///
+734|    /// ```jinja
+735|    /// {{ range(10)|sum }} -> 45
+736|    /// ```
+737|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+738|    pub fn sum(state: &State, values: Value) -> Result<Value, Error> {
+739|        let mut rv = Value::from(0);
+740|        let iter = ok!(state.undefined_behavior().try_iter(values));
+741|        for value in iter {
+742|            if value.is_undefined() {
+743|                ok!(state.undefined_behavior().handle_undefined(false));
+744|                continue;
+745|            } else if !value.is_number() {
+746|                return Err(Error::new(
+747|                    ErrorKind::InvalidOperation,
+748|                    format!("can only sum numbers, got {}", value.kind()),
+749|                ));
+750|            }
+751|            rv = ok!(ops::add(&rv, &value));
+752|        }
+753|
+754|        Ok(rv)
+755|    }
+756|
+757|    /// Looks up an attribute.
+758|    ///
+759|    /// In MiniJinja this is the same as the `[]` operator.  In Jinja2 there is a
+760|    /// small difference which is why this filter is sometimes used in Jinja2
+761|    /// templates.  For compatibility it's provided here as well.
+762|    ///
+763|    /// ```jinja
+764|    /// {{ value['key'] == value|attr('key') }} -> true
+765|    /// ```
+766|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+767|    pub fn attr(value: &Value, key: &Value) -> Result<Value, Error> {
+768|        value.get_item(key)
+769|    }
+770|
+771|    /// Round the number to a given precision.
+772|    ///
+773|    /// Round the number to a given precision. The first parameter specifies the
+774|    /// precision (default is 0).
+775|    ///
+776|    /// ```jinja
+777|    /// {{ 42.55|round }}
+778|    ///   -> 43.0
+779|    /// ```
+780|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+781|    pub fn round(value: Value, precision: Option<i32>) -> Result<Value, Error> {
+782|        match value.0 {
+783|            ValueRepr::I64(_) | ValueRepr::I128(_) | ValueRepr::U64(_) | ValueRepr::U128(_) => {
+784|                Ok(value)
+785|            }
+786|            ValueRepr::F64(val) => {
+787|                let x = 10f64.powi(precision.unwrap_or(0));
+788|                Ok(Value::from((x * val).round() / x))
+789|            }
+790|            _ => Err(Error::new(
+791|                ErrorKind::InvalidOperation,
+792|                format!("cannot round value ({})", value.kind()),
+793|            )),
+794|        }
+795|    }
+796|
+797|    /// Returns the first item from an iterable.
+798|    ///
+799|    /// If the list is empty `undefined` is returned.
+800|    ///
+801|    /// ```jinja
+802|    /// <dl>
+803|    ///   <dt>primary email
+804|    ///   <dd>{{ user.email_addresses|first|default('no user') }}
+805|    /// </dl>
+806|    /// ```
+807|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+808|    pub fn first(value: &Value) -> Result<Value, Error> {
+809|        if let Some(s) = value.as_str() {
+810|            Ok(s.chars().next().map_or(Value::UNDEFINED, Value::from))
+811|        } else if let Some(mut iter) = value.as_object().and_then(|x| x.try_iter()) {
+812|            Ok(iter.next().unwrap_or(Value::UNDEFINED))
+813|        } else {
+814|            Err(Error::new(
+815|                ErrorKind::InvalidOperation,
+816|                "cannot get first item from value",
+817|            ))
+818|        }
+819|    }
+820|
+821|    /// Returns the last item from an iterable.
+822|    ///
+823|    /// If the list is empty `undefined` is returned.
+824|    ///
+825|    /// ```jinja
+826|    /// <h2>Most Recent Update</h2>
+827|    /// {% with update = updates|last %}
+828|    ///   <dl>
+829|    ///     <dt>Location
+830|    ///     <dd>{{ update.location }}
+831|    ///     <dt>Status
+832|    ///     <dd>{{ update.status }}
+833|    ///   </dl>
+834|    /// {% endwith %}
+835|    /// ```
+836|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+837|    pub fn last(value: Value) -> Result<Value, Error> {
+838|        if let Some(string) = value.as_str() {
+839|            Ok(string.chars().next_back().map_or(Value::UNDEFINED, |ch| {
+840|                if value.is_safe() {
+841|                    Value::from_safe_string(ch.to_string())
+842|                } else {
+843|                    Value::from(ch)
+844|                }
+845|            }))
+846|        } else if matches!(value.kind(), ValueKind::Seq | ValueKind::Iterable) {
+847|            let rev = ok!(value.reverse());
+848|            let mut iter = ok!(rev.try_iter());
+849|            Ok(iter.next().unwrap_or_default())
+850|        } else {
+851|            Err(Error::new(
+852|                ErrorKind::InvalidOperation,
+853|                "cannot get last item from value",
+854|            ))
+855|        }
+856|    }
+857|
+858|    /// Returns the smallest item from an iterable.
+859|    ///
+860|    /// ```jinja
+861|    /// {{ [1, 2, 3, 4]|min }} -> 1
+862|    /// ```
+863|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+864|    pub fn min(state: &State, value: Value) -> Result<Value, Error> {
+865|        let iter = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
+866|            Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
+867|        }));
+868|        Ok(iter.min().unwrap_or(Value::UNDEFINED))
+869|    }
+870|
+871|    /// Returns the largest item from an iterable.
+872|    ///
+873|    /// ```jinja
+874|    /// {{ [1, 2, 3, 4]|max }} -> 4
+875|    /// ```
+876|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+877|    pub fn max(state: &State, value: Value) -> Result<Value, Error> {
+878|        let iter = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
+879|            Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
+880|        }));
+881|        Ok(iter.max().unwrap_or(Value::UNDEFINED))
+882|    }
+883|
+884|    /// Returns the sorted version of the given list.
+885|    ///
+886|    /// The filter accepts a few keyword arguments:
+887|    ///
+888|    /// * `case_sensitive`: set to `true` to make the sorting of strings case sensitive.
+889|    /// * `attribute`: can be set to an attribute or dotted path to sort by that attribute.
+890|    ///   can be a comma-separated list of attributes forming a composite key like "age, name".
+891|    /// * `reverse`: set to `true` to sort in reverse.
+892|    ///
+893|    /// ```jinja
+894|    /// {{ [1, 3, 2, 4]|sort }} -> [4, 3, 2, 1]
+895|    /// {{ [1, 3, 2, 4]|sort(reverse=true) }} -> [1, 2, 3, 4]
+896|    /// # Sort users by age attribute in descending order.
+897|    /// {{ users|sort(attribute="age") }}
+898|    /// # Sort users by age attribute in ascending order.
+899|    /// {{ users|sort(attribute="age", reverse=true) }}
+900|    /// # Sort cities by their name, and sort those with the same name by their state.
+901|    /// {{ cities|sort(attribute="name, state") }}
+902|    /// ```
+903|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+904|    pub fn sort(state: &State, value: Value, kwargs: Kwargs) -> Result<Value, Error> {
+905|        let mut items = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
+906|            Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
+907|        }))
+908|        .collect::<Vec<_>>();
+909|
+910|        let case_sensitive = ok!(kwargs.get::<Option<bool>>("case_sensitive")).unwrap_or(false);
+911|        let reverse = ok!(kwargs.get::<Option<bool>>("reverse")).unwrap_or(false);
+912|
+913|        if let Some(attr) = ok!(kwargs.get::<Option<&str>>("attribute")) {
+914|            let keys: Vec<_> = attr
+915|                .split(',')
+916|                .filter_map(|key| {
+917|                    let trimmed = key.trim();
+918|                    if !key.is_empty() {
+919|                        Some(trimmed)
+920|                    } else {
+921|                        None
+922|                    }
+923|                })
+924|                .collect();
+925|
+926|            if keys.len() > 1 {
+927|                // More than one keys
+928|                safe_sort(&mut items, |a, b| {
+929|                    let key_a = Value::from_iter(
+930|                        keys.iter()
+931|                            .map(|k| a.get_path_or_default(k, &Value::UNDEFINED)),
+932|                    );
+933|                    let key_b = Value::from_iter(
+934|                        keys.iter()
+935|                            .map(|k| b.get_path_or_default(k, &Value::UNDEFINED)),
+936|                    );
+937|                    cmp_helper(&key_a, &key_b, case_sensitive, reverse)
+938|                })?;
+939|            } else {
+940|                // Fast path for a more common case of single key
+941|                let key = if !keys.is_empty() { keys[0] } else { attr };
+942|                safe_sort(&mut items, |a, b| {
+943|                    match (a.get_path(key), b.get_path(key)) {
+944|                        (Ok(a), Ok(b)) => cmp_helper(&a, &b, case_sensitive, reverse),
+945|                        _ => Ordering::Equal,
+946|                    }
+947|                })?;
+948|            }
+949|        } else {
+950|            safe_sort(&mut items, |a, b| cmp_helper(a, b, case_sensitive, reverse))?;
+951|        }
+952|        ok!(kwargs.assert_all_used());
+953|        Ok(Value::from(items))
+954|    }
+955|
+956|    /// Converts the input value into a list.
+957|    ///
+958|    /// If the value is already a list, then it's returned unchanged.
+959|    /// Applied to a map this returns the list of keys, applied to a
+960|    /// string this returns the characters.  If the value is undefined
+961|    /// an empty list is returned.
+962|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+963|    pub fn list(state: &State, value: Value) -> Result<Value, Error> {
+964|        let iter = ok!(state.undefined_behavior().try_iter(value).map_err(|err| {
+965|            Error::new(ErrorKind::InvalidOperation, "cannot convert value to list").with_source(err)
+966|        }));
+967|        Ok(Value::from(iter.collect::<Vec<_>>()))
+968|    }
+969|
+970|    /// Converts a value into a string if it's not one already.
+971|    ///
+972|    /// If the string has been marked as safe, that value is preserved.
+973|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+974|    pub fn string(state: &State, value: &Value) -> Result<Value, Error> {
+975|        ok!(state.undefined_behavior().assert_value_not_undefined(value));
+976|        Ok(if value.kind() == ValueKind::String {
+977|            value.clone()
+978|        } else {
+979|            value.to_string().into()
+980|        })
+981|    }
+982|
+983|    /// Converts the value into a boolean value.
+984|    ///
+985|    /// This behaves the same as the if statement does with regards to
+986|    /// handling of boolean values.
+987|    ///
+988|    /// ```jinja
+989|    /// {{ 42|bool }} -> true
+990|    /// ```
+991|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+992|    pub fn bool(state: &State, value: &Value) -> Result<bool, Error> {
+993|        state.undefined_behavior().is_true(value)
+994|    }
+995|
+996|    /// Slice an iterable and return a list of lists containing
+997|    /// those items.
+998|    ///
+999|    /// Useful if you want to create a div containing three ul tags that
+1000|    /// represent columns:
+1001|    ///
+1002|    /// ```jinja
+1003|    /// <div class="columnwrapper">
+1004|    /// {% for column in items|slice(3) %}
+1005|    ///   <ul class="column-{{ loop.index }}">
+1006|    ///   {% for item in column %}
+1007|    ///     <li>{{ item }}</li>
+1008|    ///   {% endfor %}
+1009|    ///   </ul>
+1010|    /// {% endfor %}
+1011|    /// </div>
+1012|    /// ```
+1013|    ///
+1014|    /// If you pass it a second argument it’s used to fill missing values on the
+1015|    /// last iteration.
+1016|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1017|    pub fn slice(
+1018|        state: &State,
+1019|        value: Value,
+1020|        count: usize,
+1021|        fill_with: Option<Value>,
+1022|    ) -> Result<Value, Error> {
+1023|        if count == 0 {
+1024|            return Err(Error::new(ErrorKind::InvalidOperation, "count cannot be 0"));
+1025|        }
+1026|        let items = ok!(state.undefined_behavior().try_iter(value)).collect::<Vec<_>>();
+1027|        let len = items.len();
+1028|        let items_per_slice = len / count;
+1029|        let slices_with_extra = len % count;
+1030|        let mut offset = 0;
+1031|        let mut rv = Vec::with_capacity(count);
+1032|
+1033|        for slice in 0..count {
+1034|            let start = offset + slice * items_per_slice;
+1035|            if slice < slices_with_extra {
+1036|                offset += 1;
+1037|            }
+1038|            let end = offset + (slice + 1) * items_per_slice;
+1039|            let tmp = &items[start..end];
+1040|
+1041|            if let Some(ref filler) = fill_with {
+1042|                if slice >= slices_with_extra {
+1043|                    let mut tmp = tmp.to_vec();
+1044|                    tmp.push(filler.clone());
+1045|                    rv.push(Value::from(tmp));
+1046|                    continue;
+1047|                }
+1048|            }
+1049|
+1050|            rv.push(Value::from(tmp.to_vec()));
+1051|        }
+1052|
+1053|        Ok(Value::from(rv))
+1054|    }
+1055|
+1056|    /// Batch items.
+1057|    ///
+1058|    /// This filter works pretty much like `slice` just the other way round. It
+1059|    /// returns a list of lists with the given number of items. If you provide a
+1060|    /// second parameter this is used to fill up missing items.
+1061|    ///
+1062|    /// ```jinja
+1063|    /// <table>
+1064|    ///   {% for row in items|batch(3, '&nbsp;') %}
+1065|    ///   <tr>
+1066|    ///   {% for column in row %}
+1067|    ///     <td>{{ column }}</td>
+1068|    ///   {% endfor %}
+1069|    ///   </tr>
+1070|    ///   {% endfor %}
+1071|    /// </table>
+1072|    /// ```
+1073|    #[cfg_attr(docsrs, doc(cfg(feature = "builtins")))]
+1074|    pub fn batch(
+1075|        state: &State,
+1076|        value: Value,
+1077|        count: usize,
+1078|        fill_with: Option<Value>,
+1079|    ) -> Result<Value, Error> {
+1080|        if count == 0 {
+1081|            return Err(Error::new(ErrorKind::InvalidOperation, "count cannot be 0"));
+1082|        }
+1083|        let mut rv = Vec::with_capacity(value.len().unwrap_or(0) / count);
+1084|        let mut tmp = Vec::with_capacity(count);
+1085|
+1086|        for item in ok!(state.undefined_behavior().try_iter(value)) {
+1087|            if tmp.len() == count {
+1088|                rv.push(Value::from(mem::replace(
+1089|                    &mut tmp,
+1090|                    Vec::with_capacity(count),
+1091|                )));
+1092|            }
+1093|            tmp.push(item);
+1094|        }
+1095|
+1096|        if !tmp.is_empty() {
+1097|            if let Some(filler) = fill_with {
+1098|                for _ in 0..count - tmp.len() {
+1099|                    tmp.push(filler.clone());
+1100|                }
+1101|            }
+1102|            rv.push(Value::from(tmp));
+1103|        }
+1104|
+1105|        Ok(Value::from(rv))
+1106|    }
+1107|
+1108|    /// Dumps a value to JSON.
+1109|    ///
+1110|    /// This filter is only available if the `json` feature is enabled.  The resulting
+1111|    /// value is safe to use in HTML as well as it will not contain any special HTML
+1112|    /// characters.  The optional parameter to the filter can be set to `true` to enable
+1113|    /// pretty printing.  Note that the `"` character is left unchanged as it's the
+1114|    /// JSON string delimiter.  If you want to pass JSON serialized this way into an
+1115|    /// HTTP attribute use single quoted HTML attributes:
+1116|    ///
+1117|    /// ```jinja
+1118|    /// <script>
+1119|    ///   const GLOBAL_CONFIG = {{ global_config|tojson }};
+1120|    /// </script>
+1121|    /// <a href="#" data-info='{{ json_object|tojson }}'>...</a>
+1122|    /// ```
+1123|    ///
+1124|    /// The filter takes one argument `indent` (which can also be passed as keyword
+1125|    /// argument for compatibility with Jinja2) which can be set to `true` to enable
+1126|    /// pretty printing or an integer to control the indentation of the pretty
+1127|    /// printing feature.
+1128|    ///
+1129|    /// ```jinja
+1130|    /// <script>
+1131|    ///   const GLOBAL_CONFIG = {{ global_config|tojson(indent=2) }};
+1132|    /// </script>
+1133|    /// ```
+1134|    #[cfg_attr(docsrs, doc(cfg(all(feature = "builtins", feature = "json"))))]
+1135|    #[cfg(feature = "json")]
+1136|    pub fn tojson(value: &Value, indent: Option<Value>, args: Kwargs) -> Result<Value, Error> {
+1137|        let indent = match indent {
+1138|            Some(indent) => Some(indent),
+1139|            None => ok!(args.get("indent")),
+1140|        };
+1141|        let indent = match indent {
+1142|            None => None,
+1143|            Some(ref val) => match bool::try_from(val.clone()).ok() {
+1144|                Some(true) => Some(2),
+1145|                Some(false) => None,
+1146|                None => Some(ok!(usize::try_from(val.clone()))),
+1147|            },
+1148|        };
+1149|        ok!(args.assert_all_used());
+1150|        if let Some(indent) = indent {
+1151|            let mut out = Vec::<u8>::new();
+1152|            let indentation = " ".repeat(indent);
+1153|            let formatter = serde_json::ser::PrettyFormatter::with_indent(indentation.as_bytes());
+1154|            let mut s = serde_json::Serializer::with_formatter(&mut out, formatter);
+1155|            serde::Serialize::serialize(&value, &mut s)
+1156|                .map(|_| unsafe { String::from_utf8_unchecked(out) })
+1157|        } else {
+1158|            serde_json::to_string(&value)
+1159|        }
+1160|        .map_err(|err| {
+1161|            Error::new(ErrorKind::InvalidOperation, "cannot serialize to JSON").with_source(err)
+1162|        })
+1163|        .map(|s| {
+1164|            // When this filter is used the return value is safe for both HTML and JSON
+1165|            let mut rv = String::with_capacity(s.len());
+1166|            for c in s.chars() {
+1167|                match c {
+1168|                    '<' => rv.push_str("\\u003c"),
+1169|                    '>' => rv.push_str("\\u003e"),
+1170|                    '&' => rv.push_str("\\u0026"),
+1171|                    '\'' => rv.push_str("\\u0027"),
+1172|                    _ => rv.push(c),
+1173|                }
+1174|            }
+1175|            Value::from_safe_string(rv)
+1176|        })
+1177|    }
+1178|
+1179|    /// Indents a value with spaces.
+1180|    ///
+1181|    /// The first optional parameter to the filter can be set to `true` to
+1182|    /// indent the first line. The parameter defaults to false.
+1183|    /// The second optional parameter to the filter can be set to `true`
+1184|    /// to indent blank lines. The parameter defaults to false.
+1185|    /// This filter is useful if you want to template YAML files.
+1186|    ///
+1187|    /// ```jinja
+1188|    /// example:
+1189|    ///   config:
+1190|    /// {{ global_config|indent(2) }}          # does not indent first line
+1191|    /// {{ global_config|indent(2,true) }}     # indent whole Value with two spaces
+1192|    /// {{ global_config|indent(2,true,true)}} # indent whole Value and all blank lines
+1193|    /// ```
+1194|    ///
+1195|    /// The parameters can also be provided as keyword arguments for
+1196|    /// compatibility with Jinja2: `width`, `first`, and `blank`.
+1197|    ///
+1198|    /// ```jinja
+1199|    /// {{ global_config|indent(width=4, first=true, blank=false) }}
+1200|    /// ```
+1201|    #[cfg_attr(docsrs, doc(cfg(all(feature = "builtins"))))]
+1202|    pub fn indent(
+1203|        value: StringInput<'_>,
+1204|        width: Option<usize>,
+1205|        indent_first_line: Option<bool>,
+1206|        indent_blank_lines: Option<bool>,
+1207|        kwargs: Kwargs,
+1208|    ) -> Result<Value, Error> {
+1209|        fn strip_trailing_newline(mut input: &str) -> &str {
+1210|            if let Some(stripped) = input.strip_suffix('\n') {
+1211|                input = stripped;
+1212|            }
+1213|            if let Some(stripped) = input.strip_suffix('\r') {
+1214|                input = stripped;
+1215|            }
+1216|            input
+1217|        }
+1218|
+1219|        let width = match width {
+1220|            Some(width) => width,
+1221|            None => ok!(kwargs.get::<Option<usize>>("width")).unwrap_or(4),
+1222|        };
+1223|        let indent_first_line = match indent_first_line {
+1224|            Some(value) => value,
+1225|            None => ok!(kwargs.get::<Option<bool>>("first")).unwrap_or(false),
+1226|        };
+1227|        let indent_blank_lines = match indent_blank_lines {
+1228|            Some(value) => value,
+1229|            None => ok!(kwargs.get::<Option<bool>>("blank")).unwrap_or(false),
+1230|        };
+1231|        ok!(kwargs.assert_all_used());
+1232|
+1233|        let input = strip_trailing_newline(value.as_str());
+1234|        let indent_with = " ".repeat(width);
+1235|        let mut output = String::new();
+1236|        let mut iterator = input.split('\n');
+1237|        if !indent_first_line {
+1238|            output.push_str(iterator.next().unwrap());
+1239|            output.push('\n');
+1240|        }
+1241|        for line in iterator {
+1242|            if line.is_empty() {
+1243|                if indent_blank_lines {
+1244|                    output.push_str(&indent_with);
+1245|                }
+1246|            } else {
+1247|                write!(output, "{indent_with}{line}").ok();
+1248|            }
+1249|            output.push('\n');
+1250|        }
+1251|        output.truncate(strip_trailing_newline(&output).len());
+1252|        Ok(value.preserve_safety(output))
+1253|    }
+1254|
+1255|    /// URL encodes a value.
+1256|    ///
+1257|    /// If given a map it encodes the parameters into a query set, otherwise it
+1258|    /// encodes the stringified value.  If the value is none or undefined, an
+1259|    /// empty string is returned.
+1260|    ///
+(more lines below)

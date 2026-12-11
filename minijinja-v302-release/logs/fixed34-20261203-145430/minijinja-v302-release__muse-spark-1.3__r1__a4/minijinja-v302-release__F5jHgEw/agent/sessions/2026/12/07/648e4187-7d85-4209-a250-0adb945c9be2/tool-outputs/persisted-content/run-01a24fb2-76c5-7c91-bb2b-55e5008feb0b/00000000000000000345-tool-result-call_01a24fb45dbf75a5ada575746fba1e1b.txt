@@ -1,0 +1,731 @@
+Read text file `/workspace/repo/minijinja/src/syntax.rs`.
+(499 line(s) above)
+500|//! {% endwith %}
+501|//! ```
+502|//!
+503|//! ## `{% set %}`
+504|//!
+505|//! The `set` statement can be used to assign to variables on the same scope.  This is
+506|//! similar to how `with` works but it won't introduce a new scope.
+507|//!
+508|//! ```jinja
+509|//! {% set navigation = [('index.html', 'Index'), ('about.html', 'About')] %}
+510|//! ```
+511|//!
+512|//! Please keep in mind that it is not possible to set variables inside a block
+513|//! and have them show up outside of it.  This also applies to loops.  The only
+514|//! exception to that rule are if statements which do not introduce a scope.
+515|//!
+516|//! It's also possible to capture blocks of template code into a variable by using
+517|//! the `set` statement as a block.   In that case, instead of using an equals sign
+518|//! and a value, you just write the variable name and then everything until
+519|//! `{% endset %}` is captured.
+520|//!
+521|//! ```jinja
+522|//! {% set navigation %}
+523|//! <li><a href="/">Index</a>
+524|//! <li><a href="/downloads">Downloads</a>
+525|//! {% endset %}
+526|//! ```
+527|//!
+528|//! The `navigation` variable then contains the navigation HTML source.
+529|//!
+530|//! This can also be combined with applying a filter:
+531|//!
+532|//! ```jinja
+533|//! {% set title | upper %}Title of the page{% endset %}
+534|//! ```
+535|//!
+536|//! More complex use cases can be handled using namespace objects which allow
+537|//! propagating of changes across scopes:
+538|//!
+539|//! ```jinja
+540|//! {% set ns = namespace(found=false) %}
+541|//! {% for item in items %}
+542|//!   {% if item.check_something() %}
+543|//!     {% set ns.found = true %}
+544|//!   {% endif %}
+545|//!   * {{ item.title }}
+546|//! {% endfor %}
+547|//! Found item having something: {{ ns.found }}
+548|//! ```
+549|//!
+550|//! Note that the `obj.attr` notation in the set tag is only allowed for namespace
+551|//! objects; attempting to assign an attribute on any other object will cause
+552|//! an error.
+553|//!
+554|//! ## `{% filter %}`
+555|//!
+556|//! Filter sections allow you to apply regular [filters](crate::filters) on a
+557|//! block of template data. Just wrap the code in the special filter block:
+558|//!
+559|//! ```jinja
+560|//! {% filter upper %}
+561|//!   This text becomes uppercase
+562|//! {% endfilter %}
+563|//! ```
+564|//!
+565|//! ## `{% macro %}`
+566|//!
+567|//! **Feature:** `macros` (included by default)
+568|//!
+569|//! MiniJinja has limited support for macros.  They allow you to write reusable
+570|//! template functions.  They are useful to put often used idioms into reusable
+571|//! functions so you don't repeat yourself (“DRY”).
+572|//!
+573|//! Here’s a small example of a macro that renders a form element:
+574|//!
+575|//! ```jinja
+576|//! {% macro input(name, value="", type="text") -%}
+577|//! <input type="{{ type }}" name="{{ name }}" value="{{ value }}">
+578|//! {%- endmacro %}
+579|//! ```
+580|//!
+581|//! The macro can then be called like a function in the namespace:
+582|//!
+583|//! ```jinja
+584|//! <p>{{ input('username') }}</p>
+585|//! <p>{{ input('password', type='password') }}</p>
+586|//! ```
+587|//!
+588|//! The behavior of macros with regards to undefined variables is that they capture
+589|//! them at macro declaration time (eg: they use a closure).
+590|//!
+591|//! Macros can be imported via `{% import %}` or `{% from ... import %}`.
+592|//!
+593|//! Macros also accept a hidden `caller` keyword argument for the use with
+594|//! `{% call %}`.
+595|//!
+596|//! ## `{% call %}`
+597|//!
+598|//! **Feature:** `macros` (included by default)
+599|//!
+600|//! This tag functions similar to a macro that is passed to another macro.  You can
+601|//! think of it as a way to declare an anonymous macro and pass it to another macro
+602|//! with the `caller` keyword argument.  The following example shows a macro that
+603|//! takes advantage of the call functionality and how it can be used:
+604|//!
+605|//! ```jinja
+606|//! {% macro dialog(title) %}
+607|//!   <div class="dialog">
+608|//!     <h3>{{ title }}</h3>
+609|//!     <div class="contents">{{ caller() }}</div>
+610|//!   </div>
+611|//! {% endmacro %}
+612|//!
+613|//! {% call dialog(title="Hello World") %}
+614|//!   This is the dialog body.
+615|//! {% endcall %}
+616|//! ```
+617|//!
+618|//! <details><summary><strong style="cursor: pointer">Macro Alternative:</strong></summary>
+619|//!
+620|//! The above example is more or less equivalent with the following:
+621|//!
+622|//! ```jinja
+623|//! {% macro dialog(title) %}
+624|//!   <div class="dialog">
+625|//!     <h3>{{ title }}</h3>
+626|//!     <div class="contents">{{ caller() }}</div>
+627|//!   </div>
+628|//! {% endmacro %}
+629|//!
+630|//! {% macro caller() %}
+631|//!   This is the dialog body.
+632|//! {% endmacro %}
+633|//! {{ dialog(title="Hello World", caller=caller) }}
+634|//! ```
+635|//!
+636|//! </details>
+637|//!
+638|//! It’s also possible to pass arguments back to the call block.  This makes it
+639|//! useful to build macros that behave like if statements or loops.  Arguments
+640|//! are placed surrounded in parentheses right after the `call` keyword and
+641|//! is followed by the macro to be called.
+642|//!
+643|//! ```jinja
+644|//! {% macro render_user_list(users) %}
+645|//! <ul>
+646|//! {% for user in users %}
+647|//!   <li><p>{{ user.username }}</p>{{ caller(user) }}</li>
+648|//! {% endfor %}
+649|//! </ul>
+650|//! {% endmacro %}
+651|//!
+652|//! {% call(user) render_user_list(list_of_user) %}
+653|//! <dl>
+654|//!   <dt>Name</dt>
+655|//!   <dd>{{ user.name }}</dd>
+656|//!   <dt>E-Mail</dt>
+657|//!   <dd>{{ user.email }}</dd>
+658|//! </dl>
+659|//! {% endcall %}
+660|//! ```
+661|//!
+662|//! ## `{% do %}`
+663|//!
+664|//! The do tag has the same functionality as regular template tags (`{{ ... }}`);
+665|//! except it doesn't output anything when called.
+666|//!
+667|//! This is useful if you have a function or macro that has a side-effect, and
+668|//! you don’t want to display output in the template. The following example
+669|//! shows a macro that uses the do functionality, and how it can be used:
+670|//!
+671|//! ```jinja
+672|//! {% macro dialog(title) %}
+673|//!   Dialog is {{ title }}
+674|//! {% endmacro %}
+675|//!
+676|//! {% do dialog(title="Hello World") %} <- does not output anything
+677|//! ```
+678|//!
+679|//! The above example will not output anything when using the `do` tag.
+680|//!
+681|//! This tag exists for consistency with Jinja2 and can be useful if you have
+682|//! custom functionality in templates that uses side-effects.  For instance if
+683|//! you expose a function to templates that can be used to log warnings:
+684|//!
+685|//! ```jinja
+686|//! {% for user in users %}
+687|//!   {% if user.deleted %}
+688|//!     {% log warn("Found unexpected deleted user in template") %}
+689|//!   {% endif %}
+690|//!   ...
+691|//! {% endfor %}
+692|//! ```
+693|//!
+694|//! ## `{% autoescape %}`
+695|//!
+696|//! If you want you can activate and deactivate the autoescaping from within
+697|//! the templates.
+698|//!
+699|//! Example:
+700|//!
+701|//! ```jinja
+702|//! {% autoescape true %}
+703|//!   Autoescaping is active within this block
+704|//! {% endautoescape %}
+705|//!
+706|//! {% autoescape false %}
+707|//!   Autoescaping is inactive within this block
+708|//! {% endautoescape %}
+709|//! ```
+710|//!
+711|//! After an `endautoescape` the behavior is reverted to what it was before.
+712|//!
+713|//! The exact auto escaping behavior is determined by the value of
+714|//! [`AutoEscape`](crate::AutoEscape) set to the template.
+715|//!
+716|//! ## `{% raw %}`
+717|//!
+718|//! A raw block is a special construct that lets you ignore the embedded template
+719|//! syntax.  This is particularly useful if a segment of template code would
+720|//! otherwise require constant escaping with things like `{{ "{{" }}`:
+721|//!
+722|//! Example:
+723|//!
+724|//! ```jinja
+725|//! {% raw %}
+726|//! <ul>
+727|//! {% for item in seq %}
+728|//!     <li>{{ item }}</li>
+729|//! {% endfor %}
+730|//! </ul>
+731|//! {% endraw %}
+732|//! ```
+733|//!
+734|//! ## `{% break %}` / `{% continue %}`
+735|//!
+736|//! If MiniJinja was compiled with the `loop_controls` feature, it’s possible to
+737|//! use `break` and `continue` in loops.  When break is reached, the loop is
+738|//! terminated; if continue is reached, the processing is stopped and continues
+739|//! with the next iteration.
+740|//!
+741|//! Here’s a loop that skips every second item:
+742|//!
+743|//! ```jinja
+744|//! {% for user in users %}
+745|//! {%- if loop.index is even %}{% continue %}{% endif %}
+746|//! ...
+747|//! {% endfor %}
+748|//! ```
+749|//!
+750|//! Likewise, a loop that stops processing after the 10th iteration:
+751|//!
+752|//! ```jinja
+753|//! {% for user in users %}
+754|//! {%- if loop.index >= 10 %}{% break %}{% endif %}
+755|//! {%- endfor %}
+756|//! ```
+757|//!
+758|//! **Note on one-shot iterators:** if you break from a loop but you have
+759|//! accessed the `loop.nextitem` special variable, then you will lose one item.
+760|//! This is because accessing that attribute will peak into the iterator and
+761|//! there is no support for "putting values back".
+762|//!
+763|#![cfg_attr(
+764|    feature = "custom_syntax",
+765|    doc = r###"
+766|# Custom Delimiters
+767|
+768|When MiniJinja has been compiled with the `custom_syntax` feature (see
+769|[`SyntaxConfig`]), it's possible to reconfigure the delimiters of the
+770|templates.  This is generally not recommended but it's useful for situations
+771|where Jinja templates are used to generate files with a syntax that would be
+772|conflicting for Jinja.  With custom delimiters it can for instance be more
+773|convenient to generate LaTeX files:
+774|
+775|```
+776|# use minijinja::{Environment, syntax::SyntaxConfig};
+777|let mut environment = Environment::new();
+778|environment.set_syntax(SyntaxConfig::builder()
+779|    .block_delimiters("\\BLOCK{", "}")
+780|    .variable_delimiters("\\VAR{", "}")
+781|    .comment_delimiters("\\#{", "}")
+782|    .build()
+783|    .unwrap()
+784|);
+785|```
+786|
+787|And then a template might look like this instead:
+788|
+789|```latex
+790|\begin{itemize}
+791|\BLOCK{for item in sequence}
+792|  \item \VAR{item}
+793|\BLOCK{endfor}
+794|\end{itemize}
+795|```
+796|
+797|# Line Statements and Comments
+798|
+799|MiniJinja supports line statements and comments like Jinja2 does.  Line statements
+800|and comments are an alternative syntax feature where blocks can be placed on their
+801|own line if they are opened with a configured prefix.  They must appear on their own
+802|line but can be prefixed with whitespace.  Line comments are similar but they can
+803|also be trailing.  These syntax features need to be configured explicitly.
+804|There are however small differences with regards to whitespace compared to
+805|Jinja2.
+806|
+807|To use line statements and comments the `custom_syntax` feature needs to be
+808|enabled and they need to be configured (see [`SyntaxConfig`]).
+809|
+810|```
+811|# use minijinja::{Environment, syntax::SyntaxConfig};
+812|let mut environment = Environment::new();
+813|environment.set_syntax(SyntaxConfig::builder()
+814|    .line_statement_prefix("#")
+815|    .line_comment_prefix("##")
+816|    .build()
+817|    .unwrap()
+818|);
+819|```
+820|
+821|With the above config you can render a template like this:
+822|
+823|```jinja
+824|## This block is
+825|## completely removed
+826|<ul>
+827|  # for item in [1, 2]
+828|    ## this is a comment that is also removed including leading whitespace
+829|    <li>{{ item }}
+830|  # endfor
+831|</ul>
+832|```
+833|
+834|Renders into the following HTML:
+835|
+836|```html
+837|<ul>
+838|    <li>1
+839|    <li>2
+840|</ul>
+841|```
+842|
+843|Note that this is slightly different than in Jinja2.  Specifically the following
+844|rules apply with regards to whitespace:
+845|
+846|* line statements remove all whitespace before and after including the newline
+847|* line comments remove the trailing newline and leading whitespace.
+848|
+849|This is different than in Jinja2 where empty lines can remain from line comments.
+850|Additionally whitespace control is not available for line statements.
+851|"###
+852|)]
+853|//! # Whitespace Control
+854|//!
+855|//! MiniJinja shares the same behavior with Jinja2 when it comes to
+856|//! whitespace handling.  By default a single trailing newline is stripped if present
+857|//! and all other whitespace is returned unchanged.
+858|//!
+859|//! If an application configures Jinja to [`trim_blocks`](crate::Environment::set_trim_blocks),
+860|//! the first newline after a template tag is removed automatically (like in PHP).  The
+861|//! [`lstrip_blocks`](crate::Environment::set_lstrip_blocks) option can also be set to strip
+862|//! tabs and spaces from the beginning of a line to the start of a block. (Nothing will be
+863|//! stripped if there are other characters before the start of the block.)
+864|//!
+865|//! With both `trim_blocks` and `lstrip_blocks` enabled, you can put block tags on their
+866|//! own lines, and the entire block line will be removed when rendered, preserving the
+867|//! whitespace of the contents.
+868|//!
+869|//! For example, without the `trim_blocks` and `lstrip_blocks` options, this template:
+870|//!
+871|//! ```jinja
+872|//! <div>
+873|//!   {% if True %}
+874|//!     yay
+875|//!   {% endif %}
+876|//! </div>
+877|//! ```
+878|//!
+879|//! gets rendered with blank lines inside the div:
+880|//!
+881|//! ```jinja
+882|//! <div>
+883|//!
+884|//!     yay
+885|//!
+886|//! </div>
+887|//! ```
+888|//!
+889|//! But with both `trim_blocks` and `lstrip_blocks` enabled, the template block lines
+890|//! are removed and other whitespace is preserved:
+891|//!
+892|//! ```jinja
+893|//! <div>
+894|//!     yay
+895|//! </div>
+896|//! ````
+897|//!
+898|//! You can manually disable the `lstrip_blocks` behavior by putting a plus sign (`+`)
+899|//! at the start of a block:
+900|//!
+901|//! ```jinja
+902|//! <div>
+903|//!   {%+ if something %}yay{% endif %}
+904|//! </div>
+905|//! ```
+906|//!
+907|//! Similarly, you can manually disable the `trim_blocks` behavior by putting a plus
+908|//! sign (`+`) at the end of a block:
+909|//!
+910|//! ```jinja
+911|//! <div>
+912|//! {% if something +%}
+913|//!     yay
+914|//! {% endif %}
+915|//! </div>
+916|//! ```
+917|//!
+918|//! You can also strip whitespace in templates by hand. If you add a minus sign (`-`) to the
+919|//! start or end of a block (e.g. a for tag), a comment, or a variable expression, the
+920|//! whitespaces before or after that block will be removed:
+921|//!
+922|//! ```jinja
+923|//! {% for item in range(1, 10) -%}
+924|//! {{ item }}
+925|//! {%- endfor %}
+926|//! ```
+927|//!
+928|//! This will yield all elements without whitespace between them, in this case
+929|//! the output would be `123456789`.
+930|//!
+931|//! By default, MiniJinja also removes trailing newlines.  To keep single trailing newlines,
+932|//! configure MiniJinja to [`keep_trailing_newline`](crate::Environment::set_keep_trailing_newline).
+933|
+934|#[cfg(feature = "custom_syntax")]
+935|mod imp {
+936|    use crate::compiler::lexer::StartMarker;
+937|    use crate::error::{Error, ErrorKind};
+938|    use aho_corasick::{AhoCorasick, PatternID};
+939|    use std::borrow::Cow;
+940|    use std::sync::{Arc, OnceLock};
+941|
+942|    #[derive(Debug, PartialEq, Clone)]
+943|    pub(crate) struct Delims {
+944|        block_start: Cow<'static, str>,
+945|        block_end: Cow<'static, str>,
+946|        variable_start: Cow<'static, str>,
+947|        variable_end: Cow<'static, str>,
+948|        comment_start: Cow<'static, str>,
+949|        comment_end: Cow<'static, str>,
+950|        line_statement_prefix: Cow<'static, str>,
+951|        line_comment_prefix: Cow<'static, str>,
+952|    }
+953|
+954|    const DEFAULT_DELIMS: Delims = Delims {
+955|        block_start: Cow::Borrowed("{%"),
+956|        block_end: Cow::Borrowed("%}"),
+957|        variable_start: Cow::Borrowed("{{"),
+958|        variable_end: Cow::Borrowed("}}"),
+959|        comment_start: Cow::Borrowed("{#"),
+960|        comment_end: Cow::Borrowed("#}"),
+961|        line_statement_prefix: Cow::Borrowed(""),
+962|        line_comment_prefix: Cow::Borrowed(""),
+963|    };
+964|
+965|    fn default_delims() -> Arc<Delims> {
+966|        static DEFAULT_DELIMS_ARC: OnceLock<Arc<Delims>> = OnceLock::new();
+967|        DEFAULT_DELIMS_ARC
+968|            .get_or_init(|| Arc::new(DEFAULT_DELIMS))
+969|            .clone()
+970|    }
+971|
+972|    impl Delims {
+973|        fn validated_start_delims(&self) -> Result<Vec<&str>, Error> {
+974|            let mut delims = Vec::with_capacity(5);
+975|            for (delim, required) in [
+976|                (&self.variable_start, true),
+977|                (&self.block_start, true),
+978|                (&self.comment_start, true),
+979|                (&self.line_statement_prefix, false),
+980|                (&self.line_comment_prefix, false),
+981|            ] {
+982|                let delim = delim as &str;
+983|                if delim.is_empty() {
+984|                    if required {
+985|                        return Err(ErrorKind::InvalidDelimiter.into());
+986|                    }
+987|                } else if delims.contains(&delim) {
+988|                    return Err(ErrorKind::InvalidDelimiter.into());
+989|                } else {
+990|                    delims.push(delim);
+991|                }
+992|            }
+993|
+994|            Ok(delims)
+995|        }
+996|    }
+997|
+998|    /// Builder helper to reconfigure the syntax.
+999|    ///
+1000|    /// A new builder is returned by [`SyntaxConfig::builder`].
+1001|    #[derive(Debug)]
+1002|    #[cfg_attr(docsrs, doc(cfg(feature = "custom_syntax")))]
+1003|    pub struct SyntaxConfigBuilder {
+1004|        delims: Arc<Delims>,
+1005|    }
+1006|
+1007|    impl SyntaxConfigBuilder {
+1008|        /// Sets the block start and end delimiters.
+1009|        pub fn block_delimiters<S, E>(&mut self, s: S, e: E) -> &mut Self
+1010|        where
+1011|            S: Into<Cow<'static, str>>,
+1012|            E: Into<Cow<'static, str>>,
+1013|        {
+1014|            let delims = Arc::make_mut(&mut self.delims);
+1015|            delims.block_start = s.into();
+1016|            delims.block_end = e.into();
+1017|            self
+1018|        }
+1019|
+1020|        /// Sets the variable start and end delimiters.
+1021|        pub fn variable_delimiters<S, E>(&mut self, s: S, e: E) -> &mut Self
+1022|        where
+1023|            S: Into<Cow<'static, str>>,
+1024|            E: Into<Cow<'static, str>>,
+1025|        {
+1026|            let delims = Arc::make_mut(&mut self.delims);
+1027|            delims.variable_start = s.into();
+1028|            delims.variable_end = e.into();
+1029|            self
+1030|        }
+1031|
+1032|        /// Sets the comment start and end delimiters.
+1033|        pub fn comment_delimiters<S, E>(&mut self, s: S, e: E) -> &mut Self
+1034|        where
+1035|            S: Into<Cow<'static, str>>,
+1036|            E: Into<Cow<'static, str>>,
+1037|        {
+1038|            let delims = Arc::make_mut(&mut self.delims);
+1039|            delims.comment_start = s.into();
+1040|            delims.comment_end = e.into();
+1041|            self
+1042|        }
+1043|
+1044|        /// Sets the line statement prefix.
+1045|        ///
+1046|        /// By default this is the empty string which disables the line
+1047|        /// statement prefix feature.
+1048|        pub fn line_statement_prefix<S>(&mut self, s: S) -> &mut Self
+1049|        where
+1050|            S: Into<Cow<'static, str>>,
+1051|        {
+1052|            let delims = Arc::make_mut(&mut self.delims);
+1053|            delims.line_statement_prefix = s.into();
+1054|            self
+1055|        }
+1056|
+1057|        /// Sets the line comment prefix.
+1058|        ///
+1059|        /// By default this is the empty string which disables the line
+1060|        /// comment prefix feature.
+1061|        pub fn line_comment_prefix<S>(&mut self, s: S) -> &mut Self
+1062|        where
+1063|            S: Into<Cow<'static, str>>,
+1064|        {
+1065|            let delims = Arc::make_mut(&mut self.delims);
+1066|            delims.line_comment_prefix = s.into();
+1067|            self
+1068|        }
+1069|
+1070|        /// Builds the final syntax config.
+1071|        pub fn build(&self) -> Result<SyntaxConfig, Error> {
+1072|            let delims = self.delims.clone();
+1073|            if *delims == DEFAULT_DELIMS {
+1074|                return Ok(SyntaxConfig::default());
+1075|            }
+1076|            let aho_corasick = ok!(AhoCorasick::builder()
+1077|                .build(ok!(delims.validated_start_delims()))
+1078|                .map_err(|_| ErrorKind::InvalidDelimiter.into()));
+1079|            Ok(SyntaxConfig {
+1080|                delims,
+1081|                aho_corasick: Some(aho_corasick),
+1082|            })
+1083|        }
+1084|    }
+1085|
+1086|    /// The delimiter configuration for the environment and the parser.
+1087|    ///
+1088|    /// Custom syntax configurations require the `custom_syntax` feature.
+1089|    /// Otherwise just the default syntax is available.
+1090|    ///
+1091|    /// You can  override the syntax configuration for templates by setting different
+1092|    /// delimiters.  The end markers can be shared, but the start markers need to be
+1093|    /// distinct.  It would thus not be valid to configure `{{` to be the marker for
+1094|    /// both variables and blocks.
+1095|    ///
+1096|    /// ```
+1097|    /// # use minijinja::{Environment, syntax::SyntaxConfig};
+1098|    /// let mut environment = Environment::new();
+1099|    /// environment.set_syntax(
+1100|    ///     SyntaxConfig::builder()
+1101|    ///         .block_delimiters("\\BLOCK{", "}")
+1102|    ///         .variable_delimiters("\\VAR{", "}")
+1103|    ///         .comment_delimiters("\\#{", "}")
+1104|    ///         .build()
+1105|    ///         .unwrap()
+1106|    /// );
+1107|    #[derive(Clone, Debug)]
+1108|    pub struct SyntaxConfig {
+1109|        delims: Arc<Delims>,
+1110|        pub(crate) aho_corasick: Option<aho_corasick::AhoCorasick>,
+1111|    }
+1112|
+1113|    impl Default for SyntaxConfig {
+1114|        fn default() -> Self {
+1115|            Self {
+1116|                delims: default_delims(),
+1117|                aho_corasick: None,
+1118|            }
+1119|        }
+1120|    }
+1121|
+1122|    impl SyntaxConfig {
+1123|        /// Creates a syntax builder.
+1124|        #[cfg_attr(docsrs, doc(cfg(feature = "custom_syntax")))]
+1125|        pub fn builder() -> SyntaxConfigBuilder {
+1126|            SyntaxConfigBuilder {
+1127|                delims: default_delims(),
+1128|            }
+1129|        }
+1130|
+1131|        /// Returns the block delimiters.
+1132|        #[inline(always)]
+1133|        pub fn block_delimiters(&self) -> (&str, &str) {
+1134|            (&self.delims.block_start, &self.delims.block_end)
+1135|        }
+1136|
+1137|        /// Returns the variable delimiters.
+1138|        #[inline(always)]
+1139|        pub fn variable_delimiters(&self) -> (&str, &str) {
+1140|            (&self.delims.variable_start, &self.delims.variable_end)
+1141|        }
+1142|
+1143|        /// Returns the comment delimiters.
+1144|        #[inline(always)]
+1145|        pub fn comment_delimiters(&self) -> (&str, &str) {
+1146|            (&self.delims.comment_start, &self.delims.comment_end)
+1147|        }
+1148|
+1149|        /// Returns the line statement prefix.
+1150|        #[inline(always)]
+1151|        pub fn line_statement_prefix(&self) -> Option<&str> {
+1152|            if self.delims.line_statement_prefix.is_empty() {
+1153|                None
+1154|            } else {
+1155|                Some(&self.delims.line_statement_prefix)
+1156|            }
+1157|        }
+1158|
+1159|        /// Returns the line comment prefix.
+1160|        #[inline(always)]
+1161|        pub fn line_comment_prefix(&self) -> Option<&str> {
+1162|            if self.delims.line_comment_prefix.is_empty() {
+1163|                None
+1164|            } else {
+1165|                Some(&self.delims.line_comment_prefix)
+1166|            }
+1167|        }
+1168|
+1169|        /// Reverse resolves the pattern to a start marker.
+1170|        pub(crate) fn pattern_to_marker(&self, pattern: PatternID) -> StartMarker {
+1171|            match pattern.as_usize() {
+1172|                0 => StartMarker::Variable,
+1173|                1 => StartMarker::Block,
+1174|                2 => StartMarker::Comment,
+1175|                3 => {
+1176|                    if self.line_statement_prefix().is_some() {
+1177|                        StartMarker::LineStatement
+1178|                    } else {
+1179|                        StartMarker::LineComment
+1180|                    }
+1181|                }
+1182|                4 => StartMarker::LineComment,
+1183|                _ => unreachable!(),
+1184|            }
+1185|        }
+1186|    }
+1187|}
+1188|
+1189|#[cfg(not(feature = "custom_syntax"))]
+1190|mod imp {
+1191|    /// The default delimiter configuration for the environment and the parser.
+1192|    #[derive(Clone, Default, Debug)]
+1193|    pub struct SyntaxConfig;
+1194|
+1195|    impl SyntaxConfig {
+1196|        /// Returns the block delimiters.
+1197|        #[inline(always)]
+1198|        pub fn block_delimiters(&self) -> (&str, &str) {
+1199|            ("{%", "%}")
+1200|        }
+1201|
+1202|        /// Returns the variable delimiters.
+1203|        #[inline(always)]
+1204|        pub fn variable_delimiters(&self) -> (&str, &str) {
+1205|            ("{{", "}}")
+1206|        }
+1207|
+1208|        /// Returns the comment delimiters.
+1209|        #[inline(always)]
+1210|        pub fn comment_delimiters(&self) -> (&str, &str) {
+1211|            ("{#", "#}")
+1212|        }
+1213|
+1214|        /// Returns the line statement prefix.
+1215|        #[inline(always)]
+1216|        pub fn line_statement_prefix(&self) -> Option<&str> {
+1217|            None
+1218|        }
+1219|
+1220|        /// Returns the line comment prefix.
+1221|        #[inline(always)]
+1222|        pub fn line_comment_prefix(&self) -> Option<&str> {
+1223|            None
+1224|        }
+1225|    }
+1226|}
+1227|
+(more lines below)

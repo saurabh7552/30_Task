@@ -1,0 +1,81 @@
+Read text file `/workspace/spec/INTERFACE-NOTES.md`.
+1|# minijinja 3.0.2: details our tests rely on that RELEASE-NOTES.md does not spell out
+2|
+3|These are part of the specification, in addition to `RELEASE-NOTES.md`.
+4|
+5|## Public API names used by the tests
+6|
+7|```rust
+8|// minijinja::value
+9|pub struct Tuple { /* private */ }                 // minijinja::value::Tuple
+10|impl Tuple {
+11|    pub fn new(values: Vec<Value>) -> Tuple;
+12|    pub fn into_vec(self) -> Vec<Value>;
+13|}
+14|impl From<Vec<Value>> for Tuple;  impl<const N: usize> From<[Value; N]> for Tuple;  impl From<&[Value]> for Tuple;
+15|impl std::ops::Deref for Tuple { type Target = [Value]; }   // slice access: tuple.len(), tuple[0], tuple.iter()
+16|impl From<Tuple> for Value;  impl From<&Tuple> for Value;   // the value is a tuple (`Value::is_tuple`)
+17|impl Value { pub fn is_tuple(&self) -> bool; }               // true for tuple values (literals, Rust tuples, Tuple)
+18|
+19|pub struct ValueOrKwargs(/* Value */);                       // Deref<Target = Value>, From<Value>, Into<Value>, ArgType
+20|impl ValueOrKwargs { pub fn into_value(self) -> Value; }     // so `v.is_kwargs()` works on a ValueOrKwargs through Deref
+21|
+22|// ArgType gains a state-aware conversion used for `&mut State` callbacks (hidden from docs, but overridable):
+23|trait ArgType<'a> {
+24|    fn from_state_and_value_mut(state: Option<&State>, value: Option<&'a Value>)
+25|        -> Result<(Self::Output, usize), Error>;          // default: Ok((Self::from_value(value)?, 1))
+26|    // ... existing methods
+27|}
+28|// When a callback takes `&mut State`, its other arguments are converted with `from_state_and_value_mut`
+29|// (they cannot borrow from the state); an ArgType that overrides it receives the current state.
+30|
+31|// minijinja::TemplateSource (crate root)
+32|pub struct TemplateSource { /* private */ }
+33|impl TemplateSource {
+34|    pub fn new<S: Into<String>>(source: S) -> TemplateSource;
+35|    pub fn with_uptodate_check<F>(self, f: F) -> TemplateSource;   // F: Fn() -> bool + Send + Sync + 'static
+36|    pub fn source(&self) -> &str;
+37|}
+38|impl From<String> / From<&str> / From<Box<str>> / From<Cow<'_, str>> for TemplateSource;
+39|
+40|impl Environment<'_> {
+41|    pub fn set_auto_reload(&mut self, yes: bool);
+42|    pub fn auto_reload(&self) -> bool;                          // default true
+43|}
+44|```
+45|
+46|Borrowed native conversions: `Value::from(&x)` works for the supported native types and clones them: `&i32` (and other
+47|integers), `&bool`, `&()`, `&Cow<str>`, `&Arc<str>`, `&Arc<Vec<u8>>` (bytes), `&[Value]`, `&Value`, `&Option<T>`, `&[T; N]`.
+48|
+49|## Parser AST (`unstable_machinery`, parser snapshots)
+50|
+51|A tuple literal (`(1, 2, 3)`, `(1,)`, `()`, also on the right-hand side of `{% set (a, b) = (1, 2) %}`; wherever the old parser
+52|built a `List` node for a tuple literal) is a new expression node `Expr::Tuple` whose `Debug` output is `Tuple { items: [...] } @ span`;
+53|list literals stay `List { items: [...] }`.
+54|
+55|## Exact error texts
+56|
+57|- `{% from 'x' import _priv %}` (importing a private name): syntax error `names starting with an underline can not be imported`,
+58|  pointing at the name.
+59|- `round(method=...)` with an unknown method: invalid operation `method must be common, ceil or floor`.
+60|
+61|## Referenced variables in debug info (limits)
+62|
+63|When debug info prints referenced variables, values are shortened as follows: a sequence shows its first 10 items and then
+64|`... N more,`; a map shows its first 10 entries and then `...: N more,`; a string longer than 100 characters shows its first 100
+65|characters followed by `...` after the closing quote (`'xxx…x'...`); nesting deeper than 4 levels is shown as `{...}` for a map
+66|(and `[...]` for a sequence).
+67|
+68|## Macros and mutable state
+69|
+70|A macro call runs with the same `State` object as its caller: a callback invoked inside a macro receives the very same
+71|`&mut State` (same address) as one invoked outside it, so extensions stored with `get_or_insert_extension` are shared.
+72|
+73|## Tuples in results, comparisons and errors
+74|
+75|- Pairs produced by filters are tuples, as in Python: `zip` yields tuples (`[1, 2] | zip(['a', 'b']) | list` renders
+76|  `[(1, 'a'), (2, 'b')]`), and `items` (also on the result of `chain` over dicts) yields `(key, value)` tuples
+77|  (`{'a': 1} | chain({'b': 2}) | items | list` renders `[('a', 1), ('b', 2)]`).
+78|- A tuple never equals a list with the same items (`(1, 2) == [1, 2]` is `False`); `(1, 2)|list` is the list `[1, 2]`.
+79|- "Fail with the original error" (Iteration and Invalid Values): when `tojson` (or another consumer) hits an invalid item, the
+80|  returned `minijinja::Error` has the iterator's original error as its `std::error::Error::source()`.
