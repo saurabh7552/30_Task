@@ -1,0 +1,310 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TreeBuilder.java`.
+1|package org.jsoup.parser;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jsoup.internal.SharedConstants;
+5|import org.jsoup.nodes.Attributes;
+6|import org.jsoup.nodes.Document;
+7|import org.jsoup.nodes.Element;
+8|import org.jsoup.nodes.Node;
+9|import org.jsoup.nodes.Range;
+10|import org.jsoup.select.NodeVisitor;
+11|import org.jspecify.annotations.Nullable;
+12|
+13|import java.io.Reader;
+14|import java.io.StringReader;
+15|import java.util.ArrayList;
+16|import java.util.HashMap;
+17|import java.util.List;
+18|import java.util.Map;
+19|
+20|import static org.jsoup.parser.Parser.NamespaceHtml;
+21|
+22|/**
+23| * @author Jonathan Hedley
+24| */
+25|abstract class TreeBuilder {
+26|    protected Parser parser;
+27|    CharacterReader reader;
+28|    Tokeniser tokeniser;
+29|    Document doc; // current doc we are building into
+30|    ArrayList<Element> stack; // the stack of open elements
+31|    String baseUri; // current base uri, for creating new elements
+32|    Token currentToken; // currentToken is used for error and source position tracking. Null at start of fragment parse
+33|    ParseSettings settings;
+34|    TagSet tagSet; // the tags we're using in this parse
+35|    @Nullable NodeVisitor nodeListener; // optional listener for node add / removes
+36|
+37|    private Token.StartTag start; // start tag to process
+38|    private final Token.EndTag end  = new Token.EndTag(this);
+39|    abstract ParseSettings defaultSettings();
+40|
+41|    boolean trackSourceRange;  // optionally tracks the source range of nodes and attributes
+42|
+43|    void initialiseParse(Reader input, String baseUri, Parser parser) {
+44|        Validate.notNullParam(input, "input");
+45|        Validate.notNullParam(baseUri, "baseUri");
+46|        Validate.notNull(parser);
+47|
+48|        doc = new Document(parser.defaultNamespace(), baseUri);
+49|        doc.parser(parser);
+50|        this.parser = parser;
+51|        settings = parser.settings();
+52|        reader = new CharacterReader(input);
+53|        trackSourceRange = parser.isTrackPosition();
+54|        reader.trackNewlines(parser.isTrackErrors() || trackSourceRange); // when tracking errors or source ranges, enable newline tracking for better legibility
+55|        if (parser.isTrackErrors()) parser.getErrors().clear();
+56|        tokeniser = new Tokeniser(this);
+57|        stack = new ArrayList<>(32);
+58|        tagSet = parser.tagSet();
+59|        start = new Token.StartTag(this);
+60|        currentToken = start; // init current token to the virtual start token.
+61|        this.baseUri = baseUri;
+62|        onNodeInserted(doc);
+63|    }
+64|
+65|    void completeParse() {
+66|        // tidy up - as the Parser and Treebuilder are retained in document for settings / fragments
+67|        if (reader == null) return;
+68|        reader.close();
+69|        reader = null;
+70|        tokeniser = null;
+71|        stack = null;
+72|    }
+73|
+74|    Document parse(Reader input, String baseUri, Parser parser) {
+75|        initialiseParse(input, baseUri, parser);
+76|        runParser();
+77|        return doc;
+78|    }
+79|
+80|    List<Node> parseFragment(Reader inputFragment, @Nullable Element context, String baseUri, Parser parser) {
+81|        initialiseParse(inputFragment, baseUri, parser);
+82|        initialiseParseFragment(context);
+83|        runParser();
+84|        return completeParseFragment();
+85|    }
+86|
+87|    void initialiseParseFragment(@Nullable Element context) {
+88|        // in Html, sets up context; no-op in XML
+89|    }
+90|
+91|    abstract List<Node> completeParseFragment();
+92|
+93|    /** Set the node listener, which will then get callbacks for node insert and removals. */
+94|    void nodeListener(NodeVisitor nodeListener) {
+95|        this.nodeListener = nodeListener;
+96|    }
+97|
+98|    /**
+99|     Create a new copy of this TreeBuilder
+100|     @return copy, ready for a new parse
+101|     */
+102|    abstract TreeBuilder newInstance();
+103|
+104|    void runParser() {
+105|        do {} while (stepParser()); // run until stepParser sees EOF
+106|        completeParse();
+107|    }
+108|
+109|    boolean stepParser() {
+110|        // if we have reached the end already, step by popping off the stack, to hit nodeRemoved callbacks:
+111|        if (currentToken.type == Token.TokenType.EOF) {
+112|            if (stack == null) {
+113|                return false;
+114|            } if (stack.isEmpty()) {
+115|                onNodeClosed(doc); // the root doc is not on the stack, so let this final step close it
+116|                stack = null;
+117|                return true;
+118|            }
+119|            pop();
+120|            return true;
+121|        }
+122|        final Token token = tokeniser.read();
+123|        currentToken = token;
+124|        process(token);
+125|        token.reset();
+126|        return true;
+127|    }
+128|
+129|    abstract boolean process(Token token);
+130|
+131|    boolean processStartTag(String name) {
+132|        // these are "virtual" start tags (auto-created by the treebuilder), so not tracking the start position
+133|        final Token.StartTag start = this.start;
+134|        if (currentToken == start) { // don't recycle an in-use token
+135|            return process(new Token.StartTag(this).name(name));
+136|        }
+137|        return process(start.reset().name(name));
+138|    }
+139|
+140|    boolean processStartTag(String name, Attributes attrs) {
+141|        final Token.StartTag start = this.start;
+142|        if (currentToken == start) { // don't recycle an in-use token
+143|            return process(new Token.StartTag(this).nameAttr(name, attrs));
+144|        }
+145|        start.reset();
+146|        start.nameAttr(name, attrs);
+147|        return process(start);
+148|    }
+149|
+150|    boolean processEndTag(String name) {
+151|        if (currentToken == end) { // don't recycle an in-use token
+152|            return process(new Token.EndTag(this).name(name));
+153|        }
+154|        return process(end.reset().name(name));
+155|    }
+156|
+157|    /**
+158|     Removes the last Element from the stack, hits onNodeClosed, and then returns it.
+159|     * @return
+160|     */
+161|    Element pop() {
+162|        int size = stack.size();
+163|        Element removed = stack.remove(size - 1);
+164|        onNodeClosed(removed);
+165|        return removed;
+166|    }
+167|
+168|    /**
+169|     Adds the specified Element to the end of the stack, and hits onNodeInserted.
+170|     * @param element
+171|     */
+172|    final void push(Element element) {
+173|        stack.add(element);
+174|        onNodeInserted(element);
+175|    }
+176|
+177|    /**
+178|     Get the current element (last on the stack). If all items have been removed, returns the document instead
+179|     (which might not actually be on the stack; use stack.size() == 0 to test if required.
+180|     @return the last element on the stack, if any; or the root document
+181|     */
+182|    Element currentElement() {
+183|        int size = stack.size();
+184|        return size > 0 ? stack.get(size-1) : doc;
+185|    }
+186|
+187|    /**
+188|     Checks if the Current Element's normal name equals the supplied name, in the HTML namespace.
+189|     @param normalName name to check
+190|     @return true if there is a current element on the stack, and its name equals the supplied
+191|     */
+192|    boolean currentElementIs(String normalName) {
+193|        if (stack.size() == 0)
+194|            return false;
+195|        Element current = currentElement();
+196|        return current != null && current.normalName().equals(normalName)
+197|            && current.tag().namespace().equals(NamespaceHtml);
+198|    }
+199|
+200|    /**
+201|     Checks if the Current Element's normal name equals the supplied name, in the specified namespace.
+202|     @param normalName name to check
+203|     @param namespace the namespace
+204|     @return true if there is a current element on the stack, and its name equals the supplied
+205|     */
+206|    boolean currentElementIs(String normalName, String namespace) {
+207|        if (stack.size() == 0)
+208|            return false;
+209|        Element current = currentElement();
+210|        return current != null && current.normalName().equals(normalName)
+211|            && current.tag().namespace().equals(namespace);
+212|    }
+213|
+214|    /**
+215|     * If the parser is tracking errors, add an error at the current position.
+216|     * @param msg error message
+217|     */
+218|    void error(String msg) {
+219|        error(msg, (Object[]) null);
+220|    }
+221|
+222|    /**
+223|     * If the parser is tracking errors, add an error at the current position.
+224|     * @param msg error message template
+225|     * @param args template arguments
+226|     */
+227|    void error(String msg, Object... args) {
+228|        ParseErrorList errors = parser.getErrors();
+229|        if (errors.canAddError())
+230|            errors.add(new ParseError(reader, msg, args));
+231|    }
+232|
+233|    Tag tagFor(String tagName, String normalName, String namespace, ParseSettings settings) {
+234|        return tagSet.valueOf(tagName, normalName, namespace, settings.preserveTagCase());
+235|    }
+236|
+237|    Tag tagFor(Token.Tag token) {
+238|        return tagSet.valueOf(token.name(), token.normalName, defaultNamespace(), settings.preserveTagCase());
+239|    }
+240|
+241|    /**
+242|     Gets the default namespace for this TreeBuilder
+243|     * @return the default namespace
+244|     */
+245|    String defaultNamespace() {
+246|        return NamespaceHtml;
+247|    }
+248|
+249|    TagSet defaultTagSet() {
+250|        return TagSet.Html();
+251|    }
+252|
+253|    /**
+254|     Called by implementing TreeBuilders when a node has been inserted. This implementation includes optionally tracking
+255|     the source range of the node.  @param node the node that was just inserted
+256|     */
+257|    void onNodeInserted(Node node) {
+258|        trackNodePosition(node, true);
+259|
+260|        if (nodeListener != null)
+261|            nodeListener.head(node, stack.size());
+262|    }
+263|
+264|    /**
+265|     Called by implementing TreeBuilders when a node is explicitly closed. This implementation includes optionally
+266|     tracking the closing source range of the node.  @param node the node being closed
+267|     */
+268|    void onNodeClosed(Node node) {
+269|        trackNodePosition(node, false);
+270|
+271|        if (nodeListener != null)
+272|            nodeListener.tail(node, stack.size());
+273|    }
+274|
+275|    void trackNodePosition(Node node, boolean isStart) {
+276|        if (!trackSourceRange) return;
+277|
+278|        final Token token = currentToken;
+279|        int startPos = token.startPos();
+280|        int endPos = token.endPos();
+281|
+282|        // handle implicit element open / closes.
+283|        if (node instanceof Element) {
+284|            final Element el = (Element) node;
+285|            if (token.isEOF()) {
+286|                if (el.endSourceRange().isTracked())
+287|                    return; // /body and /html are left on stack until EOF, don't reset them
+288|                startPos = endPos = reader.pos();
+289|            } else if (isStart) { // opening tag
+290|                if  (!token.isStartTag() || !el.normalName().equals(token.asStartTag().normalName)) {
+291|                    endPos = startPos;
+292|                }
+293|            } else { // closing tag
+294|                if (!el.tag().isEmpty() && !el.tag().isSelfClosing()) {
+295|                    if (!token.isEndTag() || !el.normalName().equals(token.asEndTag().normalName)) {
+296|                        endPos = startPos;
+297|                    }
+298|                }
+299|            }
+300|        }
+301|
+302|        Range.Position startPosition = new Range.Position
+303|            (startPos, reader.lineNumber(startPos), reader.columnNumber(startPos));
+304|        Range.Position endPosition = new Range.Position
+305|            (endPos, reader.lineNumber(endPos), reader.columnNumber(endPos));
+306|        Range range = new Range(startPosition, endPosition);
+307|        node.attributes().userData(isStart ? SharedConstants.RangeKey : SharedConstants.EndRangeKey, range);
+308|    }
+309|}

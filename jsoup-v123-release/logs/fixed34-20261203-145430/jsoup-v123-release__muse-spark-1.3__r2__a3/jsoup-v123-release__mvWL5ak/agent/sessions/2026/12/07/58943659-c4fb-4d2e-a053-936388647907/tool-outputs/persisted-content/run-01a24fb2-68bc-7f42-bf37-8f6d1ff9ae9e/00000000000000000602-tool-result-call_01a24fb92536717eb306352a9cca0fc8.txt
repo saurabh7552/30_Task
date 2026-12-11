@@ -1,0 +1,63 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java`.
+(914 line(s) above)
+915|                a.attributes().equals(b.attributes());
+916|        // todo: namespaces
+917|    }
+918|
+919|    void reconstructFormattingElements() {
+920|        if (stack.size() > maxQueueDepth)
+921|            return;
+922|        Element last = lastFormattingElement();
+923|        if (last == null || onStack(last))
+924|            return;
+925|
+926|        Element entry = last;
+927|        int size = formattingElements.size();
+928|        int ceil = size - maxUsedFormattingElements; if (ceil <0) ceil = 0;
+929|        int pos = size - 1;
+930|        boolean skip = false;
+931|        while (true) {
+932|            if (pos == ceil) { // step 4. if none before, skip to 8
+933|                skip = true;
+934|                break;
+935|            }
+936|            entry = formattingElements.get(--pos); // step 5. one earlier than entry
+937|            if (entry == null || onStack(entry)) // step 6 - neither marker nor on stack
+938|                break; // jump to 8, else continue back to 4
+939|        }
+940|        while(true) {
+941|            if (!skip) // step 7: on later than entry
+942|                entry = formattingElements.get(++pos);
+943|            Validate.notNull(entry); // should not occur, as we break at last element
+944|
+945|            // 8. create new element from element, 9 insert into current node, onto stack
+946|            skip = false; // can only skip increment from 4.
+947|            Element newEl = new Element(tagFor(entry.nodeName(), entry.normalName(), defaultNamespace(), settings), null, entry.attributes().clone());
+948|            doInsertElement(newEl);
+949|
+950|            // 10. replace entry with new entry
+951|            formattingElements.set(pos, newEl);
+952|
+953|            // 11
+954|            if (pos == size-1) // if not last entry in list, jump to 7
+955|                break;
+956|        }
+957|    }
+958|    private static final int maxUsedFormattingElements = 12; // limit how many elements get recreated
+959|
+960|    void clearFormattingElementsToLastMarker() {
+961|        while (!formattingElements.isEmpty()) {
+962|            Element el = removeLastFormattingElement();
+963|            if (el == null)
+964|                break;
+965|        }
+966|    }
+967|
+968|    void removeFromActiveFormattingElements(Element el) {
+969|        for (int pos = formattingElements.size() -1; pos >= 0; pos--) {
+970|            Element next = formattingElements.get(pos);
+971|            if (next == el) {
+972|                formattingElements.remove(pos);
+973|                break;
+974|            }
+(more lines below)

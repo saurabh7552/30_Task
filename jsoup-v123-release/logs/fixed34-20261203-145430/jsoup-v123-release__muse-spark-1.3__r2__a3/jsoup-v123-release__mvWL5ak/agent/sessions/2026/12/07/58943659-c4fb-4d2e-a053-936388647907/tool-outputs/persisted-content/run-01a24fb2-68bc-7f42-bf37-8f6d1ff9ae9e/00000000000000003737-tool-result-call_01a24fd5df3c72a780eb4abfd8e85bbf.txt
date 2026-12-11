@@ -1,0 +1,91 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/internal/SimpleStreamReader.java`.
+1|package org.jsoup.internal;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jspecify.annotations.Nullable;
+5|
+6|import java.io.IOException;
+7|import java.io.InputStream;
+8|import java.io.Reader;
+9|import java.nio.ByteBuffer;
+10|import java.nio.CharBuffer;
+11|import java.nio.charset.Charset;
+12|import java.nio.charset.CharsetDecoder;
+13|import java.nio.charset.CoderResult;
+14|import java.nio.charset.CodingErrorAction;
+15|
+16|import static org.jsoup.internal.SimpleBufferedInput.BufferPool;
+17|
+18|/**
+19| A simple decoding InputStreamReader that recycles internal buffers.
+20| */
+21|public class SimpleStreamReader extends Reader {
+22|    private final InputStream in;
+23|    private final CharsetDecoder decoder;
+24|    private @Nullable ByteBuffer byteBuf; // null after close
+25|
+26|    public SimpleStreamReader(InputStream in, Charset charset) {
+27|        this.in = in;
+28|        this.decoder = charset.newDecoder()
+29|            .onMalformedInput(CodingErrorAction.REPLACE)
+30|            .onUnmappableCharacter(CodingErrorAction.REPLACE);
+31|        byte[] buf = BufferPool.borrow(); // shared w/ SimpleBufferedInput, ControllableInput
+32|        byteBuf = ByteBuffer.wrap(buf);
+33|        byteBuf.flip(); // limit(0)
+34|    }
+35|
+36|    @Override
+37|    public int read(char[] charArray, int off, int len) throws IOException {
+38|        Validate.notNull(byteBuf); // can't read after close
+39|        CharBuffer charBuf = CharBuffer.wrap(charArray, off, len);
+40|        if (charBuf.position() != 0) charBuf = charBuf.slice();
+41|
+42|        boolean readFully = false;
+43|        while (true) {
+44|            CoderResult result = decoder.decode(byteBuf, charBuf, readFully);
+45|            if (result.isUnderflow()) {
+46|                if (readFully || !charBuf.hasRemaining() || (charBuf.position() > 0) && !(in.available() > 0))
+47|                    break;
+48|                int read = bufferUp();
+49|                if (read < 0) {
+50|                    readFully = true;
+51|                    if ((charBuf.position() == 0) && (!byteBuf.hasRemaining()))
+52|                        break;
+53|                }
+54|                continue;
+55|            }
+56|            if (result.isOverflow()) break;
+57|            result.throwException();
+58|        }
+59|
+60|        if (readFully) decoder.reset();
+61|        if (charBuf.position() == 0) {
+62|            return readFully ? -1 : 0; // 0 if there was a surrogate and reader tried to read only 1.
+63|        }
+64|        return charBuf.position();
+65|    }
+66|
+67|    private int bufferUp() throws IOException {
+68|        assert byteBuf != null; // already validated ^
+69|        byteBuf.compact();
+70|        try {
+71|            int pos = byteBuf.position();
+72|            int remaining = (byteBuf.limit() - pos);
+73|            int read = in.read(byteBuf.array(), byteBuf.arrayOffset() + pos, remaining);
+74|            if (read < 0) return read;
+75|            if (read == 0) throw new IOException("Underlying input stream returned zero bytes");
+76|            byteBuf.position(pos + read);
+77|        } finally {
+78|            byteBuf.flip();
+79|        }
+80|        return byteBuf.remaining();
+81|    }
+82|
+83|    @Override
+84|    public void close() throws IOException {
+85|        if (byteBuf == null) return;
+86|        BufferPool.release(byteBuf.array());
+87|        byteBuf = null;
+88|        in.close();
+89|    }
+90|}

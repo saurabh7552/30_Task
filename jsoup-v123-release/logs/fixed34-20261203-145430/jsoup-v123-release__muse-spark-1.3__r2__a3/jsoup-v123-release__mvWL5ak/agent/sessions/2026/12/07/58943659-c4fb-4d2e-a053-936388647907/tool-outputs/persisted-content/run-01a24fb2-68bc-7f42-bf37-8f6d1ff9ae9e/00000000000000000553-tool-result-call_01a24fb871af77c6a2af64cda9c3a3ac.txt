@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java`.
+(299 line(s) above)
+300|    void error(HtmlTreeBuilderState state) {
+301|        if (parser.getErrors().canAddError())
+302|            parser.getErrors().add(new ParseError(reader, "Unexpected %s token [%s] when in state [%s]",
+303|                currentToken.tokenType(), currentToken, state));
+304|    }
+305|
+306|    Element createElementFor(Token.StartTag startTag, String namespace, boolean forcePreserveCase) {
+307|        // dedupe and normalize the attributes:
+308|        Attributes attributes = startTag.attributes;
+309|        if (attributes != null && !attributes.isEmpty()) {
+310|            if (!forcePreserveCase)
+311|                settings.normalizeAttributes(attributes);
+312|            int dupes = attributes.deduplicate(settings);
+313|            if (dupes > 0) {
+314|                error("Dropped duplicate attribute(s) in tag [%s]", startTag.normalName);
+315|            }
+316|        }
+317|
+318|        Tag tag = tagFor(startTag.name(), startTag.normalName, namespace,
+319|            forcePreserveCase ? ParseSettings.preserveCase : settings);
+320|
+321|        return (tag.normalName().equals("form")) ?
+322|            new FormElement(tag, null, attributes) :
+323|            new Element(tag, null, attributes);
+324|    }
+325|
+326|    /** Inserts an HTML element for the given tag */
+327|    Element insertElementFor(final Token.StartTag startTag) {
+328|        Element el = createElementFor(startTag, NamespaceHtml, false);
+329|        doInsertElement(el);
+330|
+331|        // handle self-closing tags. when the spec expects an empty (void) tag, will directly hit insertEmpty, so won't generate this fake end tag.
+332|        if (startTag.isSelfClosing()) {
+333|            Tag tag = el.tag();
+334|            tag.setSeenSelfClose(); // can infer output if in xml syntax
+335|            if (tag.isKnownTag() && (tag.isEmpty() || tag.isSelfClosing())) {
+336|                // ok, allow it. effectively a pop, but fiddles with the state. handles empty style, title etc which would otherwise leave us in data state
+337|                tokeniser.transition(TokeniserState.Data); // handles <script />, otherwise needs breakout steps from script data
+338|                tokeniser.emit(emptyEnd.reset().name(el.tagName()));  // ensure we get out of whatever state we are in. emitted for yielded processing
+339|            } else {
+340|                // error it, and leave the inserted element on
+341|                tokeniser.error("Tag [%s] cannot be self-closing; not a void tag", tag.normalName());
+342|            }
+343|        }
+344|
+345|        return el;
+346|    }
+347|
+348|    /**
+349|     Inserts a foreign element. Preserves the case of the tag name and of the attributes.
+350|     */
+351|    Element insertForeignElementFor(final Token.StartTag startTag, String namespace) {
+352|        Element el = createElementFor(startTag, namespace, true);
+353|        doInsertElement(el);
+354|
+355|        if (startTag.isSelfClosing()) { // foreign els are OK to self-close
+356|            el.tag().setSeenSelfClose(); // remember this is self-closing for output
+357|            pop();
+358|        }
+359|
+360|        return el;
+361|    }
+362|
+363|    Element insertEmptyElementFor(Token.StartTag startTag) {
+364|        Element el = createElementFor(startTag, NamespaceHtml, false);
+(more lines below)

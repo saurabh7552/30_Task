@@ -1,0 +1,193 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TokeniserState.java`.
+(1232 line(s) above)
+1233|    AfterDoctypeName {
+1234|        @Override void read(Tokeniser t, CharacterReader r) {
+1235|            if (r.isEmpty()) {
+1236|                t.eofError(this);
+1237|                t.doctypePending.forceQuirks = true;
+1238|                t.emitDoctypePending();
+1239|                t.transition(Data);
+1240|                return;
+1241|            }
+1242|            if (r.matchesAny('\t', '\n', '\r', '\f', ' '))
+1243|                r.advance(); // ignore whitespace
+1244|            else if (r.matches('>')) {
+1245|                t.emitDoctypePending();
+1246|                t.advanceTransition(Data);
+1247|            } else if (r.matchConsumeIgnoreCase(DocumentType.PUBLIC_KEY)) {
+1248|                t.doctypePending.pubSysKey = DocumentType.PUBLIC_KEY;
+1249|                t.transition(AfterDoctypePublicKeyword);
+1250|            } else if (r.matchConsumeIgnoreCase(DocumentType.SYSTEM_KEY)) {
+1251|                t.doctypePending.pubSysKey = DocumentType.SYSTEM_KEY;
+1252|                t.transition(AfterDoctypeSystemKeyword);
+1253|            } else {
+1254|                t.error(this);
+1255|                t.doctypePending.forceQuirks = true;
+1256|                t.advanceTransition(BogusDoctype);
+1257|            }
+1258|
+1259|        }
+1260|    },
+1261|    AfterDoctypePublicKeyword {
+1262|        @Override void read(Tokeniser t, CharacterReader r) {
+1263|            char c = r.consume();
+1264|            switch (c) {
+1265|                case '\t':
+1266|                case '\n':
+1267|                case '\r':
+1268|                case '\f':
+1269|                case ' ':
+1270|                    t.transition(BeforeDoctypePublicIdentifier);
+1271|                    break;
+1272|                case '"':
+1273|                    t.error(this);
+1274|                    // set public id to empty string
+1275|                    t.transition(DoctypePublicIdentifier_doubleQuoted);
+1276|                    break;
+1277|                case '\'':
+1278|                    t.error(this);
+1279|                    // set public id to empty string
+1280|                    t.transition(DoctypePublicIdentifier_singleQuoted);
+1281|                    break;
+1282|                case '>':
+1283|                    t.error(this);
+1284|                    t.doctypePending.forceQuirks = true;
+1285|                    t.emitDoctypePending();
+1286|                    t.transition(Data);
+1287|                    break;
+1288|                case eof:
+1289|                    t.eofError(this);
+1290|                    t.doctypePending.forceQuirks = true;
+1291|                    t.emitDoctypePending();
+1292|                    t.transition(Data);
+1293|                    break;
+1294|                default:
+1295|                    t.error(this);
+1296|                    t.doctypePending.forceQuirks = true;
+1297|                    t.transition(BogusDoctype);
+1298|            }
+1299|        }
+1300|    },
+1301|    BeforeDoctypePublicIdentifier {
+1302|        @Override void read(Tokeniser t, CharacterReader r) {
+1303|            char c = r.consume();
+1304|            switch (c) {
+1305|                case '\t':
+1306|                case '\n':
+1307|                case '\r':
+1308|                case '\f':
+1309|                case ' ':
+1310|                    break;
+1311|                case '"':
+1312|                    // set public id to empty string
+1313|                    t.transition(DoctypePublicIdentifier_doubleQuoted);
+1314|                    break;
+1315|                case '\'':
+1316|                    // set public id to empty string
+1317|                    t.transition(DoctypePublicIdentifier_singleQuoted);
+1318|                    break;
+1319|                case '>':
+1320|                    t.error(this);
+1321|                    t.doctypePending.forceQuirks = true;
+1322|                    t.emitDoctypePending();
+1323|                    t.transition(Data);
+1324|                    break;
+1325|                case eof:
+1326|                    t.eofError(this);
+1327|                    t.doctypePending.forceQuirks = true;
+1328|                    t.emitDoctypePending();
+1329|                    t.transition(Data);
+1330|                    break;
+1331|                default:
+1332|                    t.error(this);
+1333|                    t.doctypePending.forceQuirks = true;
+1334|                    t.transition(BogusDoctype);
+1335|            }
+1336|        }
+1337|    },
+1338|    DoctypePublicIdentifier_doubleQuoted {
+1339|        @Override void read(Tokeniser t, CharacterReader r) {
+1340|            char c = r.consume();
+1341|            switch (c) {
+1342|                case '"':
+1343|                    t.transition(AfterDoctypePublicIdentifier);
+1344|                    break;
+1345|                case nullChar:
+1346|                    t.error(this);
+1347|                    t.doctypePending.publicIdentifier.append(replacementChar);
+1348|                    break;
+1349|                case '>':
+1350|                    t.error(this);
+1351|                    t.doctypePending.forceQuirks = true;
+1352|                    t.emitDoctypePending();
+1353|                    t.transition(Data);
+1354|                    break;
+1355|                case eof:
+1356|                    t.eofError(this);
+1357|                    t.doctypePending.forceQuirks = true;
+1358|                    t.emitDoctypePending();
+1359|                    t.transition(Data);
+1360|                    break;
+1361|                default:
+1362|                    t.doctypePending.publicIdentifier.append(c);
+1363|            }
+1364|        }
+1365|    },
+1366|    DoctypePublicIdentifier_singleQuoted {
+1367|        @Override void read(Tokeniser t, CharacterReader r) {
+1368|            char c = r.consume();
+1369|            switch (c) {
+1370|                case '\'':
+1371|                    t.transition(AfterDoctypePublicIdentifier);
+1372|                    break;
+1373|                case nullChar:
+1374|                    t.error(this);
+1375|                    t.doctypePending.publicIdentifier.append(replacementChar);
+1376|                    break;
+1377|                case '>':
+1378|                    t.error(this);
+1379|                    t.doctypePending.forceQuirks = true;
+1380|                    t.emitDoctypePending();
+1381|                    t.transition(Data);
+1382|                    break;
+1383|                case eof:
+1384|                    t.eofError(this);
+1385|                    t.doctypePending.forceQuirks = true;
+1386|                    t.emitDoctypePending();
+1387|                    t.transition(Data);
+1388|                    break;
+1389|                default:
+1390|                    t.doctypePending.publicIdentifier.append(c);
+1391|            }
+1392|        }
+1393|    },
+1394|    AfterDoctypePublicIdentifier {
+1395|        @Override void read(Tokeniser t, CharacterReader r) {
+1396|            char c = r.consume();
+1397|            switch (c) {
+1398|                case '\t':
+1399|                case '\n':
+1400|                case '\r':
+1401|                case '\f':
+1402|                case ' ':
+1403|                    t.transition(BetweenDoctypePublicAndSystemIdentifiers);
+1404|                    break;
+1405|                case '>':
+1406|                    t.emitDoctypePending();
+1407|                    t.transition(Data);
+1408|                    break;
+1409|                case '"':
+1410|                    t.error(this);
+1411|                    // system id empty
+1412|                    t.transition(DoctypeSystemIdentifier_doubleQuoted);
+1413|                    break;
+1414|                case '\'':
+1415|                    t.error(this);
+1416|                    // system id empty
+1417|                    t.transition(DoctypeSystemIdentifier_singleQuoted);
+1418|                    break;
+1419|                case eof:
+1420|                    t.eofError(this);
+1421|                    t.doctypePending.forceQuirks = true;
+1422|                    t.emitDoctypePending();
+(more lines below)

@@ -1,0 +1,833 @@
+package org.jsoup.internal;
+
+import org.jsoup.Progress;
+import org.jsoup.helper.Validate;
+import org.jspecify.annotations.Nullable;
+
+import java.io.BufferedInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+
+import static org.jsoup.internal.SharedConstants.DefaultBufferSize;
+
+/**
+ * A jsoup internal class (so don't use it as there is no contract API) that enables controls on a buffered input stream,
+ * namely a maximum read size, and the ability to Thread.interrupt() the read.
+ */
+// reimplemented from ConstrainableInputStream for JDK21 - extending BufferedInputStream will pin threads during read
+public class ControllableInputStream extends FilterInputStream {
+    private final SimpleBufferedInput buff; // super.in, but typed as SimpleBufferedInput
+    private int maxSize;
+    private long startTime;
+    private long timeout = 0; // optional max time of request
+    private int remaining;
+    private int markPos;
+    private boolean interrupted;
+    private boolean allowClose = true; // for cases where we want to re-read the input, can ignore .close() from the parser
+
+    // if we are tracking progress, will have the expected content length, progress callback, connection
+    private @Nullable Progress<?> progress;
+    private @Nullable Object progressContext;
+    private int contentLength = -1;
+    private int readPos = 0; // amount read; can be reset()
+
+    private ControllableInputStream(SimpleBufferedInput in, int maxSize) {
+        super(in);
+        Validate.isTrue(maxSize >= 0);
+        buff = in;
+        this.maxSize = maxSize;
+        remaining = maxSize;
+        markPos = -1;
+        startTime = System.nanoTime();
+    }
+
+    /**
+     * If this InputStream is not already a ControllableInputStream, let it be one.
+     * @param in the input stream to (maybe) wrap. A {@code null} input will create an empty wrapped stream.
+     * @param maxSize the maximum size to allow to be read. 0 == infinite.
+     * @return a controllable input stream
+     */
+    public static ControllableInputStream wrap(@Nullable InputStream in, int maxSize) {
+        // bufferSize currently unused; consider implementing as a min size in the SoftPool recycler
+        if (in instanceof ControllableInputStream)
+            return (ControllableInputStream) in;
+        else
+            return new ControllableInputStream(new SimpleBufferedInput(in), maxSize);
+    }
+
+    /**
+     * If this InputStream is not already a ControllableInputStream, let it be one.
+     * @param in the input stream to (maybe) wrap
+     * @param bufferSize the buffer size to use when reading
+     * @param maxSize the maximum size to allow to be read. 0 == infinite.
+     * @return a controllable input stream
+     */
+    public static ControllableInputStream wrap(InputStream in, int bufferSize, int maxSize) {
+        // todo - bufferSize currently unused; consider implementing as a min size in the SoftPool recycler; or just deprecate if always DefaultBufferSize
+        return wrap(in, maxSize);
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+        if (readPos == 0) emitProgress(); // emits a progress
+
+        boolean capped = maxSize != 0;
+        if (interrupted || capped && remaining <= 0)
+            return -1;
+        if (Thread.currentThread().isInterrupted()) {
+            // interrupted latches, because parse() may call twice
+            interrupted = true;
+            return -1;
+        }
+
+        if (capped && len > remaining)
+            len = remaining; // don't read more than desired, even if available
+
+        while (true) { // loop trying to read until we get some data or hit the overall timeout, if we have one
+            if (expired())
+                throw new SocketTimeoutException("Read timeout");
+
+            try {
+                final int read = super.read(b, off, len);
+                if (read == -1) { // completed
+                    contentLength = readPos;
+                } else {
+                    remaining -= read;
+                    readPos += read;
+                }
+                emitProgress();
+                return read;
+            } catch (SocketTimeoutException e) {
+                if (expired() || timeout == 0)
+                    throw e;
+            }
+        }
+    }
+
+    /**
+     * Reads this inputstream to a ByteBuffer. The supplied max may be less than the inputstream's max, to support
+     * reading just the first bytes.
+     */
+    public static ByteBuffer readToByteBuffer(InputStream in, int max) throws IOException {
+        Validate.isTrue(max >= 0, "maxSize must be 0 (unlimited) or larger");
+        Validate.notNull(in);
+        final boolean capped = max > 0;
+        final byte[] readBuf = SimpleBufferedInput.BufferPool.borrow(); // Share the same byte[] pool as SBI
+        final int outSize = capped ? Math.min(max, DefaultBufferSize) : DefaultBufferSize;
+        ByteBuffer outBuf = ByteBuffer.allocate(outSize);
+
+        try {
+            int remaining = max;
+            int read;
+            while ((read = in.read(readBuf, 0, capped ? Math.min(remaining, DefaultBufferSize) : DefaultBufferSize)) != -1) {
+                if (outBuf.remaining() < read) { // needs to grow
+                    int newCapacity = (int) Math.max(outBuf.capacity() * 1.5, outBuf.capacity() + read);
+                    ByteBuffer newBuffer = ByteBuffer.allocate(newCapacity);
+                    outBuf.flip();
+                    newBuffer.put(outBuf);
+                    outBuf = newBuffer;
+                }
+                outBuf.put(readBuf, 0, read);
+                if (capped) {
+                    remaining -= read;
+                    if (remaining <= 0) break;
+                }
+            }
+            outBuf.flip(); // Prepare the buffer for reading
+            return outBuf;
+        } finally {
+            SimpleBufferedInput.BufferPool.release(readBuf);
+        }
+    }
+
+    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // not synchronized in later JDKs
+    @Override public void reset() throws IOException {
+        super.reset();
+        remaining = maxSize - markPos;
+        readPos = markPos; // readPos is used for progress emits
+    }
+
+    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // not synchronized in later JDKs
+    @Override public void mark(int readlimit) {
+        super.mark(readlimit);
+        markPos = maxSize - remaining;
+    }
+
+    /**
+     Check if the underlying InputStream has been read fully. There may still content in buffers to be consumed, and
+     read methods may return -1 if hit the read limit.
+     @return true if the underlying inputstream has been read fully.
+     */
+    public boolean baseReadFully() {
+        return buff.baseReadFully();
+    }
+
+    /**
+     Get the max size of this stream (how far at most will be read from the underlying stream)
+     * @return the max size
+     */
+    public int max() {
+        return maxSize;
+    }
+
+    public void max(int newMax) {
+        remaining += newMax - maxSize; // update remaining to reflect the difference in the new maxsize
+        maxSize = newMax;
+    }
+
+    public void allowClose(boolean allowClose) {
+        this.allowClose = allowClose;
+    }
+
+    @Override public void close() throws IOException {
+        if (allowClose) super.close();
+    }
+
+    public ControllableInputStream timeout(long startTimeNanos, long timeoutMillis) {
+        this.startTime = startTimeNanos;
+        this.timeout = timeoutMillis * 1000000;
+        return this;
+    }
+
+    private void emitProgress() {
+        if (progress == null) return;
+        // calculate percent complete if contentLength > 0 (and cap to 100.0 if totalRead > contentLength):
+        float percent = contentLength > 0 ? Math.min(100f, readPos * 100f / contentLength) : 0;
+        //noinspection unchecked
+        ((Progress<Object>) progress).onProgress(readPos, contentLength, percent, progressContext); // (not actually unchecked - verified when set)
+        if (percent == 100.0f) progress = null; // detach once we reach 100%, so that any subsequent buffer hits don't report 100 again
+    }
+
+    public <ProgressContext> ControllableInputStream onProgress(int contentLength, Progress<ProgressContext> callback, ProgressContext context) {
+        Validate.notNull(callback);
+        Validate.notNull(context);
+        this.contentLength = contentLength;
+        this.progress = callback;
+        this.progressContext = context;
+        return this;
+    }
+
+    private boolean expired() {
+        if (timeout == 0)
+            return false;
+
+        final long now = System.nanoTime();
+        final long dur = now - startTime;
+        return (dur > timeout);
+    }
+
+    public BufferedInputStream inputStream() {
+        // called via HttpConnection.Response.bodyStream(), needs an OG BufferedInputStream
+        return new BufferedInputStream(buff);
+    }
+}
+package org.jsoup.internal;
+
+import org.jsoup.helper.Validate;
+import org.jspecify.annotations.Nullable;
+
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
+import static org.jsoup.internal.SharedConstants.DefaultBufferSize;
+
+/**
+ A simple implementation of a buffered input stream, in which we can control the byte[] buffer to recycle it. Not safe for
+ use between threads; no sync or locks. The buffer is borrowed on initial demand in fill.
+ @since 1.18.2
+ */
+class SimpleBufferedInput extends FilterInputStream {
+    static final int BufferSize = DefaultBufferSize;
+    static final SoftPool<byte[]> BufferPool = new SoftPool<>(() -> new byte[BufferSize]);
+
+    private byte @Nullable [] byteBuf; // the byte buffer; recycled via SoftPool. Created in fill if required
+    private int bufPos;
+    private int bufLength;
+    private int bufMark = -1;
+    private boolean inReadFully = false; // true when the underlying inputstream has been read fully
+
+    SimpleBufferedInput(@Nullable InputStream in) {
+        super(in);
+        if (in == null) inReadFully = true; // effectively an empty stream
+    }
+
+    @Override
+    public int read() throws IOException {
+        if (bufPos >= bufLength) {
+            fill();
+            if (bufPos >= bufLength)
+                return -1;
+        }
+        return getBuf()[bufPos++] & 0xff;
+    }
+
+    @Override
+    public int read(byte[] dest, int offset, int desiredLen) throws IOException {
+        Validate.notNull(dest);
+        if (offset < 0 || desiredLen < 0 || desiredLen > dest.length - offset) {
+            throw new IndexOutOfBoundsException();
+        } else if (desiredLen == 0) {
+            return 0;
+        }
+
+        int bufAvail = bufLength - bufPos;
+        if (bufAvail <= 0) { // can't serve from the buffer
+            if (!inReadFully && bufMark < 0) {
+                // skip creating / copying into a local buffer; just pass through
+                int read = in.read(dest, offset, desiredLen);
+                closeIfDone(read);
+                return read;
+            }
+            fill();
+            bufAvail = bufLength - bufPos;
+        }
+
+        int read = Math.min(bufAvail, desiredLen);
+        if (read <= 0) {
+            return -1;
+        }
+
+        System.arraycopy(getBuf(), bufPos, dest, offset, read);
+        bufPos += read;
+        return read;
+    }
+
+    private void fill() throws IOException {
+        if (inReadFully) return;
+        if (byteBuf == null) { // get one on first demand
+            byteBuf = BufferPool.borrow();
+        }
+
+        if (bufMark < 0) { // no mark, can lose buffer (assumes we've read to bufLen)
+            bufPos = 0;
+        } else if (bufPos >= BufferSize) { // no room left in buffer
+            if (bufMark > 0) { // can throw away early part of the buffer
+                int size = bufPos - bufMark;
+                System.arraycopy(byteBuf, bufMark, byteBuf, 0, size);
+                bufPos = size;
+                bufMark = 0;
+            } else { // invalidate mark
+                bufMark = -1;
+                bufPos = 0;
+            }
+        }
+        bufLength = bufPos;
+        int read = in.read(byteBuf, bufPos, byteBuf.length - bufPos);
+        if (read > 0) {
+            bufLength = read + bufPos;
+            while (byteBuf.length - bufLength > 0) { // read in more if we have space, without blocking
+                if (in.available() < 1) break;
+                read = in.read(byteBuf, bufLength, byteBuf.length - bufLength);
+                if (read <= 0) break;
+                bufLength += read;
+            }
+        }
+        closeIfDone(read);
+    }
+
+    private void closeIfDone(int read) throws IOException {
+        if (read == -1) {
+            inReadFully = true;
+            super.close(); // close underlying stream immediately; frees resources a little earlier
+        }
+    }
+
+    byte[] getBuf() {
+        Validate.notNull(byteBuf);
+        return byteBuf;
+    }
+
+    /**
+     Check if the underlying InputStream has been read fully. There may still content in this buffer to be consumed.
+     @return true if the underlying inputstream has been read fully.
+     */
+    boolean baseReadFully() {
+        return inReadFully;
+    }
+
+    @Override
+    public int available() throws IOException {
+        if (byteBuf != null && bufLength - bufPos > 0)
+            return bufLength - bufPos; // doesn't include those in.available(), but mostly used as a block test
+        return inReadFully ? 0 : in.available();
+    }
+
+    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // explicitly not synced
+    @Override
+    public void mark(int readlimit) {
+        if (readlimit > BufferSize) {
+            throw new IllegalArgumentException("Read-ahead limit is greater than buffer size");
+        }
+        bufMark = bufPos;
+    }
+
+    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // explicitly not synced
+    @Override
+    public void reset() throws IOException {
+        if (bufMark < 0)
+            throw new IOException("Resetting to invalid mark");
+        bufPos = bufMark;
+    }
+
+    @Override
+    public void close() throws IOException {
+        if (in != null) super.close();
+        if (byteBuf == null) return; // already closed, or never allocated
+        BufferPool.release(byteBuf); // return the buffer to the pool
+        byteBuf = null; // NPE further attempts to read
+    }
+}
+package org.jsoup.helper;
+
+import org.jsoup.Connection;
+import org.jsoup.internal.StringUtil;
+import org.jsoup.parser.CharacterReader;
+import org.jspecify.annotations.Nullable;
+
+import java.io.IOException;
+import java.net.CookieManager;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
+
+/**
+ Helper functions to support the Cookie Manager / Cookie Storage in HttpConnection.
+
+ @since 1.14.1 */
+class CookieUtil {
+    // cookie manager get() wants request headers but doesn't use them, so we just pass a dummy object here
+    private static final Map<String, List<String>> EmptyRequestHeaders = Collections.unmodifiableMap(new HashMap<>());
+    private static final String Sep = "; ";
+    private static final String CookieName = "Cookie";
+    private static final String Cookie2Name = "Cookie2";
+
+    /**
+     Pre-request, get any applicable headers out of the Request cookies and the Cookie Store, and add them to the request
+     headers. If the Cookie Store duplicates any Request cookies (same name and value), they will be discarded.
+     */
+    static void applyCookiesToRequest(HttpConnection.Request req, BiConsumer<String, String> setter) throws IOException {
+        // Request key/val cookies. LinkedHashSet used to preserve order, as cookie store will return most specific path first
+        Set<String> cookieSet = requestCookieSet(req);
+        Set<String> cookies2 = null;
+
+        // stored:
+        Map<String, List<String>> storedCookies = req.cookieManager().get(asUri(req.url), EmptyRequestHeaders);
+        for (Map.Entry<String, List<String>> entry : storedCookies.entrySet()) {
+            // might be Cookie: name=value; name=value\nCookie2: name=value; name=value
+            List<String> cookies = entry.getValue(); // these will be name=val
+            if (cookies == null || cookies.size() == 0) // the cookie store often returns just an empty "Cookie" key, no val
+                continue;
+
+            String key = entry.getKey(); // Cookie or Cookie2
+            Set<String> set;
+            if (CookieName.equals(key))
+                set = cookieSet;
+            else if (Cookie2Name.equals(key)) {
+                set = new HashSet<>();
+                cookies2 = set;
+            } else {
+                continue; // unexpected header key
+            }
+            set.addAll(cookies);
+        }
+
+        if (cookieSet.size() > 0)
+            setter.accept(CookieName, StringUtil.join(cookieSet, Sep));
+        if (cookies2 != null && cookies2.size() > 0)
+            setter.accept(Cookie2Name, StringUtil.join(cookies2, Sep));
+    }
+
+    private static LinkedHashSet<String> requestCookieSet(Connection.Request req) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        // req cookies are the wildcard key/val cookies (no domain, path, etc)
+        for (Map.Entry<String, String> cookie : req.cookies().entrySet()) {
+            set.add(cookie.getKey() + "=" + cookie.getValue());
+        }
+        return set;
+    }
+
+    static URI asUri(URL url) throws IOException {
+        try {
+            return url.toURI();
+        } catch (URISyntaxException e) {  // this would be a WTF because we construct the URL
+            MalformedURLException ue = new MalformedURLException(e.getMessage());
+            ue.initCause(e);
+            throw ue;
+        }
+    }
+
+    /** Store the Result cookies into the cookie manager, and place relevant cookies into the Response object. */
+    static void storeCookies(HttpConnection.Request req, HttpConnection.Response res, URL url, Map<String, List<String>> resHeaders) throws IOException {
+        CookieManager manager = req.cookieManager();
+        URI uri = CookieUtil.asUri(url);
+        manager.put(uri, resHeaders); // stores cookies for session
+
+        // set up the simple cookies() map
+        // the response may include cookies that are not relevant to this request, but users may require them if they are not using the cookie manager (setting request cookies only from the simple cookies() response):
+        for (Map.Entry<String, List<String>> entry : resHeaders.entrySet()) {
+            String name = entry.getKey();
+            List<String> values = entry.getValue();
+            if (name.equalsIgnoreCase("Set-Cookie")) {
+                for (String value : values) {
+                    parseCookie(value, res);
+                }
+            }
+        }
+    }
+
+    static void parseCookie(@Nullable String value, HttpConnection.Response res) {
+        if (value == null) return;
+        CharacterReader reader = new CharacterReader(value);
+        String cookieName = reader.consumeTo('=').trim();
+        reader.advance();
+        String cookieVal = reader.consumeTo(';').trim();
+        // ignores path, date, domain, validateTLSCertificates et al. full details will be available in cookiestore if required
+        // name not blank, value not null
+        if (!cookieName.isEmpty())
+            res.cookie(cookieName, cookieVal); // if duplicate names, last set will win
+        reader.close();
+    }
+}
+package org.jsoup.helper;
+
+import org.jsoup.Connection;
+import org.jsoup.internal.ControllableInputStream;
+import org.jsoup.internal.Normalizer;
+import org.jsoup.internal.SimpleStreamReader;
+import org.jsoup.internal.StringUtil;
+import org.jsoup.nodes.Comment;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.nodes.Node;
+import org.jsoup.nodes.XmlDeclaration;
+import org.jsoup.parser.Parser;
+import org.jsoup.parser.StreamParser;
+import org.jsoup.select.Elements;
+import org.jsoup.select.Evaluator;
+import org.jsoup.select.Selector;
+import org.jspecify.annotations.Nullable;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.Reader;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.SeekableByteChannel;
+import java.nio.charset.Charset;
+import java.nio.charset.IllegalCharsetNameException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Random;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+
+import static org.jsoup.internal.SharedConstants.DefaultBufferSize;
+
+/**
+ * Internal static utilities for handling data.
+ *
+ */
+@SuppressWarnings("CharsetObjectCanBeUsed")
+public final class DataUtil {
+    private static final Pattern charsetPattern = Pattern.compile("(?i)\\bcharset=\\s*(?:[\"'])?([^\\s,;\"']*)");
+    public static final Charset UTF_8 = Charset.forName("UTF-8"); // Don't use StandardCharsets, as those only appear in Android API 19, and we target 10.
+    static final String defaultCharsetName = UTF_8.name(); // used if not found in header or meta charset
+    private static final int firstReadBufferSize = 1024 * 5;
+    private static final char[] mimeBoundaryChars =
+            "-_1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".toCharArray();
+    static final int boundaryLength = 32;
+
+    private DataUtil() {}
+
+    /**
+     * Loads and parses a file to a Document, with the HtmlParser. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+     * are supported in addition to uncompressed files.
+     *
+     * @param file file to load
+     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+     *     the file will always override this setting.
+     * @param baseUri base URI of document, to resolve relative links against
+     * @return Document
+     * @throws IOException on IO error
+     */
+    public static Document load(File file, @Nullable String charsetName, String baseUri) throws IOException {
+        return load(file.toPath(), charsetName, baseUri);
+    }
+
+    /**
+     * Loads and parses a file to a Document. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+     * are supported in addition to uncompressed files.
+     *
+     * @param file file to load
+     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+     *     the file will always override this setting.
+     * @param baseUri base URI of document, to resolve relative links against
+     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+
+     * @return Document
+     * @throws IOException on IO error
+     * @since 1.14.2
+     */
+    public static Document load(File file, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+        return load(file.toPath(), charsetName, baseUri, parser);
+    }
+
+    /**
+     * Loads and parses a file to a Document, with the HtmlParser. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+     * are supported in addition to uncompressed files.
+     *
+     * @param path file to load
+     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+     *     the file will always override this setting.
+     * @param baseUri base URI of document, to resolve relative links against
+     * @return Document
+     * @throws IOException on IO error
+     */
+    public static Document load(Path path, @Nullable String charsetName, String baseUri) throws IOException {
+        return load(path, charsetName, baseUri, Parser.htmlParser());
+    }
+
+    /**
+     * Loads and parses a file to a Document. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+     * are supported in addition to uncompressed files.
+     *
+     * @param path file to load
+     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+     * the file will always override this setting.
+     * @param baseUri base URI of document, to resolve relative links against
+     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+
+     * @return Document
+     * @throws IOException on IO error
+     * @since 1.17.2
+     */
+    public static Document load(Path path, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+        return parseInputStream(openStream(path), charsetName, baseUri, parser);
+    }
+
+    /**
+     * Returns a {@link StreamParser} that will parse the supplied file progressively.
+     * Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+     * are supported in addition to uncompressed files.
+     *
+     * @param path file to load
+     * @param charset (optional) character set of input; specify {@code null} to attempt to autodetect from metadata.
+     * A BOM in the file will always override this setting.
+     * @param baseUri base URI of document, to resolve relative links against
+     * @param parser underlying HTML or XML parser to use.
+
+     * @return Document
+     * @throws IOException on IO error
+     * @since 1.18.2
+     * @see Connection.Response#streamParser()
+     */
+    public static StreamParser streamParser(Path path, @Nullable Charset charset, String baseUri, Parser parser) throws IOException {
+        StreamParser streamer = new StreamParser(parser);
+        String charsetName = charset != null? charset.name() : null;
+        try {
+            DataUtil.CharsetDoc charsetDoc = DataUtil.detectCharset(openStream(path), charsetName, baseUri, parser);
+            Reader reader = new SimpleStreamReader(charsetDoc.input, charsetDoc.charset);
+            streamer.parse(reader, baseUri); // initializes the parse and the document, but does not step() it
+        } catch (IOException e) {
+            streamer.close();
+            throw e;
+        }
+        return streamer;
+    }
+
+    /** Open an input stream from a file; if it's a gzip file, returns a GZIPInputStream to unzip it. */
+    private static ControllableInputStream openStream(Path path) throws IOException {
+        final SeekableByteChannel byteChannel = Files.newByteChannel(path);
+        InputStream stream = Channels.newInputStream(byteChannel);
+        String name = Normalizer.lowerCase(path.getFileName().toString());
+        if (name.endsWith(".gz") || name.endsWith(".z")) {
+            try {
+                final boolean zipped = (stream.read() == 0x1f && stream.read() == 0x8b); // gzip magic bytes
+                byteChannel.position(0); // reset to start of file
+                if (zipped) stream = new GZIPInputStream(stream);
+            } catch (IOException e) {
+                stream.close(); // error during our first read; close the stream and cascade close byteChannel
+                throw e;
+            }
+        }
+        return ControllableInputStream.wrap(stream, 0);
+    }
+
+    /**
+     * Parses a Document from an input steam.
+     * @param in input stream to parse. The stream will be closed after reading.
+     * @param charsetName character set of input (optional)
+     * @param baseUri base URI of document, to resolve relative links against
+     * @return Document
+     * @throws IOException on IO error
+     */
+    public static Document load(InputStream in, @Nullable String charsetName, String baseUri) throws IOException {
+        return parseInputStream(ControllableInputStream.wrap(in, 0), charsetName, baseUri, Parser.htmlParser());
+    }
+
+    /**
+     * Parses a Document from an input steam, using the provided Parser.
+     * @param in input stream to parse. The stream will be closed after reading.
+     * @param charsetName character set of input (optional)
+     * @param baseUri base URI of document, to resolve relative links against
+     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+     * @return Document
+     * @throws IOException on IO error
+     */
+    public static Document load(InputStream in, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+        return parseInputStream(ControllableInputStream.wrap(in, 0), charsetName, baseUri, parser);
+    }
+
+    /**
+     * Writes the input stream to the output stream. Doesn't close them.
+     * @param in input stream to read from
+     * @param out output stream to write to
+     * @throws IOException on IO error
+     */
+    static void crossStreams(final InputStream in, final OutputStream out) throws IOException {
+        final byte[] buffer = new byte[DefaultBufferSize];
+        int len;
+        while ((len = in.read(buffer)) != -1) {
+            out.write(buffer, 0, len);
+        }
+    }
+
+    /** A struct to return a detected charset, and a document (if fully read). */
+    static class CharsetDoc {
+        Charset charset;
+        InputStream input;
+        @Nullable Document doc;
+
+        CharsetDoc(Charset charset, @Nullable Document doc, InputStream input) {
+            this.charset = charset;
+            this.input = input;
+            this.doc = doc;
+        }
+    }
+
+    static Document parseInputStream(@Nullable ControllableInputStream input, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+        if (input == null) return new Document(baseUri); // empty body
+
+        final Document doc;
+        CharsetDoc charsetDoc = null;
+        try {
+            charsetDoc = detectCharset(input, charsetName, baseUri, parser);
+            doc = parseInputStream(charsetDoc, baseUri, parser);
+        } finally {
+            if (charsetDoc != null)
+                charsetDoc.input.close();
+        }
+        return doc;
+    }
+
+    private static final Evaluator metaCharset = Selector.evaluatorOf("meta[http-equiv=content-type], meta[charset]");
+
+    static CharsetDoc detectCharset(ControllableInputStream input, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+        Document doc = null;
+        // read the start of the stream and look for a BOM or meta charset:
+        // look for BOM - overrides any other header or input
+        String bomCharset = detectCharsetFromBom(input); // resets / consumes appropriately
+        if (bomCharset != null)
+            charsetName = bomCharset;
+
+        if (charsetName == null) { // read ahead and determine from meta. safe first parse as UTF-8
+            int origMax = input.max();
+            input.max(firstReadBufferSize);
+            input.mark(firstReadBufferSize);
+            input.allowClose(false); // ignores closes during parse, in case we need to rewind
+            try (Reader reader = new SimpleStreamReader(input, UTF_8)) { // input is currently capped to firstReadBufferSize
+                doc = parser.parseInput(reader, baseUri);
+                input.reset();
+                input.max(origMax); // reset for a full read if required
+            } catch (UncheckedIOException e) {
+                throw e.getCause();
+            } finally {
+                input.allowClose(true);
+            }
+
+            // look for <meta http-equiv="Content-Type" content="text/html;charset=gb2312"> or HTML5 <meta charset="gb2312">
+            Elements metaElements = doc.select(metaCharset);
+            String foundCharset = null; // if not found, will keep utf-8 as best attempt
+            for (Element meta : metaElements) {
+                if (meta.hasAttr("http-equiv"))
+                    foundCharset = getCharsetFromContentType(meta.attr("content"));
+                if (foundCharset == null && meta.hasAttr("charset"))
+                    foundCharset = meta.attr("charset");
+                if (foundCharset != null)
+                    break;
+            }
+
+            // look for <?xml encoding='ISO-8859-1'?>
+            if (foundCharset == null && doc.childNodeSize() > 0) {
+                Node first = doc.childNode(0);
+                XmlDeclaration decl = null;
+                if (first instanceof XmlDeclaration)
+                    decl = (XmlDeclaration) first;
+                else if (first instanceof Comment) {
+                    Comment comment = (Comment) first;
+                    if (comment.isXmlDeclaration())
+                        decl = comment.asXmlDeclaration();
+                }
+                if (decl != null && decl.name().equalsIgnoreCase("xml")) {
+                    foundCharset = decl.attr("encoding");
+                }
+            }
+            foundCharset = validateCharset(foundCharset);
+            if (foundCharset != null && !foundCharset.equalsIgnoreCase(defaultCharsetName)) { // need to re-decode. (case-insensitive check here to match how validate works)
+                foundCharset = foundCharset.trim().replaceAll("[\"']", "");
+                charsetName = foundCharset;
+                doc = null;
+            } else if (input.baseReadFully()) { // if we have read fully, and the charset was correct, keep that current parse
+                input.close(); // the parser tried to close it
+            } else {
+                doc = null;
+            }
+        } else { // specified by content type header (or by user on file load)
+            Validate.notEmpty(charsetName, "Must set charset arg to character set of file to parse. Set to null to attempt to detect from HTML");
+        }
+
+        // finally: prepare the return struct
+        if (charsetName == null)
+            charsetName = defaultCharsetName;
+        Charset charset = charsetName.equals(defaultCharsetName) ? UTF_8 : Charset.forName(charsetName);
+        return new CharsetDoc(charset, doc, input);
+    }
+
+    static Document parseInputStream(CharsetDoc charsetDoc, String baseUri, Parser parser) throws IOException {
+        // if doc != null it was fully parsed during charset detection; so just return that
+        if (charsetDoc.doc != null)
+            return charsetDoc.doc;
+
+        final InputStream input = charsetDoc.input;
+        Validate.notNull(input);
+        final Document doc;
+        final Charset charset = charsetDoc.charset;
+        try (Reader reader = new SimpleStreamReader(input, charset)) {
+            try {
+                doc = parser.parseInput(reader, baseUri);
+            } catch (UncheckedIOException e) {
+                // io exception when parsing (not seen before because reading the stream as we go)
+                throw e.getCause();
+            }
+            doc.outputSettings().charset(charset);
+            if (!charset.canEncode()) {
+                // some charsets can read but not encode; switch to an encodable charset and update the meta el
+                doc.charset(UTF_8);

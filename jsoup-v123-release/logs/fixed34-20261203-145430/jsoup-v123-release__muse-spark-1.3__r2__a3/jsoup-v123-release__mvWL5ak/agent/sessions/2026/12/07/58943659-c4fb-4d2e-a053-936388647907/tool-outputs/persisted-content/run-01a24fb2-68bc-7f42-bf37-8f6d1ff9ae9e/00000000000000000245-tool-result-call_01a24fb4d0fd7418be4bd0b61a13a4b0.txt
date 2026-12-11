@@ -1,0 +1,112 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/Evaluator.java`.
+1|package org.jsoup.select;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jsoup.nodes.Comment;
+5|import org.jsoup.nodes.Document;
+6|import org.jsoup.nodes.DocumentType;
+7|import org.jsoup.nodes.Element;
+8|import org.jsoup.nodes.LeafNode;
+9|import org.jsoup.nodes.Node;
+10|import org.jsoup.nodes.PseudoTextElement;
+11|import org.jsoup.nodes.TextNode;
+12|import org.jsoup.nodes.XmlDeclaration;
+13|import org.jsoup.parser.ParseSettings;
+14|
+15|import java.util.List;
+16|import java.util.function.Predicate;
+17|import java.util.regex.Matcher;
+18|import java.util.regex.Pattern;
+19|
+20|import static org.jsoup.internal.Normalizer.lowerCase;
+21|import static org.jsoup.internal.Normalizer.normalize;
+22|import static org.jsoup.internal.StringUtil.normaliseWhitespace;
+23|
+24|
+25|/**
+26| An Evaluator tests if an element (or a node) meets the selector's requirements. Obtain an evaluator for a given CSS selector
+27| with {@link Selector#evaluatorOf(String css)}. If you are executing the same selector on many elements (or documents), it
+28| can be more efficient to compile and reuse an Evaluator than to reparse the selector on each invocation of select().
+29| <p>Evaluators are thread-safe and may be used concurrently across multiple documents.</p>
+30| */
+31|public abstract class Evaluator {
+32|    protected Evaluator() {
+33|    }
+34|
+35|    /**
+36|     Provides a Predicate for this Evaluator, matching the test Element.
+37|     * @param root the root Element, for match evaluation
+38|     * @return a predicate that accepts an Element to test for matches with this Evaluator
+39|     * @since 1.17.1
+40|     */
+41|    public Predicate<Element> asPredicate(Element root) {
+42|        return element -> matches(root, element);
+43|    }
+44|
+45|    Predicate<Node> asNodePredicate(Element root) {
+46|        return node -> matches(root, node);
+47|    }
+48|
+49|    /**
+50|     * Test if the element meets the evaluator's requirements.
+51|     *
+52|     * @param root    Root of the matching subtree
+53|     * @param element tested element
+54|     * @return Returns <tt>true</tt> if the requirements are met or
+55|     * <tt>false</tt> otherwise
+56|     */
+57|    public abstract boolean matches(Element root, Element element);
+58|
+59|    final boolean matches(Element root, Node node) {
+60|        if (node instanceof Element) {
+61|            return matches(root, (Element) node);
+62|        } else if (node instanceof LeafNode && wantsNodes()) {
+63|            return matches(root, (LeafNode) node);
+64|        }
+65|        return false;
+66|    }
+67|
+68|    boolean matches(Element root, LeafNode leafNode) {
+69|        return false;
+70|    }
+71|
+72|    boolean wantsNodes() {
+73|        return false;
+74|    }
+75|
+76|    /**
+77|     Reset any internal state in this Evaluator before executing a new Collector evaluation.
+78|     */
+79|    protected void reset() {
+80|    }
+81|
+82|    /**
+83|     A relative evaluator cost function. During evaluation, Evaluators are sorted by ascending cost as an optimization.
+84|     * @return the relative cost of this Evaluator
+85|     */
+86|    protected int cost() {
+87|        return 5; // a nominal default cost
+88|    }
+89|
+90|    /**
+91|     * Evaluator for tag name
+92|     */
+93|    public static final class Tag extends Evaluator {
+94|        private final String tagName;
+95|
+96|        public Tag(String tagName) {
+97|            this.tagName = tagName;
+98|        }
+99|
+100|        @Override
+101|        public boolean matches(Element root, Element element) {
+102|            return (element.nameIs(tagName));
+103|        }
+104|
+105|        @Override protected int cost() {
+106|            return 1;
+107|        }
+108|
+109|        @Override
+110|        public String toString() {
+(more lines below)

@@ -1,0 +1,94 @@
+edited
+changed lines: lines 175-213
+--- original
++++ updated
+@@
+-    private static void processNamespaces(Attributes attributes, HashMap<String, String> namespaces) {
+-        // process attributes for namespaces (xmlns, xmlns:)
+-        for (Attribute attr : attributes) {
+-            String key = attr.getKey();
+-            String value = attr.getValue();
+-            if (key.equals(XmlnsKey)) {
+-                namespaces.put("", value); // new default for this level
+-            } else if (key.startsWith(XmlnsPrefix)) {
+-                String nsPrefix = key.substring(XmlnsPrefix.length());
+-                namespaces.put(nsPrefix, value);
+-            }
+-        }
+-    }
+-
+-    private static void applyNamespacesToAttributes(Attributes attributes, HashMap<String, String> namespaces) {
+-        // second pass, apply namespace to attributes. Collects them first then adds (as userData is an attribute)
+-        Map<String, String> attrPrefix = new HashMap<>();
+-        for (Attribute attr: attributes) {
+-            String prefix = attr.prefix();
+-            if (!prefix.isEmpty()) {
+-                if (prefix.equals(XmlnsKey)) continue;
+-                String ns = namespaces.get(prefix);
+-                if (ns != null) attrPrefix.put(SharedConstants.XmlnsAttr + prefix, ns);
+-            }
+-        }
+-        for (Map.Entry<String, String> entry : attrPrefix.entrySet())
+-            attributes.userData(entry.getKey(), entry.getValue());
+-    }
+-
+-    private static String resolveNamespace(String tagName, HashMap<String, String> namespaces) {
+-        String ns = namespaces.get("");
+-        int pos = tagName.indexOf(':');
+-        if (pos > 0) {
+-            String prefix = tagName.substring(0, pos);
+-            if (namespaces.containsKey(prefix))
+-                ns = namespaces.get(prefix);
+-        }
+-        return ns;
+-    }
++    private static void processNamespaces(Attributes attributes, HashMap<String, String> namespaces) {
++        // process attributes for namespaces (xmlns, xmlns:)
++        for (Attribute attr : attributes) {
++            String key = attr.getKey();
++            String value = attr.getValue();
++            if (key.equals(XmlnsKey)) {
++                namespaces.put("", value); // new default for this level
++            } else if (key.startsWith(XmlnsPrefix)) {
++                String nsPrefix = key.substring(XmlnsPrefix.length());
++                namespaces.put(nsPrefix, value);
++            }
++        }
++    }
++
++    private void applyNamespacesToAttributes(Attributes attributes) {
++        // second pass, apply namespace to attributes. Collects them first then adds (as userData is an attribute).
++        // Declarations are resolved in scope (this level outwards), so they apply regardless of attribute order.
++        Map<String, String> attrPrefix = new HashMap<>();
++        for (Attribute attr: attributes) {
++            String prefix = attr.prefix();
++            if (!prefix.isEmpty()) {
++                if (prefix.equals(XmlnsKey)) continue;
++                String ns = lookupNamespace(prefix);
++                if (ns != null) attrPrefix.put(SharedConstants.XmlnsAttr + prefix, ns);
++            }
++        }
++        for (Map.Entry<String, String> entry : attrPrefix.entrySet())
++            attributes.userData(entry.getKey(), entry.getValue());
++    }
++
++    private String resolveNamespace(String tagName) {
++        int pos = tagName.indexOf(':');
++        if (pos > 0) {
++            String prefix = tagName.substring(0, pos);
++            String ns = lookupNamespace(prefix);
++            if (ns != null)
++                return ns;
++        }
++        String def = lookupNamespace("");
++        return def != null ? def : "";
++    }
++
++    /** Looks up a prefix in the namespace scopes, innermost first. Null if not declared in any visible scope. */
++    private @Nullable String lookupNamespace(String prefix) {
++        for (HashMap<String, String> level : namespacesStack) {
++            if (level.containsKey(prefix))
++                return level.get(prefix);
++        }
++        return null;
++    }

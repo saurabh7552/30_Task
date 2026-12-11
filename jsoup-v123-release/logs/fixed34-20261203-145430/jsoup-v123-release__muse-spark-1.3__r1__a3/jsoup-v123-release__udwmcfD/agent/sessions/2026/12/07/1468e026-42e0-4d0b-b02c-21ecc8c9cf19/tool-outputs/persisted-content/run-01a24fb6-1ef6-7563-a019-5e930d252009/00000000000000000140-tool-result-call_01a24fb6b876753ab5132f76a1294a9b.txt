@@ -1,0 +1,283 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Node.java`.
+(379 line(s) above)
+380|     */
+381|    public void remove() {
+382|        if (parentNode != null)
+383|            parentNode.removeChild(this);
+384|    }
+385|
+386|    /**
+387|     * Insert the specified HTML into the DOM before this node (as a preceding sibling).
+388|     * @param html HTML to add before this node
+389|     * @return this node, for chaining
+390|     * @see #after(String)
+391|     */
+392|    public Node before(String html) {
+393|        addSiblingHtml(siblingIndex(), html);
+394|        return this;
+395|    }
+396|
+397|    /**
+398|     * Insert the specified node into the DOM before this node (as a preceding sibling).
+399|     * @param node to add before this node
+400|     * @return this node, for chaining
+401|     * @see #after(Node)
+402|     */
+403|    public Node before(Node node) {
+404|        Validate.notNull(node);
+405|        Validate.notNull(parentNode);
+406|
+407|        // if the incoming node is a sibling of this, remove it first so siblingIndex is correct on add
+408|        if (node.parentNode == parentNode) node.remove();
+409|
+410|        parentNode.addChildren(siblingIndex(), node);
+411|        return this;
+412|    }
+413|
+414|    /**
+415|     * Insert the specified HTML into the DOM after this node (as a following sibling).
+416|     * @param html HTML to add after this node
+417|     * @return this node, for chaining
+418|     * @see #before(String)
+419|     */
+420|    public Node after(String html) {
+421|        addSiblingHtml(siblingIndex() + 1, html);
+422|        return this;
+423|    }
+424|
+425|    /**
+426|     * Insert the specified node into the DOM after this node (as a following sibling).
+427|     * @param node to add after this node
+428|     * @return this node, for chaining
+429|     * @see #before(Node)
+430|     */
+431|    public Node after(Node node) {
+432|        Validate.notNull(node);
+433|        Validate.notNull(parentNode);
+434|
+435|        // if the incoming node is a sibling of this, remove it first so siblingIndex is correct on add
+436|        if (node.parentNode == parentNode) node.remove();
+437|
+438|        parentNode.addChildren(siblingIndex() + 1, node);
+439|        return this;
+440|    }
+441|
+442|    private void addSiblingHtml(int index, String html) {
+443|        Validate.notNull(html);
+444|        Validate.notNull(parentNode);
+445|
+446|        Element context = parentNode instanceof Element ? (Element) parentNode : null;
+447|        List<Node> nodes = NodeUtils.parser(this).parseFragmentInput(html, context, baseUri());
+448|        parentNode.addChildren(index, nodes.toArray(new Node[0]));
+449|    }
+450|
+451|    /**
+452|     Wrap the supplied HTML around this node.
+453|
+454|     @param html HTML to wrap around this node, e.g. {@code <div class="head"></div>}. Can be arbitrarily deep. If
+455|     the input HTML does not parse to a result starting with an Element, this will be a no-op.
+456|     @return this node, for chaining.
+457|     */
+458|    public Node wrap(String html) {
+459|        Validate.notEmpty(html);
+460|
+461|        // Parse context - parent (because wrapping), this, or null
+462|        Element context =
+463|            parentNode != null && parentNode instanceof Element ? (Element) parentNode :
+464|                this instanceof Element ? (Element) this :
+465|                    null;
+466|        List<Node> wrapChildren = NodeUtils.parser(this).parseFragmentInput(html, context, baseUri());
+467|        Node wrapNode = wrapChildren.get(0);
+468|        if (!(wrapNode instanceof Element)) // nothing to wrap with; noop
+469|            return this;
+470|
+471|        Element wrap = (Element) wrapNode;
+472|        Element deepest = getDeepChild(wrap);
+473|        if (parentNode != null)
+474|            parentNode.replaceChild(this, wrap);
+475|        deepest.addChildren(this); // side effect of tricking wrapChildren to lose first
+476|
+477|        // remainder (unbalanced wrap, like <div></div><p></p> -- The <p> is remainder
+478|        if (wrapChildren.size() > 0) {
+479|            //noinspection ForLoopReplaceableByForEach (beacause it allocates an Iterator which is wasteful here)
+480|            for (int i = 0; i < wrapChildren.size(); i++) {
+481|                Node remainder = wrapChildren.get(i);
+482|                // if no parent, this could be the wrap node, so skip
+483|                if (wrap == remainder)
+484|                    continue;
+485|
+486|                if (remainder.parentNode != null)
+487|                    remainder.parentNode.removeChild(remainder);
+488|                wrap.after(remainder);
+489|            }
+490|        }
+491|        return this;
+492|    }
+493|
+494|    /**
+495|     * Removes this node from the DOM, and moves its children up into the node's parent. This has the effect of dropping
+496|     * the node but keeping its children.
+497|     * <p>
+498|     * For example, with the input html:
+499|     * </p>
+500|     * <p>{@code <div>One <span>Two <b>Three</b></span></div>}</p>
+501|     * Calling {@code element.unwrap()} on the {@code span} element will result in the html:
+502|     * <p>{@code <div>One Two <b>Three</b></div>}</p>
+503|     * and the {@code "Two "} {@link TextNode} being returned.
+504|     *
+505|     * @return the first child of this node, after the node has been unwrapped. @{code Null} if the node had no children.
+506|     * @see #remove()
+507|     * @see #wrap(String)
+508|     */
+509|    public @Nullable Node unwrap() {
+510|        Validate.notNull(parentNode);
+511|        Node firstChild = firstChild();
+512|        parentNode.addChildren(siblingIndex(), this.childNodesAsArray());
+513|        this.remove();
+514|
+515|        return firstChild;
+516|    }
+517|
+518|    private static Element getDeepChild(Element el) {
+519|        Element child = el.firstElementChild();
+520|        while (child != null) {
+521|            el = child;
+522|            child = child.firstElementChild();
+523|        }
+524|        return el;
+525|    }
+526|
+527|    /**
+528|     * Replace this node in the DOM with the supplied node.
+529|     * @param in the node that will replace the existing node.
+530|     */
+531|    public void replaceWith(Node in) {
+532|        Validate.notNull(in);
+533|        if (parentNode == null) parentNode = in.parentNode; // allows old to have been temp removed before replacing
+534|        Validate.notNull(parentNode);
+535|        parentNode.replaceChild(this, in);
+536|    }
+537|
+538|    protected void setParentNode(Node parentNode) {
+539|        Validate.notNull(parentNode);
+540|        if (this.parentNode != null)
+541|            this.parentNode.removeChild(this);
+542|        assert parentNode instanceof Element;
+543|        this.parentNode = (Element) parentNode;
+544|    }
+545|
+546|    protected void replaceChild(Node out, Node in) {
+547|        Validate.isTrue(out.parentNode == this);
+548|        Validate.notNull(in);
+549|        if (out == in) return; // no-op self replacement
+550|
+551|        if (in.parentNode != null)
+552|            in.parentNode.removeChild(in);
+553|
+554|        final int index = out.siblingIndex();
+555|        ensureChildNodes().set(index, in);
+556|        assert this instanceof Element;
+557|        in.parentNode = (Element) this;
+558|        in.setSiblingIndex(index);
+559|        out.parentNode = null;
+560|    }
+561|
+562|    protected void removeChild(Node out) {
+563|        Validate.isTrue(out.parentNode == this);
+564|        Element el = (Element) this;
+565|        if (el.hasValidChildren()) // can remove by index
+566|            ensureChildNodes().remove(out.siblingIndex);
+567|        else
+568|            ensureChildNodes().remove(out); // iterates, but potentially not every one
+569|
+570|        el.invalidateChildren();
+571|        out.parentNode = null;
+572|    }
+573|
+574|    protected void addChildren(Node... children) {
+575|        //most used. short circuit addChildren(int), which hits reindex children and array copy
+576|        final List<Node> nodes = ensureChildNodes();
+577|
+578|        for (Node child: children) {
+579|            reparentChild(child);
+580|            nodes.add(child);
+581|            child.setSiblingIndex(nodes.size()-1);
+582|        }
+583|    }
+584|
+585|    protected void addChildren(int index, Node... children) {
+586|        // todo clean up all these and use the list, not the var array. just need to be careful when iterating the incoming (as we are removing as we go)
+587|        Validate.notNull(children);
+588|        if (children.length == 0) return;
+589|        final List<Node> nodes = ensureChildNodes();
+590|
+591|        // fast path - if used as a wrap (index=0, children = child[0].parent.children - do inplace
+592|        final Node firstParent = children[0].parent();
+593|        if (firstParent != null && firstParent.childNodeSize() == children.length) {
+594|            boolean sameList = true;
+595|            final List<Node> firstParentNodes = firstParent.ensureChildNodes();
+596|            // identity check contents to see if same
+597|            int i = children.length;
+598|            while (i-- > 0) {
+599|                if (children[i] != firstParentNodes.get(i)) {
+600|                    sameList = false;
+601|                    break;
+602|                }
+603|            }
+604|            if (sameList) { // moving, so OK to empty firstParent and short-circuit
+605|                firstParent.empty();
+606|                nodes.addAll(index, Arrays.asList(children));
+607|                i = children.length;
+608|                assert this instanceof Element;
+609|                while (i-- > 0) {
+610|                    children[i].parentNode = (Element) this;
+611|                }
+612|                ((Element) this).invalidateChildren();
+613|                return;
+614|            }
+615|        }
+616|
+617|        Validate.noNullElements(children);
+618|        for (Node child : children) {
+619|            reparentChild(child);
+620|        }
+621|        nodes.addAll(index, Arrays.asList(children));
+622|        ((Element) this).invalidateChildren();
+623|    }
+624|    
+625|    protected void reparentChild(Node child) {
+626|        child.setParentNode(this);
+627|    }
+628|
+629|    /**
+630|     Retrieves this node's sibling nodes. Similar to {@link #childNodes() node.parent.childNodes()}, but does not
+631|     include this node (a node is not a sibling of itself).
+632|     @return node siblings. If the node has no parent, returns an empty list.
+633|     */
+634|    public List<Node> siblingNodes() {
+635|        if (parentNode == null)
+636|            return Collections.emptyList();
+637|
+638|        List<Node> nodes = parentNode.ensureChildNodes();
+639|        List<Node> siblings = new ArrayList<>(nodes.size() - 1);
+640|        for (Node node: nodes)
+641|            if (node != this)
+642|                siblings.add(node);
+643|        return siblings;
+644|    }
+645|
+646|    /**
+647|     Get this node's next sibling.
+648|     @return next sibling, or {@code null} if this is the last sibling
+649|     */
+650|    public @Nullable Node nextSibling() {
+651|        if (parentNode == null)
+652|            return null; // root
+653|
+654|        final List<Node> siblings = parentNode.ensureChildNodes();
+655|        final int index = siblingIndex() + 1;
+656|        if (siblings.size() > index) {
+657|            Node node = siblings.get(index);
+658|            assert (node.siblingIndex == index); // sanity test that invalidations haven't missed
+659|            return node;
+(more lines below)

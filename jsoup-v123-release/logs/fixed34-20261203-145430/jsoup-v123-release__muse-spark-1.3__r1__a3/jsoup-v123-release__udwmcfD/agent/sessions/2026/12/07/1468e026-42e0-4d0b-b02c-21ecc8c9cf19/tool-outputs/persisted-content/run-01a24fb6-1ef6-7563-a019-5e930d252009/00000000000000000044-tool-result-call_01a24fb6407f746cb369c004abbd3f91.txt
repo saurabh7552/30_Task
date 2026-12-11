@@ -1,0 +1,255 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Range.java`.
+1|package org.jsoup.nodes;
+2|
+3|import org.jsoup.internal.StringUtil;
+4|
+5|import java.util.Objects;
+6|
+7|import static org.jsoup.internal.SharedConstants.*;
+8|
+9|/**
+10| A Range object tracks the character positions in the original input source where a Node starts or ends. If you want to
+11| track these positions, tracking must be enabled in the Parser with
+12| {@link org.jsoup.parser.Parser#setTrackPosition(boolean)}.
+13| @see Node#sourceRange()
+14| @since 1.15.2
+15| */
+16|public class Range {
+17|    private static final Position UntrackedPos = new Position(-1, -1, -1);
+18|    private final Position start, end;
+19|
+20|    /** An untracked source range. */
+21|    static final Range Untracked = new Range(UntrackedPos, UntrackedPos);
+22|
+23|    /**
+24|     Creates a new Range with start and end Positions. Called by TreeBuilder when position tracking is on.
+25|     * @param start the start position
+26|     * @param end the end position
+27|     */
+28|    public Range(Position start, Position end) {
+29|        this.start = start;
+30|        this.end = end;
+31|    }
+32|
+33|    /**
+34|     Get the start position of this node.
+35|     * @return the start position
+36|     */
+37|    public Position start() {
+38|        return start;
+39|    }
+40|
+41|    /**
+42|     Get the starting cursor position of this range.
+43|     @return the 0-based start cursor position.
+44|     @since 1.17.1
+45|     */
+46|    public int startPos() {
+47|        return start.pos;
+48|    }
+49|
+50|    /**
+51|     Get the end position of this node.
+52|     * @return the end position
+53|     */
+54|    public Position end() {
+55|        return end;
+56|    }
+57|
+58|    /**
+59|     Get the ending cursor position of this range.
+60|     @return the 0-based ending cursor position.
+61|     @since 1.17.1
+62|     */
+63|    public int endPos() {
+64|        return end.pos;
+65|    }
+66|
+67|    /**
+68|     Test if this source range was tracked during parsing.
+69|     * @return true if this was tracked during parsing, false otherwise (and all fields will be {@code -1}).
+70|     */
+71|    public boolean isTracked() {
+72|        return this != Untracked;
+73|    }
+74|
+75|    /**
+76|     Checks if the range represents a node that was implicitly created / closed.
+77|     <p>For example, with HTML of {@code <p>One<p>Two}, both {@code p} elements will have an explicit
+78|     {@link Element#sourceRange()} but an implicit {@link Element#endSourceRange()} marking the end position, as neither
+79|     have closing {@code </p>} tags. The TextNodes will have explicit sourceRanges.
+80|     <p>A range is considered implicit if its start and end positions are the same.
+81|     @return true if the range is tracked and its start and end positions are the same, false otherwise.
+82|     @since 1.17.1
+83|     */
+84|    public boolean isImplicit() {
+85|        if (!isTracked()) return false;
+86|        return start.equals(end);
+87|    }
+88|
+89|    /**
+90|     Retrieves the source range for a given Node.
+91|     * @param node the node to retrieve the position for
+92|     * @param start if this is the starting range. {@code false} for Element end tags.
+93|     * @return the Range, or the Untracked (-1) position if tracking is disabled.
+94|     */
+95|    static Range of(Node node, boolean start) {
+96|        final String key = start ? RangeKey : EndRangeKey;
+97|        if (!node.hasAttributes()) return Untracked;
+98|        Object range = node.attributes().userData(key);
+99|        return range != null ? (Range) range : Untracked;
+100|    }
+101|
+102|    @Override
+103|    public boolean equals(Object o) {
+104|        if (this == o) return true;
+105|        if (o == null || getClass() != o.getClass()) return false;
+106|
+107|        Range range = (Range) o;
+108|
+109|        if (!start.equals(range.start)) return false;
+110|        return end.equals(range.end);
+111|    }
+112|
+113|    @Override
+114|    public int hashCode() {
+115|        return Objects.hash(start, end);
+116|    }
+117|
+118|    /**
+119|     Gets a String presentation of this Range, in the format {@code line,column:pos-line,column:pos}.
+120|     * @return a String
+121|     */
+122|    @Override
+123|    public String toString() {
+124|        return start + "-" + end;
+125|    }
+126|
+127|    /**
+128|     A Position object tracks the character position in the original input source where a Node starts or ends. If you want to
+129|     track these positions, tracking must be enabled in the Parser with
+130|     {@link org.jsoup.parser.Parser#setTrackPosition(boolean)}.
+131|     @see Node#sourceRange()
+132|     */
+133|    public static class Position {
+134|        private final int pos, lineNumber, columnNumber;
+135|
+136|        /**
+137|         Create a new Position object. Called by the TreeBuilder if source position tracking is on.
+138|         * @param pos position index
+139|         * @param lineNumber line number
+140|         * @param columnNumber column number
+141|         */
+142|        public Position(int pos, int lineNumber, int columnNumber) {
+143|            this.pos = pos;
+144|            this.lineNumber = lineNumber;
+145|            this.columnNumber = columnNumber;
+146|        }
+147|
+148|        /**
+149|         Gets the position index (0-based) of the original input source that this Position was read at. This tracks the
+150|         total number of characters read into the source at this position, regardless of the number of preceding lines.
+151|         * @return the position, or {@code -1} if untracked.
+152|         */
+153|        public int pos() {
+154|            return pos;
+155|        }
+156|
+157|        /**
+158|         Gets the line number (1-based) of the original input source that this Position was read at.
+159|         * @return the line number, or {@code -1} if untracked.
+160|         */
+161|        public int lineNumber() {
+162|            return lineNumber;
+163|        }
+164|
+165|        /**
+166|         Gets the cursor number (1-based) of the original input source that this Position was read at. The cursor number
+167|         resets to 1 on every new line.
+168|         * @return the cursor number, or {@code -1} if untracked.
+169|         */
+170|        public int columnNumber() {
+171|            return columnNumber;
+172|        }
+173|
+174|        /**
+175|         Test if this position was tracked during parsing.
+176|         * @return true if this was tracked during parsing, false otherwise (and all fields will be {@code -1}).
+177|         */
+178|        public boolean isTracked() {
+179|            return this != UntrackedPos;
+180|        }
+181|
+182|        /**
+183|         Gets a String presentation of this Position, in the format {@code line,column:pos}.
+184|         * @return a String
+185|         */
+186|        @Override
+187|        public String toString() {
+188|            return lineNumber + "," + columnNumber + ":" + pos;
+189|        }
+190|
+191|        @Override
+192|        public boolean equals(Object o) {
+193|            if (this == o) return true;
+194|            if (o == null || getClass() != o.getClass()) return false;
+195|            Position position = (Position) o;
+196|            if (pos != position.pos) return false;
+197|            if (lineNumber != position.lineNumber) return false;
+198|            return columnNumber == position.columnNumber;
+199|        }
+200|
+201|        @Override
+202|        public int hashCode() {
+203|            return Objects.hash(pos, lineNumber, columnNumber);
+204|        }
+205|    }
+206|
+207|    public static class AttributeRange {
+208|        static final AttributeRange UntrackedAttr = new AttributeRange(Range.Untracked, Range.Untracked);
+209|
+210|        private final Range nameRange;
+211|        private final Range valueRange;
+212|
+213|        /** Creates a new AttributeRange. Called during parsing by Token.StartTag. */
+214|        public AttributeRange(Range nameRange, Range valueRange) {
+215|            this.nameRange = nameRange;
+216|            this.valueRange = valueRange;
+217|        }
+218|
+219|        /** Get the source range for the attribute's name. */
+220|        public Range nameRange() {
+221|            return nameRange;
+222|        }
+223|
+224|        /** Get the source range for the attribute's value. */
+225|        public Range valueRange() {
+226|            return valueRange;
+227|        }
+228|
+229|        /** Get a String presentation of this Attribute range, in the form
+230|         {@code line,column:pos-line,column:pos=line,column:pos-line,column:pos} (name start - name end = val start - val end).
+231|         . */
+232|        @Override public String toString() {
+233|            StringBuilder sb = StringUtil.borrowBuilder()
+234|                .append(nameRange)
+235|                .append('=')
+236|                .append(valueRange);
+237|            return StringUtil.releaseBuilder(sb);
+238|        }
+239|
+240|        @Override public boolean equals(Object o) {
+241|            if (this == o) return true;
+242|            if (o == null || getClass() != o.getClass()) return false;
+243|
+244|            AttributeRange that = (AttributeRange) o;
+245|
+246|            if (!nameRange.equals(that.nameRange)) return false;
+247|            return valueRange.equals(that.valueRange);
+248|        }
+249|
+250|        @Override public int hashCode() {
+251|            return Objects.hash(nameRange, valueRange);
+252|        }
+253|    }
+254|}

@@ -1,0 +1,118 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TokeniserState.java`.
+(1673 line(s) above)
+1674|                case '>':
+1675|                    t.emitDoctypePending();
+1676|                    t.transition(Data);
+1677|                    break;
+1678|                case eof:
+1679|                    t.emitDoctypePending();
+1680|                    t.transition(Data);
+1681|                    break;
+1682|                default:
+1683|                    // ignore char
+1684|                    break;
+1685|            }
+1686|        }
+1687|    },
+1688|    CdataSection {
+1689|        @Override void read(Tokeniser t, CharacterReader r) {
+1690|            String data = r.consumeTo("]]>");
+1691|            t.dataBuffer.append(data);
+1692|            if (r.matchConsume("]]>") || r.isEmpty()) {
+1693|                t.emit(new Token.CData(t.dataBuffer.value()));
+1694|                t.transition(Data);
+1695|            }// otherwise, buffer underrun, stay in data section
+1696|        }
+1697|    };
+1698|
+1699|
+1700|    abstract void read(Tokeniser t, CharacterReader r);
+1701|
+1702|    static final char nullChar = '\u0000';
+1703|    // char searches. must be sorted, used in inSorted. MUST update TokeniserStateTest if more arrays are added.
+1704|    static final char[] attributeNameCharsSorted = new char[]{'\t', '\n', '\f', '\r', ' ', '"', '\'', '/', '<', '=', '>', '?'};
+1705|    static final char[] attributeValueUnquoted = new char[]{nullChar, '\t', '\n', '\f', '\r', ' ', '"', '&', '\'', '<', '=', '>', '`'};
+1706|
+1707|    private static final char replacementChar = Tokeniser.replacementChar;
+1708|    private static final String replacementStr = String.valueOf(Tokeniser.replacementChar);
+1709|    private static final char eof = CharacterReader.EOF;
+1710|
+1711|    /**
+1712|     * Handles RawtextEndTagName, ScriptDataEndTagName, and ScriptDataEscapedEndTagName. Same body impl, just
+1713|     * different else exit transitions.
+1714|     */
+1715|    private static void handleDataEndTag(Tokeniser t, CharacterReader r, TokeniserState elseTransition) {
+1716|        if (r.matchesAsciiAlpha()) {
+1717|            String name = r.consumeTagName();
+1718|            t.tagPending.appendTagName(name);
+1719|            t.dataBuffer.append(name);
+1720|            return;
+1721|        }
+1722|
+1723|        boolean needsExitTransition = false;
+1724|        if (t.isAppropriateEndTagToken() && !r.isEmpty()) {
+1725|            char c = r.consume();
+1726|            switch (c) {
+1727|                case '\t':
+1728|                case '\n':
+1729|                case '\r':
+1730|                case '\f':
+1731|                case ' ':
+1732|                    t.transition(BeforeAttributeName);
+1733|                    break;
+1734|                case '/':
+1735|                    t.transition(SelfClosingStartTag);
+1736|                    break;
+1737|                case '>':
+1738|                    t.emitTagPending();
+1739|                    t.transition(Data);
+1740|                    break;
+1741|                default:
+1742|                    t.dataBuffer.append(c);
+1743|                    needsExitTransition = true;
+1744|            }
+1745|        } else {
+1746|            needsExitTransition = true;
+1747|        }
+1748|
+1749|        if (needsExitTransition) {
+1750|            t.emit("</");
+1751|            t.emit(t.dataBuffer.value());
+1752|            t.transition(elseTransition);
+1753|        }
+1754|    }
+1755|
+1756|    private static void readRawData(Tokeniser t, CharacterReader r, TokeniserState current, TokeniserState advance) {
+1757|        switch (r.current()) {
+1758|            case '<':
+1759|                t.advanceTransition(advance);
+1760|                break;
+1761|            case nullChar:
+1762|                t.error(current);
+1763|                r.advance();
+1764|                t.emit(replacementChar);
+1765|                break;
+1766|            case eof:
+1767|                t.emit(new Token.EOF());
+1768|                break;
+1769|            default:
+1770|                String data = r.consumeRawData();
+1771|                t.emit(data);
+1772|                break;
+1773|        }
+1774|    }
+1775|
+1776|    private static void readCharRef(Tokeniser t, TokeniserState advance) {
+1777|        int[] c = t.consumeCharacterReference(null, false);
+1778|        if (c == null)
+1779|            t.emit('&');
+1780|        else
+1781|            t.emit(c);
+1782|        t.transition(advance);
+1783|    }
+1784|
+1785|    private static void readEndTag(Tokeniser t, CharacterReader r, TokeniserState a, TokeniserState b) {
+1786|        if (r.matchesAsciiAlpha()) {
+1787|            t.createTagPending(false);
+1788|            t.transition(a);
+(more lines below)

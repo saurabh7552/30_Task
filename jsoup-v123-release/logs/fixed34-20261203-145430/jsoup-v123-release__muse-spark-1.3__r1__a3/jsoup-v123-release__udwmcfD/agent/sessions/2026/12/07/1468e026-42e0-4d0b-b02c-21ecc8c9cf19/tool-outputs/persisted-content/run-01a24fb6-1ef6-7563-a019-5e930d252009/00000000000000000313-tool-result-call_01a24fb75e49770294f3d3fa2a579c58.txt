@@ -1,0 +1,132 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/XmlTreeBuilder.java`.
+1|package org.jsoup.parser;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jsoup.internal.SharedConstants;
+5|import org.jsoup.nodes.Attribute;
+6|import org.jsoup.nodes.Attributes;
+7|import org.jsoup.nodes.CDataNode;
+8|import org.jsoup.nodes.Comment;
+9|import org.jsoup.nodes.DataNode;
+10|import org.jsoup.nodes.Document;
+11|import org.jsoup.nodes.DocumentType;
+12|import org.jsoup.nodes.Element;
+13|import org.jsoup.nodes.Entities;
+14|import org.jsoup.nodes.LeafNode;
+15|import org.jsoup.nodes.Node;
+16|import org.jsoup.nodes.TextNode;
+17|import org.jsoup.nodes.XmlDeclaration;
+18|import org.jsoup.select.Elements;
+19|import org.jspecify.annotations.Nullable;
+20|
+21|import java.io.Reader;
+22|import java.io.StringReader;
+23|import java.util.ArrayDeque;
+24|import java.util.HashMap;
+25|import java.util.List;
+26|import java.util.Map;
+27|
+28|import static org.jsoup.parser.Parser.NamespaceXml;
+29|
+30|/**
+31| * Use the {@code XmlTreeBuilder} when you want to parse XML without any of the HTML DOM rules being applied to the
+32| * document.
+33| * <p>Usage example: {@code Document xmlDoc = Jsoup.parse(html, baseUrl, Parser.xmlParser());}</p>
+34| *
+35| * @author Jonathan Hedley
+36| */
+37|public class XmlTreeBuilder extends TreeBuilder {
+38|    static final String XmlnsKey = "xmlns";
+39|    static final String XmlnsPrefix = "xmlns:";
+40|    private final ArrayDeque<HashMap<String, String>> namespacesStack = new ArrayDeque<>(); // stack of namespaces, prefix => urn
+41|
+42|    @Override ParseSettings defaultSettings() {
+43|        return ParseSettings.preserveCase;
+44|    }
+45|
+46|    @Override
+47|    protected void initialiseParse(Reader input, String baseUri, Parser parser) {
+48|        super.initialiseParse(input, baseUri, parser);
+49|        doc.outputSettings()
+50|            .syntax(Document.OutputSettings.Syntax.xml)
+51|            .escapeMode(Entities.EscapeMode.xhtml)
+52|            .prettyPrint(false); // as XML, we don't understand what whitespace is significant or not
+53|
+54|        namespacesStack.clear();
+55|        HashMap<String, String> ns = new HashMap<>();
+56|        ns.put("xml", NamespaceXml);
+57|        ns.put("", NamespaceXml);
+58|        namespacesStack.push(ns);
+59|    }
+60|
+61|    @Override
+62|    void initialiseParseFragment(@Nullable Element context) {
+63|        super.initialiseParseFragment(context);
+64|        if (context == null) return;
+65|
+66|        // transition to the tag's text state if available
+67|        TokeniserState textState = context.tag().textState();
+68|        if (textState != null) tokeniser.transition(textState);
+69|
+70|        // reconstitute the namespace stack by traversing the element and its parents (top down)
+71|        Elements chain = context.parents();
+72|        chain.add(0, context);
+73|        for (int i = chain.size() - 1; i >= 0; i--) {
+74|            Element el = chain.get(i);
+75|            HashMap<String, String> namespaces = new HashMap<>(namespacesStack.peek());
+76|            namespacesStack.push(namespaces);
+77|            if (el.attributesSize() > 0) {
+78|                processNamespaces(el.attributes(), namespaces);
+79|            }
+80|        }
+81|    }
+82|
+83|    Document parse(Reader input, String baseUri) {
+84|        return parse(input, baseUri, new Parser(this));
+85|    }
+86|
+87|    Document parse(String input, String baseUri) {
+88|        return parse(new StringReader(input), baseUri, new Parser(this));
+89|    }
+90|
+91|    @Override List<Node> completeParseFragment() {
+92|        return doc.childNodes();
+93|    }
+94|
+95|    @Override
+96|    XmlTreeBuilder newInstance() {
+97|        return new XmlTreeBuilder();
+98|    }
+99|
+100|    @Override public String defaultNamespace() {
+101|        return NamespaceXml;
+102|    }
+103|
+104|    @Override
+105|    TagSet defaultTagSet() {
+106|        return new TagSet(); // an empty tagset
+107|    }
+108|
+109|    @Override
+110|    protected boolean process(Token token) {
+111|        currentToken = token;
+112|
+113|        // start tag, end tag, doctype, xmldecl, comment, character, eof
+114|        switch (token.type) {
+115|            case StartTag:
+116|                insertElementFor(token.asStartTag());
+117|                break;
+118|            case EndTag:
+119|                popStackToClose(token.asEndTag());
+120|                break;
+121|            case Comment:
+122|                insertCommentFor(token.asComment());
+123|                break;
+124|            case Character:
+125|                insertCharacterFor(token.asCharacter());
+126|                break;
+127|            case Doctype:
+128|                insertDoctypeFor(token.asDoctype());
+129|                break;
+130|            case XmlDecl:
+(more lines below)

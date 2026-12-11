@@ -1,0 +1,263 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/Evaluator.java`.
+(199 line(s) above)
+200|
+201|        @Override
+202|        public String toString() {
+203|            return String.format(".%s", className);
+204|        }
+205|
+206|    }
+207|
+208|    /**
+209|     * Evaluator for attribute name matching
+210|     */
+211|    public static final class Attribute extends Evaluator {
+212|        private final String key;
+213|
+214|        public Attribute(String key) {
+215|            this.key = key;
+216|        }
+217|
+218|        @Override
+219|        public boolean matches(Element root, Element element) {
+220|            return element.hasAttr(key);
+221|        }
+222|
+223|        @Override protected int cost() {
+224|            return 2;
+225|        }
+226|
+227|        @Override
+228|        public String toString() {
+229|            return String.format("[%s]", key);
+230|        }
+231|    }
+232|
+233|    /**
+234|     * Evaluator for attribute name prefix matching
+235|     */
+236|    public static final class AttributeStarting extends Evaluator {
+237|        private final String keyPrefix;
+238|
+239|        public AttributeStarting(String keyPrefix) {
+240|            Validate.notNull(keyPrefix); // OK to be empty - will find elements with any attributes
+241|            this.keyPrefix = lowerCase(keyPrefix);
+242|        }
+243|
+244|        @Override
+245|        public boolean matches(Element root, Element element) {
+246|            List<org.jsoup.nodes.Attribute> values = element.attributes().asList();
+247|            for (org.jsoup.nodes.Attribute attribute : values) {
+248|                if (lowerCase(attribute.getKey()).startsWith(keyPrefix))
+249|                    return true;
+250|            }
+251|            return false;
+252|        }
+253|
+254|        @Override protected int cost() {
+255|            return 6;
+256|        }
+257|
+258|        @Override
+259|        public String toString() {
+260|            return String.format("[^%s]", keyPrefix);
+261|        }
+262|
+263|    }
+264|
+265|    /**
+266|     * Evaluator for attribute name/value matching
+267|     */
+268|    public static final class AttributeWithValue extends AttributeKeyPair {
+269|        public AttributeWithValue(String key, String value) {
+270|            super(key, value);
+271|        }
+272|
+273|        @Override
+274|        public boolean matches(Element root, Element element) {
+275|            return element.hasAttr(key) && value.equalsIgnoreCase(element.attr(key).trim());
+276|        }
+277|
+278|        @Override protected int cost() {
+279|            return 3;
+280|        }
+281|
+282|        @Override
+283|        public String toString() {
+284|            return String.format("[%s=%s]", key, value);
+285|        }
+286|
+287|    }
+288|
+289|    /**
+290|     * Evaluator for attribute name != value matching
+291|     */
+292|    public static final class AttributeWithValueNot extends AttributeKeyPair {
+293|        public AttributeWithValueNot(String key, String value) {
+294|            super(key, value);
+295|        }
+296|
+297|        @Override
+298|        public boolean matches(Element root, Element element) {
+299|            return !value.equalsIgnoreCase(element.attr(key));
+300|        }
+301|
+302|        @Override protected int cost() {
+303|            return 3;
+304|        }
+305|
+306|        @Override
+307|        public String toString() {
+308|            return String.format("[%s!=%s]", key, value);
+309|        }
+310|
+311|    }
+312|
+313|    /**
+314|     * Evaluator for attribute name/value matching (value prefix)
+315|     */
+316|    public static final class AttributeWithValueStarting extends AttributeKeyPair {
+317|        public AttributeWithValueStarting(String key, String value) {
+318|            super(key, value, false);
+319|        }
+320|
+321|        @Override
+322|        public boolean matches(Element root, Element element) {
+323|            return element.hasAttr(key) && lowerCase(element.attr(key)).startsWith(value); // value is lower case already
+324|        }
+325|
+326|        @Override protected int cost() {
+327|            return 4;
+328|        }
+329|
+330|        @Override
+331|        public String toString() {
+332|            return String.format("[%s^=%s]", key, value);
+333|        }
+334|    }
+335|
+336|    /**
+337|     * Evaluator for attribute name/value matching (value ending)
+338|     */
+339|    public static final class AttributeWithValueEnding extends AttributeKeyPair {
+340|        public AttributeWithValueEnding(String key, String value) {
+341|            super(key, value, false);
+342|        }
+343|
+344|        @Override
+345|        public boolean matches(Element root, Element element) {
+346|            return element.hasAttr(key) && lowerCase(element.attr(key)).endsWith(value); // value is lower case
+347|        }
+348|
+349|        @Override protected int cost() {
+350|            return 4;
+351|        }
+352|
+353|        @Override
+354|        public String toString() {
+355|            return String.format("[%s$=%s]", key, value);
+356|        }
+357|    }
+358|
+359|    /**
+360|     * Evaluator for attribute name/value matching (value containing)
+361|     */
+362|    public static final class AttributeWithValueContaining extends AttributeKeyPair {
+363|        public AttributeWithValueContaining(String key, String value) {
+364|            super(key, value);
+365|        }
+366|
+367|        @Override
+368|        public boolean matches(Element root, Element element) {
+369|            return element.hasAttr(key) && lowerCase(element.attr(key)).contains(value); // value is lower case
+370|        }
+371|
+372|        @Override protected int cost() {
+373|            return 6;
+374|        }
+375|
+376|        @Override
+377|        public String toString() {
+378|            return String.format("[%s*=%s]", key, value);
+379|        }
+380|
+381|    }
+382|
+383|    /**
+384|     * Evaluator for attribute name/value matching (value regex matching)
+385|     */
+386|    public static final class AttributeWithValueMatching extends Evaluator {
+387|        final String key;
+388|        final Pattern pattern;
+389|
+390|        public AttributeWithValueMatching(String key, Pattern pattern) {
+391|            this.key = normalize(key);
+392|            this.pattern = pattern;
+393|        }
+394|
+395|        @Override
+396|        public boolean matches(Element root, Element element) {
+397|            return element.hasAttr(key) && pattern.matcher(element.attr(key)).find();
+398|        }
+399|
+400|        @Override protected int cost() {
+401|            return 8;
+402|        }
+403|
+404|        @Override
+405|        public String toString() {
+406|            return String.format("[%s~=%s]", key, pattern.toString());
+407|        }
+408|
+409|    }
+410|
+411|    /**
+412|     * Abstract evaluator for attribute name/value matching
+413|     */
+414|    public abstract static class AttributeKeyPair extends Evaluator {
+415|        final String key;
+416|        final String value;
+417|
+418|        public AttributeKeyPair(String key, String value) {
+419|            this(key, value, true);
+420|        }
+421|
+422|        public AttributeKeyPair(String key, String value, boolean trimQuoted) {
+423|            Validate.notEmpty(key);
+424|            Validate.notEmpty(value);
+425|
+426|            this.key = normalize(key);
+427|            boolean quoted = value.startsWith("'") && value.endsWith("'")
+428|                || value.startsWith("\"") && value.endsWith("\"");
+429|            if (quoted)
+430|                value = value.substring(1, value.length() - 1);
+431|
+432|            // normalize value based on whether it was quoted and trimQuoted flag
+433|            // keeps whitespace for attribute val starting or ending, when quoted
+434|            if (trimQuoted || !quoted)
+435|                this.value = normalize(value); // lowercase and trims
+436|            else
+437|                this.value = lowerCase(value); // only lowercase
+438|        }
+439|    }
+440|
+441|    /**
+442|     * Evaluator for any / all element matching
+443|     */
+444|    public static final class AllElements extends Evaluator {
+445|
+446|        @Override
+447|        public boolean matches(Element root, Element element) {
+448|            return true;
+449|        }
+450|
+451|        @Override protected int cost() {
+452|            return 10;
+453|        }
+454|
+455|        @Override
+456|        public String toString() {
+457|            return "*";
+458|        }
+459|    }
+(more lines below)

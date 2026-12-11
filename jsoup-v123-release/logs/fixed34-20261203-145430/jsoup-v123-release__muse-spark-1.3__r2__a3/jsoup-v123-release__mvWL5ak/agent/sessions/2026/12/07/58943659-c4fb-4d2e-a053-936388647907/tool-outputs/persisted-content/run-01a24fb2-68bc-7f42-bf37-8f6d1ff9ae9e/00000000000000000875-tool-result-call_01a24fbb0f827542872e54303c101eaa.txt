@@ -1,0 +1,54 @@
+edited
+changed lines: lines 157-178
+--- original
++++ updated
+@@
+-        String tagName = startTag.tagName.value();
+-        String ns = resolveNamespace(tagName, namespaces);
+-        Tag tag = tagFor(tagName, startTag.normalName, ns, settings);
+-        Element el = new Element(tag, null, attributes);
+-        currentElement().appendChild(el);
+-        if (stackAtMaxDepth()) {
+-            popNamespaces(); // element is attached at the limited level but not pushed, so undo its scope immediately
+-            onNodeInserted(el);
+-        } else {
+-            push(el);
+-        }
+-
+-        if (startTag.isSelfClosing()) {
+-            tag.setSeenSelfClose();
+-            pop(); // push & pop ensures onNodeInserted & onNodeClosed
+-        } else if (tag.isEmpty()) {
+-            pop(); // custom defined void tag
+-        } else {
+-            TokeniserState textState = tag.textState();
+-            if (textState != null) tokeniser.transition(textState);
+-        }
+-    }
++        String tagName = startTag.tagName.value();
++        String ns = resolveNamespace(tagName, namespaces);
++        Tag tag = tagFor(tagName, startTag.normalName, ns, settings);
++        Element el = new Element(tag, null, attributes);
++        currentElement().appendChild(el);
++        boolean pushed;
++        if (stackAtMaxDepth()) {
++            popNamespaces(); // element is attached at the limited level but not pushed, so undo its scope immediately
++            onNodeInserted(el);
++            pushed = false;
++        } else {
++            push(el);
++            pushed = true;
++        }
++
++        if (startTag.isSelfClosing()) {
++            tag.setSeenSelfClose();
++            if (pushed) pop(); // push & pop ensures onNodeInserted & onNodeClosed
++            else onNodeClosed(el);
++        } else if (tag.isEmpty()) {
++            if (pushed) pop(); // custom defined void tag
++            else onNodeClosed(el);
++        } else {
++            TokeniserState textState = tag.textState();
++            if (textState != null) tokeniser.transition(textState);
++        }
++    }

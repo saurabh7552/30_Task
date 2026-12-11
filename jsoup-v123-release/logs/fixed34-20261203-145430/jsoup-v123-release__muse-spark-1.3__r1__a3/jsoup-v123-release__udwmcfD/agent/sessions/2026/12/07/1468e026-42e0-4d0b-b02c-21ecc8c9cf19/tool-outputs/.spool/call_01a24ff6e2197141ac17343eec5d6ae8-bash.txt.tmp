@@ -1,0 +1,35 @@
+        }
+    },
+    MarkupDeclarationOpen { // from <!
+        @Override void read(Tokeniser t, CharacterReader r) {
+            if (r.matchConsume("--")) {
+                t.createCommentPending();
+                t.transition(CommentStart);
+            } else if (r.matchConsumeIgnoreCase("DOCTYPE")) {
+                t.transition(Doctype);
+            } else if (r.matches("[CDATA[")) {
+                if (t.syntax == xml || !t.treeBuilder.currentElement().tag().namespace().equals(Parser.NamespaceHtml)) {
+                    // CDATA sections are supported in XML and in foreign (SVG, MathML) content
+                    r.matchConsume("[CDATA[");
+                    t.createTempBuffer();
+                    t.transition(CdataSection);
+                } else {
+                    // CDATA syntax in HTML content is parsed as a bogus comment
+                    t.error(this);
+                    t.createBogusCommentPending();
+                    t.transition(BogusComment);
+                }
+            } else {
+                if (t.syntax == xml && r.matchesAsciiAlpha()) {
+                    t.createXmlDeclPending(true);
+                    t.transition(TagName); // treat <!ENTITY as XML Declaration, with tag-like handling
+                } else {
+                    t.error(this);
+                    t.createBogusCommentPending();
+                    t.transition(BogusComment);
+                }
+            }
+        }
+    },
+    MarkupProcessingOpen { // From <? in syntax XML
+        @Override void read(Tokeniser t, CharacterReader r) {

@@ -1,0 +1,122 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/Elements.java`.
+1|package org.jsoup.select;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jsoup.internal.StringUtil;
+5|import org.jsoup.nodes.Comment;
+6|import org.jsoup.nodes.DataNode;
+7|import org.jsoup.nodes.Element;
+8|import org.jsoup.nodes.FormElement;
+9|import org.jsoup.nodes.Node;
+10|import org.jsoup.nodes.TextNode;
+11|import org.jspecify.annotations.Nullable;
+12|
+13|import java.util.ArrayList;
+14|import java.util.Arrays;
+15|import java.util.Collection;
+16|import java.util.HashSet;
+17|import java.util.Iterator;
+18|import java.util.LinkedHashSet;
+19|import java.util.List;
+20|import java.util.function.Predicate;
+21|import java.util.function.UnaryOperator;
+22|
+23|/**
+24| A list of {@link Element}s, with methods that act on every element in the list.
+25| <p>To get an {@code Elements} object, use the {@link Element#select(String)} method.</p>
+26| <p>Methods that {@link #set(int, Element) set}, {@link #remove(int) remove}, or {@link #replaceAll(UnaryOperator)
+27| replace} Elements in the list will also act on the underlying {@link org.jsoup.nodes.Document DOM}.</p>
+28|
+29| @author Jonathan Hedley, jonathan@hedley.net */
+30|public class Elements extends Nodes<Element> {
+31|    public Elements() {
+32|    }
+33|
+34|    public Elements(int initialCapacity) {
+35|        super(initialCapacity);
+36|    }
+37|
+38|    public Elements(Collection<Element> elements) {
+39|        super(elements);
+40|    }
+41|
+42|    public Elements(List<Element> elements) {
+43|        super(elements);
+44|    }
+45|
+46|    public Elements(Element... elements) {
+47|    	super(Arrays.asList(elements));
+48|    }
+49|
+50|    /**
+51|     * Creates a deep copy of these elements.
+52|     * @return a deep copy
+53|     */
+54|    @Override
+55|    public Elements clone() {
+56|        Elements clone = new Elements(size());
+57|        for (Element e : this)
+58|            clone.add(e.clone());
+59|        return clone;
+60|    }
+61|
+62|    /**
+63|     Convenience method to get the Elements as a plain ArrayList. This allows modification to the list of elements
+64|     without modifying the source Document. I.e. whereas calling {@code elements.remove(0)} will remove the element from
+65|     both the Elements and the DOM, {@code elements.asList().remove(0)} will remove the element from the list only.
+66|     <p>Each Element is still the same DOM connected Element.</p>
+67|
+68|     @return a new ArrayList containing the elements in this list
+69|     @since 1.19.2
+70|     @see #Elements(List)
+71|     */
+72|    @Override
+73|    public ArrayList<Element> asList() {
+74|        return new ArrayList<>(this);
+75|    }
+76|
+77|    // attribute methods
+78|    /**
+79|     Get an attribute value from the first matched element that has the attribute.
+80|     @param attributeKey The attribute key.
+81|     @return The attribute value from the first matched element that has the attribute. If no elements were matched (isEmpty() == true),
+82|     or if the no elements have the attribute, returns empty string.
+83|     @see #hasAttr(String)
+84|     */
+85|    public String attr(String attributeKey) {
+86|        for (Element element : this) {
+87|            if (element.hasAttr(attributeKey))
+88|                return element.attr(attributeKey);
+89|        }
+90|        return "";
+91|    }
+92|
+93|    /**
+94|     Checks if any of the matched elements have this attribute defined.
+95|     @param attributeKey attribute key
+96|     @return true if any of the elements have the attribute; false if none do.
+97|     */
+98|    public boolean hasAttr(String attributeKey) {
+99|        for (Element element : this) {
+100|            if (element.hasAttr(attributeKey))
+101|                return true;
+102|        }
+103|        return false;
+104|    }
+105|
+106|    /**
+107|     * Get the attribute value for each of the matched elements. If an element does not have this attribute, no value is
+108|     * included in the result set for that element.
+109|     * @param attributeKey the attribute name to return values for. You can add the {@code abs:} prefix to the key to
+110|     * get absolute URLs from relative URLs, e.g.: {@code doc.select("a").eachAttr("abs:href")} .
+111|     * @return a list of each element's attribute value for the attribute
+112|     */
+113|    public List<String> eachAttr(String attributeKey) {
+114|        List<String> attrs = new ArrayList<>(size());
+115|        for (Element element : this) {
+116|            if (element.hasAttr(attributeKey))
+117|                attrs.add(element.attr(attributeKey));
+118|        }
+119|        return attrs;
+120|    }
+(more lines below)

@@ -1,0 +1,133 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/DataUtil.java`.
+(99 line(s) above)
+100|     */
+101|    public static Document load(Path path, @Nullable String charsetName, String baseUri) throws IOException {
+102|        return load(path, charsetName, baseUri, Parser.htmlParser());
+103|    }
+104|
+105|    /**
+106|     * Loads and parses a file to a Document. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+107|     * are supported in addition to uncompressed files.
+108|     *
+109|     * @param path file to load
+110|     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+111|     * the file will always override this setting.
+112|     * @param baseUri base URI of document, to resolve relative links against
+113|     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+114|
+115|     * @return Document
+116|     * @throws IOException on IO error
+117|     * @since 1.17.2
+118|     */
+119|    public static Document load(Path path, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+120|        return parseInputStream(openStream(path), charsetName, baseUri, parser);
+121|    }
+122|
+123|    /**
+124|     * Returns a {@link StreamParser} that will parse the supplied file progressively.
+125|     * Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+126|     * are supported in addition to uncompressed files.
+127|     *
+128|     * @param path file to load
+129|     * @param charset (optional) character set of input; specify {@code null} to attempt to autodetect from metadata.
+130|     * A BOM in the file will always override this setting.
+131|     * @param baseUri base URI of document, to resolve relative links against
+132|     * @param parser underlying HTML or XML parser to use.
+133|
+134|     * @return Document
+135|     * @throws IOException on IO error
+136|     * @since 1.18.2
+137|     * @see Connection.Response#streamParser()
+138|     */
+139|    public static StreamParser streamParser(Path path, @Nullable Charset charset, String baseUri, Parser parser) throws IOException {
+140|        StreamParser streamer = new StreamParser(parser);
+141|        String charsetName = charset != null? charset.name() : null;
+142|        try {
+143|            DataUtil.CharsetDoc charsetDoc = DataUtil.detectCharset(openStream(path), charsetName, baseUri, parser);
+144|            Reader reader = new SimpleStreamReader(charsetDoc.input, charsetDoc.charset);
+145|            streamer.parse(reader, baseUri); // initializes the parse and the document, but does not step() it
+146|        } catch (IOException e) {
+147|            streamer.close();
+148|            throw e;
+149|        }
+150|        return streamer;
+151|    }
+152|
+153|    /** Open an input stream from a file; if it's a gzip file, returns a GZIPInputStream to unzip it. */
+154|    private static ControllableInputStream openStream(Path path) throws IOException {
+155|        final SeekableByteChannel byteChannel = Files.newByteChannel(path);
+156|        InputStream stream = Channels.newInputStream(byteChannel);
+157|        String name = Normalizer.lowerCase(path.getFileName().toString());
+158|        if (name.endsWith(".gz") || name.endsWith(".z")) {
+159|            try {
+160|                final boolean zipped = (stream.read() == 0x1f && stream.read() == 0x8b); // gzip magic bytes
+161|                byteChannel.position(0); // reset to start of file
+162|                if (zipped) stream = new GZIPInputStream(stream);
+163|            } catch (IOException e) {
+164|                stream.close(); // error during our first read; close the stream and cascade close byteChannel
+165|                throw e;
+166|            }
+167|        }
+168|        return ControllableInputStream.wrap(stream, 0);
+169|    }
+170|
+171|    /**
+172|     * Parses a Document from an input steam.
+173|     * @param in input stream to parse. The stream will be closed after reading.
+174|     * @param charsetName character set of input (optional)
+175|     * @param baseUri base URI of document, to resolve relative links against
+176|     * @return Document
+177|     * @throws IOException on IO error
+178|     */
+179|    public static Document load(InputStream in, @Nullable String charsetName, String baseUri) throws IOException {
+180|        return parseInputStream(ControllableInputStream.wrap(in, 0), charsetName, baseUri, Parser.htmlParser());
+181|    }
+182|
+183|    /**
+184|     * Parses a Document from an input steam, using the provided Parser.
+185|     * @param in input stream to parse. The stream will be closed after reading.
+186|     * @param charsetName character set of input (optional)
+187|     * @param baseUri base URI of document, to resolve relative links against
+188|     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+189|     * @return Document
+190|     * @throws IOException on IO error
+191|     */
+192|    public static Document load(InputStream in, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+193|        return parseInputStream(ControllableInputStream.wrap(in, 0), charsetName, baseUri, parser);
+194|    }
+195|
+196|    /**
+197|     * Writes the input stream to the output stream. Doesn't close them.
+198|     * @param in input stream to read from
+199|     * @param out output stream to write to
+200|     * @throws IOException on IO error
+201|     */
+202|    static void crossStreams(final InputStream in, final OutputStream out) throws IOException {
+203|        final byte[] buffer = new byte[DefaultBufferSize];
+204|        int len;
+205|        while ((len = in.read(buffer)) != -1) {
+206|            out.write(buffer, 0, len);
+207|        }
+208|    }
+209|
+210|    /** A struct to return a detected charset, and a document (if fully read). */
+211|    static class CharsetDoc {
+212|        Charset charset;
+213|        InputStream input;
+214|        @Nullable Document doc;
+215|
+216|        CharsetDoc(Charset charset, @Nullable Document doc, InputStream input) {
+217|            this.charset = charset;
+218|            this.input = input;
+219|            this.doc = doc;
+220|        }
+221|    }
+222|
+223|    static Document parseInputStream(@Nullable ControllableInputStream input, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+224|        if (input == null) return new Document(baseUri); // empty body
+225|
+226|        final Document doc;
+227|        CharsetDoc charsetDoc = null;
+228|        try {
+229|            charsetDoc = detectCharset(input, charsetName, baseUri, parser);
+(more lines below)

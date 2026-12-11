@@ -1,0 +1,57 @@
+edited
+changed lines: lines 576-591
+--- original
++++ updated
+@@
+-    protected void addChildren(Node... children) {
+-        //most used. short circuit addChildren(int), which hits reindex children and array copy
+-        final List<Node> nodes = ensureChildNodes();
+-
+-        for (Node child: children) {
+-            reparentChild(child);
+-            nodes.add(child);
+-            child.setSiblingIndex(nodes.size()-1);
+-        }
+-    }
+-
+-    protected void addChildren(int index, Node... children) {
+-        // todo clean up all these and use the list, not the var array. just need to be careful when iterating the incoming (as we are removing as we go)
+-        Validate.notNull(children);
+-        if (children.length == 0) return;
+-        final List<Node> nodes = ensureChildNodes();
++    /**
++     Validates that adding the given node here would not create a cycle in the DOM (i.e. the node is neither this
++     node nor an ancestor of it).
++     @param child the node that would be added
++     @throws ValidationException if adding the node would create a cycle
++     */
++    protected void ensureNoCycle(Node child) {
++        Validate.notNull(child);
++        for (Node node = this; node != null; node = node.parentNode) {
++            if (node == child)
++                throw new ValidationException("Cannot add a node here because it would create a cycle.");
++        }
++    }
++
++    protected void addChildren(Node... children) {
++        //most used. short circuit addChildren(int), which hits reindex children and array copy
++        for (Node child : children) {
++            ensureNoCycle(child);
++        }
++        final List<Node> nodes = ensureChildNodes();
++
++        for (Node child: children) {
++            reparentChild(child);
++            nodes.add(child);
++            child.setSiblingIndex(nodes.size()-1);
++        }
++    }
++
++    protected void addChildren(int index, Node... children) {
++        // todo clean up all these and use the list, not the var array. just need to be careful when iterating the incoming (as we are removing as we go)
++        Validate.notNull(children);
++        if (children.length == 0) return;
++        for (Node child : children) {
++            ensureNoCycle(child);
++        }
++        final List<Node> nodes = ensureChildNodes();

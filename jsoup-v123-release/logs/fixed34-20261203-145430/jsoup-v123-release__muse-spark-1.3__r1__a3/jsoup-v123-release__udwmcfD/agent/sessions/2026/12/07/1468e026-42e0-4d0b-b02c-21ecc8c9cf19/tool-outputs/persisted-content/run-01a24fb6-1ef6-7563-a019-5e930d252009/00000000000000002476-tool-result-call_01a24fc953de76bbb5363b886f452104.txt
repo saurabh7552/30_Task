@@ -1,0 +1,227 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/internal/ControllableInputStream.java`.
+1|package org.jsoup.internal;
+2|
+3|import org.jsoup.Progress;
+4|import org.jsoup.helper.Validate;
+5|import org.jspecify.annotations.Nullable;
+6|
+7|import java.io.BufferedInputStream;
+8|import java.io.FilterInputStream;
+9|import java.io.IOException;
+10|import java.io.InputStream;
+11|import java.net.SocketTimeoutException;
+12|import java.nio.ByteBuffer;
+13|
+14|import static org.jsoup.internal.SharedConstants.DefaultBufferSize;
+15|
+16|/**
+17| * A jsoup internal class (so don't use it as there is no contract API) that enables controls on a buffered input stream,
+18| * namely a maximum read size, and the ability to Thread.interrupt() the read.
+19| */
+20|// reimplemented from ConstrainableInputStream for JDK21 - extending BufferedInputStream will pin threads during read
+21|public class ControllableInputStream extends FilterInputStream {
+22|    private final SimpleBufferedInput buff; // super.in, but typed as SimpleBufferedInput
+23|    private int maxSize;
+24|    private long startTime;
+25|    private long timeout = 0; // optional max time of request
+26|    private int remaining;
+27|    private int markPos;
+28|    private boolean interrupted;
+29|    private boolean allowClose = true; // for cases where we want to re-read the input, can ignore .close() from the parser
+30|
+31|    // if we are tracking progress, will have the expected content length, progress callback, connection
+32|    private @Nullable Progress<?> progress;
+33|    private @Nullable Object progressContext;
+34|    private int contentLength = -1;
+35|    private int readPos = 0; // amount read; can be reset()
+36|
+37|    private ControllableInputStream(SimpleBufferedInput in, int maxSize) {
+38|        super(in);
+39|        Validate.isTrue(maxSize >= 0);
+40|        buff = in;
+41|        this.maxSize = maxSize;
+42|        remaining = maxSize;
+43|        markPos = -1;
+44|        startTime = System.nanoTime();
+45|    }
+46|
+47|    /**
+48|     * If this InputStream is not already a ControllableInputStream, let it be one.
+49|     * @param in the input stream to (maybe) wrap. A {@code null} input will create an empty wrapped stream.
+50|     * @param maxSize the maximum size to allow to be read. 0 == infinite.
+51|     * @return a controllable input stream
+52|     */
+53|    public static ControllableInputStream wrap(@Nullable InputStream in, int maxSize) {
+54|        // bufferSize currently unused; consider implementing as a min size in the SoftPool recycler
+55|        if (in instanceof ControllableInputStream)
+56|            return (ControllableInputStream) in;
+57|        else
+58|            return new ControllableInputStream(new SimpleBufferedInput(in), maxSize);
+59|    }
+60|
+61|    /**
+62|     * If this InputStream is not already a ControllableInputStream, let it be one.
+63|     * @param in the input stream to (maybe) wrap
+64|     * @param bufferSize the buffer size to use when reading
+65|     * @param maxSize the maximum size to allow to be read. 0 == infinite.
+66|     * @return a controllable input stream
+67|     */
+68|    public static ControllableInputStream wrap(InputStream in, int bufferSize, int maxSize) {
+69|        // todo - bufferSize currently unused; consider implementing as a min size in the SoftPool recycler; or just deprecate if always DefaultBufferSize
+70|        return wrap(in, maxSize);
+71|    }
+72|
+73|    @Override
+74|    public int read(byte[] b, int off, int len) throws IOException {
+75|        if (readPos == 0) emitProgress(); // emits a progress
+76|
+77|        boolean capped = maxSize != 0;
+78|        if (interrupted || capped && remaining <= 0)
+79|            return -1;
+80|        if (Thread.currentThread().isInterrupted()) {
+81|            // interrupted latches, because parse() may call twice
+82|            interrupted = true;
+83|            return -1;
+84|        }
+85|
+86|        if (capped && len > remaining)
+87|            len = remaining; // don't read more than desired, even if available
+88|
+89|        while (true) { // loop trying to read until we get some data or hit the overall timeout, if we have one
+90|            if (expired())
+91|                throw new SocketTimeoutException("Read timeout");
+92|
+93|            try {
+94|                final int read = super.read(b, off, len);
+95|                if (read == -1) { // completed
+96|                    contentLength = readPos;
+97|                } else {
+98|                    remaining -= read;
+99|                    readPos += read;
+100|                }
+101|                emitProgress();
+102|                return read;
+103|            } catch (SocketTimeoutException e) {
+104|                if (expired() || timeout == 0)
+105|                    throw e;
+106|            }
+107|        }
+108|    }
+109|
+110|    /**
+111|     * Reads this inputstream to a ByteBuffer. The supplied max may be less than the inputstream's max, to support
+112|     * reading just the first bytes.
+113|     */
+114|    public static ByteBuffer readToByteBuffer(InputStream in, int max) throws IOException {
+115|        Validate.isTrue(max >= 0, "maxSize must be 0 (unlimited) or larger");
+116|        Validate.notNull(in);
+117|        final boolean capped = max > 0;
+118|        final byte[] readBuf = SimpleBufferedInput.BufferPool.borrow(); // Share the same byte[] pool as SBI
+119|        final int outSize = capped ? Math.min(max, DefaultBufferSize) : DefaultBufferSize;
+120|        ByteBuffer outBuf = ByteBuffer.allocate(outSize);
+121|
+122|        try {
+123|            int remaining = max;
+124|            int read;
+125|            while ((read = in.read(readBuf, 0, capped ? Math.min(remaining, DefaultBufferSize) : DefaultBufferSize)) != -1) {
+126|                if (outBuf.remaining() < read) { // needs to grow
+127|                    int newCapacity = (int) Math.max(outBuf.capacity() * 1.5, outBuf.capacity() + read);
+128|                    ByteBuffer newBuffer = ByteBuffer.allocate(newCapacity);
+129|                    outBuf.flip();
+130|                    newBuffer.put(outBuf);
+131|                    outBuf = newBuffer;
+132|                }
+133|                outBuf.put(readBuf, 0, read);
+134|                if (capped) {
+135|                    remaining -= read;
+136|                    if (remaining <= 0) break;
+137|                }
+138|            }
+139|            outBuf.flip(); // Prepare the buffer for reading
+140|            return outBuf;
+141|        } finally {
+142|            SimpleBufferedInput.BufferPool.release(readBuf);
+143|        }
+144|    }
+145|
+146|    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // not synchronized in later JDKs
+147|    @Override public void reset() throws IOException {
+148|        super.reset();
+149|        remaining = maxSize - markPos;
+150|        readPos = markPos; // readPos is used for progress emits
+151|    }
+152|
+153|    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // not synchronized in later JDKs
+154|    @Override public void mark(int readlimit) {
+155|        super.mark(readlimit);
+156|        markPos = maxSize - remaining;
+157|    }
+158|
+159|    /**
+160|     Check if the underlying InputStream has been read fully. There may still content in buffers to be consumed, and
+161|     read methods may return -1 if hit the read limit.
+162|     @return true if the underlying inputstream has been read fully.
+163|     */
+164|    public boolean baseReadFully() {
+165|        return buff.baseReadFully();
+166|    }
+167|
+168|    /**
+169|     Get the max size of this stream (how far at most will be read from the underlying stream)
+170|     * @return the max size
+171|     */
+172|    public int max() {
+173|        return maxSize;
+174|    }
+175|
+176|    public void max(int newMax) {
+177|        remaining += newMax - maxSize; // update remaining to reflect the difference in the new maxsize
+178|        maxSize = newMax;
+179|    }
+180|
+181|    public void allowClose(boolean allowClose) {
+182|        this.allowClose = allowClose;
+183|    }
+184|
+185|    @Override public void close() throws IOException {
+186|        if (allowClose) super.close();
+187|    }
+188|
+189|    public ControllableInputStream timeout(long startTimeNanos, long timeoutMillis) {
+190|        this.startTime = startTimeNanos;
+191|        this.timeout = timeoutMillis * 1000000;
+192|        return this;
+193|    }
+194|
+195|    private void emitProgress() {
+196|        if (progress == null) return;
+197|        // calculate percent complete if contentLength > 0 (and cap to 100.0 if totalRead > contentLength):
+198|        float percent = contentLength > 0 ? Math.min(100f, readPos * 100f / contentLength) : 0;
+199|        //noinspection unchecked
+200|        ((Progress<Object>) progress).onProgress(readPos, contentLength, percent, progressContext); // (not actually unchecked - verified when set)
+201|        if (percent == 100.0f) progress = null; // detach once we reach 100%, so that any subsequent buffer hits don't report 100 again
+202|    }
+203|
+204|    public <ProgressContext> ControllableInputStream onProgress(int contentLength, Progress<ProgressContext> callback, ProgressContext context) {
+205|        Validate.notNull(callback);
+206|        Validate.notNull(context);
+207|        this.contentLength = contentLength;
+208|        this.progress = callback;
+209|        this.progressContext = context;
+210|        return this;
+211|    }
+212|
+213|    private boolean expired() {
+214|        if (timeout == 0)
+215|            return false;
+216|
+217|        final long now = System.nanoTime();
+218|        final long dur = now - startTime;
+219|        return (dur > timeout);
+220|    }
+221|
+222|    public BufferedInputStream inputStream() {
+223|        // called via HttpConnection.Response.bodyStream(), needs an OG BufferedInputStream
+224|        return new BufferedInputStream(buff);
+225|    }
+226|}

@@ -1,0 +1,204 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/Selector.java`.
+(99 line(s) above)
+100| <tr><td>::node:matches(regex)</td><td>Matches a node that has a value matching the regex.</td><td><code>::comment:matches(\\d+)</code></td></tr>
+101| <tr><td>::node:blank</td><td>Matches a node that has either no value, or a value of only whitespace.</td><td><code>::comment:not(:blank)</code></td></tr>
+102| </table>
+103|
+104| <p>A word on using regular expressions in these selectors: depending on the content of the regex, you will need to quote the pattern using <b><code>Pattern.quote("regex")</code></b> for it to parse correctly through both the selector parser and the regex parser. E.g. <code>String query = "div:matches(" + Pattern.quote(regex) + ");"</code>.</p>
+105| <p><b>Escaping special characters:</b> to match a tag, ID, or other selector that does not follow the regular CSS syntax, the query must be escaped with the <code>\</code> character. For example, to match by ID {@code <p id="i.d">}, use {@code document.select("#i\\.d")}.</p>
+106|
+107| @see Element#select(String css)
+108| @see Element#selectFirst(String css)
+109| @see Element#select(Evaluator eval)
+110| @see Element#selectNodes(String css)
+111| @see Element#selectNodes(String css, Class nodeType)
+112| @see Elements#select(String css)
+113| @see Element#selectXpath(String xpath) */
+114|public class Selector {
+115|    // not instantiable
+116|    private Selector() {}
+117|
+118|    /**
+119|     Find Elements matching the CSS query.
+120|
+121|     @param query CSS selector
+122|     @param root root element to descend into
+123|     @return matching elements, empty if none
+124|     @throws Selector.SelectorParseException (unchecked) on an invalid CSS query.
+125|     */
+126|    public static Elements select(String query, Element root) {
+127|        Validate.notEmpty(query);
+128|        return select(evaluatorOf(query), root);
+129|    }
+130|
+131|    /**
+132|     Find Elements matching the Evaluator.
+133|
+134|     @param evaluator CSS Evaluator
+135|     @param root root (context) element to start from
+136|     @return matching elements, empty if none
+137|     */
+138|    public static Elements select(Evaluator evaluator, Element root) {
+139|        Validate.notNull(evaluator);
+140|        Validate.notNull(root);
+141|        return Collector.collect(evaluator, root);
+142|    }
+143|
+144|    /**
+145|     Finds a Stream of elements matching the CSS query.
+146|
+147|     @param query CSS selector
+148|     @param root root element to descend into
+149|     @return a Stream of matching elements, empty if none
+150|     @throws Selector.SelectorParseException (unchecked) on an invalid CSS query.
+151|     @since 1.19.1
+152|     */
+153|    public static Stream<Element> selectStream(String query, Element root) {
+154|        Validate.notEmpty(query);
+155|        return selectStream(evaluatorOf(query), root);
+156|    }
+157|
+158|    /**
+159|     Finds a Stream of elements matching the evaluator.
+160|
+161|     @param evaluator CSS selector
+162|     @param root root element to descend into
+163|     @return matching elements, empty if none
+164|     @since 1.19.1
+165|     */
+166|    public static Stream<Element> selectStream(Evaluator evaluator, Element root) {
+167|        Validate.notNull(evaluator);
+168|        Validate.notNull(root);
+169|        return Collector.stream(evaluator, root);
+170|    }
+171|
+172|    /**
+173|     Find elements matching the query, across multiple roots. Elements will be deduplicated (in the case of
+174|     overlapping hierarchies).
+175|
+176|     @param query CSS selector
+177|     @param roots root elements to descend into
+178|     @return matching elements, empty if none
+179|     */
+180|    public static Elements select(String query, Iterable<Element> roots) {
+181|        Validate.notEmpty(query);
+182|        Validate.notNull(roots);
+183|        Evaluator evaluator = evaluatorOf(query);
+184|        Elements elements = new Elements();
+185|        HashSet<Element> seenElements = new HashSet<>(); // dedupe elements by identity, as .equals is ==
+186|
+187|        for (Element root : roots) {
+188|            selectStream(evaluator, root)
+189|                .filter(seenElements::add)
+190|                .forEach(elements::add);
+191|        }
+192|
+193|        return elements;
+194|    }
+195|
+196|    // exclude set. package open so that Elements can implement .not() selector.
+197|    static Elements filterOut(Collection<Element> elements, Collection<Element> outs) {
+198|        Elements output = new Elements();
+199|        for (Element el : elements) {
+200|            boolean found = false;
+201|            for (Element out : outs) {
+202|                if (el.equals(out)) {
+203|                    found = true;
+204|                    break;
+205|                }
+206|            }
+207|            if (!found)
+208|                output.add(el);
+209|        }
+210|        return output;
+211|    }
+212|
+213|    /**
+214|     Find the first Element that matches the query.
+215|
+216|     @param cssQuery CSS selector
+217|     @param root root element to descend into
+218|     @return the matching element, or <b>null</b> if none.
+219|     */
+220|    public static @Nullable Element selectFirst(String cssQuery, Element root) {
+221|        Validate.notEmpty(cssQuery);
+222|        return Collector.findFirst(evaluatorOf(cssQuery), root);
+223|    }
+224|
+225|    /**
+226|     Find the first element matching the query, across multiple roots.
+227|
+228|     @param cssQuery CSS selector
+229|     @param roots root elements to descend into
+230|     @return the first matching element, or {@code null} if none
+231|     @since 1.19.1
+232|     */
+233|    public static @Nullable Element selectFirst(String cssQuery, Iterable<Element> roots) {
+234|        Validate.notEmpty(cssQuery);
+235|        Validate.notNull(roots);
+236|        Evaluator evaluator = evaluatorOf(cssQuery);
+237|
+238|        for (Element root : roots) {
+239|            Element first = Collector.findFirst(evaluator, root);
+240|            if (first != null) return first;
+241|        }
+242|
+243|        return null;
+244|    }
+245|
+246|    /**
+247|     Given a CSS identifier (such as a tag, ID, or class), escape any CSS special characters that would otherwise not be
+248|     valid in a selector.
+249|
+250|     @see <a href="https://www.w3.org/TR/cssom-1/#serialize-an-identifier">CSS Object Model, serialize an identifier</a>
+251|     @since 1.20.1
+252|     */
+253|    public static String escapeCssIdentifier(String in) {
+254|        return TokenQueue.escapeCssIdentifier(in);
+255|    }
+256|
+257|    /**
+258|     Consume a CSS identifier (ID or class) off the queue.
+259|     <p>Note: For backwards compatibility this method supports improperly formatted CSS identifiers, e.g. {@code 1} instead
+260|     of {@code \31}.</p>
+261|
+262|     @return The unescaped identifier.
+263|     @throws IllegalArgumentException if an invalid escape sequence was found.
+264|     @see <a href="https://www.w3.org/TR/css-syntax-3/#consume-name">CSS Syntax Module Level 3, Consume an ident sequence</a>
+265|     @see <a href="https://www.w3.org/TR/css-syntax-3/#typedef-ident-token">CSS Syntax Module Level 3, ident-token</a>
+266|     @since 1.20.1
+267|     */
+268|    public static String unescapeCssIdentifier(String in) {
+269|        try (TokenQueue tq = new TokenQueue(in)) {
+270|            return tq.consumeCssIdentifier();
+271|        }
+272|    }
+273|
+274|    /**
+275|     Parse a CSS query into an Evaluator. If you are evaluating the same query repeatedly, it may be more efficient to
+276|     parse it once and reuse the Evaluator.
+277|
+278|     @param css CSS query
+279|     @return Evaluator
+280|     @see Selector selector query syntax
+281|     @throws Selector.SelectorParseException if the CSS query is invalid
+282|     @since 1.21.1
+283|     */
+284|    public static Evaluator evaluatorOf(String css) {
+285|        return QueryParser.parse(css);
+286|    }
+287|
+288|    public static class SelectorParseException extends IllegalStateException {
+289|        public SelectorParseException(String msg) {
+290|            super(msg);
+291|        }
+292|
+293|        public SelectorParseException(String msg, Object... msgArgs) {
+294|            super(String.format(msg, msgArgs));
+295|        }
+296|
+297|        public SelectorParseException(Throwable cause, String msg, Object... msgArgs) {
+298|            super(String.format(msg, msgArgs), cause);
+299|        }
+300|    }
+301|}

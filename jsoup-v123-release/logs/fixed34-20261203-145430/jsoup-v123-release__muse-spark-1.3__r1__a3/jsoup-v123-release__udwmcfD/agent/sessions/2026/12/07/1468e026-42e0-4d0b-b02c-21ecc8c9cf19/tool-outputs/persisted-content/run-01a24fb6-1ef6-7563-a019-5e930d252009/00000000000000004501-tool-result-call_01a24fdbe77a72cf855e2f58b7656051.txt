@@ -1,0 +1,123 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TokeniserState.java`.
+(40 line(s) above)
+41|    Rcdata { // Rcdata has text with character references
+42|        /// handles data in title, textarea etc
+43|        @Override void read(Tokeniser t, CharacterReader r) {
+44|            switch (r.current()) {
+45|                case '&':
+46|                    t.advanceTransition(CharacterReferenceInRcdata);
+47|                    break;
+48|                case '<':
+49|                    t.advanceTransition(RcdataLessthanSign);
+50|                    break;
+51|                case nullChar:
+52|                    t.error(this);
+53|                    r.advance();
+54|                    t.emit(replacementChar);
+55|                    break;
+56|                case eof:
+57|                    t.emit(new Token.EOF());
+58|                    break;
+59|                default:
+60|                    String data = r.consumeData();
+61|                    t.emit(data);
+62|                    break;
+63|            }
+64|        }
+65|    },
+66|    CharacterReferenceInRcdata {
+67|        @Override void read(Tokeniser t, CharacterReader r) {
+68|            readCharRef(t, Rcdata);
+69|        }
+70|    },
+71|    Rawtext {
+72|        @Override void read(Tokeniser t, CharacterReader r) {
+73|            readRawData(t, r, this, RawtextLessthanSign);
+74|        }
+75|    },
+76|    ScriptData {
+77|        @Override void read(Tokeniser t, CharacterReader r) {
+78|            readRawData(t, r, this, ScriptDataLessthanSign);
+79|        }
+80|    },
+81|    PLAINTEXT {
+82|        @Override void read(Tokeniser t, CharacterReader r) {
+83|            switch (r.current()) {
+84|                case nullChar:
+85|                    t.error(this);
+86|                    r.advance();
+87|                    t.emit(replacementChar);
+88|                    break;
+89|                case eof:
+90|                    t.emit(new Token.EOF());
+91|                    break;
+92|                default:
+93|                    String data = r.consumeTo(nullChar);
+94|                    t.emit(data);
+95|                    break;
+96|            }
+97|        }
+98|    },
+99|    TagOpen {
+100|        // from < in data
+101|        @Override void read(Tokeniser t, CharacterReader r) {
+102|            switch (r.current()) {
+103|                case '!':
+104|                    t.advanceTransition(MarkupDeclarationOpen);
+105|                    break;
+106|                case '/':
+107|                    t.advanceTransition(EndTagOpen);
+108|                    break;
+109|                case '?':
+110|                    if (t.syntax == xml) {
+111|                        t.advanceTransition(MarkupProcessingOpen);
+112|                    } else {
+113|                        t.createBogusCommentPending();
+114|                        t.transition(BogusComment);
+115|                    }
+116|                    break;
+117|                default:
+118|                    if (r.matchesAsciiAlpha()) {
+119|                        t.createTagPending(true);
+120|                        t.transition(TagName);
+121|                    } else {
+122|                        t.error(this);
+123|                        t.emit('<'); // char that got us here
+124|                        t.transition(Data);
+125|                    }
+126|                    break;
+127|            }
+128|        }
+129|    },
+130|    EndTagOpen {
+131|        @Override void read(Tokeniser t, CharacterReader r) {
+132|            if (r.isEmpty()) {
+133|                t.eofError(this);
+134|                t.emit("</");
+135|                t.transition(Data);
+136|            } else if (r.matchesAsciiAlpha()) {
+137|                t.createTagPending(false);
+138|                t.transition(TagName);
+139|            } else if (r.matches('>')) {
+140|                t.error(this);
+141|                t.advanceTransition(Data);
+142|            } else {
+143|                t.error(this);
+144|                t.createBogusCommentPending();
+145|                t.commentPending.append('/'); // push the / back on that got us here
+146|                t.transition(BogusComment);
+147|            }
+148|        }
+149|    },
+150|    TagName {
+151|        // from < or </ in data, will have start or end tag pending
+152|        @Override void read(Tokeniser t, CharacterReader r) {
+153|            // previous TagOpen state did NOT consume, will have a letter char in current
+154|            String tagName = r.consumeTagName();
+155|            t.tagPending.appendTagName(tagName);
+156|
+157|            char c = r.consume();
+158|            switch (c) {
+159|                case '\t':
+160|                case '\n':
+(more lines below)

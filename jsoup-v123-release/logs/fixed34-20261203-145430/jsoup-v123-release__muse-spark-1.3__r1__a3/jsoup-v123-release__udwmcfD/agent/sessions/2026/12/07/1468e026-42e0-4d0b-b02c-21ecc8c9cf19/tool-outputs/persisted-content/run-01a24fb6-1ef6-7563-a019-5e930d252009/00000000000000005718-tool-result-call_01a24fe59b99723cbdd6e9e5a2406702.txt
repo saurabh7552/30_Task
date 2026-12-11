@@ -1,0 +1,63 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(995 line(s) above)
+996|                // 14. Insert whatever lastNode ended up being in the previous step at the [appropriate place for inserting a node], but using commonAncestor as the _override target_.
+997|                // todo - impl https://html.spec.whatwg.org/multipage/parsing.html#appropriate-place-for-inserting-a-node fostering
+998|                // just use commonAncestor as target:
+999|                commonAncestor.appendChild(lastEl);
+1000|                // 15. [Create an element for the token] for which formattingElement was created, in the [HTML namespace], with furthestBlock as the intended parent.
+1001|                Element adoptor = new Element(formatEl.tag(), tb.getBaseUri());
+1002|                adoptor.attributes().addAll(formatEl.attributes()); // also attributes
+1003|                // 16. Take all of the child nodes of furthestBlock and append them to the element created in the last step.
+1004|                for (Node child : furthestBlock.childNodes()) {
+1005|                    adoptor.appendChild(child);
+1006|                }
+1007|
+1008|                furthestBlock.appendChild(adoptor); // 17. Append that new element to furthestBlock.
+1009|                // 18. Remove formattingElement from the [list of active formatting elements], and insert the new element into the [list of active formatting elements] at the position of the aforementioned bookmark.
+1010|                tb.removeFromActiveFormattingElements(formatEl);
+1011|                tb.pushWithBookmark(adoptor, bookmark);
+1012|                // 19. Remove formattingElement from the [stack of open elements], and insert the new element into the [stack of open elements] immediately below the position of furthestBlock in that stack.
+1013|                tb.removeFromStack(formatEl);
+1014|                tb.insertOnStackAfter(furthestBlock, adoptor);
+1015|            } // end of outer loop # 4
+1016|        }
+1017|    },
+1018|    Text {
+1019|        // in script, style etc. normally treated as data tags
+1020|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1021|            if (t.isCharacter()) {
+1022|                tb.insertCharacterNode(t.asCharacter());
+1023|            } else if (t.isEOF()) {
+1024|                tb.error(this);
+1025|                // if current node is script: already started
+1026|                tb.pop();
+1027|                tb.transition(tb.originalState());
+1028|                if (tb.state() == Text) // stack is such that we couldn't transition out; just close
+1029|                    tb.transition(InBody);
+1030|                return tb.process(t);
+1031|            } else if (t.isEndTag()) {
+1032|                // if: An end tag whose tag name is "script" -- scripting nesting level, if evaluating scripts
+1033|                tb.pop();
+1034|                tb.transition(tb.originalState());
+1035|            }
+1036|            return true;
+1037|        }
+1038|    },
+1039|    InTable {
+1040|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1041|            if (t.isCharacter() && inSorted(tb.currentElement().normalName(), InTableFoster)) {
+1042|                tb.resetPendingTableCharacters();
+1043|                tb.markInsertionMode();
+1044|                tb.transition(InTableText);
+1045|                return tb.process(t);
+1046|            } else if (t.isComment()) {
+1047|                tb.insertCommentNode(t.asComment());
+1048|                return true;
+1049|            } else if (t.isDoctype()) {
+1050|                tb.error(this);
+1051|                return false;
+1052|            } else if (t.isStartTag()) {
+1053|                Token.StartTag startTag = t.asStartTag();
+1054|                String name = startTag.normalName();
+1055|                if (name.equals("caption")) {
+(more lines below)

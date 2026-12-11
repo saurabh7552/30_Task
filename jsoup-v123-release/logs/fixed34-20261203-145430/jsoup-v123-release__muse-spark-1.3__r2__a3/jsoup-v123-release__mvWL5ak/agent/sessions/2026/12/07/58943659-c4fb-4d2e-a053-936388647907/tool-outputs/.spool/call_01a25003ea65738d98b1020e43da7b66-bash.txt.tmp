@@ -1,0 +1,60 @@
+144:                        tb.transition(InHeadNoscript);
+145-                    } else if (name.equals("script")) {
+146-                        // skips some script rules as won't execute them
+147-                        tb.tokeniser.transition(TokeniserState.ScriptData);
+148-                        tb.markInsertionMode();
+149-                        tb.transition(Text);
+150-                        tb.insertElementFor(start);
+151-                    } else if (name.equals("head")) {
+152-                        tb.error(this);
+153-                        return false;
+154-                    } else if (name.equals("template")) {
+155-                        tb.insertElementFor(start);
+156-                        tb.insertMarkerToFormattingElements();
+157-                        tb.framesetOk(false);
+158-                        tb.transition(InTemplate);
+159-                        tb.pushTemplateMode(InTemplate);
+160-                    } else {
+161-                        return anythingElse(t, tb);
+162-                    }
+163-                    break;
+164-                case EndTag:
+165-                    Token.EndTag end = t.asEndTag();
+166-                    name = end.normalName();
+167-                    if (name.equals("head")) {
+168-                        tb.pop();
+169-                        tb.transition(AfterHead);
+170-                    } else if (inSorted(name, Constants.InHeadEnd)) {
+171-                        return anythingElse(t, tb);
+172-                    } else if (name.equals("template")) {
+173-                        if (!tb.onStack(name)) {
+174-                            tb.error(this);
+175-                        } else {
+176-                            tb.generateImpliedEndTags(true);
+177-                            if (!tb.currentElementIs(name)) tb.error(this);
+178-                            tb.popStackToClose(name);
+179-                            tb.clearFormattingElementsToLastMarker();
+180-                            tb.popTemplateMode();
+181-                            tb.resetInsertionMode();
+182-                        }
+183-                    }
+184-                    else {
+--
+200:    InHeadNoscript {
+201-        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+202-            if (t.isDoctype()) {
+203-                tb.error(this);
+204-            } else if (t.isStartTag() && t.asStartTag().normalName().equals("html")) {
+205-                return tb.process(t, InBody);
+206-            } else if (t.isEndTag() && t.asEndTag().normalName().equals("noscript")) {
+207-                tb.pop();
+208-                tb.transition(InHead);
+209-            } else if (isWhitespace(t) || t.isComment() || (t.isStartTag() && inSorted(t.asStartTag().normalName(),
+210-                    InHeadNoScriptHead))) {
+211-                return tb.process(t, InHead);
+212-            } else if (t.isEndTag() && t.asEndTag().normalName().equals("br")) {
+213-                return anythingElse(t, tb);
+214:            } else if ((t.isStartTag() && inSorted(t.asStartTag().normalName(), InHeadNoscriptIgnore)) || t.isEndTag()) {
+215-                tb.error(this);
+216-                return false;
+217-            } else {

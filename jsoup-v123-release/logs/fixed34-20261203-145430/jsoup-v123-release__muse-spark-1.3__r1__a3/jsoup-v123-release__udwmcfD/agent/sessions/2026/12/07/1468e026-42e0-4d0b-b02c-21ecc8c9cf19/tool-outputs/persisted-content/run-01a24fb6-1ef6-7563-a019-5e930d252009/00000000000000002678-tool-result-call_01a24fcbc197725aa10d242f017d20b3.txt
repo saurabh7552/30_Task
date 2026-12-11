@@ -1,0 +1,62 @@
+edited
+changed lines: line 1165
+--- original
++++ updated
+@@
+-        void prepareResponse(Map<String, List<String>> resHeaders, HttpConnection.@Nullable Response previousResponse) throws IOException {
++        /** If the status code is a redirect that carries a Location (301, 302, 303, 307, or 308). */
++        private static boolean isRedirect(int statusCode) {
++            return statusCode == 301 || statusCode == 302 || statusCode == HTTP_SEE_OTHER
++                || statusCode == HTTP_TEMP_REDIR || statusCode == HTTP_PERM_REDIR;
++        }
++
++        /**
++         If a redirect with this status and method is followed with a GET (dropping any body): 301 and 302 only
++         change POST to GET; 303 changes everything except GET and HEAD to GET; 307 and 308 always preserve the
++         method and content.
++         */
++        private static boolean shouldRedirectAsGet(int statusCode, Connection.Method method) {
++            if (statusCode == HTTP_TEMP_REDIR || statusCode == HTTP_PERM_REDIR)
++                return false;
++            if (statusCode == HTTP_SEE_OTHER)
++                return method != Connection.Method.GET && method != HEAD;
++            return method == Connection.Method.POST; // 301, 302
++        }
++
++        /** If the request has a streamed body (an InputStream body, or multipart data with an InputStream file part). */
++        private static boolean hasStreamedBody(HttpConnection.Request req) {
++            if (req.body instanceof java.io.InputStream)
++                return true;
++            for (Connection.KeyVal keyVal : req.data()) {
++                if (keyVal.hasInputStream())
++                    return true;
++            }
++            return false;
++        }
++
++        private static boolean isHttp(URL url) {
++            String protocol = url.getProtocol();
++            return "http".equalsIgnoreCase(protocol) || "https".equalsIgnoreCase(protocol);
++        }
++
++        /** If both URLs share the same origin (scheme, host, and effective port). */
++        private static boolean sameOrigin(URL a, URL b) {
++            if (!a.getProtocol().equalsIgnoreCase(b.getProtocol()))
++                return false;
++            if (!a.getHost().equalsIgnoreCase(b.getHost()))
++                return false;
++            return effectivePort(a.getPort(), a.getProtocol()) == effectivePort(b.getPort(), b.getProtocol());
++        }
++
++        private static int effectivePort(int port, String protocol) {
++            if (port != -1)
++                return port;
++            if ("https".equalsIgnoreCase(protocol))
++                return 443;
++            if ("http".equalsIgnoreCase(protocol))
++                return 80;
++            return -1;
++        }
++
++        // set up url, method, header, cookies
++        void prepareResponse(Map<String, List<String>> resHeaders, HttpConnection.@Nullable Response previousResponse) throws IOException {

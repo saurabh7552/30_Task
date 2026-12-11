@@ -1,0 +1,56 @@
+HTML PARSER CORE — current code facts (jsoup repo, src/main/java/org/jsoup/parser/).
+
+1) MAX-DEPTH / SEARCH BOUNDS (no hard stack-height cap; bounded scans):
+- HtmlTreeBuilder.java:63 `public static final int MaxScopeSearchDepth = 100; // prevents the parser bogging down in exceptionally broken pages`.
+- HtmlTreeBuilder.java:444 `private static final int maxQueueDepth = 256; // an arbitrary tension point between real HTML and crafted pain`.
+- `onStack(queue, el)` (:445-455) and `getFromStack(elName)` (:459-469) scan only `bottom-maxQueueDepth..bottom`.
+- `resetInsertionMode()` (:580-584) same 256 window; doc comment :576-577 says search depth limited to maxQueueDepth.
+- `inSpecificScope()` (:676-702) scans `bottom-MaxScopeSearchDepth..bottom`; namespace-aware (HTML target/base match, Math `TagSearchInScopeMath`, SVG `TagSearchInScopeSvg` only when baseTypes==TagsSearchInScope).
+- `onStackNot()` (:741-752) same 100 window. `inSelectScope()` (:729-738) is UNBOUNDED full-stack walk. `popStackToClose`, `popStackToCloseAnyNamespace`, `removeFromStack`, foster-parent lookup are unbounded.
+- `reconstructFormattingElements()` (:912-914): `if (stack.size() > maxQueueDepth) return;` plus window `ceil = size-maxUsedFormattingElements` (:921). `maxUsedFormattingElements=12` (:951). `checkActiveFormattingElements` (:884-902): Noah's-ark — max 3 identical formatting elements within trailing window of 12.
+- dd/dt scan `MaxStackScan=24` (HtmlTreeBuilderState.java:653). Template EOF recursion guard: `if (tb.state()!=InTemplate && tb.templateModeSize()<12) return tb.process(t); else return true;` (:1635-1637).
+
+2) SCOPE / IMPLIED-END-TAG checks:
+- TagsSearchInScope={applet,caption,html,marquee,object,table,td,template,th} (:31-33); Math {annotation-xml,mi,mn,mo,ms,mtext}, SVG {desc,foreignObject,title} (:35-39); TagSearchList={ol,ul}, Button={button}, TableScope={html,table}, SelectScope={optgroup,option} (:42-45); TagSearchEndTags={dd,dt,li,optgroup,option,p,rb,rp,rt,rtc} (:46); Thorough adds caption,colgroup,tbody,td,tfoot,th,thead,tr (:47).
+- API: `inScope(targets)`, `inScope(name,extras)`, `inListItemScope` (+ol,ul), `inButtonScope` (+button), `inTableScope` (html,table), `inSelectScope` (whitelist walk) (:704-738).
+- `generateImpliedEndTags(exclude)` (:803-809) pops while current in TagSearchEndTags (non-namespace-checked variant); `generateImpliedEndTags()` (:811-813); thorough (:819-825) checks `NamespaceHtml` + Thorough list. `closeElement(name)` (:827-831): generate-excluding + error if mismatch + popStackToClose. Used in li/dd/dt/p/h1-h6/caption/cell/form contexts.
+
+3) NOSCRIPT handling:
+- InHead (:138-141): `noscript` -> `insertElementFor` + `transition(InHeadNoscript)`; comment: `// else if noscript && scripting flag = true: rawtext (jsoup doesn't run script, to handle as noscript)`.
+- InHeadNoscript (:197-228): doctype->error; `html` start defers to InBody; `</noscript>` pops to InHead; whitespace/comment/InHeadNoScriptHead -> defer InHead; `</br>` -> anythingElse; start/end matching InHeadNoscriptIgnore ({head,noscript}) or any end tag -> error+false; else anythingElse which DEVIATES from spec: `tb.insertCharacterNode(new Token.Character().data(t.toString()))` (:225) with comment :221-223 citing spec URL, keeping content as data.
+- InBody `noembed` (:496-498) comment `// also handle noscript if script enabled`, via `HandleTextState(startTag, tb, tb.tagFor(startTag).textState())`. `noscript` in body is an ordinary element (not RcData/Data in TagSet defaults).
+
+4) RCDATA / RAWTEXT / SCRIPT / PLAINTEXT:
+- `Tag.textState()` (Tag.java:324-328): `is(RcData)->Rcdata; is(Data)->Rawtext; else null`.
+- TagSet.initHtmlDefault (TagSet.java:242-243): `rcdataTags={title,textarea}`; `dataTags={iframe,noembed,noframes,script,style,xmp}`; preserve-whitespace includes pre,plaintext,title,textarea,script (:239-241); SVG data script (:249).
+- Entry via `HandleTextState(startTag,tb,state)` (HtmlTreeBuilderState.java:1907-1913): transition tokeniser, markInsertionMode, transition Text, insertElementFor.
+- InHead: `title` (:135) and InHeadRaw {noframes,style} (:136-137) via `tagFor(start).textState()`; `script` (:142-147): `tokeniser.transition(ScriptData); markInsertionMode(); transition(Text); insertElementFor`.
+- InBody: `plaintext` (:424-429) -> PLAINTEXT (never exits); `textarea` (:480-482), `xmp` (:484-490), `iframe` (:492-494), `noembed` (:496-498) via textState; default branch (:624-628) `if (textState!=null) HandleTextState` covers custom RcData/Data tags, else known/unknown rules.
+- `Text` state (:988-1008): chars inserted; EOF pops + restores originalState (double-pop guard to InBody); end tag pops + restores originalState.
+- TokeniserState: Rcdata (:41-64, char-refs + `</`-lookahead), Rawtext (:71-75 via readRawData), ScriptData (:76-80), full ScriptData escape/double-escape machine (:317-561), PLAINTEXT (:81-98 consumeTo(nullChar)). `RcdataLessthanSign` (:185-202) has jsoup divergence: if `<alpha` but no appropriate `</title>`-style seq ahead, synthesizes end tag and re-enters TagOpen. Appropriate-end-tag tracking Tokeniser.java:50-51,263-276 (`lastStartTag`, `appropriateEndTagSeq()="</"+lastStartTag`). Helpers `handleDataEndTag/readRawData/readEndTag/handleDataDoubleEscapeTag` (:1674-1781).
+
+5) TEMPLATE handling:
+- InHead start (:151-156): insert + `insertMarkerToFormattingElements()` + framesetOk(false) + transition InTemplate + pushTemplateMode(InTemplate). End (:169-179): must be onStack else error; generateImpliedEndTags(true/thorough), popStackToClose, clearFormattingToLastMarker, popTemplateMode, resetInsertionMode.
+- AfterHead/AfterBody paths route `template` start/end through InHead (:265-266 InBody? actually AfterHead; InBody template start via InBodyStartToHead :634-635, end via InHead :660-661; InTable end :1093-1094; InColumnGroup :1211-1213/1231-1233; InTableBody exit lists).
+- `initialiseParseFragment` (:129-131): context `template` -> Data tokeniser state + pushTemplateMode(InTemplate).
+- `InTemplate` (:1573-1643): char/comment/doctype -> InBody; InTemplateToHead list -> InHead; caption/colgroup/tbody/tfoot/thead -> pop+push InTable; col -> InColumnGroup; tr -> InTableBody; td/th -> InRow; else -> InBody. End `template` -> InHead else error. EOF: if not onStack stop; else pop/close/clear/pop/reset, recurse only if `templateModeSize<12`.
+- Stack `tmplInsertMode` push/pop/current/size (:1018-1036); `resetInsertionMode` template branch (:631-635) transitions to currentTemplateMode.
+
+6) FOREIGN / SVG-MATHML:
+- Dispatch `process()` (:172-175): `useCurrentOrForeignInsert(token)? this.state : ForeignContent`.
+- `useCurrentOrForeignInsert` (:177-214): empty stack->true; HTML-ns current->true; MathML text-integration + (non-mglyph/malignmark start or char)->true; annotation-xml+svg start->true; HTML integration + (start or char)->true; EOF->true; else ForeignContent.
+- `isMathmlTextIntegration` (:216-227): ns==MathML && name in {mi,mn,mo,ms,mtext}. `isHtmlIntegration` (:229-246): MathML annotation-xml with encoding text/html|application/xhtml+xml, or SVG {desc,foreignObject,title} (case-sensitive tagName for foreignObject).
+- InBody foreign starts (:512-519): `math`->insertForeignElementFor(NamespaceMathml); `svg`->NamespaceSvg. `image` (:474-479): rename to `img` unless inside svg.
+- ForeignContent (:1787-1879): chars (null->error, blank vs foster/framesetOk), comments, doctype error; start: InForeignToHtml breakout list (:1959, ~40 tags) or `font`+color/face/size -> processAsHtml (current state); else `insertForeignElementFor(start, currentElement ns)` preserving case, self-close pop; then `tagFor(...).textState()` drives tokeniser (svg `script` forced to ScriptData :1828-1831). End: br/p -> as HTML; svg-script pop; else walk stack to matching name (error if mismatch), HTML-ns hit mid-walk -> processAsHtml.
+- Special tables: TagSearchSpecial incl address...xmp (:48-55); Math variant (:56); `isSpecial(el)` (:833-846) ns-switches (HTML full list, Math narrow, SVG integration points).
+
+7) FORMATTING-ELEMENT ADOPTION:
+- Formatters `b,big,code,em,font,i,s,small,strike,strong,tt,u` (:608-623): reconstruct + insert + pushActive. `a` (:334-348): close prior `a` if active, strip remaining `a` from both lists. `nobr` (:443-452): reconstruct, close in-scope nobr first, insert+push.
+- End list `InBodyEndAdoptionFormatters={a,b,big,code,em,font,i,nobr,s,small,strike,strong,tt,u}` (:1938) -> `inBodyEndTagAdoption` (:830-986): implements WHATWG adoption agency (outer cap 8 :845; formatting-element lookup above last marker :855-866 else anyOtherEndTag; not-on-stack -> drop+return :869-872; not-in-scope -> error+false :876-878; furthestBlock = first special below formatEl :883-895; none -> pop-to-formatEl + drop :898-904; commonAncestor=aboveOnStack :907; bookmark=index :912; inner loop cap 3, stale/missing handling :918-964 incl replaceActiveFormattingElement/replaceOnStack :953-955, append lastEl :962-964; foster TODO comment :967; commonAncestor.appendChild(lastEl) :969; adoptor element from formatEl tag+attrs :971-972, absorb furthestBlock children :974-976, attach :978, list splice `pushWithBookmark(adoptor,bookmark)` :981, stack splice `insertOnStackAfter(furthestBlock,adoptor)` :984).
+- `anyOtherEndTag` (:801-828): `getFromStack(name)` fast path (:806; deviation comment :805), walk down, special blocks with error+false, else implied-end-tags + popStackToClose.
+
+8) TAGSET / TAG CACHING:
+- `TagSet.tags: Map<ns, Map<tagName,Tag>>` (:27); `source` parent + `customizers` (:28-30). `Html()` returns `new TagSet(HtmlTagSet)` lazy-copy (:34-36). `add` sets Known (:54-58); `doAdd` runs customizers (:61-70). `get` (:80-104): local hit else `source.get` then `clone()`+doAdd (copy-on-read). `valueOf(tagName,normalName,ns,preserveCase)` (:110-136): trim, get by tagName, fallback by normalName (clone+rename if preserveCase variant), else `new Tag` + doAdd (unknowns are added). Overloads (:147-162). `onNewTag` (:184-190). Defaults (:209-266): block/inline/inlineContainer/void/preserveWhitespace/rcdata/data/formSubmit + Math/SVG sets via setupTags (:268-279).
+- `Tag` (Tag.java): bitmask options Known/Void/Block/InlineContainer/SelfClose/SeenSelfClose/PreserveWhitespace/RcData/Data/FormSubmittable (:18-36); `valueOf` static delegates to `TagSet.Html().valueOf` (:202-204,231-233); `isEmpty/isSelfClosing(=Void||SelfClose)/isBlock/isKnownTag/preserveWhitespace/isFormSubmittable` (:240-316); equals includes options, hashCode excludes options (:331-347).
+- `TreeBuilder.tagFor` (:233-239): delegates to `tagSet.valueOf` with token normalName (avoids relowercasing); `parser.tagSet()` copy-on-set (Parser.java:206-210,217-221); per-parse `tagSet=parser.tagSet()` (TreeBuilder.java:58) so discovered tags accumulate into parser's set.
+- Tokeniser reuse: single `startPending/endPending/charPending/doctypePending/commentPending/xmlDeclPending` instances + `dataBuffer` (Tokeniser.java:40-50); `lastStartTag/lastStartCloseSeq` (:50-51) + `isAppropriateEndTagToken/appropriateEndTagName/appropriateEndTagSeq` (:263-276); `CharacterReader` flyweight `stringCache[512]` + SoftPool, MaxStringCacheLen=12 (:24-28,643-668); `containsIgnoreCase` scan cache lastIcSeq/lastIcIndex (:606-628).">

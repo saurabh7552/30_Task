@@ -1,0 +1,173 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(825 line(s) above)
+826|            }
+827|            return true;
+828|        }
+829|
+830|        private boolean inBodyEndTagAdoption(Token t, HtmlTreeBuilder tb) {
+831|            // https://html.spec.whatwg.org/multipage/parsing.html#adoption-agency-algorithm
+832|            // JH: Including the spec notes here to simplify tracking / correcting. It's a bit gnarly and there may still be some nuances I haven't caught. But test cases and comparisons to browsers check out.
+833|
+834|            // The adoption agency algorithm, which takes as its only argument a token token for which the algorithm is being run, consists of the following steps:
+835|            final Token.EndTag endTag = t.asEndTag();
+836|            final String subject = endTag.normalName; // 1. Let subject be token's tag name.
+837|
+838|            // 2. If the [current node] is an [HTML element] whose tag name is subject, and the [current node] is not in the [list of active formatting elements], then pop the [current node] off the [stack of open elements] and return.
+839|            if (tb.currentElement().normalName().equals(subject) && !tb.isInActiveFormattingElements(tb.currentElement())) {
+840|                tb.pop();
+841|                return true;
+842|            }
+843|            int outer = 0; // 3. Let outerLoopCounter be 0.
+844|            while (true) { // 4. While true:
+845|                if (outer >= 8) { // 1. If outerLoopCounter is greater than or equal to 8, then return.
+846|                    return true;
+847|                }
+848|                outer++; // 2. Increment outerLoopCounter by 1.
+849|
+850|                // 3. Let formattingElement be the last element in the [list of active formatting elements] that:
+851|                //  - is between the end of the list and the last [marker] in the list, if any, or the start of the list otherwise, and
+852|                //  - has the tag name subject.
+853|                //  If there is no such element, then return and instead act as described in the "any other end tag" entry above.
+854|                Element formatEl = null;
+855|                for (int i = tb.formattingElements.size() - 1; i >= 0; i--) {
+856|                    Element next = tb.formattingElements.get(i);
+857|                    if (next == null) // marker
+858|                        break;
+859|                    if (next.normalName().equals(subject)) {
+860|                        formatEl = next;
+861|                        break;
+862|                    }
+863|                }
+864|                if (formatEl == null) {
+865|                    return anyOtherEndTag(t, tb);
+866|                }
+867|
+868|                // 4. If formattingElement is not in the [stack of open elements], then this is a [parse error]; remove the element from the list, and return.
+869|                if (!tb.onStack(formatEl)) {
+870|                    tb.error(this);
+871|                    tb.removeFromActiveFormattingElements(formatEl);
+872|                    return true;
+873|                }
+874|
+875|                //  5. If formattingElement is in the [stack of open elements], but the element is not [in scope], then this is a [parse error]; return.
+876|                if (!tb.inScope(formatEl.normalName())) {
+877|                    tb.error(this);
+878|                    return false;
+879|                } else if (tb.currentElement() != formatEl) { //  6. If formattingElement is not the [current node], this is a [parse error].
+880|                    tb.error(this);
+881|                }
+882|
+883|                //  7. Let furthestBlock be the topmost node in the [stack of open elements] that is lower in the stack than formattingElement, and is an element in the [special]category. There might not be one.
+884|                Element furthestBlock = null;
+885|                ArrayList<Element> stack = tb.getStack();
+886|                int fei = stack.lastIndexOf(formatEl);
+887|                if (fei != -1) { // look down the stack
+888|                    for (int i = fei + 1; i < stack.size(); i++) {
+889|                        Element el = stack.get(i);
+890|                        if (isSpecial(el)) {
+891|                            furthestBlock = el;
+892|                            break;
+893|                        }
+894|                    }
+895|                }
+896|
+897|                //  8. If there is no furthestBlock, then the UA must first pop all the nodes from the bottom of the [stack of open elements], from the [current node] up to and including formattingElement, then remove formattingElement from the [list of active formatting elements], and finally return.
+898|                if (furthestBlock == null) {
+899|                    while (tb.currentElement() != formatEl) {
+900|                        tb.pop();
+901|                    }
+902|                    tb.pop();
+903|                    tb.removeFromActiveFormattingElements(formatEl);
+904|                    return true;
+905|                }
+906|
+907|                Element commonAncestor = tb.aboveOnStack(formatEl); // 9. Let commonAncestor be the element immediately above formattingElement in the [stack of open elements].
+908|                if (commonAncestor == null) { tb.error(this); return true; } // Would be a WTF
+909|
+910|                // 10. Let a bookmark note the position of formattingElement in the [list of active formatting elements] relative to the elements on either side of it in the list.
+911|                // JH - I think this means its index? Or do we need a linked list?
+912|                int bookmark = tb.positionOfElement(formatEl);
+913|
+914|                Element el = furthestBlock; //  11. Let node and lastNode be furthestBlock.
+915|                Element lastEl = furthestBlock;
+916|                int inner = 0; // 12. Let innerLoopCounter be 0.
+917|
+918|                while (true) { // 13. While true:
+919|                    inner++; // 1. Increment innerLoopCounter by 1.
+920|                    // 2. Let node be the element immediately above node in the [stack of open elements], or if node is no longer in the [stack of open elements] , the element that was immediately above node in the [stack of open elements] before node was removed.
+921|                    if (!tb.onStack(el)) {
+922|                        // if node was removed from stack, use the element that was above it
+923|                        el = el.parent(); // JH - is there a situation where it's not the parent?
+924|                    } else {
+925|                        el = tb.aboveOnStack(el);
+926|                    }
+927|                    if (el == null || el.nameIs("body")) {
+928|                        tb.error(this); // shouldn't be able to hit
+929|                        break;
+930|                    }
+931|                    //  3. If node is formattingElement, then [break].
+932|                    if (el == formatEl) {
+933|                        break;
+934|                    }
+935|
+936|                    //  4. If innerLoopCounter is greater than 3 and node is in the [list of active formatting elements], then remove node from the [list of active formatting elements].
+937|                    if (inner > 3 && tb.isInActiveFormattingElements(el)) {
+938|                        tb.removeFromActiveFormattingElements(el);
+939|                        break;
+940|                    }
+941|                    // 5. If node is not in the [list of active formatting elements], then remove node from the [stack of open elements] and [continue].
+942|                    if (!tb.isInActiveFormattingElements(el)) {
+943|                        tb.removeFromStack(el);
+944|                        continue;
+945|                    }
+946|
+947|                    //  6. [Create an element for the token] for which the element node was created, in the [HTML namespace], with commonAncestor as the intended parent; replace the entry for node in the [list of active formatting elements] with an entry for the new element, replace the entry for node in the [stack of open elements] with an entry for the new element, and let node be the new element.
+948|                    if (!tb.onStack(el)) { // stale formatting element; cannot adopt/replace
+949|                        tb.error(this);
+950|                        tb.removeFromActiveFormattingElements(el);
+951|                        break; // exit inner loop; proceed with step 14 using current lastEl
+952|                    }
+953|                    Element replacement = new Element(tb.tagFor(el.nodeName(), el.normalName(), tb.defaultNamespace(), ParseSettings.preserveCase), tb.getBaseUri());
+954|                    tb.replaceActiveFormattingElement(el, replacement);
+955|                    tb.replaceOnStack(el, replacement);
+956|                    el = replacement;
+957|
+958|                    //  7. If lastNode is furthestBlock, then move the aforementioned bookmark to be immediately after the new node in the [list of active formatting elements].
+959|                    if (lastEl == furthestBlock) {
+960|                        bookmark = tb.positionOfElement(el) + 1;
+961|                    }
+962|                    el.appendChild(lastEl); // 8. [Append] lastNode to node.
+963|                    lastEl = el; // 9. Set lastNode to node.
+964|                } // end inner loop # 13
+965|
+966|                // 14. Insert whatever lastNode ended up being in the previous step at the [appropriate place for inserting a node], but using commonAncestor as the _override target_.
+967|                // todo - impl https://html.spec.whatwg.org/multipage/parsing.html#appropriate-place-for-inserting-a-node fostering
+968|                // just use commonAncestor as target:
+969|                commonAncestor.appendChild(lastEl);
+970|                // 15. [Create an element for the token] for which formattingElement was created, in the [HTML namespace], with furthestBlock as the intended parent.
+971|                Element adoptor = new Element(formatEl.tag(), tb.getBaseUri());
+972|                adoptor.attributes().addAll(formatEl.attributes()); // also attributes
+973|                // 16. Take all of the child nodes of furthestBlock and append them to the element created in the last step.
+974|                for (Node child : furthestBlock.childNodes()) {
+975|                    adoptor.appendChild(child);
+976|                }
+977|
+978|                furthestBlock.appendChild(adoptor); // 17. Append that new element to furthestBlock.
+979|                // 18. Remove formattingElement from the [list of active formatting elements], and insert the new element into the [list of active formatting elements] at the position of the aforementioned bookmark.
+980|                tb.removeFromActiveFormattingElements(formatEl);
+981|                tb.pushWithBookmark(adoptor, bookmark);
+982|                // 19. Remove formattingElement from the [stack of open elements], and insert the new element into the [stack of open elements] immediately below the position of furthestBlock in that stack.
+983|                tb.removeFromStack(formatEl);
+984|                tb.insertOnStackAfter(furthestBlock, adoptor);
+985|            } // end of outer loop # 4
+986|        }
+987|    },
+988|    Text {
+989|        // in script, style etc. normally treated as data tags
+990|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+991|            if (t.isCharacter()) {
+992|                tb.insertCharacterNode(t.asCharacter());
+993|            } else if (t.isEOF()) {
+994|                tb.error(this);
+995|                // if current node is script: already started
+(more lines below)

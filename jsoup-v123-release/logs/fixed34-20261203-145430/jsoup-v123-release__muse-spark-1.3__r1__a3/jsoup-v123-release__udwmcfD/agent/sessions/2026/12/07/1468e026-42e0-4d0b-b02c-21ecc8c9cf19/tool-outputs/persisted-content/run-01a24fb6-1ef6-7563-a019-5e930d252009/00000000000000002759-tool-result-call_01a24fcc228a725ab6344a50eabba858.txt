@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/internal/StringUtil.java`.
+(274 line(s) above)
+275|        Validate.notNull(string);
+276|        for (int i = 0; i < string.length(); i++) {
+277|            int c = string.charAt(i);
+278|            if (c > 127) { // ascii range
+279|                return false;
+280|            }
+281|        }
+282|        return true;
+283|    }
+284|
+285|    private static final Pattern extraDotSegmentsPattern = Pattern.compile("^/(?>(?>\\.\\.?/)+)");
+286|    /**
+287|     * Create a new absolute URL, from a provided existing absolute URL and a relative URL component.
+288|     * @param base the existing absolute base URL
+289|     * @param relUrl the relative URL to resolve. (If it's already absolute, it will be returned)
+290|     * @return the resolved absolute URL
+291|     * @throws MalformedURLException if an error occurred generating the URL
+292|     */
+293|    public static URL resolve(URL base, String relUrl) throws MalformedURLException {
+294|        relUrl = stripControlChars(relUrl);
+295|        // workaround: java resolves '//path/file + ?foo' to '//path/?foo', not '//path/file?foo' as desired
+296|        if (relUrl.startsWith("?"))
+297|            relUrl = base.getPath() + relUrl;
+298|        // workaround: //example.com + ./foo = //example.com/./foo, not //example.com/foo
+299|        URL url = new URL(base, relUrl);
+300|        String fixedFile = extraDotSegmentsPattern.matcher(url.getFile()).replaceFirst("/");
+301|        if (url.getRef() != null) {
+302|            fixedFile = fixedFile + "#" + url.getRef();
+303|        }
+304|        return new URL(url.getProtocol(), url.getHost(), url.getPort(), fixedFile);
+305|    }
+306|
+307|    /**
+308|     * Create a new absolute URL, from a provided existing absolute URL and a relative URL component.
+309|     * @param baseUrl the existing absolute base URL
+310|     * @param relUrl the relative URL to resolve. (If it's already absolute, it will be returned)
+311|     * @return an absolute URL if one was able to be generated, or the empty string if not
+312|     */
+313|    public static String resolve(String baseUrl, String relUrl) {
+314|        // workaround: java will allow control chars in a path URL and may treat as relative, but Chrome / Firefox will strip and may see as a scheme. Normalize to browser's view.
+315|        baseUrl = stripControlChars(baseUrl); relUrl = stripControlChars(relUrl);
+316|        try {
+317|            URL base;
+318|            try {
+319|                base = new URL(baseUrl);
+320|            } catch (MalformedURLException e) {
+321|                // the base is unsuitable, but the attribute/rel may be abs on its own, so try that
+322|                URL abs = new URL(relUrl);
+323|                return abs.toExternalForm();
+324|            }
+325|            return resolve(base, relUrl).toExternalForm();
+326|        } catch (MalformedURLException e) {
+327|            // it may still be valid, just that Java doesn't have a registered stream handler for it, e.g. tel
+328|            // we test here vs at start to normalize supported URLs (e.g. HTTP -> http)
+329|            return validUriScheme.matcher(relUrl).find() ? relUrl : "";
+330|        }
+331|    }
+332|    private static final Pattern validUriScheme = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+-.]*:");
+333|
+334|    private static final Pattern controlChars = Pattern.compile("[\\x00-\\x1f]*"); // matches ascii 0 - 31, to strip from url
+335|    private static String stripControlChars(final String input) {
+336|        return controlChars.matcher(input).replaceAll("");
+337|    }
+338|
+339|    private static final int InitBuilderSize = 1024;
+(more lines below)

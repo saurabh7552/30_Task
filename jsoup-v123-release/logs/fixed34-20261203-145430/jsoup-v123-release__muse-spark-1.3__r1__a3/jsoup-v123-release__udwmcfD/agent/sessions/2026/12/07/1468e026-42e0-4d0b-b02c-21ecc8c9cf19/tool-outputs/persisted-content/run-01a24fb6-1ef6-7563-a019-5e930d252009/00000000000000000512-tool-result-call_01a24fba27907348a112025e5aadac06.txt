@@ -1,0 +1,270 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java`.
+(779 line(s) above)
+780|    }
+781|
+782|    List<Token.Character> getPendingTableCharacters() {
+783|        return pendingTableCharacters;
+784|    }
+785|
+786|    void addPendingTableCharacters(Token.Character c) {
+787|        // make a copy of the token to maintain its state (as Tokens are otherwise reset)
+788|        Token.Character copy = new Token.Character(c);
+789|        pendingTableCharacters.add(copy);
+790|    }
+791|
+792|    /**
+793|     13.2.6.3 Closing elements that have implied end tags
+794|     When the steps below require the UA to generate implied end tags, then, while the current node is a dd element, a dt element, an li element, an optgroup element, an option element, a p element, an rb element, an rp element, an rt element, or an rtc element, the UA must pop the current node off the stack of open elements.
+795|
+796|     If a step requires the UA to generate implied end tags but lists an element to exclude from the process, then the UA must perform the above steps as if that element was not in the above list.
+797|
+798|     When the steps below require the UA to generate all implied end tags thoroughly, then, while the current node is a caption element, a colgroup element, a dd element, a dt element, an li element, an optgroup element, an option element, a p element, an rb element, an rp element, an rt element, an rtc element, a tbody element, a td element, a tfoot element, a th element, a thead element, or a tr element, the UA must pop the current node off the stack of open elements.
+799|
+800|     @param excludeTag If a step requires the UA to generate implied end tags but lists an element to exclude from the
+801|     process, then the UA must perform the above steps as if that element was not in the above list.
+802|     */
+803|    void generateImpliedEndTags(String excludeTag) {
+804|        while (inSorted(currentElement().normalName(), TagSearchEndTags)) {
+805|            if (excludeTag != null && currentElementIs(excludeTag))
+806|                break;
+807|            pop();
+808|        }
+809|    }
+810|
+811|    void generateImpliedEndTags() {
+812|        generateImpliedEndTags(false);
+813|    }
+814|
+815|    /**
+816|     Pops HTML elements off the stack according to the implied end tag rules
+817|     @param thorough if we are thorough (includes table elements etc) or not
+818|     */
+819|    void generateImpliedEndTags(boolean thorough) {
+820|        final String[] search = thorough ? TagThoroughSearchEndTags : TagSearchEndTags;
+821|        while (NamespaceHtml.equals(currentElement().tag().namespace())
+822|            && inSorted(currentElement().normalName(), search)) {
+823|            pop();
+824|        }
+825|    }
+826|
+827|    void closeElement(String name) {
+828|        generateImpliedEndTags(name);
+829|        if (!name.equals(currentElement().normalName())) error(state());
+830|        popStackToClose(name);
+831|    }
+832|
+833|    static boolean isSpecial(Element el) {
+834|        String namespace = el.tag().namespace();
+835|        String name = el.normalName();
+836|        switch (namespace) {
+837|            case NamespaceHtml:
+838|                return inSorted(name, TagSearchSpecial);
+839|            case Parser.NamespaceMathml:
+840|                return inSorted(name, TagSearchSpecialMath);
+841|            case Parser.NamespaceSvg:
+842|                return inSorted(name, TagSvgHtmlIntegration);
+843|            default:
+844|                return false;
+845|        }
+846|    }
+847|
+848|    Element lastFormattingElement() {
+849|        return formattingElements.size() > 0 ? formattingElements.get(formattingElements.size()-1) : null;
+850|    }
+851|
+852|    int positionOfElement(Element el){
+853|        for (int i = 0; i < formattingElements.size(); i++){
+854|            if (el == formattingElements.get(i))
+855|                return i;
+856|        }
+857|        return -1;
+858|    }
+859|
+860|    Element removeLastFormattingElement() {
+861|        int size = formattingElements.size();
+862|        if (size > 0)
+863|            return formattingElements.remove(size-1);
+864|        else
+865|            return null;
+866|    }
+867|
+868|    // active formatting elements
+869|    void pushActiveFormattingElements(Element in) {
+870|        checkActiveFormattingElements(in);
+871|        formattingElements.add(in);
+872|    }
+873|
+874|    void pushWithBookmark(Element in, int bookmark){
+875|        checkActiveFormattingElements(in);
+876|        // catch any range errors and assume bookmark is incorrect - saves a redundant range check.
+877|        try {
+878|            formattingElements.add(bookmark, in);
+879|        } catch (IndexOutOfBoundsException e) {
+880|            formattingElements.add(in);
+881|        }
+882|    }
+883|
+884|    void checkActiveFormattingElements(Element in){
+885|        int numSeen = 0;
+886|        final int size = formattingElements.size() -1;
+887|        int ceil = size - maxUsedFormattingElements; if (ceil <0) ceil = 0;
+888|
+889|        for (int pos = size; pos >= ceil; pos--) {
+890|            Element el = formattingElements.get(pos);
+891|            if (el == null) // marker
+892|                break;
+893|
+894|            if (isSameFormattingElement(in, el))
+895|                numSeen++;
+896|
+897|            if (numSeen == 3) {
+898|                formattingElements.remove(pos);
+899|                break;
+900|            }
+901|        }
+902|    }
+903|
+904|    private static boolean isSameFormattingElement(Element a, Element b) {
+905|        // same if: same namespace, tag, and attributes. Element.equals only checks tag, might in future check children
+906|        return a.normalName().equals(b.normalName()) &&
+907|                // a.namespace().equals(b.namespace()) &&
+908|                a.attributes().equals(b.attributes());
+909|        // todo: namespaces
+910|    }
+911|
+912|    void reconstructFormattingElements() {
+913|        if (stack.size() > maxQueueDepth)
+914|            return;
+915|        Element last = lastFormattingElement();
+916|        if (last == null || onStack(last))
+917|            return;
+918|
+919|        Element entry = last;
+920|        int size = formattingElements.size();
+921|        int ceil = size - maxUsedFormattingElements; if (ceil <0) ceil = 0;
+922|        int pos = size - 1;
+923|        boolean skip = false;
+924|        while (true) {
+925|            if (pos == ceil) { // step 4. if none before, skip to 8
+926|                skip = true;
+927|                break;
+928|            }
+929|            entry = formattingElements.get(--pos); // step 5. one earlier than entry
+930|            if (entry == null || onStack(entry)) // step 6 - neither marker nor on stack
+931|                break; // jump to 8, else continue back to 4
+932|        }
+933|        while(true) {
+934|            if (!skip) // step 7: on later than entry
+935|                entry = formattingElements.get(++pos);
+936|            Validate.notNull(entry); // should not occur, as we break at last element
+937|
+938|            // 8. create new element from element, 9 insert into current node, onto stack
+939|            skip = false; // can only skip increment from 4.
+940|            Element newEl = new Element(tagFor(entry.nodeName(), entry.normalName(), defaultNamespace(), settings), null, entry.attributes().clone());
+941|            doInsertElement(newEl);
+942|
+943|            // 10. replace entry with new entry
+944|            formattingElements.set(pos, newEl);
+945|
+946|            // 11
+947|            if (pos == size-1) // if not last entry in list, jump to 7
+948|                break;
+949|        }
+950|    }
+951|    private static final int maxUsedFormattingElements = 12; // limit how many elements get recreated
+952|
+953|    void clearFormattingElementsToLastMarker() {
+954|        while (!formattingElements.isEmpty()) {
+955|            Element el = removeLastFormattingElement();
+956|            if (el == null)
+957|                break;
+958|        }
+959|    }
+960|
+961|    void removeFromActiveFormattingElements(Element el) {
+962|        for (int pos = formattingElements.size() -1; pos >= 0; pos--) {
+963|            Element next = formattingElements.get(pos);
+964|            if (next == el) {
+965|                formattingElements.remove(pos);
+966|                break;
+967|            }
+968|        }
+969|    }
+970|
+971|    boolean isInActiveFormattingElements(Element el) {
+972|        return onStack(formattingElements, el);
+973|    }
+974|
+975|    @Nullable
+976|    Element getActiveFormattingElement(String nodeName) {
+977|        for (int pos = formattingElements.size() -1; pos >= 0; pos--) {
+978|            Element next = formattingElements.get(pos);
+979|            if (next == null) // scope marker
+980|                break;
+981|            else if (next.nameIs(nodeName))
+982|                return next;
+983|        }
+984|        return null;
+985|    }
+986|
+987|    void replaceActiveFormattingElement(Element out, Element in) {
+988|        replaceInQueue(formattingElements, out, in);
+989|    }
+990|
+991|    void insertMarkerToFormattingElements() {
+992|        formattingElements.add(null);
+993|    }
+994|
+995|    void insertInFosterParent(Node in) {
+996|        Element fosterParent;
+997|        Element lastTable = getFromStack("table");
+998|        boolean isLastTableParent = false;
+999|        if (lastTable != null) {
+1000|            if (lastTable.parent() != null) {
+1001|                fosterParent = lastTable.parent();
+1002|                isLastTableParent = true;
+1003|            } else
+1004|                fosterParent = aboveOnStack(lastTable);
+1005|        } else { // no table == frag
+1006|            fosterParent = stack.get(0);
+1007|        }
+1008|
+1009|        if (isLastTableParent) {
+1010|            Validate.notNull(lastTable); // last table cannot be null by this point.
+1011|            lastTable.before(in);
+1012|        }
+1013|        else
+1014|            fosterParent.appendChild(in);
+1015|    }
+1016|
+1017|    // Template Insertion Mode stack
+1018|    void pushTemplateMode(HtmlTreeBuilderState state) {
+1019|        tmplInsertMode.add(state);
+1020|    }
+1021|
+1022|    @Nullable HtmlTreeBuilderState popTemplateMode() {
+1023|        if (tmplInsertMode.size() > 0) {
+1024|            return tmplInsertMode.remove(tmplInsertMode.size() -1);
+1025|        } else {
+1026|            return null;
+1027|        }
+1028|    }
+1029|
+1030|    int templateModeSize() {
+1031|        return tmplInsertMode.size();
+1032|    }
+1033|
+1034|    @Nullable HtmlTreeBuilderState currentTemplateMode() {
+1035|        return (tmplInsertMode.size() > 0) ? tmplInsertMode.get(tmplInsertMode.size() -1)  : null;
+1036|    }
+1037|
+1038|    @Override
+1039|    public String toString() {
+1040|        return "TreeBuilder{" +
+1041|                "currentToken=" + currentToken +
+1042|                ", state=" + state +
+1043|                ", currentElement=" + currentElement() +
+1044|                '}';
+1045|    }
+1046|
+1047|}

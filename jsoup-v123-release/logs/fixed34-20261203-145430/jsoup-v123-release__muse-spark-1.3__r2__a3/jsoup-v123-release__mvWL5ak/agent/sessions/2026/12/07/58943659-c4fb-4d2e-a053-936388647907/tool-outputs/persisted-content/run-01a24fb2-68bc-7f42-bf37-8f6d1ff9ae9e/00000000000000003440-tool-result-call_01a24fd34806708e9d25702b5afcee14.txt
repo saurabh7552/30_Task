@@ -1,0 +1,132 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/UrlConnectionExecutor.java`.
+1|package org.jsoup.helper;
+2|
+3|import org.jsoup.Connection;
+4|import org.jsoup.internal.Functions;
+5|import org.jspecify.annotations.Nullable;
+6|
+7|import javax.net.ssl.HttpsURLConnection;
+8|import java.io.IOException;
+9|import java.io.InputStream;
+10|import java.io.OutputStream;
+11|import java.net.HttpURLConnection;
+12|import java.net.Proxy;
+13|import java.util.LinkedHashMap;
+14|import java.util.List;
+15|import java.util.Map;
+16|
+17|import static org.jsoup.helper.HttpConnection.Response;
+18|
+19|/**
+20| Execute HTTP requests using the HttpURLConnection implementation. The HttpClient is used by default if available; set system property
+21| {@code jsoup.useHttpClient} to {@code false} to explicitly prefer the HttpUrlConnection.
+22| */
+23|class UrlConnectionExecutor extends RequestExecutor {
+24|    @Nullable
+25|    HttpURLConnection conn;
+26|
+27|    UrlConnectionExecutor(HttpConnection.Request req, HttpConnection.@Nullable Response prevRes) {
+28|        super(req, prevRes);
+29|    }
+30|
+31|    @Override
+32|    HttpConnection.Response execute() throws IOException {
+33|        try {
+34|            conn = createConnection(req);
+35|            conn.connect();
+36|            if (conn.getDoOutput()) {
+37|                try (OutputStream out = conn.getOutputStream()) {
+38|                    Response.writePost(req, out);
+39|                } catch (IOException e) {
+40|                    conn.disconnect();
+41|                    throw e;
+42|                }
+43|            }
+44|
+45|            // set up url, method, header, cookies
+46|            Response res = new Response(req);
+47|            res.executor = this;
+48|            res.method = Connection.Method.valueOf(conn.getRequestMethod());
+49|            res.url = conn.getURL();
+50|            res.statusCode = conn.getResponseCode();
+51|            res.statusMessage = conn.getResponseMessage();
+52|            if (res.statusMessage == null) res.statusMessage = ""; // getResponseMessage may be null but statusMessage() is not null
+53|            res.contentType = conn.getContentType();
+54|            res.contentLength = conn.getContentLength();
+55|            Map<String, List<String>> resHeaders = createHeaderMap(conn);
+56|            res.prepareResponse(resHeaders, prevRes);
+57|
+58|            return res;
+59|        } catch (IOException e) {
+60|            safeClose();
+61|            throw e;
+62|        }
+63|    }
+64|
+65|    @Override
+66|    InputStream responseBody() throws IOException {
+67|        if (conn == null) throw new IllegalStateException("Not yet executed");
+68|        return conn.getErrorStream() != null ? conn.getErrorStream() : conn.getInputStream();
+69|    }
+70|
+71|    @Override
+72|    void safeClose() {
+73|        if (conn != null) {
+74|            conn.disconnect();
+75|            conn = null;
+76|        }
+77|    }
+78|
+79|    // set up connection defaults, and details from request
+80|    private static HttpURLConnection createConnection(HttpConnection.Request req) throws IOException {
+81|        Proxy proxy = req.proxy();
+82|        final HttpURLConnection conn = (HttpURLConnection) (
+83|            proxy == null ?
+84|                req.url().openConnection() :
+85|                req.url().openConnection(proxy)
+86|        );
+87|
+88|        conn.setRequestMethod(req.method().name());
+89|        conn.setInstanceFollowRedirects(false); // don't rely on native redirection support
+90|        conn.setConnectTimeout(req.timeout());
+91|        conn.setReadTimeout(req.timeout() / 2); // gets reduced after connection is made and status is read
+92|
+93|        if (conn instanceof HttpsURLConnection) {
+94|            HttpsURLConnection scon = (HttpsURLConnection) conn;
+95|            if (req.sslContext != null)
+96|                scon.setSSLSocketFactory(req.sslContext.getSocketFactory());
+97|            else if (req.sslSocketFactory() != null)
+98|                scon.setSSLSocketFactory(req.sslSocketFactory());
+99|        }
+100|        if (req.authenticator != null)
+101|            AuthenticationHandler.handler.enable(req.authenticator, conn); // removed in finally
+102|        if (req.method().hasBody())
+103|            conn.setDoOutput(true);
+104|        CookieUtil.applyCookiesToRequest(req, conn::addRequestProperty); // from the Request key/val cookies and the Cookie Store
+105|        for (Map.Entry<String, List<String>> header : req.multiHeaders().entrySet()) {
+106|            for (String value : header.getValue()) {
+107|                conn.addRequestProperty(header.getKey(), value);
+108|            }
+109|        }
+110|        return conn;
+111|    }
+112|
+113|    private static LinkedHashMap<String, List<String>> createHeaderMap(HttpURLConnection conn) {
+114|        // the default sun impl of conn.getHeaderFields() returns header values out of order
+115|        final LinkedHashMap<String, List<String>> headers = new LinkedHashMap<>();
+116|        int i = 0;
+117|        while (true) {
+118|            final String key = conn.getHeaderFieldKey(i);
+119|            final String val = conn.getHeaderField(i);
+120|            if (key == null && val == null)
+121|                break;
+122|            i++;
+123|            if (key == null || val == null)
+124|                continue; // skip http1.1 line
+125|
+126|            final List<String> vals = headers.computeIfAbsent(key, Functions.listFunction());
+127|            vals.add(val);
+128|        }
+129|        return headers;
+130|    }
+131|}

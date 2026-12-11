@@ -1,0 +1,93 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TokenData.java`.
+1|package org.jsoup.parser;
+2|
+3|import org.jsoup.internal.StringUtil;
+4|import org.jspecify.annotations.Nullable;
+5|
+6|/**
+7| A value holder for Tokens, as the stream is Tokenized. Can hold a String or a StringBuilder.
+8| <p>The goal is to minimize String copies -- the tokenizer tries to read the entirety of the token's data in one it, and
+9| set that as the simple String value. But if it turns out we need to append, fall back to a StringBuilder, which we get
+10| out of the pool (to reduce the GC load).</p>
+11| */
+12|class TokenData {
+13|    private @Nullable String value;
+14|    private @Nullable StringBuilder builder;
+15|
+16|    TokenData() {}
+17|
+18|    void set(String str) {
+19|        reset();
+20|        value = str;
+21|    }
+22|
+23|    void append(String str) {
+24|        if (builder != null) {
+25|            builder.append(str);
+26|        } else if (value != null) {
+27|            flipToBuilder();
+28|            builder.append(str);
+29|        } else {
+30|            value = str;
+31|        }
+32|    }
+33|
+34|    void append(char c) {
+35|        if (builder != null) {
+36|            builder.append(c);
+37|        } else if (value != null) {
+38|            flipToBuilder();
+39|            builder.append(c);
+40|        } else {
+41|            value = String.valueOf(c);
+42|        }
+43|    }
+44|
+45|    void appendCodePoint(int codepoint) {
+46|        if (builder != null) {
+47|            builder.appendCodePoint(codepoint);
+48|        } else if (value != null) {
+49|            flipToBuilder();
+50|            builder.appendCodePoint(codepoint);
+51|        } else {
+52|            value = String.valueOf(Character.toChars(codepoint));
+53|        }
+54|    }
+55|
+56|    private void flipToBuilder() {
+57|        builder = StringUtil.borrowBuilder();
+58|        builder.append(value);
+59|        value = null;
+60|    }
+61|
+62|    boolean hasData() {
+63|        return builder != null || value != null;
+64|    }
+65|
+66|    void reset() {
+67|        if (builder != null) {
+68|            StringUtil.releaseBuilderVoid(builder);
+69|            builder = null;
+70|        }
+71|        value = null;
+72|    }
+73|
+74|    String value() {
+75|        if (builder != null) {
+76|            // in rare case we get hit twice, don't toString the builder twice
+77|            value = builder.toString();
+78|            StringUtil.releaseBuilder(builder);
+79|            builder = null;
+80|            return value;
+81|        }
+82|        return value != null ? value : "";
+83|    }
+84|
+85|    @Override
+86|    public String toString() {
+87|        // for debug views; no side effects
+88|        if (builder != null) return builder.toString();
+89|        return value != null ? value : "";
+90|    }
+91|
+92|}

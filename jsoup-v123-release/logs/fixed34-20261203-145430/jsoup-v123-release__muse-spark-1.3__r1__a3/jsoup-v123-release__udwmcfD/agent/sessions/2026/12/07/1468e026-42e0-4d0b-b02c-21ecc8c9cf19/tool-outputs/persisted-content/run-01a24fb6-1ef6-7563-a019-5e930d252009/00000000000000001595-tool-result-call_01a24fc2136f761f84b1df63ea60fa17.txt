@@ -1,0 +1,133 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Element.java`.
+(1550 line(s) above)
+1551|    public String text() {
+1552|        final StringBuilder accum = StringUtil.borrowBuilder();
+1553|        new TextAccumulator(accum).traverse(this);
+1554|        return StringUtil.releaseBuilder(accum).trim();
+1555|    }
+1556|
+1557|    private static class TextAccumulator implements NodeVisitor {
+1558|        private final StringBuilder accum;
+1559|
+1560|        public TextAccumulator(StringBuilder accum) {
+1561|            this.accum = accum;
+1562|        }
+1563|
+1564|        @Override public void head(Node node, int depth) {
+1565|            if (node instanceof TextNode) {
+1566|                TextNode textNode = (TextNode) node;
+1567|                appendNormalisedText(accum, textNode);
+1568|            } else if (node instanceof Element) {
+1569|                Element element = (Element) node;
+1570|                if (accum.length() > 0 &&
+1571|                    (element.isBlock() || element.nameIs("br")) &&
+1572|                    !lastCharIsWhitespace(accum))
+1573|                    accum.append(' ');
+1574|            }
+1575|        }
+1576|
+1577|        @Override public void tail(Node node, int depth) {
+1578|            // make sure there is a space between block tags and immediately following text nodes or inline elements <div>One</div>Two should be "One Two".
+1579|            if (node instanceof Element) {
+1580|                Element element = (Element) node;
+1581|                Node next = node.nextSibling();
+1582|                if (!element.tag.isInline() && (next instanceof TextNode || next instanceof Element && ((Element) next).tag.isInline()) && !lastCharIsWhitespace(accum))
+1583|                    accum.append(' ');
+1584|            }
+1585|
+1586|        }
+1587|    }
+1588|
+1589|    /**
+1590|     Get the non-normalized, decoded text of this element and its children, including only any newlines and spaces
+1591|     present in the original source.
+1592|     @return decoded, non-normalized text
+1593|     @see #text()
+1594|     @see #wholeOwnText()
+1595|     */
+1596|    public String wholeText() {
+1597|        return wholeTextOf(nodeStream());
+1598|    }
+1599|
+1600|    /**
+1601|     An Element's nodeValue is its whole own text.
+1602|     */
+1603|    @Override
+1604|    public String nodeValue() {
+1605|        return wholeOwnText();
+1606|    }
+1607|
+1608|    private static String wholeTextOf(Stream<Node> stream) {
+1609|        return stream.map(node -> {
+1610|            if (node instanceof TextNode) return ((TextNode) node).getWholeText();
+1611|            if (node.nameIs("br")) return "\n";
+1612|            return "";
+1613|        }).collect(StringUtil.joining(""));
+1614|    }
+1615|
+1616|    /**
+1617|     Get the non-normalized, decoded text of this element, <b>not including</b> any child elements, including any
+1618|     newlines and spaces present in the original source.
+1619|     @return decoded, non-normalized text that is a direct child of this Element
+1620|     @see #text()
+1621|     @see #wholeText()
+1622|     @see #ownText()
+1623|     @since 1.15.1
+1624|     */
+1625|    public String wholeOwnText() {
+1626|        return wholeTextOf(childNodes.stream());
+1627|    }
+1628|
+1629|    /**
+1630|     * Gets the (normalized) text owned by this element only; does not get the combined text of all children.
+1631|     * <p>
+1632|     * For example, given HTML {@code <p>Hello <b>there</b> now!</p>}, {@code p.ownText()} returns {@code "Hello now!"},
+1633|     * whereas {@code p.text()} returns {@code "Hello there now!"}.
+1634|     * Note that the text within the {@code b} element is not returned, as it is not a direct child of the {@code p} element.
+1635|     *
+1636|     * @return decoded text, or empty string if none.
+1637|     * @see #text()
+1638|     * @see #textNodes()
+1639|     */
+1640|    public String ownText() {
+1641|        StringBuilder sb = StringUtil.borrowBuilder();
+1642|        ownText(sb);
+1643|        return StringUtil.releaseBuilder(sb).trim();
+1644|    }
+1645|
+1646|    private void ownText(StringBuilder accum) {
+1647|        for (int i = 0; i < childNodeSize(); i++) {
+1648|            Node child = childNodes.get(i);
+1649|            if (child instanceof TextNode) {
+1650|                TextNode textNode = (TextNode) child;
+1651|                appendNormalisedText(accum, textNode);
+1652|            } else if (child.nameIs("br") && !lastCharIsWhitespace(accum)) {
+1653|                accum.append(" ");
+1654|            }
+1655|        }
+1656|    }
+1657|
+1658|    private static void appendNormalisedText(StringBuilder accum, TextNode textNode) {
+1659|        String text = textNode.getWholeText();
+1660|        if (preserveWhitespace(textNode.parentNode) || textNode instanceof CDataNode)
+1661|            accum.append(text);
+1662|        else
+1663|            StringUtil.appendNormalisedWhitespace(accum, text, lastCharIsWhitespace(accum));
+1664|    }
+1665|
+1666|    static boolean preserveWhitespace(@Nullable Node node) {
+1667|        // looks only at this element and five levels up, to prevent recursion & needless stack searches
+1668|        if (node instanceof Element) {
+1669|            Element el = (Element) node;
+1670|            int i = 0;
+1671|            do {
+1672|                if (el.tag.preserveWhitespace())
+1673|                    return true;
+1674|                el = el.parent();
+1675|                i++;
+1676|            } while (i < 6 && el != null);
+1677|        }
+1678|        return false;
+1679|    }
+1680|
+(more lines below)

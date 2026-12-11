@@ -1,0 +1,502 @@
+Read text file `/workspace/repo/pom.xml`.
+1|<?xml version="1.0" encoding="UTF-8"?>
+2|<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+3|  <modelVersion>4.0.0</modelVersion>
+4|  <name>jsoup Java HTML Parser</name>
+5|
+6|  <groupId>org.jsoup</groupId>
+7|  <artifactId>jsoup</artifactId>
+8|  <version>1.21.2</version><!-- remember to update previous version below for japicmp -->
+9|  <url>https://jsoup.org/</url>
+10|  <description>jsoup is a Java library that simplifies working with real-world HTML and XML. It offers an easy-to-use API for URL fetching, data parsing, extraction, and manipulation using DOM API methods, CSS, and xpath selectors. jsoup implements the WHATWG HTML5 specification, and parses HTML to the same DOM as modern browsers.</description>
+11|  <inceptionYear>2009</inceptionYear>
+12|  <issueManagement>
+13|    <system>GitHub</system>
+14|    <url>https://github.com/jhy/jsoup/issues</url>
+15|  </issueManagement>
+16|  <licenses>
+17|    <license>
+18|      <name>The MIT License</name>
+19|      <url>https://jsoup.org/license</url>
+20|      <distribution>repo</distribution>
+21|    </license>
+22|  </licenses>
+23|  <scm>
+24|    <url>https://github.com/jhy/jsoup</url>
+25|    <connection>scm:git:https://github.com/jhy/jsoup.git</connection>
+26|    <!-- <developerConnection>scm:git:git@github.com:jhy/jsoup.git</developerConnection> -->
+27|    <tag>jsoup-1.21.2</tag>
+28|  </scm>
+29|  <organization>
+30|    <name>Jonathan Hedley</name>
+31|    <url>https://jhedley.com/</url>
+32|  </organization>
+33|
+34|  <properties>
+35|    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+36|    <jetty.version>9.4.58.v20250814</jetty.version>
+37|  </properties>
+38|
+39|  <build>
+40|    <plugins>
+41|      <plugin>
+42|        <groupId>org.apache.maven.plugins</groupId>
+43|        <artifactId>maven-compiler-plugin</artifactId>
+44|        <version>3.14.0</version>
+45|        <configuration>
+46|          <encoding>UTF-8</encoding>
+47|          <useIncrementalCompilation>false</useIncrementalCompilation>
+48|          <compilerArgs>
+49|            <arg>-Xpkginfo:always</arg>
+50|          </compilerArgs>
+51|        </configuration>
+52|        <executions>
+53|          <!-- Disable the default compile, so the profiles activated below execute -->
+54|          <execution>
+55|            <id>default-compile</id>
+56|            <phase>none</phase>
+57|          </execution>
+58|          <execution>
+59|            <id>default-testCompile</id>
+60|            <phase>none</phase>
+61|          </execution>
+62|        </executions>
+63|      </plugin>
+64|
+65|      <!-- Ensure Java 8 and Android 10 API compatibility -->
+66|      <plugin>
+67|        <groupId>org.codehaus.mojo</groupId>
+68|        <artifactId>animal-sniffer-maven-plugin</artifactId>
+69|        <version>1.24</version>
+70|        <executions>
+71|          <execution>
+72|            <id>api-java8</id>
+73|            <phase>compile</phase>
+74|            <goals>
+75|              <goal>check</goal>
+76|            </goals>
+77|            <configuration>
+78|              <signature>
+79|                <groupId>org.codehaus.mojo.signature</groupId>
+80|                <artifactId>java18</artifactId>
+81|                <version>1.0</version>
+82|              </signature>
+83|              <ignores>
+84|                <ignore>java.net.HttpURLConnection</ignore><!-- .setAuthenticator(java.net.Authenticator) in Java 9; only used in multirelease 9+ version -->
+85|                <ignore>java.net.http.*</ignore><!-- HttpClient in Java 11; only used in multirelease 11+ version -->
+86|              </ignores>
+87|            </configuration>
+88|          </execution>
+89|          <execution>
+90|            <id>api-android21</id>
+91|            <phase>compile</phase>
+92|            <goals>
+93|              <goal>check</goal>
+94|            </goals>
+95|            <configuration>
+96|              <signature>
+97|                <groupId>com.toasttab.android</groupId>
+98|                <artifactId>gummy-bears-api-21</artifactId>
+99|                <version>0.10.0</version>
+100|                <!-- <classifier>coreLib2</classifier> -->
+101|                <!-- ^^ https://github.com/open-toast/gummy-bears says coreLib2 classifier for desugar should work, but I can't seem to wrangle Animal Sniffer to support that, so reverting to ignores for desugar -->
+102|              </signature>
+103|              <ignores>
+104|                <ignore>java.io.File</ignore> <!-- File#toPath() -->
+105|                <ignore>java.nio.file.*</ignore>
+106|                <ignore>java.nio.channels.SeekableByteChannel</ignore>
+107|                <ignore>java.util.function.*</ignore>
+108|                <ignore>java.util.stream.*</ignore>
+109|                <ignore>java.lang.ThreadLocal</ignore>
+110|                <ignore>java.io.UncheckedIOException</ignore>
+111|                <ignore>java.util.Comparator</ignore> <!-- Comparator.comparingInt() -->
+112|                <ignore>java.util.List</ignore> <!-- List#stream() -->
+113|                <ignore>java.util.ArrayList</ignore> <!-- List / ArrayList #sort() -->
+114|                <ignore>java.util.LinkedHashMap</ignore> <!-- LinkedHashMap#computeIfAbsent() -->
+115|                <ignore>java.util.Map</ignore> <!-- Map#computeIfAbsent() -->
+116|                <ignore>java.util.Objects</ignore>
+117|                <ignore>java.util.Optional</ignore>
+118|                <ignore>java.util.Set</ignore> <!-- Set#stream() -->
+119|                <ignore>java.util.Spliterator</ignore>
+120|                <ignore>java.util.Spliterators</ignore>
+121|                <ignore>java.nio.ByteBuffer</ignore> <!-- .flip(); added in API1; possibly due to .flip previously returning Buffer, later ByteBuffer; return unused -->
+122|                <ignore>java.net.HttpURLConnection</ignore><!-- .setAuthenticator(java.net.Authenticator) in Java 9; only used in multirelease 9+ version -->
+123|                <!-- HttpClient and following in Java 11; only used in multirelease 11+ version, guarded and not on Android -->
+124|                <ignore>java.net.http.*</ignore>
+125|                <ignore>java.time.Duration</ignore>
+126|                <ignore>java.util.OptionalLong</ignore>
+127|              </ignores>
+128|              <!-- ^ Provided by https://developer.android.com/studio/write/java8-support#library-desugaring -->
+129|            </configuration>
+130|          </execution>
+131|        </executions>
+132|      </plugin>
+133|      <plugin>
+134|        <groupId>org.apache.maven.plugins</groupId>
+135|        <artifactId>maven-javadoc-plugin</artifactId>
+136|        <version>3.11.3</version>
+137|        <configuration>
+138|          <doclint>none</doclint>
+139|          <source>8</source>
+140|          <linksource>true</linksource>
+141|        </configuration>
+142|        <executions>
+143|          <execution>
+144|            <id>attach-javadoc</id>
+145|            <goals>
+146|              <goal>jar</goal>
+147|            </goals>
+148|          </execution>
+149|        </executions>
+150|      </plugin>
+151|      <plugin>
+152|        <groupId>org.apache.maven.plugins</groupId>
+153|        <artifactId>maven-source-plugin</artifactId>
+154|        <version>3.3.1</version>
+155|        <configuration>
+156|          <excludes>
+157|            <exclude>org/jsoup/examples/**</exclude>
+158|          </excludes>
+159|        </configuration>
+160|        <executions>
+161|          <execution>
+162|            <id>attach-sources</id>
+163|            <goals>
+164|              <goal>jar-no-fork</goal>
+165|            </goals>
+166|          </execution>
+167|        </executions>
+168|      </plugin>
+169|      <plugin>
+170|        <groupId>org.apache.maven.plugins</groupId>
+171|        <artifactId>maven-jar-plugin</artifactId>
+172|        <version>3.4.2</version>
+173|        <configuration>
+174|          <archive>
+175|            <manifest>
+176|              <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
+177|            </manifest>
+178|            <manifestEntries>
+179|              <Multi-Release>true</Multi-Release>
+180|            </manifestEntries>
+181|            <manifestFile>${project.build.outputDirectory}/META-INF/MANIFEST.MF</manifestFile>
+182|          </archive>
+183|        </configuration>
+184|        <executions>
+185|          <execution>
+186|            <id>default-jar</id>
+187|            <phase>package</phase>
+188|            <goals>
+189|              <goal>jar</goal>
+190|            </goals>
+191|            <configuration>
+192|              <excludes>
+193|                <exclude>org/jsoup/examples/**</exclude>
+194|              </excludes>
+195|            </configuration>
+196|          </execution>
+197|          <execution>
+198|            <id>jar-examples</id>
+199|            <phase>package</phase>
+200|            <goals>
+201|              <goal>jar</goal>
+202|            </goals>
+203|            <configuration>
+204|              <classifier>examples</classifier>
+205|              <includes>
+206|                <include>org/jsoup/**</include>
+207|                <include>org/jsoup/examples/**</include>
+208|              </includes>
+209|              <archive>
+210|                <manifest>
+211|                  <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
+212|                  <mainClass>org.jsoup.examples.HtmlToPlainText</mainClass>
+213|                </manifest>
+214|              </archive>
+215|            </configuration>
+216|          </execution>
+217|        </executions>
+218|      </plugin>
+219|      <plugin>
+220|        <groupId>org.apache.felix</groupId>
+221|        <artifactId>maven-bundle-plugin</artifactId>
+222|        <version>5.1.9</version>
+223|        <executions>
+224|          <execution>
+225|            <id>bundle-manifest</id>
+226|            <phase>process-classes</phase>
+227|            <goals>
+228|              <goal>manifest</goal>
+229|            </goals>
+230|          </execution>
+231|        </executions>
+232|        <configuration>
+233|          <instructions>
+234|            <Bundle-DocURL>https://jsoup.org/</Bundle-DocURL>
+235|            <Export-Package>org.jsoup.*</Export-Package>
+236|            <Import-Package>!org.jsoup.*,org.jspecify.annotations;version=!;resolution:=optional,*</Import-Package>
+237|          </instructions>
+238|        </configuration>
+239|      </plugin>
+240|      <plugin>
+241|        <groupId>org.apache.maven.plugins</groupId>
+242|        <artifactId>maven-resources-plugin</artifactId>
+243|        <version>3.3.1</version>
+244|      </plugin>
+245|      <plugin>
+246|        <artifactId>maven-release-plugin</artifactId>
+247|        <version>3.1.1</version>
+248|      </plugin>
+249|      <plugin>
+250|        <groupId>org.apache.maven.plugins</groupId>
+251|        <artifactId>maven-surefire-plugin</artifactId>
+252|        <version>3.5.3</version>
+253|        <configuration>
+254|          <!-- smaller stack to find stack overflows. Was 256, but Zulu on MacOS ARM needs >= 640 -->
+255|          <argLine>-Xss640k</argLine>
+256|        </configuration>
+257|      </plugin>
+258|      <plugin>
+259|        <artifactId>maven-failsafe-plugin</artifactId>
+260|        <version>3.5.3</version>
+261|        <executions>
+262|          <execution>
+263|            <goals>
+264|              <goal>integration-test</goal>
+265|              <goal>verify</goal>
+266|            </goals>
+267|          </execution>
+268|        </executions>
+269|        <configuration>
+270|          <parallel>methods</parallel>
+271|          <threadCount>8</threadCount>
+272|        </configuration>
+273|      </plugin>
+274|      <plugin>
+275|        <!-- API version compat check - https://siom79.github.io/japicmp/ -->
+276|        <groupId>com.github.siom79.japicmp</groupId>
+277|        <artifactId>japicmp-maven-plugin</artifactId>
+278|        <version>0.23.1</version>
+279|        <configuration>
+280|          <!-- hard code previous version; can't detect when running stateless on build server -->
+281|          <oldVersion>
+282|            <dependency>
+283|              <groupId>org.jsoup</groupId>
+284|              <artifactId>jsoup</artifactId>
+285|              <version>1.21.1</version>
+286|              <type>jar</type>
+287|            </dependency>
+288|          </oldVersion>
+289|          <parameter>
+290|            <!-- jsoup policy is ok to remove deprecated methods on minor but not builds. will need to temp remove on bump to 1.15.1 and manually validate -->
+291|            <onlyModified>false</onlyModified>
+292|            <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
+293|            <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
+294|            <excludes />
+295|            <overrideCompatibilityChangeParameters>
+296|              <!-- allows new default and move to default methods. compatible as long as existing binaries aren't making calls via reflection. if so, they need to catch errors anyway. -->
+297|              <overrideCompatibilityChangeParameter>
+298|                <compatibilityChange>METHOD_NEW_DEFAULT</compatibilityChange>
+299|                <binaryCompatible>true</binaryCompatible>
+300|                <sourceCompatible>true</sourceCompatible>
+301|              </overrideCompatibilityChangeParameter>
+302|              <overrideCompatibilityChangeParameter>
+303|                <compatibilityChange>METHOD_ABSTRACT_NOW_DEFAULT</compatibilityChange>
+304|                <binaryCompatible>true</binaryCompatible>
+305|                <sourceCompatible>true</sourceCompatible>
+306|              </overrideCompatibilityChangeParameter>
+307|            </overrideCompatibilityChangeParameters>
+308|          </parameter>
+309|        </configuration>
+310|        <executions>
+311|          <execution>
+312|            <phase>package</phase>
+313|            <goals>
+314|              <goal>cmp</goal>
+315|            </goals>
+316|          </execution>
+317|        </executions>
+318|      </plugin>
+319|      <plugin>
+320|        <groupId>org.sonatype.central</groupId>
+321|        <artifactId>central-publishing-maven-plugin</artifactId>
+322|        <version>0.8.0</version>
+323|        <extensions>true</extensions>
+324|        <configuration>
+325|          <publishingServerId>central</publishingServerId>
+326|        </configuration>
+327|      </plugin>
+328|    </plugins>
+329|    <resources>
+330|      <resource>
+331|        <directory>./</directory>
+332|        <targetPath>META-INF/jsoup/</targetPath>
+333|        <filtering>false</filtering>
+334|        <includes>
+335|          <include>LICENSE</include>
+336|        </includes>
+337|      </resource>
+338|    </resources>
+339|  </build>
+340|
+341|  <profiles>
+342|    <!-- Profile for Java 8 -->
+343|    <profile>
+344|      <id>java-8</id>
+345|      <activation>
+346|        <jdk>1.8</jdk>
+347|      </activation>
+348|      <build>
+349|        <plugins>
+350|          <plugin>
+351|            <groupId>org.apache.maven.plugins</groupId>
+352|            <artifactId>maven-compiler-plugin</artifactId>
+353|            <executions>
+354|              <execution>
+355|                <id>compile</id>
+356|                <phase>compile</phase>
+357|                <goals>
+358|                  <goal>compile</goal>
+359|                  <goal>testCompile</goal>
+360|                </goals>
+361|                <configuration>
+362|                  <source>1.8</source>
+363|                  <target>1.8</target>
+364|                </configuration>
+365|              </execution>
+366|            </executions>
+367|          </plugin>
+368|        </plugins>
+369|      </build>
+370|    </profile>
+371|
+372|    <!-- Compiles the multi-release jar when executed on JDK11+ -->
+373|    <profile>
+374|      <id>compile-multi-release</id>
+375|      <activation>
+376|        <jdk>[11,2000)</jdk>
+377|      </activation>
+378|      <build>
+379|        <plugins>
+380|          <!-- Sets up test/java11 -->
+381|          <plugin>
+382|            <groupId>org.codehaus.mojo</groupId>
+383|            <artifactId>build-helper-maven-plugin</artifactId>
+384|            <version>3.6.1</version>
+385|            <executions>
+386|              <execution>
+387|                <id>add-java11-test-source</id>
+388|                <phase>generate-test-sources</phase>
+389|                <goals>
+390|                  <goal>add-test-source</goal>
+391|                </goals>
+392|                <configuration>
+393|                  <sources>
+394|                    <source>${project.basedir}/src/test/java11</source>
+395|                  </sources>
+396|                </configuration>
+397|              </execution>
+398|            </executions>
+399|          </plugin>
+400|
+401|          <plugin>
+402|            <groupId>org.apache.maven.plugins</groupId>
+403|            <artifactId>maven-compiler-plugin</artifactId>
+404|            <executions>
+405|
+406|              <execution>
+407|                <id>compile-java-8</id>
+408|                <phase>compile</phase>
+409|                <goals>
+410|                  <goal>compile</goal>
+411|                  <goal>testCompile</goal>
+412|                </goals>
+413|                <configuration>
+414|                  <release>8</release>
+415|                </configuration>
+416|              </execution>
+417|
+418|              <execution>
+419|                <id>compile-java-11</id>
+420|                <phase>compile</phase>
+421|                <goals>
+422|                  <goal>compile</goal>
+423|                </goals>
+424|                <configuration>
+425|                  <release>11</release>
+426|                  <compileSourceRoots>
+427|                    <compileSourceRoot>${project.basedir}/src/main/java11</compileSourceRoot>
+428|                  </compileSourceRoots>
+429|                  <multiReleaseOutput>true</multiReleaseOutput>
+430|                </configuration>
+431|              </execution>
+432|            </executions>
+433|          </plugin>
+434|
+435|          <!-- Add the Java 11-specific test directory to the test runtime classpath -->
+436|          <plugin>
+437|            <groupId>org.apache.maven.plugins</groupId>
+438|            <artifactId>maven-surefire-plugin</artifactId>
+439|            <configuration>
+440|              <additionalClasspathElements>
+441|                <additionalClasspathElement>${project.build.outputDirectory}/META-INF/versions/11</additionalClasspathElement>
+442|              </additionalClasspathElements>
+443|              <useModulePath>false</useModulePath>  <!-- tests use classpath -->
+444|            </configuration>
+445|          </plugin>
+446|
+447|        </plugins>
+448|      </build>
+449|    </profile>
+450|
+451|    <profile>
+452|      <id>release-sign-artifacts</id>
+453|      <activation>
+454|        <property>
+455|          <name>performRelease</name>
+456|          <value>true</value>
+457|        </property>
+458|      </activation>
+459|      <build>
+460|        <plugins>
+461|          <plugin>
+462|            <groupId>org.apache.maven.plugins</groupId>
+463|            <artifactId>maven-gpg-plugin</artifactId>
+464|            <executions>
+465|              <execution>
+466|                <id>sign-artifacts</id>
+467|                <phase>package</phase>
+468|                <goals>
+469|                  <goal>sign</goal>
+470|                </goals>
+471|              </execution>
+472|            </executions>
+473|          </plugin>
+474|        </plugins>
+475|      </build>
+476|    </profile>
+477|    <profile>
+478|      <id>failsafe</id>
+479|      <build>
+480|        <plugins>
+481|          <plugin>
+482|            <artifactId>maven-failsafe-plugin</artifactId>
+483|            <version>3.5.3</version>
+484|            <executions>
+485|              <execution>
+486|                <goals>
+487|                  <goal>integration-test</goal>
+488|                  <goal>verify</goal>
+489|                </goals>
+490|              </execution>
+491|            </executions>
+492|          </plugin>
+493|        </plugins>
+494|      </build>
+495|    </profile>
+496|  </profiles>
+497|
+498|  <dependencies>
+499|
+500|    <!-- junit -->
+(more lines below)

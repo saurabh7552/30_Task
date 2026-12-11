@@ -1,0 +1,53 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(242 line(s) above)
+243|            }
+244|            return true;
+245|        }
+246|
+247|        private boolean anythingElse(Token t, HtmlTreeBuilder tb) {
+248|            // note that this deviates from spec, which is to pop out of noscript and reprocess in head:
+249|            // https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inheadnoscript
+250|            // allows content to be inserted as data
+251|            tb.error(this);
+252|            tb.insertCharacterNode(new Token.Character().data(t.toString()));
+253|            return true;
+254|        }
+255|    },
+256|    AfterHead {
+257|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+258|            if (isWhitespace(t)) {
+259|                tb.insertCharacterNode(t.asCharacter());
+260|            } else if (t.isComment()) {
+261|                tb.insertCommentNode(t.asComment());
+262|            } else if (t.isDoctype()) {
+263|                tb.error(this);
+264|            } else if (t.isStartTag()) {
+265|                Token.StartTag startTag = t.asStartTag();
+266|                String name = startTag.normalName();
+267|                if (name.equals("html")) {
+268|                    return tb.process(t, InBody);
+269|                } else if (name.equals("body")) {
+270|                    tb.insertElementFor(startTag);
+271|                    tb.framesetOk(false);
+272|                    tb.transition(InBody);
+273|                } else if (name.equals("frameset")) {
+274|                    tb.insertElementFor(startTag);
+275|                    tb.transition(InFrameset);
+276|                } else if (inSorted(name, InBodyStartToHead)) {
+277|                    tb.error(this);
+278|                    Element head = tb.getHeadElement();
+279|                    boolean pushed = tb.push(head);
+280|                    tb.process(t, InHead);
+281|                    if (pushed) tb.removeFromStack(head);
+282|                } else if (name.equals("head")) {
+283|                    tb.error(this);
+284|                    return false;
+285|                } else {
+286|                    anythingElse(t, tb);
+287|                }
+288|            } else if (t.isEndTag()) {
+289|                String name = t.asEndTag().normalName();
+290|                if (inSorted(name, AfterHeadBody)) {
+291|                    anythingElse(t, tb);
+292|                } else if (name.equals("template")) {
+(more lines below)

@@ -1,0 +1,75 @@
+        bufferUp();
+    }
+
+    public CharacterReader(String input) {
+        this(new StringReader(input));
+    }
+
+    @Override
+    public void close() {
+        if (reader == null)
+            return;
+        try {
+            reader.close();
+        } catch (IOException ignored) {
+        } finally {
+            reader = null;
+            Arrays.fill(charBuf, (char) 0); // before release, clear the buffer. Not required, but acts as a safety net, and makes debug view clearer
+            BufferPool.release(charBuf);
+            charBuf = null;
+            StringPool.release(stringCache); // conversely, we don't clear the string cache, so we can reuse the contents
+            stringCache = null;
+        }
+    }
+
+    private void bufferUp() {
+        if (readFully || bufPos < fillPoint || bufMark != -1)
+            return;
+        doBufferUp(); // structured so bufferUp may become an intrinsic candidate
+    }
+
+    /**
+     Reads into the buffer. Will throw an UncheckedIOException if the underling reader throws an IOException.
+     @throws UncheckedIOException if the underlying reader throws an IOException
+     */
+    private void doBufferUp() {
+        /*
+        The flow:
+        - if read fully, or if bufPos < fillPoint, or if marked - do not fill.
+        - update readerPos (total amount consumed from this CharacterReader) += bufPos
+        - shift charBuf contents such that bufPos = 0; set next read offset (bufLength) -= shift amount
+        - loop read the Reader until we fill charBuf. bufLength += read.
+        - readFully = true when read = -1
+         */
+        consumed += bufPos;
+        bufLength -= bufPos;
+        if (bufLength > 0)
+            System.arraycopy(charBuf, bufPos, charBuf, 0, bufLength);
+        bufPos = 0;
+        while (bufLength < BufferSize) {
+            try {
+                int read = reader.read(charBuf, bufLength, charBuf.length - bufLength);
+                if (read == -1) {
+                    readFully = true;
+                    break;
+                }
+                if (read == 0) {
+                    break; // if we have a surrogate on the buffer boundary and trying to read 1; will have enough in our buffer to proceed
+                }
+                bufLength += read;
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        fillPoint = Math.min(bufLength, RefillPoint);
+
+        scanBufferForNewlines(); // if enabled, we index newline positions for line number tracking
+        lastIcSeq = null; // cache for last containsIgnoreCase(seq)
+    }
+
+    void mark() {
+        // make sure there is enough look ahead capacity
+        if (bufLength - bufPos < RewindLimit)
+            fillPoint = 0;
+
+        bufferUp();

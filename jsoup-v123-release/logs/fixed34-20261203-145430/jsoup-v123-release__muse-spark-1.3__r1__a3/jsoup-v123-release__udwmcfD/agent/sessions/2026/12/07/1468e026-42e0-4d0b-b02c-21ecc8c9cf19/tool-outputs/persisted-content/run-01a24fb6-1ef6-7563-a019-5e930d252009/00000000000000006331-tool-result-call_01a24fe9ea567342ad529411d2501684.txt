@@ -1,0 +1,53 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(1843 line(s) above)
+1844|                        tb.framesetOk(false);
+1845|                    }
+1846|                    break;
+1847|                case Comment:
+1848|                    tb.insertCommentNode(t.asComment());
+1849|                    break;
+1850|                case Doctype:
+1851|                    tb.error(this);
+1852|                    break;
+1853|                case StartTag:
+1854|                    Token.StartTag start = t.asStartTag();
+1855|                    if (StringUtil.in(start.normalName, InForeignToHtml))
+1856|                        return breakOutOfForeign(t, tb);
+1857|                    if (start.normalName.equals("font") && (
+1858|                        start.hasAttributeIgnoreCase("color")
+1859|                            || start.hasAttributeIgnoreCase("face")
+1860|                            || start.hasAttributeIgnoreCase("size")))
+1861|                        return breakOutOfForeign(t, tb);
+1862|
+1863|                    // Any other start:
+1864|                    // (whatwg says to fix up tag name and attribute case per a table - we will preserve original case instead)
+1865|                    String namespace = tb.currentElement().tag().namespace();
+1866|                    tb.insertForeignElementFor(start, namespace);
+1867|                    // (self-closing handled in insert)
+1868|                    // if self-closing svg script -- level and execution elided
+1869|
+1870|                    // seemingly not in spec, but as browser behavior, get into ScriptData state for svg script; and allow custom data tags
+1871|                    TokeniserState textState = tb.tagFor(start.tagName.value(), start.normalName, namespace, tb.settings).textState();
+1872|                    if (textState != null) {
+1873|                        if (start.normalName.equals("script"))
+1874|                            tb.tokeniser.transition(TokeniserState.ScriptData);
+1875|                        else
+1876|                            tb.tokeniser.transition(textState);
+1877|                    }
+1878|
+1879|                    break;
+1880|
+1881|                case EndTag:
+1882|                    Token.EndTag end = t.asEndTag();
+1883|                    if (end.normalName.equals("br") || end.normalName.equals("p"))
+1884|                        return breakOutOfForeign(t, tb);
+1885|                    if (end.normalName.equals("script") && tb.currentElementIs("script", Parser.NamespaceSvg)) {
+1886|                        // script level and execution elided.
+1887|                        tb.pop();
+1888|                        return true;
+1889|                    }
+1890|
+1891|                    // Any other end tag
+1892|                    ArrayList<Element> stack = tb.getStack();
+1893|                    if (stack.isEmpty())
+(more lines below)

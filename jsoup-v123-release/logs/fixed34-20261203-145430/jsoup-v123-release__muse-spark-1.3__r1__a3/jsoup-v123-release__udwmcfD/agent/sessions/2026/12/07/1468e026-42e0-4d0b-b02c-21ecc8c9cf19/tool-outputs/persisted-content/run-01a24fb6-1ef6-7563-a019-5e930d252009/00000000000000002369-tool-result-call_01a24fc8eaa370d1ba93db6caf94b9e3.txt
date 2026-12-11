@@ -1,0 +1,242 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/HttpConnection.java`.
+1|package org.jsoup.helper;
+2|
+3|import org.jsoup.Connection;
+4|import org.jsoup.HttpStatusException;
+5|import org.jsoup.Progress;
+6|import org.jsoup.UnsupportedMimeTypeException;
+7|import org.jsoup.internal.ControllableInputStream;
+8|import org.jsoup.internal.StringUtil;
+9|import org.jsoup.nodes.Document;
+10|import org.jsoup.parser.Parser;
+11|import org.jsoup.parser.StreamParser;
+12|import org.jspecify.annotations.Nullable;
+13|
+14|import javax.net.ssl.SSLContext;
+15|import javax.net.ssl.SSLSocketFactory;
+16|import java.io.BufferedInputStream;
+17|import java.io.BufferedReader;
+18|import java.io.BufferedWriter;
+19|import java.io.ByteArrayInputStream;
+20|import java.io.IOException;
+21|import java.io.InputStream;
+22|import java.io.InputStreamReader;
+23|import java.io.OutputStream;
+24|import java.io.OutputStreamWriter;
+25|import java.io.UncheckedIOException;
+26|import java.net.CookieManager;
+27|import java.net.CookieStore;
+28|import java.net.InetSocketAddress;
+29|import java.net.MalformedURLException;
+30|import java.net.Proxy;
+31|import java.net.URL;
+32|import java.net.URLEncoder;
+33|import java.nio.Buffer;
+34|import java.nio.ByteBuffer;
+35|import java.nio.charset.Charset;
+36|import java.nio.charset.IllegalCharsetNameException;
+37|import java.nio.charset.StandardCharsets;
+38|import java.util.ArrayList;
+39|import java.util.Collection;
+40|import java.util.Collections;
+41|import java.util.LinkedHashMap;
+42|import java.util.List;
+43|import java.util.Map;
+44|import java.util.concurrent.locks.ReentrantLock;
+45|import java.util.regex.Pattern;
+46|import java.util.zip.GZIPInputStream;
+47|import java.util.zip.Inflater;
+48|import java.util.zip.InflaterInputStream;
+49|
+50|import static org.jsoup.Connection.Method.HEAD;
+51|import static org.jsoup.helper.DataUtil.UTF_8;
+52|import static org.jsoup.internal.Normalizer.lowerCase;
+53|import static org.jsoup.internal.SharedConstants.DefaultBufferSize;
+54|
+55|/**
+56| * Implementation of {@link Connection}.
+57| * @see org.jsoup.Jsoup#connect(String)
+58| */
+59|@SuppressWarnings("CharsetObjectCanBeUsed")
+60|public class HttpConnection implements Connection {
+61|    public static final String CONTENT_ENCODING = "Content-Encoding";
+62|    /**
+63|     * Many users would get caught by not setting a user-agent and therefore getting different responses on their desktop
+64|     * vs in jsoup, which would otherwise default to {@code Java}. So by default, use a desktop UA.
+65|     */
+66|    public static final String DEFAULT_UA =
+67|        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
+68|    private static final String USER_AGENT = "User-Agent";
+69|    public static final String CONTENT_TYPE = "Content-Type";
+70|    public static final String MULTIPART_FORM_DATA = "multipart/form-data";
+71|    public static final String FORM_URL_ENCODED = "application/x-www-form-urlencoded";
+72|    private static final int HTTP_TEMP_REDIR = 307; // http/1.1 temporary redirect, not in Java's set.
+73|    static final String DefaultUploadType = "application/octet-stream";
+74|    private static final Charset ISO_8859_1 = Charset.forName("ISO-8859-1");
+75|
+76|    private HttpConnection.Request req;
+77|    private Connection.@Nullable Response res;
+78|    @Nullable Object client; // The HttpClient for this Connection, if via the HttpClientExecutor
+79|    @Nullable RequestAuthenticator lastAuth; // The previous Authenticator used by this Connection, if via the HttpClientExecutor
+80|
+81|    /**
+82|     Create a new Connection, with the request URL specified.
+83|     @param url the URL to fetch from
+84|     @return a new Connection object
+85|     */
+86|    public static Connection connect(String url) {
+87|        Connection con = new HttpConnection();
+88|        con.url(url);
+89|        return con;
+90|    }
+91|
+92|    /**
+93|     Create a new Connection, with the request URL specified.
+94|     @param url the URL to fetch from
+95|     @return a new Connection object
+96|     */
+97|    public static Connection connect(URL url) {
+98|        Connection con = new HttpConnection();
+99|        con.url(url);
+100|        return con;
+101|    }
+102|
+103|    /**
+104|     Create a new, empty HttpConnection.
+105|     */
+106|    public HttpConnection() {
+107|        req = new Request();
+108|        req.connection = this;
+109|    }
+110|
+111|    /**
+112|     Create a new Request by deep-copying an existing Request. Note that the data and body of the original are not
+113|     copied. All other settings (proxy, parser, cookies, etc) are copied.
+114|     @param copy the request to copy
+115|     */
+116|    HttpConnection(Request copy) {
+117|        req = new Request(copy);
+118|    }
+119|
+120|    static String encodeMimeName(String val) {
+121|        return val.replace("\"", "%22");
+122|    }
+123|
+124|    @Override
+125|    public Connection newRequest() {
+126|        // copy the prototype request for the different settings, cookie manager, etc
+127|        return new HttpConnection(req);
+128|    }
+129|
+130|    /** Create a new Connection that just wraps the provided Request and Response */
+131|    private HttpConnection(Request req, Response res) {
+132|        this.req = req;
+133|        this.res = res;
+134|    }
+135|
+136|    @Override
+137|    public Connection url(URL url) {
+138|        req.url(url);
+139|        return this;
+140|    }
+141|
+142|    @Override
+143|    public Connection url(String url) {
+144|        Validate.notEmptyParam(url, "url");
+145|        try {
+146|            req.url(new URL(url));
+147|        } catch (MalformedURLException e) {
+148|            throw new IllegalArgumentException(String.format("The supplied URL, '%s', is malformed. Make sure it is an absolute URL, and starts with 'http://' or 'https://'. See https://jsoup.org/cookbook/extracting-data/working-with-urls", url), e);
+149|        }
+150|        return this;
+151|    }
+152|
+153|    @Override
+154|    public Connection proxy(@Nullable Proxy proxy) {
+155|        req.proxy(proxy);
+156|        return this;
+157|    }
+158|
+159|    @Override
+160|    public Connection proxy(String host, int port) {
+161|        req.proxy(host, port);
+162|        return this;
+163|    }
+164|
+165|    @Override
+166|    public Connection userAgent(String userAgent) {
+167|        Validate.notNullParam(userAgent, "userAgent");
+168|        req.header(USER_AGENT, userAgent);
+169|        return this;
+170|    }
+171|
+172|    @Override
+173|    public Connection timeout(int millis) {
+174|        req.timeout(millis);
+175|        return this;
+176|    }
+177|
+178|    @Override
+179|    public Connection maxBodySize(int bytes) {
+180|        req.maxBodySize(bytes);
+181|        return this;
+182|    }
+183|
+184|    @Override
+185|    public Connection followRedirects(boolean followRedirects) {
+186|        req.followRedirects(followRedirects);
+187|        return this;
+188|    }
+189|
+190|    @Override
+191|    public Connection referrer(String referrer) {
+192|        Validate.notNullParam(referrer, "referrer");
+193|        req.header("Referer", referrer);
+194|        return this;
+195|    }
+196|
+197|    @Override
+198|    public Connection method(Method method) {
+199|        req.method(method);
+200|        return this;
+201|    }
+202|
+203|    @Override
+204|    public Connection ignoreHttpErrors(boolean ignoreHttpErrors) {
+205|		req.ignoreHttpErrors(ignoreHttpErrors);
+206|		return this;
+207|	}
+208|
+209|    @Override
+210|    public Connection ignoreContentType(boolean ignoreContentType) {
+211|        req.ignoreContentType(ignoreContentType);
+212|        return this;
+213|    }
+214|
+215|    @Override
+216|    public Connection data(String key, String value) {
+217|        req.data(KeyVal.create(key, value));
+218|        return this;
+219|    }
+220|
+221|    @Override
+222|    public Connection sslSocketFactory(SSLSocketFactory sslSocketFactory) {
+223|	    req.sslSocketFactory(sslSocketFactory);
+224|	    return this;
+225|    }
+226|
+227|    @Override
+228|    public Connection sslContext(SSLContext sslContext) {
+229|        req.sslContext(sslContext);
+230|        return this;
+231|    }
+232|
+233|    @Override
+234|    public Connection data(String key, String filename, InputStream inputStream) {
+235|        req.data(KeyVal.create(key, filename, inputStream));
+236|        return this;
+237|    }
+238|
+239|    @Override
+240|    public Connection data(String key, String filename, InputStream inputStream, String contentType) {
+(more lines below)

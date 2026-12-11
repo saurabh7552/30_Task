@@ -1,0 +1,61 @@
+edited
+changed lines: lines 313-332
+--- original
++++ updated
+@@
+-    public static String resolve(String baseUrl, String relUrl) {
+-        // workaround: java will allow control chars in a path URL and may treat as relative, but Chrome / Firefox will strip and may see as a scheme. Normalize to browser's view.
+-        baseUrl = stripControlChars(baseUrl); relUrl = stripControlChars(relUrl);
+-        try {
+-            URL base;
+-            try {
+-                base = new URL(baseUrl);
+-            } catch (MalformedURLException e) {
+-                // the base is unsuitable, but the attribute/rel may be abs on its own, so try that
+-                URL abs = new URL(relUrl);
+-                return abs.toExternalForm();
+-            }
+-            return resolve(base, relUrl).toExternalForm();
+-        } catch (MalformedURLException e) {
+-            // it may still be valid, just that Java doesn't have a registered stream handler for it, e.g. tel
+-            // we test here vs at start to normalize supported URLs (e.g. HTTP -> http)
+-            return validUriScheme.matcher(relUrl).find() ? relUrl : "";
+-        }
+-    }
+-    private static final Pattern validUriScheme = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+-.]*:");
++    public static String resolve(String baseUrl, String relUrl) {
++        // workaround: java will allow control chars in a path URL and may treat as relative, but Chrome / Firefox will strip and may see as a scheme. Normalize to browser's view.
++        baseUrl = stripControlChars(baseUrl); relUrl = stripControlChars(relUrl);
++        try {
++            URL base;
++            try {
++                base = new URL(baseUrl);
++            } catch (MalformedURLException e) {
++                // the base is unsuitable, but the attribute/rel may be abs on its own, so try that
++                URL abs = new URL(relUrl);
++                return externalForm(abs);
++            }
++            return externalForm(resolve(base, relUrl));
++        } catch (MalformedURLException e) {
++            // it may still be valid, just that Java doesn't have a registered stream handler for it, e.g. tel
++            // we test here vs at start to normalize supported URLs (e.g. HTTP -> http). HTTP(S) URLs without a host
++            // are rejected (RFC 9110); other schemes pass through unchanged.
++            if (httpScheme.matcher(relUrl).find())
++                return "";
++            return validUriScheme.matcher(relUrl).find() ? relUrl : "";
++        }
++    }
++    private static final Pattern validUriScheme = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+-.]*:");
++    private static final Pattern httpScheme = Pattern.compile("(?i)^https?:");
++
++    /** External form of a resolved URL, or empty if it is HTTP(S) without a host (RFC 9110). */
++    private static String externalForm(URL url) {
++        if (isHttp(url) && url.getHost().isEmpty())
++            return "";
++        return url.toExternalForm();
++    }
++
++    private static boolean isHttp(URL url) {
++        String protocol = url.getProtocol();
++        return "http".equalsIgnoreCase(protocol) || "https".equalsIgnoreCase(protocol);
++    }

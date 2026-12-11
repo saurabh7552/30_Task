@@ -1,0 +1,133 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/Token.java`.
+(119 line(s) above)
+120|        @Override
+121|        Tag reset() {
+122|            super.reset();
+123|            tagName.reset();
+124|            normalName = null;
+125|            selfClosing = false;
+126|            attributes = null;
+127|            resetPendingAttr();
+128|            return this;
+129|        }
+130|
+131|        private void resetPendingAttr() {
+132|            attrName.reset();
+133|            attrValue.reset();
+134|            hasEmptyAttrValue = false;
+135|
+136|            if (trackSource)
+137|                attrNameStart = attrNameEnd = attrValStart = attrValEnd = UnsetPos;
+138|        }
+139|
+140|        /* Limits runaway crafted HTML from spewing attributes and getting a little sluggish in ensureCapacity.
+141|        Real-world HTML will P99 around 8 attributes, so plenty of headroom. Implemented here and not in the Attributes
+142|        object so that API users can add more if ever required. */
+143|        private static final int MaxAttributes = 512;
+144|
+145|        final void newAttribute() {
+146|            if (attributes == null)
+147|                attributes = new Attributes();
+148|
+149|            if (attrName.hasData() && attributes.size() < MaxAttributes) {
+150|                // the tokeniser has skipped whitespace control chars, but trimming could collapse to empty for other control codes, so verify here
+151|                String name = attrName.value();
+152|                name = name.trim();
+153|                if (!name.isEmpty()) {
+154|                    String value;
+155|                    if (attrValue.hasData())
+156|                        value = attrValue.value();
+157|                    else if (hasEmptyAttrValue)
+158|                        value = "";
+159|                    else
+160|                        value = null;
+161|                    // note that we add, not put. So that the first is kept, and rest are deduped, once in a context where case sensitivity is known, and we can warn for duplicates.
+162|                    attributes.add(name, value);
+163|
+164|                    trackAttributeRange(name);
+165|                }
+166|            }
+167|            resetPendingAttr();
+168|        }
+169|
+170|        private void trackAttributeRange(String name) {
+171|            if (trackSource && isStartTag()) {
+172|                final StartTag start = asStartTag();
+173|                final CharacterReader r = start.treeBuilder.reader;
+174|                final boolean preserve = start.treeBuilder.settings.preserveAttributeCase();
+175|
+176|                assert attributes != null;
+177|                if (!preserve) name = Normalizer.lowerCase(name);
+178|                if (attributes.sourceRange(name).nameRange().isTracked()) return; // dedupe ranges as we go; actual attributes get deduped later for error count
+179|
+180|                // if there's no value (e.g. boolean), make it an implicit range at current
+181|                if (!attrValue.hasData()) attrValStart = attrValEnd = attrNameEnd;
+182|
+183|                Range.AttributeRange range = new Range.AttributeRange(
+184|                    new Range(
+185|                        new Range.Position(attrNameStart, r.lineNumber(attrNameStart), r.columnNumber(attrNameStart)),
+186|                        new Range.Position(attrNameEnd, r.lineNumber(attrNameEnd), r.columnNumber(attrNameEnd))),
+187|                    new Range(
+188|                        new Range.Position(attrValStart, r.lineNumber(attrValStart), r.columnNumber(attrValStart)),
+189|                        new Range.Position(attrValEnd, r.lineNumber(attrValEnd), r.columnNumber(attrValEnd)))
+190|                );
+191|                attributes.sourceRange(name, range);
+192|            }
+193|        }
+194|
+195|        final boolean hasAttributes() {
+196|            return attributes != null;
+197|        }
+198|
+199|        final boolean hasAttributeIgnoreCase(String key) {
+200|            return attributes != null && attributes.hasKeyIgnoreCase(key);
+201|        }
+202|
+203|        final void finaliseTag() {
+204|            // finalises for emit
+205|            if (attrName.hasData()) {
+206|                newAttribute();
+207|            }
+208|        }
+209|
+210|        /** Preserves case */
+211|        final String name() { // preserves case, for input into Tag.valueOf (which may drop case)
+212|            return tagName.value();
+213|        }
+214|
+215|        /** Lower case */
+216|        final String normalName() { // lower case, used in tree building for working out where in tree it should go
+217|            Validate.isFalse(normalName == null || normalName.isEmpty());
+218|            return normalName;
+219|        }
+220|
+221|        final String toStringName() {
+222|            String name = tagName.value();
+223|            return (name.isEmpty()) ? "[unset]" : name;
+224|        }
+225|
+226|        final Tag name(String name) {
+227|            tagName.set(name);
+228|            normalName = ParseSettings.normalName(tagName.value());
+229|            return this;
+230|        }
+231|
+232|        final boolean isSelfClosing() {
+233|            return selfClosing;
+234|        }
+235|
+236|        // these appenders are rarely hit in not null state-- caused by null chars.
+237|        final void appendTagName(String append) {
+238|            // might have null chars - need to replace with null replacement character
+239|            append = append.replace(TokeniserState.nullChar, Tokeniser.replacementChar);
+240|            tagName.append(append);
+241|            normalName = ParseSettings.normalName(tagName.value());
+242|        }
+243|
+244|        final void appendTagName(char append) {
+245|            appendTagName(String.valueOf(append)); // so that normalname gets updated too
+246|        }
+247|
+248|        final void appendAttributeName(String append, int startPos, int endPos) {
+249|            // might have null chars because we eat in one pass - need to replace with null replacement character
+(more lines below)

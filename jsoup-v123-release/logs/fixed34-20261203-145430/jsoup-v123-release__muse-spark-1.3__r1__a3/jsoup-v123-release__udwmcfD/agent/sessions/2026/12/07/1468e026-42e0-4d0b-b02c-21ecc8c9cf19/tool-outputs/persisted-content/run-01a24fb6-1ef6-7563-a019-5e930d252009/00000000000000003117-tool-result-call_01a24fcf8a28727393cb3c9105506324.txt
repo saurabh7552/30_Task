@@ -1,0 +1,83 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TokeniserState.java`.
+(1601 line(s) above)
+1602|    AfterDoctypeSystemIdentifier {
+1603|        @Override void read(Tokeniser t, CharacterReader r) {
+1604|            char c = r.consume();
+1605|            switch (c) {
+1606|                case '\t':
+1607|                case '\n':
+1608|                case '\r':
+1609|                case '\f':
+1610|                case ' ':
+1611|                    break;
+1612|                case '>':
+1613|                    t.emitDoctypePending();
+1614|                    t.transition(Data);
+1615|                    break;
+1616|                case eof:
+1617|                    t.eofError(this);
+1618|                    t.doctypePending.forceQuirks = true;
+1619|                    t.emitDoctypePending();
+1620|                    t.transition(Data);
+1621|                    break;
+1622|                default:
+1623|                    t.error(this);
+1624|                    t.transition(BogusDoctype);
+1625|                    // NOT force quirks
+1626|            }
+1627|        }
+1628|    },
+1629|    BogusDoctype {
+1630|        @Override void read(Tokeniser t, CharacterReader r) {
+1631|            char c = r.consume();
+1632|            switch (c) {
+1633|                case '>':
+1634|                    t.emitDoctypePending();
+1635|                    t.transition(Data);
+1636|                    break;
+1637|                case eof:
+1638|                    t.emitDoctypePending();
+1639|                    t.transition(Data);
+1640|                    break;
+1641|                default:
+1642|                    // ignore char
+1643|                    break;
+1644|            }
+1645|        }
+1646|    },
+1647|    CdataSection {
+1648|        @Override void read(Tokeniser t, CharacterReader r) {
+1649|            String data = r.consumeTo("]]>");
+1650|            t.dataBuffer.append(data);
+1651|            if (r.matchConsume("]]>") || r.isEmpty()) {
+1652|                t.emit(new Token.CData(t.dataBuffer.value()));
+1653|                t.transition(Data);
+1654|            }// otherwise, buffer underrun, stay in data section
+1655|        }
+1656|    };
+1657|
+1658|
+1659|    abstract void read(Tokeniser t, CharacterReader r);
+1660|
+1661|    static final char nullChar = '\u0000';
+1662|    // char searches. must be sorted, used in inSorted. MUST update TokeniserStateTest if more arrays are added.
+1663|    static final char[] attributeNameCharsSorted = new char[]{'\t', '\n', '\f', '\r', ' ', '"', '\'', '/', '<', '=', '>', '?'};
+1664|    static final char[] attributeValueUnquoted = new char[]{nullChar, '\t', '\n', '\f', '\r', ' ', '"', '&', '\'', '<', '=', '>', '`'};
+1665|
+1666|    private static final char replacementChar = Tokeniser.replacementChar;
+1667|    private static final String replacementStr = String.valueOf(Tokeniser.replacementChar);
+1668|    private static final char eof = CharacterReader.EOF;
+1669|
+1670|    /**
+1671|     * Handles RawtextEndTagName, ScriptDataEndTagName, and ScriptDataEscapedEndTagName. Same body impl, just
+1672|     * different else exit transitions.
+1673|     */
+1674|    private static void handleDataEndTag(Tokeniser t, CharacterReader r, TokeniserState elseTransition) {
+1675|        if (r.matchesAsciiAlpha()) {
+1676|            String name = r.consumeTagName();
+1677|            t.tagPending.appendTagName(name);
+1678|            t.dataBuffer.append(name);
+1679|            return;
+1680|        }
+1681|
+(more lines below)

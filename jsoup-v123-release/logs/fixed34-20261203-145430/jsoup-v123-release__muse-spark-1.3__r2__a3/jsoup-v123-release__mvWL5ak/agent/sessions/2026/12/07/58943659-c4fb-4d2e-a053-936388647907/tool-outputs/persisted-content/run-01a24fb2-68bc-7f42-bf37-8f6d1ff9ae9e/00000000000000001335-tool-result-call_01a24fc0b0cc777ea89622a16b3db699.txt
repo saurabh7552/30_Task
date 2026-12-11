@@ -1,0 +1,440 @@
+tool failed: no exact match found
+closest match: score 0.998, chars 8766..13970, line 305 to line 479
+snippet:
+    /**
+     * Evaluator for attribute name/value matching
+     */
+    public static final class AttributeWithValue extends AttributeKeyPair {
+        public AttributeWithValue(String key, String value) {
+            super(key, value);
+        }
+
+        @Override
+        public boolean matches(Element root, Element element) {
+            return element.hasAttr(key) && value.equalsIgnoreCase(element.attr(key).trim());
+        }
+
+        @Override protected int cost() {
+            return 3;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("[%s=%s]", key, value);
+        }
+
+    }
+
+    /**
+     * Evaluator for attribute name != value matching
+     */
+    public static final class AttributeWithValueNot extends AttributeKeyPair {
+        public AttributeWithValueNot(String key, String value) {
+            super(key, value);
+        }
+
+        @Override
+        public boolean matches(Element root, Element element) {
+            return !value.equalsIgnoreCase(element.attr(key));
+        }
+
+        @Override protected int cost() {
+            return 3;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("[%s!=%s]", key, value);
+        }
+
+    }
+
+    /**
+     * Evaluator for attribute name/value matching (value prefix)
+     */
+    public static final class AttributeWithValueStarting extends AttributeKeyPair {
+        public AttributeWithValueStarting(String key, String value) {
+            super(key, value, false);
+        }
+
+        @Override
+        public boolean matches(Element root, Element element) {
+            return element.hasAttr(key) && lowerCase(element.attr(key)).startsWith(value); // value is lower case already
+        }
+
+        @Override protected int cost() {
+            return 4;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("[%s^=%s]", key, value);
+        }
+    }
+
+    /**
+     * Evaluator for attribute name/value matching (value ending)
+     */
+    public static final class AttributeWithValueEnding extends AttributeKeyPair {
+        public AttributeWithValueEnding(String key, String value) {
+            super(key, value, false);
+        }
+
+        @Override
+
+[snippet truncated]
+
+candidate diff:
+--- original
++++ updated
+@@
+-    /**
+-     * Evaluator for attribute name/value matching
+-     */
+-    public static final class AttributeWithValue extends AttributeKeyPair {
+-        public AttributeWithValue(String key, String value) {
+-            super(key, value);
+-        }
+-
+-        @Override
+-        public boolean matches(Element root, Element element) {
+-            return element.hasAttr(key) && value.equalsIgnoreCase(element.attr(key).trim());
+-        }
+-
+-        @Override protected int cost() {
+-            return 3;
+-        }
+-
+-        @Override
+-        public String toString() {
+-            return String.format("[%s=%s]", key, value);
+-        }
+-
+-    }
+-
+-    /**
+-     * Evaluator for attribute name != value matching
+-     */
+-    public static final class AttributeWithValueNot extends AttributeKeyPair {
+-        public AttributeWithValueNot(String key, String value) {
+-            super(key, value);
+-        }
+-
+-        @Override
+-        public boolean matches(Element root, Element element) {
+-            return !value.equalsIgnoreCase(element.attr(key));
+-        }
+-
+-        @Override protected int cost() {
+-            return 3;
+-        }
+-
+-        @Override
+-        public String toString() {
+-            return String.format("[%s!=%s]", key, value);
+-        }
+-
+-    }
+-
+-    /**
+-     * Evaluator for attribute name/value matching (value prefix)
+-     */
+-    public static final class AttributeWithValueStarting extends AttributeKeyPair {
+-        public AttributeWithValueStarting(String key, String value) {
+-            super(key, value, false);
+-        }
+-
+-        @Override
+-        public boolean matches(Element root, Element element) {
+-            return element.hasAttr(key) && lowerCase(element.attr(key)).startsWith(value); // value is lower case already
+-        }
+-
+-        @Override protected int cost() {
+-            return 4;
+-        }
+-
+-        @Override
+-        public String toString() {
+-            return String.format("[%s^=%s]", key, value);
+-        }
+-    }
+-
+-    /**
+-     * Evaluator for attribute name/value matching (value ending)
+-     */
+-    public static final class AttributeWithValueEnding extends AttributeKeyPair {
+-        public AttributeWithValueEnding(String key, String value) {
+-            super(key, value, false);
+-        }
+-
+-        @Override
+-        public boolean matches(Element root, Element element) {
+-            return element.hasAttr(key) && lowerCase(element.attr(key)).endsWith(value); // value is lower case
+-        }
+-
+-        @Override protected int cost() {
+-            return 4;
+-        }
+-
+-        @Override
+-        public String toString() {
+-            return String.format("[%s$=%s]", key, value);
+-        }
+-    }
+-
+-    /**
+-     * Evaluator for attribute name/value matching (value containing)
+-     */
+-    public static final class AttributeWithValueContaining extends AttributeKeyPair {
+-        public AttributeWithValueContaining(String key, String value) {
+-            super(key, value);
+-        }
+-
+-        @Override
+-        public boolean matches(Element root, Element element) {
+-            return element.hasAttr(key) && lowerCase(element.attr(key)).contains(value); // value is lower case
+-        }
+-
+-        @Override protected int cost() {
+-            return 6;
+-        }
+-
+-        @Override
+-        public String toString() {
+-            return String.format("[%s*=%s]", key, value);
+-        }
+-
+-    }
+-
+-    /**
+-     * Evaluator for attribute name/value matching (value regex matching)
+-     */
+-    public static final class AttributeWithValueMatching extends Evaluator {
+-        final String key;
+-        final Pattern pattern;
+-
+-        public AttributeWithValueMatching(String key, Pattern pattern) {
+-            this.key = normalize(key);
+-            this.pattern = pattern;
+-        }
+-
+-        @Override
+-        public boolean matches(Element root, Element element) {
+-            return element.hasAttr(key) && pattern.matcher(element.attr(key)).find();
+-        }
+-
+-        @Override protected int cost() {
+-            return 8;
+-        }
+-
+-        @Override
+-        public String toString() {
+-            return String.format("[%s~=%s]", key, pattern);
+-        }
+-
+-    }
+-
+-    /**
+-     * Abstract evaluator for attribute name/value matching
+-     */
+-    public abstract static class AttributeKeyPair extends Evaluator {
+-        final String key;
+-        final String value;
+-
+-        public AttributeKeyPair(String key, String value) {
+-            this(key, value, true);
+-        }
+-
+-        public AttributeKeyPair(String key, String value, boolean trimQuoted) {
+-            Validate.notEmpty(key);
+-            Validate.notEmpty(value);
+-
+-            this.key = normalize(key);
+-            boolean quoted = value.startsWith("'") && value.endsWith("'")
+-                || value.startsWith("\"") && value.endsWith("\"");
+-            if (quoted)
+-                value = value.substring(1, value.length() - 1);
+-
+-            // normalize value based on whether it was quoted and trimQuoted flag
+-            // keeps whitespace for attribute val starting or ending, when quoted
+-            if (trimQuoted || !quoted)
+-                this.value = normalize(value); // lowercase and trims
+-            else
+-                this.value = lowerCase(value); // only lowercase
+-        }
+-    }
++
++     * Evaluator for attribute name/value matching
++     */
++    public static final class AttributeWithValue extends AttributeKeyPair {
++        public AttributeWithValue(String key, String value) {
++            super(key, value);
++        }
++
++        @Override
++        public boolean matches(Element root, Element element) {
++            return element.hasAttr(key) && value.equalsIgnoreCase(element.attr(key).trim());
++        }
++
++        @Override protected int cost() {
++            return 3;
++        }
++
++        @Override
++        public String toString() {
++            return String.format("[%s=%s]", key, value);
++        }
++
++    }
++
++    /**
++     * Evaluator for attribute name != value matching
++     */
++    public static final class AttributeWithValueNot extends AttributeKeyPair {
++        public AttributeWithValueNot(String key, String value) {
++            super(key, value);
++        }
++
++        @Override
++        public boolean matches(Element root, Element element) {
++            return !value.equalsIgnoreCase(element.attr(key));
++        }
++
++        @Override protected int cost() {
++            return 3;
++        }
++
++        @Override
++        public String toString() {
++            return String.format("[%s!=%s]", key, value);
++        }
++
++    }
++
++    /**
++     * Evaluator for attribute name/value matching (value prefix)
++     */
++    public static final class AttributeWithValueStarting extends AttributeKeyPair {
++        public AttributeWithValueStarting(String key, String value) {
++            super(key, value, false);
++        }
++
++        @Override
++        public boolean matches(Element root, Element element) {
++            return element.hasAttr(key) && lowerCase(element.attr(key)).startsWith(value); // value is lower case already
++        }
++
++        @Override protected int cost() {
++            return 4;
++        }
++
++        @Override
++        public String toString() {
++            return String.format("[%s^=%s]", key, value);
++        }
++    }
++
++    /**
++     * Evaluator for attribute name/value matching (value ending)
++     */
++    public static final class AttributeWithValueEnding extends AttributeKeyPair {
++        public AttributeWithValueEnding(String key, String value) {
++            super(key, value, false);
++        }
++
++        @Override
++        public boolean matches(Element root, Element element) {
++            return element.hasAttr(key) && lowerCase(element.attr(key)).endsWith(value); // value is lower case
++        }
++
++        @Override protected int cost() {
++            return 4;
++        }
++
++        @Override
++        public String toString() {
++            return String.format("[%s$=%s]", key, value);
++        }
++    }
++
++    /**
++     * Evaluator for attribute name/value matching (value containing)
++     */
++    public static final class AttributeWithValueContaining extends AttributeKeyPair {
++        public AttributeWithValueContaining(String key, String value) {
++            super(key, value);
++        }
++
++        @Override
++        public boolean matches(Element root, Element element) {
++            return element.hasAttr(key) && lowerCase(element.attr(key)).contains(value); // value is lower case
++        }
++
++        @Override protected int cost() {
++            return 6;
++        }
++
++        @Override
++        public String toString() {
++            return String.format("[%s*=%s]", key, value);
++        }
++
++    }
++
++    /**
++     * Evaluator for attribute name/value matching (value regex matching)
++     */
++    public static final class AttributeWithValueMatching extends Evaluator {
++        final String key;
++        final Pattern pattern;
++
++        public AttributeWithValueMatching(String key, Pattern pattern) {
++            this.key = normalize(key);
++            this.pattern = pattern;
++        }
++
++        @Override
++        public boolean matches(Element root, Element element) {
++            return element.hasAttr(key) && pattern.matcher(element.attr(key)).find();
++        }
++
++        @Override protected int cost() {
++            return 8;
++        }
++
++        @Override
++        public String toString() {
++            return String.format("[%s~=%s]", key, pattern.toString());
++        }
++
++    }
++
++    /**
++     * Abstract evaluator for attribute name/value matching
++     */
++    public abstract static class AttributeKeyPair extends Evaluator {
++        final String key;
++        final String value;
++
++        public AttributeKeyPair(String key, String value) {
++            this(key, value, true);
++        }
++
++        public AttributeKeyPair(String key, String value, boolean trimQuoted) {
++            Validate.notEmpty(key);
++            Validate.notEmpty(value);
++
++            this.key = normalize(key);
++            boolean quoted = value.startsWith("'") && value.endsWith("'")
++                || value.startsWith("\"") && value.endsWith("\"");
++            if (quoted)
++                value = value.substring(1, value.length() - 1);
++
++            // normalize value based on whether it was quoted and trimQuoted flag
++            // keeps whitespace for attribute val starting or ending, when quoted
++            if (trimQuoted || !quoted)
++                this.value = normalize(value); // lowercase and trims
++            else
++                this.value = lowerCase(value); // only lowercase
++        }
++ 

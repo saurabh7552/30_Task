@@ -1,0 +1,41 @@
+## main
+ M src/main/java/org/jsoup/helper/DataUtil.java
+ M src/main/java/org/jsoup/helper/HttpConnection.java
+ M src/main/java/org/jsoup/helper/RequestDispatch.java
+ M src/main/java/org/jsoup/helper/UrlBuilder.java
+ M src/main/java/org/jsoup/internal/SimpleBufferedInput.java
+ M src/main/java/org/jsoup/internal/SimpleStreamReader.java
+ M src/main/java/org/jsoup/safety/Safelist.java
+ M src/main/java11/org/jsoup/helper/HttpClientExecutor.java
+ M src/test/java/org/jsoup/integration/ConnectTest.java
+687 src/main/java/org/jsoup/nodes/Attributes.java
+    // manages the key/val arrays
+    private static final int InitialCapacity = 3; // sampling found mean count when attrs present = 1.49; 1.08 overall. 2.6:1 don't have any attrs.
+    private static final int GrowthFactor = 2;
+    static final int NotFound = -1;
+
+    // the number of instance fields is kept as low as possible giving an object size of 24 bytes
+    int size = 0; // number of slots used (not total capacity, which is keys.length). Package visible for actual size (incl internal)
+    @Nullable String[] keys = new String[InitialCapacity]; // keys is not null, but contents may be. Same for vals
+    @Nullable Object[] vals = new Object[InitialCapacity]; // Genericish: all non-internal attribute values must be Strings and are cast on access.
+    // todo - make keys iterable without creating Attribute objects
+
+    // check there's room for more
+    private void checkCapacity(int minNewSize) {
+        Validate.isTrue(minNewSize >= size);
+        int curCap = keys.length;
+        if (curCap >= minNewSize)
+            return;
+        int newCap = curCap >= InitialCapacity ? size * GrowthFactor : InitialCapacity;
+        if (minNewSize > newCap)
+            newCap = minNewSize;
+
+        keys = Arrays.copyOf(keys, newCap);
+        vals = Arrays.copyOf(vals, newCap);
+    }
+
+    int indexOfKey(String key) {
+        Validate.notNull(key);
+        for (int i = 0; i < size; i++) {
+            if (key.equals(keys[i]))
+                return i;

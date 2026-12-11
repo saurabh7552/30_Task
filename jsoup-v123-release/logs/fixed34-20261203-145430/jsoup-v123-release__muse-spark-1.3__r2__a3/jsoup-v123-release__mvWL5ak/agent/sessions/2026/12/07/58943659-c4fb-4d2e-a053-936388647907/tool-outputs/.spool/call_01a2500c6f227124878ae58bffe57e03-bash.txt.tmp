@@ -1,0 +1,120 @@
+diff --git a/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java b/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java
+index 6ef85a5..fd704c2 100755
+--- a/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java
++++ b/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java
+@@ -36,7 +36,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+         "annotation-xml",  "mi", "mn", "mo", "ms", "mtext"
+     };
+     static final String[]TagSearchInScopeSvg = new String[] {
+-        "desc", "foreignObject", "title"
++        "desc", "foreignobject", "title" // lower-case, as these are compared against (lower-cased) normal names
+     };
+ 
+     static final String[] TagSearchList = new String[]{"ol", "ul"};
+@@ -114,7 +114,10 @@ public class HtmlTreeBuilder extends TreeBuilder {
+ 
+         if (context != null) {
+             final String contextName = context.normalName();
+-            contextElement = new Element(tagFor(contextName, contextName, defaultNamespace(), settings), baseUri);
++            // preserve the context element's namespace, so that SVG and MathML contexts (and HTML integration
++            // points) fragment-parse with the correct tokenizer states and tree construction rules
++            final String contextNamespace = context.tag().namespace();
++            contextElement = new Element(tagFor(contextName, contextName, contextNamespace, settings), baseUri);
+             if (context.ownerDocument() != null) // quirks setup:
+                 doc.quirksMode(context.ownerDocument().quirksMode());
+ 
+@@ -350,11 +353,12 @@ public class HtmlTreeBuilder extends TreeBuilder {
+      */
+     Element insertForeignElementFor(final Token.StartTag startTag, String namespace) {
+         Element el = createElementFor(startTag, namespace, true);
+-        doInsertElement(el);
++        boolean pushed = doInsertElement(el);
+ 
+         if (startTag.isSelfClosing()) { // foreign els are OK to self-close
+             el.tag().setSeenSelfClose(); // remember this is self-closing for output
+-            pop();
++            if (pushed) pop();
++            else onNodeClosed(el);
+         }
+ 
+         return el;
+@@ -362,8 +366,8 @@ public class HtmlTreeBuilder extends TreeBuilder {
+ 
+     Element insertEmptyElementFor(Token.StartTag startTag) {
+         Element el = createElementFor(startTag, NamespaceHtml, false);
+-        doInsertElement(el);
+-        pop();
++        if (doInsertElement(el)) pop();
++        else onNodeClosed(el);
+         return el;
+     }
+ 
+@@ -376,16 +380,21 @@ public class HtmlTreeBuilder extends TreeBuilder {
+         } else
+             setFormElement(el);
+ 
+-        doInsertElement(el);
+-        if (!onStack) pop();
++        boolean pushed = doInsertElement(el);
++        if (!onStack) {
++            if (pushed) pop();
++            else onNodeClosed(el);
++        }
+         return el;
+     }
+ 
+     /** Inserts the Element onto the stack. All element inserts must run through this method. Performs any general
+-     tests on the Element before insertion.
++     tests on the Element before insertion. If the stack is at the parser's maximum depth, the element is attached to
++     the current element but is not pushed onto the stack.
+      * @param el the Element to insert and make the current element
++     * @return true if the element was pushed onto the stack
+      */
+-    private void doInsertElement(Element el) {
++    private boolean doInsertElement(Element el) {
+         if (formElement != null && el.tag().namespace.equals(NamespaceHtml) && StringUtil.inSorted(el.normalName(), TagFormListed))
+             formElement.addElement(el); // connect form controls to their form element
+ 
+@@ -398,7 +407,12 @@ public class HtmlTreeBuilder extends TreeBuilder {
+         else
+             currentElement().appendChild(el);
+ 
++        if (stackAtMaxDepth()) {
++            onNodeInserted(el); // attached at the limited level, but not tracked on the stack; end tags will not find it
++            return false;
++        }
+         push(el);
++        return true;
+     }
+ 
+     void insertCommentNode(Token.Comment token) {
+@@ -441,10 +455,10 @@ public class HtmlTreeBuilder extends TreeBuilder {
+         return getFromStack(elName) != null;
+     }
+ 
+-    private static final int maxQueueDepth = 256; // an arbitrary tension point between real HTML and crafted pain
+-    private static boolean onStack(ArrayList<Element> queue, Element element) {
++    private boolean onStack(ArrayList<Element> queue, Element element) {
+         final int bottom = queue.size() - 1;
+-        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
++        final int scanDepth = maxStackScanDepth();
++        final int upper = bottom >= scanDepth ? bottom - scanDepth : 0;
+         for (int pos = bottom; pos >= upper; pos--) {
+             Element next = queue.get(pos);
+             if (next == element) {
+@@ -458,7 +472,8 @@ public class HtmlTreeBuilder extends TreeBuilder {
+     @Nullable
+     Element getFromStack(String elName) {
+         final int bottom = stack.size() - 1;
+-        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
++        final int scanDepth = maxStackScanDepth();
++        final int upper = bottom >= scanDepth ? bottom - scanDepth : 0;
+         for (int pos = bottom; pos >= upper; pos--) {
+             Element next = stack.get(pos);
+             if (next.elementIs(elName, NamespaceHtml)) {
+@@ -574,14 +589,15 @@ public class HtmlTreeBuilder extends TreeBuilder {
+ 
+     /**
+      * Reset the insertion mode, by searching up the stack for an appropriate insertion mode. The stack search depth
+-     * is limited to {@link #maxQueueDepth}.
++     * is limited to the parser's maximum depth.

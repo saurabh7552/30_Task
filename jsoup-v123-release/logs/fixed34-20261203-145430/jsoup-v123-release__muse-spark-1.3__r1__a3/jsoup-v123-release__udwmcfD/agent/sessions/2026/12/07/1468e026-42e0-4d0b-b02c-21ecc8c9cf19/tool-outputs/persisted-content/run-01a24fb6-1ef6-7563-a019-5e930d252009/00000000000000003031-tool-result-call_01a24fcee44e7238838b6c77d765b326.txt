@@ -1,0 +1,203 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Entities.java`.
+(189 line(s) above)
+190|    static void escape(QuietAppendable accum, String data, OutputSettings out, int options) {
+191|        doEscape(data, accum, out.escapeMode(), out.charset(), options);
+192|    }
+193|
+194|    private static void doEscape(String data, QuietAppendable accum, EscapeMode mode, Charset charset, int options) {
+195|        final CoreCharset coreCharset = CoreCharset.byName(charset.name());
+196|        final CharsetEncoder fallback = encoderFor(charset);
+197|        final int length = data.length();
+198|
+199|        int codePoint;
+200|        boolean lastWasWhite = false;
+201|        boolean reachedNonWhite = false;
+202|        boolean skipped = false;
+203|        for (int offset = 0; offset < length; offset += Character.charCount(codePoint)) {
+204|            codePoint = data.codePointAt(offset);
+205|
+206|            if ((options & Normalise) != 0) {
+207|                if (StringUtil.isWhitespace(codePoint)) {
+208|                    if ((options & TrimLeading) != 0 && !reachedNonWhite) continue;
+209|                    if (lastWasWhite) continue;
+210|                    if ((options & TrimTrailing) != 0) {
+211|                        skipped = true;
+212|                        continue;
+213|                    }
+214|                    accum.append(' ');
+215|                    lastWasWhite = true;
+216|                    continue;
+217|                } else {
+218|                    lastWasWhite = false;
+219|                    reachedNonWhite = true;
+220|                    if (skipped) {
+221|                        accum.append(' '); // wasn't the end, so need to place a normalized space
+222|                        skipped = false;
+223|                    }
+224|                }
+225|            }
+226|            appendEscaped(codePoint, accum, options, mode, coreCharset, fallback);
+227|        }
+228|    }
+229|
+230|    private static void appendEscaped(int codePoint, QuietAppendable accum, int options, EscapeMode escapeMode,
+231|        CoreCharset coreCharset, CharsetEncoder fallback) {
+232|        // specific character range for xml 1.0; drop (not encode) if so
+233|        if (EscapeMode.xhtml == escapeMode && !isValidXmlChar(codePoint)) {
+234|            return;
+235|        }
+236|
+237|        // surrogate pairs, split implementation for efficiency on single char common case (saves creating strings, char[]):
+238|        final char c = (char) codePoint;
+239|        if (codePoint < Character.MIN_SUPPLEMENTARY_CODE_POINT) {
+240|            // html specific and required escapes:
+241|            switch (c) {
+242|                case '&':
+243|                    accum.append("&amp;");
+244|                    break;
+245|                case 0xA0:
+246|                    appendNbsp(accum, escapeMode);
+247|                    break;
+248|                case '<':
+249|                    accum.append("&lt;");
+250|                    break;
+251|                case '>':
+252|                    accum.append("&gt;");
+253|                    break;
+254|                case '"':
+255|                    if ((options & ForAttribute) != 0) accum.append("&quot;");
+256|                    else accum.append(c);
+257|                    break;
+258|                case '\'':
+259|                    // special case for the Entities.escape(string) method when we are maximally escaping. Otherwise, because we output attributes in "", there's no need to escape.
+260|                    appendApos(accum, options, escapeMode);
+261|                    break;
+262|                // we escape ascii control <x20 (other than tab, line-feed, carriage return) for XML compliance (required) and HTML ease of reading (not required) - https://www.w3.org/TR/xml/#charsets
+263|                case 0x9:
+264|                case 0xA:
+265|                case 0xD:
+266|                    accum.append(c);
+267|                    break;
+268|                default:
+269|                    if (c < 0x20 || !canEncode(coreCharset, c, fallback)) appendEncoded(accum, escapeMode, codePoint);
+270|                    else accum.append(c);
+271|            }
+272|        } else {
+273|            if (canEncode(coreCharset, c, fallback)) {
+274|                // reads into charBuf - we go through these steps to avoid GC objects as much as possible (would be a new String and a new char[2] for each character)
+275|                char[] chars = charBuf.get();
+276|                int len = Character.toChars(codePoint, chars, 0);
+277|                accum.append(chars, 0, len);
+278|            } else {
+279|                appendEncoded(accum, escapeMode, codePoint);
+280|            }
+281|        }
+282|    }
+283|
+284|    private static final ThreadLocal<char[]> charBuf = ThreadLocal.withInitial(() -> new char[2]);
+285|
+286|    private static void appendNbsp(QuietAppendable accum, EscapeMode escapeMode) {
+287|        if (escapeMode != EscapeMode.xhtml) accum.append("&nbsp;");
+288|        else accum.append("&#xa0;");
+289|    }
+290|
+291|    private static void appendApos(QuietAppendable accum, int options, EscapeMode escapeMode) {
+292|        if ((options & ForAttribute) != 0 && (options & ForText) != 0) {
+293|            if (escapeMode == EscapeMode.xhtml) accum.append("&#x27;");
+294|            else accum.append("&apos;");
+295|        } else {
+296|            accum.append('\'');
+297|        }
+298|    }
+299|
+300|    private static void appendEncoded(QuietAppendable accum, EscapeMode escapeMode, int codePoint) {
+301|        final String name = escapeMode.nameForCodepoint(codePoint);
+302|        if (!emptyName.equals(name)) // ok for identity check
+303|            accum.append('&').append(name).append(';');
+304|        else
+305|            accum.append("&#x").append(Integer.toHexString(codePoint)).append(';');
+306|    }
+307|
+308|    /**
+309|     * Un-escape an HTML escaped string. That is, {@code &lt;} is returned as {@code <}.
+310|     *
+311|     * @param string the HTML string to un-escape
+312|     * @return the unescaped string
+313|     */
+314|    public static String unescape(String string) {
+315|        return unescape(string, false);
+316|    }
+317|
+318|    /**
+319|     * Unescape the input string.
+320|     *
+321|     * @param string to un-HTML-escape
+322|     * @param strict if "strict" (that is, requires trailing ';' char, otherwise that's optional)
+323|     * @return unescaped string
+324|     */
+325|    static String unescape(String string, boolean strict) {
+326|        return Parser.unescapeEntities(string, strict);
+327|    }
+328|
+329|    /*
+330|     * Provides a fast-path for Encoder.canEncode, which drastically improves performance on Android post JellyBean.
+331|     * After KitKat, the implementation of canEncode degrades to the point of being useless. For non ASCII or UTF,
+332|     * performance may be bad. We can add more encoders for common character sets that are impacted by performance
+333|     * issues on Android if required.
+334|     *
+335|     * Benchmarks:     *
+336|     * OLD toHtml() impl v New (fastpath) in millis
+337|     * Wiki: 1895, 16
+338|     * CNN: 6378, 55
+339|     * Alterslash: 3013, 28
+340|     * Jsoup: 167, 2
+341|     */
+342|    private static boolean canEncode(final CoreCharset charset, final char c, final CharsetEncoder fallback) {
+343|        // todo add more charset tests if impacted by Android's bad perf in canEncode
+344|        switch (charset) {
+345|            case ascii:
+346|                return c < 0x80;
+347|            case utf:
+348|                return !(c >= Character.MIN_SURROGATE && c < (Character.MAX_SURROGATE + 1)); // !Character.isSurrogate(c); but not in Android 10 desugar
+349|            default:
+350|                return fallback.canEncode(c);
+351|        }
+352|    }
+353|
+354|    private static boolean isValidXmlChar(int codePoint) {
+355|        // https://www.w3.org/TR/2006/REC-xml-20060816/Overview.html#charsets
+356|        // Char	   ::=   	#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]	any Unicode character, excluding the surrogate blocks, FFFE, and FFFF.
+357|        return (codePoint == 0x9 || codePoint == 0xA || codePoint == 0xD || (codePoint >= 0x20 && codePoint <= 0xD7FF)
+358|            || (codePoint >= 0xE000 && codePoint <= 0xFFFD) || (codePoint >= 0x10000 && codePoint <= 0x10FFFF));
+359|    }
+360|
+361|    enum CoreCharset {
+362|        ascii, utf, fallback;
+363|
+364|        static CoreCharset byName(final String name) {
+365|            if (name.equals("US-ASCII"))
+366|                return ascii;
+367|            if (name.startsWith("UTF-")) // covers UTF-8, UTF-16, et al
+368|                return utf;
+369|            return fallback;
+370|        }
+371|    }
+372|
+373|    // cache the last used fallback encoder to save recreating on every use
+374|    private static final ThreadLocal<CharsetEncoder> LocalEncoder = new ThreadLocal<>();
+375|    private static CharsetEncoder encoderFor(Charset charset) {
+376|        CharsetEncoder encoder = LocalEncoder.get();
+377|        if (encoder == null || !encoder.charset().equals(charset)) {
+378|            encoder = charset.newEncoder();
+379|            LocalEncoder.set(encoder);
+380|        }
+381|        return encoder;
+382|    }
+383|
+384|    private static void load(EscapeMode e, String pointsData, int size) {
+385|        e.nameKeys = new String[size];
+386|        e.codeVals = new int[size];
+387|        e.codeKeys = new int[size];
+388|        e.nameVals = new String[size];
+389|
+(more lines below)

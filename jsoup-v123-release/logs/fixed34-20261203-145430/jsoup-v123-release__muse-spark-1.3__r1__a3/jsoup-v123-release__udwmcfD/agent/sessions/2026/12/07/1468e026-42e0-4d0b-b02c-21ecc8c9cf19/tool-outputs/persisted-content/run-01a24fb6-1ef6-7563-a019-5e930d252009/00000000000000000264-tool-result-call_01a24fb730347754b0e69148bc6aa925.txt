@@ -1,0 +1,143 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Element.java`.
+(1754 line(s) above)
+1755|    }
+1756|
+1757|    /**
+1758|     * Get each of the element's class names. E.g. on element {@code <div class="header gray">},
+1759|     * returns a set of two elements {@code "header", "gray"}. Note that modifications to this set are not pushed to
+1760|     * the backing {@code class} attribute; use the {@link #classNames(java.util.Set)} method to persist them.
+1761|     * @return set of classnames, empty if no class attribute
+1762|     */
+1763|    public Set<String> classNames() {
+1764|    	String[] names = ClassSplit.split(className());
+1765|    	Set<String> classNames = new LinkedHashSet<>(Arrays.asList(names));
+1766|    	classNames.remove(""); // if classNames() was empty, would include an empty class
+1767|
+1768|        return classNames;
+1769|    }
+1770|
+1771|    /**
+1772|     Set the element's {@code class} attribute to the supplied class names.
+1773|     @param classNames set of classes
+1774|     @return this element, for chaining
+1775|     */
+1776|    public Element classNames(Set<String> classNames) {
+1777|        Validate.notNull(classNames);
+1778|        if (classNames.isEmpty()) {
+1779|            attributes().remove("class");
+1780|        } else {
+1781|            attributes().put("class", StringUtil.join(classNames, " "));
+1782|        }
+1783|        return this;
+1784|    }
+1785|
+1786|    /**
+1787|     * Tests if this element has a class. Case-insensitive.
+1788|     * @param className name of class to check for
+1789|     * @return true if it does, false if not
+1790|     */
+1791|    // performance sensitive
+1792|    public boolean hasClass(String className) {
+1793|        if (attributes == null)
+1794|            return false;
+1795|
+1796|        final String classAttr = attributes.getIgnoreCase("class");
+1797|        final int len = classAttr.length();
+1798|        final int wantLen = className.length();
+1799|
+1800|        if (len == 0 || len < wantLen) {
+1801|            return false;
+1802|        }
+1803|
+1804|        // if both lengths are equal, only need compare the className with the attribute
+1805|        if (len == wantLen) {
+1806|            return className.equalsIgnoreCase(classAttr);
+1807|        }
+1808|
+1809|        // otherwise, scan for whitespace and compare regions (with no string or arraylist allocations)
+1810|        boolean inClass = false;
+1811|        int start = 0;
+1812|        for (int i = 0; i < len; i++) {
+1813|            if (Character.isWhitespace(classAttr.charAt(i))) {
+1814|                if (inClass) {
+1815|                    // white space ends a class name, compare it with the requested one, ignore case
+1816|                    if (i - start == wantLen && classAttr.regionMatches(true, start, className, 0, wantLen)) {
+1817|                        return true;
+1818|                    }
+1819|                    inClass = false;
+1820|                }
+1821|            } else {
+1822|                if (!inClass) {
+1823|                    // we're in a class name : keep the start of the substring
+1824|                    inClass = true;
+1825|                    start = i;
+1826|                }
+1827|            }
+1828|        }
+1829|
+1830|        // check the last entry
+1831|        if (inClass && len - start == wantLen) {
+1832|            return classAttr.regionMatches(true, start, className, 0, wantLen);
+1833|        }
+1834|
+1835|        return false;
+1836|    }
+1837|
+1838|    /**
+1839|     Add a class name to this element's {@code class} attribute.
+1840|     @param className class name to add
+1841|     @return this element
+1842|     */
+1843|    public Element addClass(String className) {
+1844|        Validate.notNull(className);
+1845|
+1846|        Set<String> classes = classNames();
+1847|        classes.add(className);
+1848|        classNames(classes);
+1849|
+1850|        return this;
+1851|    }
+1852|
+1853|    /**
+1854|     Remove a class name from this element's {@code class} attribute.
+1855|     @param className class name to remove
+1856|     @return this element
+1857|     */
+1858|    public Element removeClass(String className) {
+1859|        Validate.notNull(className);
+1860|
+1861|        Set<String> classes = classNames();
+1862|        classes.remove(className);
+1863|        classNames(classes);
+1864|
+1865|        return this;
+1866|    }
+1867|
+1868|    /**
+1869|     Toggle a class name on this element's {@code class} attribute: if present, remove it; otherwise add it.
+1870|     @param className class name to toggle
+1871|     @return this element
+1872|     */
+1873|    public Element toggleClass(String className) {
+1874|        Validate.notNull(className);
+1875|
+1876|        Set<String> classes = classNames();
+1877|        if (classes.contains(className))
+1878|            classes.remove(className);
+1879|        else
+1880|            classes.add(className);
+1881|        classNames(classes);
+1882|
+1883|        return this;
+1884|    }
+1885|
+1886|    /**
+1887|     * Get the value of a form element (input, textarea, etc).
+1888|     * @return the value of the form element, or empty string if not set.
+1889|     */
+1890|    public String val() {
+1891|        if (elementIs("textarea", NamespaceHtml))
+1892|            return text();
+1893|        else
+1894|            return attr("value");
+(more lines below)

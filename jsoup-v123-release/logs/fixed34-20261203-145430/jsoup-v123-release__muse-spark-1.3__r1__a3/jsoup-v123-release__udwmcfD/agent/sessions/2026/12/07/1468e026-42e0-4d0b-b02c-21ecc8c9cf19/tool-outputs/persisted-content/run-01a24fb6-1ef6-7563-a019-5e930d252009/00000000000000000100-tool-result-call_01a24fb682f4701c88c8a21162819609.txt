@@ -1,0 +1,236 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/QueryParser.java`.
+(279 line(s) above)
+280|                left = new NodeEvaluator.InstanceType(Comment.class, pseudo);
+281|                break;
+282|            case "data":
+283|                left = new NodeEvaluator.InstanceType(DataNode.class, pseudo);
+284|                break;
+285|            case "cdata":
+286|                left = new NodeEvaluator.InstanceType(CDataNode.class, pseudo);
+287|                break;
+288|            default:
+289|                throw new Selector.SelectorParseException(
+290|                    "Could not parse query '%s': unknown node type '::%s'", query, pseudo);
+291|        }
+292|
+293|        // Handle following subclasses in node context (like ::comment:contains())
+294|        Evaluator right;
+295|        while ((right = parseSubclass()) != null) {
+296|            left = and(left, right);
+297|        }
+298|
+299|        inNodeContext = false;
+300|        return left;
+301|    }
+302|
+303|    private Evaluator byId() {
+304|        String id = tq.consumeCssIdentifier();
+305|        Validate.notEmpty(id);
+306|        return new Evaluator.Id(id);
+307|    }
+308|
+309|    private Evaluator byClass() {
+310|        String className = tq.consumeCssIdentifier();
+311|        Validate.notEmpty(className);
+312|        return new Evaluator.Class(className.trim());
+313|    }
+314|
+315|    private Evaluator byTag() {
+316|        // todo - these aren't dealing perfectly with case sensitivity. For case sensitive parsers, we should also make
+317|        // the tag in the selector case-sensitive (and also attribute names). But for now, normalize (lower-case) for
+318|        // consistency - both the selector and the element tag
+319|        String tagName = normalize(tq.consumeElementSelector());
+320|        Validate.notEmpty(tagName);
+321|
+322|        // namespaces:
+323|        if (tagName.startsWith("*|")) { // namespaces: wildcard match equals(tagName) or ending in ":"+tagName
+324|            String plainTag = tagName.substring(2); // strip *|
+325|            return new CombiningEvaluator.Or(
+326|                new Evaluator.Tag(plainTag),
+327|                new Evaluator.TagEndsWith(":" + plainTag)
+328|            );
+329|        } else if (tagName.endsWith("|*")) { // ns|*
+330|            String ns = tagName.substring(0, tagName.length() - 2) + ":"; // strip |*, to ns:
+331|            return new Evaluator.TagStartsWith(ns);
+332|        } else if (tagName.contains("|")) { // flip "abc|def" to "abc:def"
+333|            tagName = tagName.replace("|", ":");
+334|        }
+335|
+336|        return new Evaluator.Tag(tagName);
+337|    }
+338|
+339|    private Evaluator byAttribute() {
+340|        try (TokenQueue cq = new TokenQueue(tq.chompBalanced('[', ']'))) {
+341|            return evaluatorForAttribute(cq);
+342|        }
+343|    }
+344|
+345|    private Evaluator evaluatorForAttribute(TokenQueue cq) {
+346|        String key = cq.consumeToAny(AttributeEvals); // eq, not, start, end, contain, match, (no val)
+347|        Validate.notEmpty(key);
+348|        cq.consumeWhitespace();
+349|        final Evaluator eval;
+350|
+351|        if (cq.isEmpty()) {
+352|            if (key.startsWith("^"))
+353|                eval = new Evaluator.AttributeStarting(key.substring(1));
+354|            else if (key.equals("*")) // any attribute
+355|                eval = new Evaluator.AttributeStarting("");
+356|            else
+357|                eval = new Evaluator.Attribute(key);
+358|        } else {
+359|            if (cq.matchChomp('='))
+360|                eval = new Evaluator.AttributeWithValue(key, cq.remainder());
+361|            else if (cq.matchChomp("!="))
+362|                eval = new Evaluator.AttributeWithValueNot(key, cq.remainder());
+363|            else if (cq.matchChomp("^="))
+364|                eval = new Evaluator.AttributeWithValueStarting(key, cq.remainder());
+365|            else if (cq.matchChomp("$="))
+366|                eval = new Evaluator.AttributeWithValueEnding(key, cq.remainder());
+367|            else if (cq.matchChomp("*="))
+368|                eval = new Evaluator.AttributeWithValueContaining(key, cq.remainder());
+369|            else if (cq.matchChomp("~="))
+370|                eval = new Evaluator.AttributeWithValueMatching(key, Pattern.compile(cq.remainder()));
+371|            else
+372|                throw new Selector.SelectorParseException(
+373|                    "Could not parse attribute query '%s': unexpected token at '%s'", query, cq.remainder());
+374|        }
+375|        return eval;
+376|    }
+377|
+378|    //pseudo selectors :first-child, :last-child, :nth-child, ...
+379|    private static final Pattern NthStepOffset = Pattern.compile("(([+-])?(\\d+)?)n(\\s*([+-])?\\s*\\d+)?", Pattern.CASE_INSENSITIVE);
+380|    private static final Pattern NthOffset = Pattern.compile("([+-])?(\\d+)");
+381|
+382|    private Evaluator cssNthChild(boolean last, boolean ofType) {
+383|        String arg = normalize(consumeParens()); // arg is like "odd", or "-n+2", within nth-child(odd)
+384|        final int step, offset;
+385|        if ("odd".equals(arg)) {
+386|            step = 2;
+387|            offset = 1;
+388|        } else if ("even".equals(arg)) {
+389|            step = 2;
+390|            offset = 0;
+391|        } else {
+392|            Matcher stepOffsetM, stepM;
+393|            if ((stepOffsetM = NthStepOffset.matcher(arg)).matches()) {
+394|                if (stepOffsetM.group(3) != null) // has digits, like 3n+2 or -3n+2
+395|                    step = Integer.parseInt(stepOffsetM.group(1).replaceFirst("^\\+", ""));
+396|                else // no digits, might be like n+2, or -n+2. if group(2) == "-", it’s -1;
+397|                    step = "-".equals(stepOffsetM.group(2)) ? -1 : 1;
+398|                offset =
+399|                    stepOffsetM.group(4) != null ? Integer.parseInt(stepOffsetM.group(4).replaceFirst("^\\+", "")) : 0;
+400|            } else if ((stepM = NthOffset.matcher(arg)).matches()) {
+401|                step = 0;
+402|                offset = Integer.parseInt(stepM.group().replaceFirst("^\\+", ""));
+403|            } else {
+404|                throw new Selector.SelectorParseException("Could not parse nth-index '%s': unexpected format", arg);
+405|            }
+406|        }
+407|
+408|        return ofType
+409|            ? (last ? new Evaluator.IsNthLastOfType(step, offset) : new Evaluator.IsNthOfType(step, offset))
+410|            : (last ? new Evaluator.IsNthLastChild(step, offset) : new Evaluator.IsNthChild(step, offset));
+411|    }
+412|
+413|    private String consumeParens() {
+414|        return tq.chompBalanced('(', ')');
+415|    }
+416|
+417|    private int consumeIndex() {
+418|        String index = consumeParens().trim();
+419|        Validate.isTrue(StringUtil.isNumeric(index), "Index must be numeric");
+420|        return Integer.parseInt(index);
+421|    }
+422|
+423|    // pseudo selector :has(el)
+424|    private Evaluator has() {
+425|        return parseNested(StructuralEvaluator.Has::new, ":has() must have a selector");
+426|    }
+427|
+428|    // pseudo selector :is()
+429|    private Evaluator is() {
+430|        return parseNested(StructuralEvaluator.Is::new, ":is() must have a selector");
+431|    }
+432|
+433|    private Evaluator parseNested(Function<Evaluator, Evaluator> func, String err) {
+434|        Validate.isTrue(tq.matchChomp('('), err);
+435|        Evaluator eval = parseSelectorGroup();
+436|        Validate.isTrue(tq.matchChomp(')'), err);
+437|        return func.apply(eval);
+438|    }
+439|
+440|    // pseudo selector :contains(text), containsOwn(text)
+441|    private Evaluator contains(boolean own) {
+442|        String query = own ? ":containsOwn" : ":contains";
+443|        String searchText = TokenQueue.unescape(consumeParens());
+444|        Validate.notEmpty(searchText, query + "(text) query must not be empty");
+445|
+446|        if (inNodeContext)
+447|            return new NodeEvaluator.ContainsValue(searchText);
+448|
+449|        return own
+450|            ? new Evaluator.ContainsOwnText(searchText)
+451|            : new Evaluator.ContainsText(searchText);
+452|    }
+453|
+454|    private Evaluator containsWholeText(boolean own) {
+455|        String query = own ? ":containsWholeOwnText" : ":containsWholeText";
+456|        String searchText = TokenQueue.unescape(consumeParens());
+457|        Validate.notEmpty(searchText, query + "(text) query must not be empty");
+458|        return own
+459|            ? new Evaluator.ContainsWholeOwnText(searchText)
+460|            : new Evaluator.ContainsWholeText(searchText);
+461|    }
+462|
+463|    // pseudo selector :containsData(data)
+464|    private Evaluator containsData() {
+465|        String searchText = TokenQueue.unescape(consumeParens());
+466|        Validate.notEmpty(searchText, ":containsData(text) query must not be empty");
+467|        return new Evaluator.ContainsData(searchText);
+468|    }
+469|
+470|    // :matches(regex), matchesOwn(regex)
+471|    private Evaluator matches(boolean own) {
+472|        String query = own ? ":matchesOwn" : ":matches";
+473|        String regex = consumeParens(); // don't unescape, as regex bits will be escaped
+474|        Validate.notEmpty(regex, query + "(regex) query must not be empty");
+475|        Pattern pattern = Pattern.compile(regex);
+476|
+477|        if (inNodeContext)
+478|            return new NodeEvaluator.MatchesValue(pattern);
+479|
+480|        return own
+481|            ? new Evaluator.MatchesOwn(pattern)
+482|            : new Evaluator.Matches(pattern);
+483|    }
+484|
+485|    // :matches(regex), matchesOwn(regex)
+486|    private Evaluator matchesWholeText(boolean own) {
+487|        String query = own ? ":matchesWholeOwnText" : ":matchesWholeText";
+488|        String regex = consumeParens(); // don't unescape, as regex bits will be escaped
+489|        Validate.notEmpty(regex, query + "(regex) query must not be empty");
+490|
+491|        return own
+492|            ? new Evaluator.MatchesWholeOwnText(Pattern.compile(regex))
+493|            : new Evaluator.MatchesWholeText(Pattern.compile(regex));
+494|    }
+495|
+496|    // :not(selector)
+497|    private Evaluator not() {
+498|        String subQuery = consumeParens();
+499|        Validate.notEmpty(subQuery, ":not(selector) subselect must not be empty");
+500|
+501|        return new StructuralEvaluator.Not(parse(subQuery));
+502|    }
+503|
+504|    @Override
+505|    public String toString() {
+506|        return query;
+507|    }
+508|
+509|    @Override
+510|    public void close() {
+511|        tq.close();
+512|    }
+513|}

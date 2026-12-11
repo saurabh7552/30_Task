@@ -1,0 +1,37 @@
+        Document doc = Jsoup.parse(h);
+        assertEquals("dt", doc.select("#1").first().parent().tagName());
+        assertEquals("dd", doc.select("#2").first().parent().tagName());
+        assertEquals("<dl><dt><div id=\"1\">Term</div></dt><dd><div id=\"2\">Def</div></dd></dl>", TextUtil.stripNewlines(doc.body().html()));
+    }
+
+    @Test public void handlesFrames() {
+        String h = "<html><head><script></script><noscript></noscript></head><frameset><frame src=foo></frame><frame src=foo></frameset></html>";
+        Document doc = Jsoup.parse(h);
+        assertEquals("<html><head><script></script><noscript></noscript></head><frameset><frame src=\"foo\"><frame src=\"foo\"></frameset></html>",
+            TextUtil.stripNewlines(doc.html()));
+        // no body auto vivification
+    }
+
+    @Test public void ignoresContentAfterFrameset() {
+        String h = "<html><head><title>One</title></head><frameset><frame /><frame /></frameset><table></table></html>";
+        assertEquals("<span>Hello <div>there</div> <span>now</span></span>", TextUtil.stripNewlines(doc.body().html()));
+    }
+
+    @Test public void testNoImagesInNoScriptInHead() {
+        // jsoup used to allow, but against spec if parsing with noscript
+        Document doc = Jsoup.parse("<html><head><noscript><img src='foo'></noscript></head><body><p>Hello</p></body></html>");
+        assertEquals("<html><head><noscript>&lt;img src=\"foo\"&gt;</noscript></head><body><p>Hello</p></body></html>", TextUtil.stripNewlines(doc.html()));
+    }
+
+    @Test public void testUnclosedNoscriptInHead() {
+        // Was getting "EOF" in html output, because the #anythingElse handler was calling an undefined toString, so used object.toString.
+        String[] strings = {"<noscript>", "<noscript>One"};
+        for (String html : strings) {
+            Document doc = Jsoup.parse(html);
+            assertEquals(html + "</noscript>", TextUtil.stripNewlines(doc.head().html()));
+        }
+    }
+
+    @Test public void testAFlowContents() {
+        // html5 has <a> as either phrasing or block
+        Document doc = Jsoup.parse("<a>Hello <div>there</div> <span>now</span></a>");

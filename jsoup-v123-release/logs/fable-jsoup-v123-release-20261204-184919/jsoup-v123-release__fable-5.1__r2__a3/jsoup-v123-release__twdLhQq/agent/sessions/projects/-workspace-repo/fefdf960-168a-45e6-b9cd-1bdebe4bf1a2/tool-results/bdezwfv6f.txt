@@ -1,0 +1,796 @@
+package org.jsoup.helper;
+
+import org.jsoup.Connection;
+import org.jspecify.annotations.Nullable;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import static org.jsoup.helper.HttpConnection.Response;
+import static org.jsoup.helper.HttpConnection.Response.writePost;
+
+/**
+ Executes requests using the HttpClient, for http/2 support. Enabled by default when available. To disable, set
+ property {@code jsoup.useHttpClient} to {@code false}.
+ */
+class HttpClientExecutor extends RequestExecutor {
+    // HttpClient expects proxy settings per client; we do per request, so held as a thread local. Can't do same for
+    // auth because that callback is on a worker thread, so can only do auth per Connection. So we create a new client
+    // if the authenticator is different between requests
+    static ThreadLocal<Proxy> perRequestProxy = new ThreadLocal<>();
+
+    @Nullable
+    HttpResponse<InputStream> hRes;
+
+    public HttpClientExecutor(HttpConnection.Request request, HttpConnection.@Nullable Response previousResponse) {
+        super(request, previousResponse);
+    }
+
+    /**
+     Retrieve the HttpClient from the Connection, or create a new one. Allows for connection pooling of requests in the
+     same Connection (session).
+     */
+    HttpClient client() {
+        // we try to reuse the same Client across requests in a given Connection; but if the request's auth or ssl context have changed, we need to create a new client
+        if (req.connection.client != null) {
+            HttpClient client = (HttpClient) req.connection.client;
+            boolean reuse = true;
+
+            RequestAuthenticator prevAuth = req.connection.lastAuth;
+            req.connection.lastAuth = req.authenticator;
+            if (prevAuth != req.authenticator) // might both be null
+                reuse = false;
+            if (req.sslContext != null && !(client.sslContext() == req.sslContext)) // client returns default context if not otherwise set
+                reuse = false;
+            if (reuse) return client;
+        }
+
+        HttpClient.Builder builder = HttpClient.newBuilder();
+        builder.followRedirects(HttpClient.Redirect.NEVER); // customized redirects
+        builder.proxy(new ProxyWrap()); // thread local impl for per request; called on executing thread
+        if (req.authenticator != null) builder.authenticator(new AuthenticationHandler(req.authenticator));
+        if (req.sslContext    != null) builder.sslContext(req.sslContext);
+
+        HttpClient client = builder.build();
+        req.connection.client = client;
+        return client;
+    }
+
+    @Override
+    HttpConnection.Response execute() throws IOException {
+        try {
+            HttpRequest.Builder reqBuilder =
+                HttpRequest.newBuilder(req.url.toURI()).method(req.method.name(), requestBody(req));
+            if (req.timeout() > 0) reqBuilder.timeout(
+                Duration.ofMillis(req.timeout())); // infinite if unset (UrlConnection / jsoup uses 0 for same)
+            CookieUtil.applyCookiesToRequest(req, reqBuilder::header);
+
+            // headers:
+            req.multiHeaders().forEach((key, values) -> {
+                values.forEach(value -> reqBuilder.header(key, value));
+            });
+
+            if (req.proxy() != null) perRequestProxy.set(req.proxy()); // set up per request proxy
+            HttpRequest hReq = reqBuilder.build();
+            HttpClient client = client();
+            hRes = client.send(hReq, HttpResponse.BodyHandlers.ofInputStream());
+            HttpHeaders headers = hRes.headers();
+
+            // set up the response
+            Response res = new Response(req);
+            res.executor = this;
+            res.method = Connection.Method.valueOf(hRes.request().method());
+            res.url = hRes.uri().toURL();
+            res.statusCode = hRes.statusCode();
+            res.statusMessage = StatusMessage(res.statusCode);
+            res.contentType = headers.firstValue("content-type").orElse("");
+            long length = headers.firstValueAsLong("content-length").orElse(-1);
+            res.contentLength = length < Integer.MAX_VALUE ? (int) length : -1;
+            res.prepareResponse(headers.map(), prevRes);
+
+            return res;
+        } catch (IOException e) {
+            safeClose();
+            throw e;
+        } catch (InterruptedException e) {
+            safeClose();
+            Thread.currentThread().interrupt();
+            throw new IOException(e);
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Malformed URL: " + req.url, e);
+        } finally {
+            // detach per request proxy
+            perRequestProxy.remove();
+        }
+    }
+
+    /**
+     As HTTP/2 no longer provides a server-set status message, and HttpClient doesn't parse it for 1.1, just provide minimal stock ones, for loggers.
+     */
+    static String StatusMessage(int statusCode) {
+        if (statusCode < 400) return "OK";
+        if (statusCode == 404) return "Not Found";
+        return "Error " + statusCode;
+    }
+
+    @Override
+    InputStream responseBody() throws IOException {
+        if (hRes == null) throw new IllegalStateException("Not yet executed");
+        return hRes.body();
+    }
+
+    @Override
+    void safeClose() {
+        if (hRes != null) {
+            InputStream body = hRes.body();
+            if (body != null) {
+                try {
+                    body.close();
+                } catch (IOException ignored) {}
+            }
+            hRes = null;
+        }
+    }
+
+    static HttpRequest.BodyPublisher requestBody(final HttpConnection.Request req) throws IOException {
+        if (req.method.hasBody()) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            writePost(req, buf);
+            return HttpRequest.BodyPublishers.ofByteArray(buf.toByteArray());
+        } else {
+            return HttpRequest.BodyPublishers.noBody();
+        }
+    }
+
+    static class ProxyWrap extends ProxySelector {
+        // empty list for no proxy:
+        static final List<Proxy> NoProxy = new ArrayList<>(0);
+
+        @Override
+        public List<Proxy> select(URI uri) {
+            Proxy proxy = perRequestProxy.get();
+            return proxy != null ? Collections.singletonList(proxy) : NoProxy;
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
+            // no-op
+        }
+    }
+}
+package org.jsoup.helper;
+
+import java.net.HttpURLConnection;
+import java.net.http.HttpClient;
+
+/**
+ A per-request authentication shim, used in Java 9+.
+ */
+class RequestAuthHandler implements AuthenticationHandler.AuthShim {
+    public RequestAuthHandler() {}
+
+    @Override public void enable(RequestAuthenticator auth, Object connOrHttp) {
+        AuthenticationHandler authenticator = new AuthenticationHandler(auth);
+
+        // this is a bit ugly, but a simple way to support setting authentication on both urlconnection and httpclient without more multi-version shims
+        if (connOrHttp instanceof HttpURLConnection) {
+            HttpURLConnection conn = (HttpURLConnection) connOrHttp;
+            conn.setAuthenticator(authenticator);
+        } else if (connOrHttp instanceof HttpClient.Builder) {
+            HttpClient.Builder builder = (HttpClient.Builder) connOrHttp;
+            builder.authenticator(authenticator);
+        } else {
+            throw new IllegalArgumentException("Unsupported executor: " + connOrHttp.getClass().getName());
+        }
+    }
+
+    @Override public void remove() {
+        // noop; would remove thread-local in Global Handler
+    }
+
+    @Override public AuthenticationHandler get(AuthenticationHandler helper) {
+        // would get thread-local in Global Handler
+        return helper;
+    }
+}
+package org.jsoup.helper;
+
+import org.jsoup.internal.SharedConstants;
+import org.jspecify.annotations.Nullable;
+
+import static org.jsoup.helper.HttpConnection.Request;
+import static org.jsoup.helper.HttpConnection.Response;
+
+import java.lang.reflect.Constructor;
+
+/**
+ Handles requests using either HttpClient (available in JVM 11+) or HttpURLConnection. During initialization, the
+ HttpClientExecutor class is used if it can be instantiated, unless the system property
+ {@link SharedConstants#UseHttpClient} is explicitly set to {@code false}.
+ */
+class RequestDispatch {
+
+    @Nullable
+    static Constructor<RequestExecutor> clientConstructor;
+
+    static {
+        try {
+            //noinspection unchecked
+            Class<RequestExecutor> httpClass =
+                (Class<RequestExecutor>) Class.forName("org.jsoup.helper.HttpClientExecutor");
+            clientConstructor = httpClass.getConstructor(Request.class, Response.class);
+        } catch (Exception ignored) {
+            // either not on Java11+, or on Android; will provide UrlConnectionExecutor
+        }
+
+    }
+
+    static RequestExecutor get(Request request, @Nullable Response previousResponse) {
+        boolean useHttpClient = Boolean.parseBoolean(System.getProperty(SharedConstants.UseHttpClient, "true"));
+
+        if (request.sslSocketFactory() != null) // downgrade if a socket factory is set, as it can't be supplied to the HttpClient
+            useHttpClient = false;
+
+        if (useHttpClient && clientConstructor != null) {
+            try {
+                return clientConstructor.newInstance(request, previousResponse);
+            } catch (Exception e) {
+                return new UrlConnectionExecutor(request, previousResponse);
+            }
+        } else {
+            return new UrlConnectionExecutor(request, previousResponse);
+        }
+    }
+}
+package org.jsoup.helper;
+
+import static org.jsoup.helper.HttpConnection.Request;
+import static org.jsoup.helper.HttpConnection.Response;
+
+import org.jspecify.annotations.Nullable;
+
+import java.io.IOException;
+import java.io.InputStream;
+
+/**
+ A shim interface to support both HttpURLConnection and HttpClient implementations, in a multi-version jar.
+ */
+abstract class RequestExecutor {
+    final Request req;
+    final @Nullable Response prevRes;
+
+    RequestExecutor(Request request, @Nullable Response previousResponse) {
+        this.req = request;
+        this.prevRes = previousResponse;
+    }
+
+    abstract Response execute() throws IOException;
+
+    abstract InputStream responseBody() throws IOException;
+
+    abstract void safeClose();
+}
+package org.jsoup.helper;
+
+import org.jsoup.Connection;
+import org.jsoup.internal.Functions;
+import org.jspecify.annotations.Nullable;
+
+import javax.net.ssl.HttpsURLConnection;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.Proxy;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.jsoup.helper.HttpConnection.Response;
+
+/**
+ Execute HTTP requests using the HttpURLConnection implementation. The HttpClient is used by default if available; set system property
+ {@code jsoup.useHttpClient} to {@code false} to explicitly prefer the HttpUrlConnection.
+ */
+class UrlConnectionExecutor extends RequestExecutor {
+    @Nullable
+    HttpURLConnection conn;
+
+    UrlConnectionExecutor(HttpConnection.Request req, HttpConnection.@Nullable Response prevRes) {
+        super(req, prevRes);
+    }
+
+    @Override
+    HttpConnection.Response execute() throws IOException {
+        try {
+            conn = createConnection(req);
+            conn.connect();
+            if (conn.getDoOutput()) {
+                try (OutputStream out = conn.getOutputStream()) {
+                    Response.writePost(req, out);
+                } catch (IOException e) {
+                    conn.disconnect();
+                    throw e;
+                }
+            }
+
+            // set up url, method, header, cookies
+            Response res = new Response(req);
+            res.executor = this;
+            res.method = Connection.Method.valueOf(conn.getRequestMethod());
+            res.url = conn.getURL();
+            res.statusCode = conn.getResponseCode();
+            res.statusMessage = conn.getResponseMessage();
+            if (res.statusMessage == null) res.statusMessage = ""; // getResponseMessage may be null but statusMessage() is not null
+            res.contentType = conn.getContentType();
+            res.contentLength = conn.getContentLength();
+            Map<String, List<String>> resHeaders = createHeaderMap(conn);
+            res.prepareResponse(resHeaders, prevRes);
+
+            return res;
+        } catch (IOException e) {
+            safeClose();
+            throw e;
+        }
+    }
+
+    @Override
+    InputStream responseBody() throws IOException {
+        if (conn == null) throw new IllegalStateException("Not yet executed");
+        return conn.getErrorStream() != null ? conn.getErrorStream() : conn.getInputStream();
+    }
+
+    @Override
+    void safeClose() {
+        if (conn != null) {
+            conn.disconnect();
+            conn = null;
+        }
+    }
+
+    // set up connection defaults, and details from request
+    private static HttpURLConnection createConnection(HttpConnection.Request req) throws IOException {
+        Proxy proxy = req.proxy();
+        final HttpURLConnection conn = (HttpURLConnection) (
+            proxy == null ?
+                req.url().openConnection() :
+                req.url().openConnection(proxy)
+        );
+
+        conn.setRequestMethod(req.method().name());
+        conn.setInstanceFollowRedirects(false); // don't rely on native redirection support
+        conn.setConnectTimeout(req.timeout());
+        conn.setReadTimeout(req.timeout() / 2); // gets reduced after connection is made and status is read
+
+        if (conn instanceof HttpsURLConnection) {
+            HttpsURLConnection scon = (HttpsURLConnection) conn;
+            if (req.sslContext != null)
+                scon.setSSLSocketFactory(req.sslContext.getSocketFactory());
+            else if (req.sslSocketFactory() != null)
+                scon.setSSLSocketFactory(req.sslSocketFactory());
+        }
+        if (req.authenticator != null)
+            AuthenticationHandler.handler.enable(req.authenticator, conn); // removed in finally
+        if (req.method().hasBody())
+            conn.setDoOutput(true);
+        CookieUtil.applyCookiesToRequest(req, conn::addRequestProperty); // from the Request key/val cookies and the Cookie Store
+        for (Map.Entry<String, List<String>> header : req.multiHeaders().entrySet()) {
+            for (String value : header.getValue()) {
+                conn.addRequestProperty(header.getKey(), value);
+            }
+        }
+        return conn;
+    }
+
+    private static LinkedHashMap<String, List<String>> createHeaderMap(HttpURLConnection conn) {
+        // the default sun impl of conn.getHeaderFields() returns header values out of order
+        final LinkedHashMap<String, List<String>> headers = new LinkedHashMap<>();
+        int i = 0;
+        while (true) {
+            final String key = conn.getHeaderFieldKey(i);
+            final String val = conn.getHeaderField(i);
+            if (key == null && val == null)
+                break;
+            i++;
+            if (key == null || val == null)
+                continue; // skip http1.1 line
+
+            final List<String> vals = headers.computeIfAbsent(key, Functions.listFunction());
+            vals.add(val);
+        }
+        return headers;
+    }
+}
+package org.jsoup.helper;
+
+import org.jsoup.Connection;
+import org.jsoup.internal.StringUtil;
+import org.jspecify.annotations.Nullable;
+
+import java.io.UnsupportedEncodingException;
+import java.net.IDN;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+
+import static org.jsoup.helper.DataUtil.UTF_8;
+
+/**
+ A utility class to normalize input URLs. jsoup internal; API subject to change.
+ <p>Normalization includes puny-coding the host, and encoding non-ascii path components. Any non-ascii characters in
+ the query string (or the fragment/anchor) are escaped, but any existing escapes in those components are preserved.</p>
+ */
+final class UrlBuilder {
+    URL u;
+    @Nullable StringBuilder q;
+
+    UrlBuilder(URL inputUrl) {
+        this.u = inputUrl;
+        if (u.getQuery() != null)
+            q = StringUtil.borrowBuilder().append(u.getQuery());
+    }
+
+    URL build() {
+        try {
+            // use the URI class to encode non-ascii in path
+            URI uri = new URI(
+                u.getProtocol(),
+                u.getUserInfo(),
+                IDN.toASCII(decodePart(u.getHost())), // puny-code
+                u.getPort(),
+                null, null, null // path, query and fragment appended later so as not to encode
+            );
+
+            StringBuilder normUrl = StringUtil.borrowBuilder().append(uri.toASCIIString());
+            appendToAscii(u.getPath(), false, normUrl);
+            if (q != null) {
+                normUrl.append('?');
+                appendToAscii(StringUtil.releaseBuilder(q), true, normUrl);
+            }
+            if (u.getRef() != null) {
+                normUrl.append('#');
+                appendToAscii(u.getRef(), false, normUrl);
+            }
+            u = new URL(StringUtil.releaseBuilder(normUrl));
+            return u;
+        } catch (MalformedURLException | URISyntaxException | UnsupportedEncodingException e) {
+            // we assert here so that any incomplete normalization issues can be caught in devel. but in practise,
+            // the remote end will be able to handle it, so in prod we just pass the original URL.
+            // The UnsupportedEncodingException would never happen as always UTF8
+            assert Validate.assertFail(e.toString());
+            return u;
+        }
+    }
+
+    void appendKeyVal(Connection.KeyVal kv) throws UnsupportedEncodingException {
+        if (q == null)
+            q = StringUtil.borrowBuilder();
+        else
+            q.append('&');
+        q
+            .append(URLEncoder.encode(kv.key(), UTF_8.name()))
+            .append('=')
+            .append(URLEncoder.encode(kv.value(), UTF_8.name()));
+    }
+
+    private static String decodePart(String encoded) {
+        try {
+            return URLDecoder.decode(encoded, UTF_8.name());
+        } catch (UnsupportedEncodingException e) {
+            throw new RuntimeException(e); // wtf!
+        }
+    }
+
+    private static final String unsafeCharacters = "<>\"{}|\\^[]`";
+
+    private static void appendToAscii(String s, boolean spaceAsPlus, StringBuilder sb) throws UnsupportedEncodingException {
+        for (int i = 0; i < s.length(); i++) {
+            int c = s.codePointAt(i);
+            if (c == ' ') {
+                sb.append(spaceAsPlus ? '+' : "%20");
+            } else if (c == '%') { // if already a valid escape, pass; otherwise, escape
+                if (i < s.length() - 2 && isHex(s.charAt(i + 1)) && isHex(s.charAt(i + 2))) {
+                    sb.append('%').append(s.charAt(i + 1)).append(s.charAt(i + 2));
+                    i += 2; // skip the next two characters
+                } else {
+                    sb.append("%25");
+                }
+            } else if (c > 127 || unsafeCharacters.indexOf(c) != -1) { // past ascii, or otherwise unsafe
+                sb.append(URLEncoder.encode(new String(Character.toChars(c)), UTF_8.name()));
+                if (Character.charCount(c) == 2) i++; // advance past supplemental
+            } else {
+                sb.append((char) c);
+            }
+        }
+    }
+
+    private static boolean isHex(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+    }
+
+
+}
+package org.jsoup.helper;
+
+import org.jsoup.Connection;
+import org.jsoup.internal.StringUtil;
+import org.jsoup.parser.CharacterReader;
+import org.jspecify.annotations.Nullable;
+
+import java.io.IOException;
+import java.net.CookieManager;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.BiConsumer;
+
+/**
+ Helper functions to support the Cookie Manager / Cookie Storage in HttpConnection.
+
+ @since 1.14.1 */
+class CookieUtil {
+    // cookie manager get() wants request headers but doesn't use them, so we just pass a dummy object here
+    private static final Map<String, List<String>> EmptyRequestHeaders = Collections.unmodifiableMap(new HashMap<>());
+    private static final String Sep = "; ";
+    private static final String CookieName = "Cookie";
+    private static final String Cookie2Name = "Cookie2";
+
+    /**
+     Pre-request, get any applicable headers out of the Request cookies and the Cookie Store, and add them to the request
+     headers. If the Cookie Store duplicates any Request cookies (same name and value), they will be discarded.
+     */
+    static void applyCookiesToRequest(HttpConnection.Request req, BiConsumer<String, String> setter) throws IOException {
+        // Request key/val cookies. LinkedHashSet used to preserve order, as cookie store will return most specific path first
+        Set<String> cookieSet = requestCookieSet(req);
+        Set<String> cookies2 = null;
+
+        // stored:
+        Map<String, List<String>> storedCookies = req.cookieManager().get(asUri(req.url), EmptyRequestHeaders);
+        for (Map.Entry<String, List<String>> entry : storedCookies.entrySet()) {
+            // might be Cookie: name=value; name=value\nCookie2: name=value; name=value
+            List<String> cookies = entry.getValue(); // these will be name=val
+            if (cookies == null || cookies.size() == 0) // the cookie store often returns just an empty "Cookie" key, no val
+                continue;
+
+            String key = entry.getKey(); // Cookie or Cookie2
+            Set<String> set;
+            if (CookieName.equals(key))
+                set = cookieSet;
+            else if (Cookie2Name.equals(key)) {
+                set = new HashSet<>();
+                cookies2 = set;
+            } else {
+                continue; // unexpected header key
+            }
+            set.addAll(cookies);
+        }
+
+        if (cookieSet.size() > 0)
+            setter.accept(CookieName, StringUtil.join(cookieSet, Sep));
+        if (cookies2 != null && cookies2.size() > 0)
+            setter.accept(Cookie2Name, StringUtil.join(cookies2, Sep));
+    }
+
+    private static LinkedHashSet<String> requestCookieSet(Connection.Request req) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        // req cookies are the wildcard key/val cookies (no domain, path, etc)
+        for (Map.Entry<String, String> cookie : req.cookies().entrySet()) {
+            set.add(cookie.getKey() + "=" + cookie.getValue());
+        }
+        return set;
+    }
+
+    static URI asUri(URL url) throws IOException {
+        try {
+            return url.toURI();
+        } catch (URISyntaxException e) {  // this would be a WTF because we construct the URL
+            MalformedURLException ue = new MalformedURLException(e.getMessage());
+            ue.initCause(e);
+            throw ue;
+        }
+    }
+
+    /** Store the Result cookies into the cookie manager, and place relevant cookies into the Response object. */
+    static void storeCookies(HttpConnection.Request req, HttpConnection.Response res, URL url, Map<String, List<String>> resHeaders) throws IOException {
+        CookieManager manager = req.cookieManager();
+        URI uri = CookieUtil.asUri(url);
+        manager.put(uri, resHeaders); // stores cookies for session
+
+        // set up the simple cookies() map
+        // the response may include cookies that are not relevant to this request, but users may require them if they are not using the cookie manager (setting request cookies only from the simple cookies() response):
+        for (Map.Entry<String, List<String>> entry : resHeaders.entrySet()) {
+            String name = entry.getKey();
+            List<String> values = entry.getValue();
+            if (name.equalsIgnoreCase("Set-Cookie")) {
+                for (String value : values) {
+                    parseCookie(value, res);
+                }
+            }
+        }
+    }
+
+    static void parseCookie(@Nullable String value, HttpConnection.Response res) {
+        if (value == null) return;
+        CharacterReader reader = new CharacterReader(value);
+        String cookieName = reader.consumeTo('=').trim();
+        reader.advance();
+        String cookieVal = reader.consumeTo(';').trim();
+        // ignores path, date, domain, validateTLSCertificates et al. full details will be available in cookiestore if required
+        // name not blank, value not null
+        if (!cookieName.isEmpty())
+            res.cookie(cookieName, cookieVal); // if duplicate names, last set will win
+        reader.close();
+    }
+}
+package org.jsoup.internal;
+
+/**
+ jsoup constants used between packages. Do not use as they may change without warning. Users will not be able to see
+ this package when modules are enabled.
+ */
+public final class SharedConstants {
+    public static final String UserDataKey = "/jsoup.userdata";
+    public final static String AttrRangeKey = "jsoup.attrs";
+    public static final String RangeKey = "jsoup.start";
+    public static final String EndRangeKey = "jsoup.end";
+    public static final String XmlnsAttr = "jsoup.xmlns-";
+
+    public static final int DefaultBufferSize = 8 * 1024;
+
+    public static final String[] FormSubmitTags = {
+        "input", "keygen", "object", "select", "textarea"
+    };
+
+    public static final String DummyUri = "https://dummy.example/"; // used as a base URI if none provided, to allow abs url resolution to preserve relative links
+
+    public static final String UseHttpClient = "jsoup.useHttpClient";
+
+    private SharedConstants() {}
+}
+package org.jsoup;
+
+import java.io.IOException;
+
+/**
+ * Signals that a HTTP response returned a mime type that is not supported.
+ */
+public class UnsupportedMimeTypeException extends IOException {
+    private final String mimeType;
+    private final String url;
+
+    public UnsupportedMimeTypeException(String message, String mimeType, String url) {
+        super(message);
+        this.mimeType = mimeType;
+        this.url = url;
+    }
+
+    public String getMimeType() {
+        return mimeType;
+    }
+
+    public String getUrl() {
+        return url;
+    }
+
+    @Override
+    public String toString() {
+        return super.toString() + ". Mimetype=" + mimeType + ", URL="+url;
+    }
+}
+package org.jsoup.helper;
+
+import org.jspecify.annotations.Nullable;
+
+import java.lang.reflect.Constructor;
+import java.net.Authenticator;
+import java.net.PasswordAuthentication;
+
+/**
+ Handles per request Authenticator-based authentication. Loads the class `org.jsoup.helper.RequestAuthHandler` if
+ per-request Authenticators are supported (Java 9+), or installs a system-wide Authenticator that delegates to a request
+ ThreadLocal.
+ */
+class AuthenticationHandler extends Authenticator {
+    static final int MaxAttempts = 3; // max authentication attempts per request. allows for multiple auths (e.g. proxy and server) in one request, but saves otherwise 20 requests if credentials are incorrect.
+    static AuthShim handler;
+
+    static {
+        try {
+            //noinspection unchecked
+            Class<AuthShim> perRequestClass = (Class<AuthShim>) Class.forName("org.jsoup.helper.RequestAuthHandler");
+            Constructor<AuthShim> constructor = perRequestClass.getConstructor();
+            handler = constructor.newInstance();
+        } catch (ClassNotFoundException e) {
+            handler = new GlobalHandler();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Nullable RequestAuthenticator auth;
+    int attemptCount = 0;
+
+    AuthenticationHandler() {}
+
+    AuthenticationHandler(RequestAuthenticator auth) {
+        this.auth = auth;
+    }
+
+    /**
+     Authentication callback, called by HttpURLConnection - either as system-wide default (Java 8) or per HttpURLConnection (Java 9+)
+     * @return credentials, or null if not attempting to auth.
+     */
+    @Nullable @Override public final PasswordAuthentication getPasswordAuthentication() {
+        AuthenticationHandler delegate = handler.get(this);
+        if (delegate == null) return null; // this request has no auth handler
+        delegate.attemptCount++;
+        // if the password returned fails, Java will repeatedly retry the request with a new password auth hit (because
+        // it may be an interactive prompt, and the user could eventually get it right). But in Jsoup's context, the
+        // auth will either be correct or not, so just abandon
+        if (delegate.attemptCount > MaxAttempts)
+            return null; // When using HttpClient, this will manifest as "No credentials provided" IOException; not ideal; would be clearer if we could then detach the authenticator which would bubble the 401, but there's no path for that
+        if (delegate.auth == null)
+            return null; // detached - would have been the Global Authenticator (not a delegate)
+
+        RequestAuthenticator.Context ctx = new RequestAuthenticator.Context(
+            this.getRequestingURL(), this.getRequestorType(), this.getRequestingPrompt());
+        return delegate.auth.authenticate(ctx);
+    }
+
+    interface AuthShim {
+        void enable(RequestAuthenticator auth, Object connOrHttp);
+
+        void remove();
+
+        @Nullable AuthenticationHandler get(AuthenticationHandler helper);
+    }
+
+    /**
+     On Java 8 we install a system-wide Authenticator, which pulls the delegating Auth from a ThreadLocal pool.
+     */
+    static class GlobalHandler implements AuthShim {
+        static ThreadLocal<AuthenticationHandler> authenticators = new ThreadLocal<>();
+        static {
+            Authenticator.setDefault(new AuthenticationHandler());
+        }
+
+        @Override public void enable(RequestAuthenticator auth, Object ignored) {
+            authenticators.set(new AuthenticationHandler(auth));
+        }
+
+        @Override public void remove() {
+            authenticators.remove();
+        }
+
+        @Override public AuthenticationHandler get(AuthenticationHandler helper) {
+            return authenticators.get();
+        }
+    }
+}
+93:    public Connection sslContext(SSLContext sslContext) {
+94:        req.sslContext(sslContext);

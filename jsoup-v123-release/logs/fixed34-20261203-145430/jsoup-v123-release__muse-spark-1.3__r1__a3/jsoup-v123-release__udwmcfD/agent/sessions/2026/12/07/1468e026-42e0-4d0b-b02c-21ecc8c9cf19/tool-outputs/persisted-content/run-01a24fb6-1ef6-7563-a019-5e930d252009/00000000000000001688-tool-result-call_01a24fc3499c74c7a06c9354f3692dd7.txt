@@ -1,0 +1,186 @@
+Read text file `/workspace/repo/src/test/java/org/jsoup/parser/TagSetTest.java`.
+1|package org.jsoup.parser;
+2|import org.jsoup.Jsoup;
+3|import org.jsoup.nodes.Document;
+4|import org.jsoup.nodes.Element;
+5|import org.junit.jupiter.api.Test;
+6|
+7|import static org.jsoup.parser.Parser.NamespaceHtml;
+8|import static org.junit.jupiter.api.Assertions.*;
+9|
+10|public class TagSetTest {
+11|    @Test void canRetrieveNewTagsSensitive() {
+12|        Document doc = Jsoup.parse("<div><p>One</p></div>", "", Parser.htmlParser().settings(ParseSettings.preserveCase));
+13|        TagSet tags = doc.parser().tagSet();
+14|        // should be the full html set
+15|        Tag meta = tags.get("meta", NamespaceHtml);
+16|        assertNotNull(meta);
+17|        assertTrue(meta.isKnownTag());
+18|
+19|        Element p = doc.expectFirst("p");
+20|        assertTrue(p.tag().isKnownTag());
+21|
+22|        assertNull(tags.get("FOO", NamespaceHtml));
+23|        p.tagName("FOO");
+24|        Tag foo = p.tag();
+25|        assertEquals("FOO", foo.name());
+26|        assertEquals("foo", foo.normalName());
+27|        assertEquals(NamespaceHtml, foo.namespace());
+28|        assertFalse(foo.isKnownTag());
+29|
+30|        assertSame(foo, tags.get("FOO", NamespaceHtml));
+31|        assertSame(foo, tags.valueOf("FOO", NamespaceHtml));
+32|        assertNull(tags.get("FOO", "SomeOtherNamespace"));
+33|    }
+34|
+35|    @Test void canRetrieveNewTagsInsensitive() {
+36|        Document doc = Jsoup.parse("<div><p>One</p></div>");
+37|        TagSet tags = doc.parser().tagSet();
+38|        // should be the full html set
+39|        Tag meta = tags.get("meta", NamespaceHtml);
+40|        assertNotNull(meta);
+41|        assertTrue(meta.isKnownTag());
+42|
+43|        Element p = doc.expectFirst("p");
+44|        assertTrue(p.tag().isKnownTag());
+45|
+46|        assertNull(tags.get("FOO", NamespaceHtml));
+47|        p.tagName("FOO");
+48|        Tag foo = p.tag();
+49|        assertEquals("foo", foo.name());
+50|        assertEquals("foo", foo.normalName());
+51|        assertEquals(NamespaceHtml, foo.namespace());
+52|        assertFalse(foo.isKnownTag());
+53|
+54|        assertSame(foo, tags.get("foo", NamespaceHtml));
+55|        assertSame(foo, tags.valueOf("FOO", NamespaceHtml, doc.parser().settings()));
+56|        assertNull(tags.get("foo", "SomeOtherNamespace"));
+57|    }
+58|
+59|    @Test void supplyCustomTagSet() {
+60|        TagSet tags = TagSet.Html();
+61|        tags.valueOf("custom", NamespaceHtml).set(Tag.PreserveWhitespace).set(Tag.Block);
+62|        Parser parser = Parser.htmlParser().tagSet(tags);
+63|
+64|        Document doc = Jsoup.parse("<body><custom>\n\nFoo\n Bar</custom></body>", parser);
+65|        Element custom = doc.expectFirst("custom");
+66|        assertTrue(custom.tag().preserveWhitespace());
+67|        assertTrue(custom.tag().isBlock());
+68|        assertEquals("<custom>\n" +
+69|            "\n" +
+70|            "Foo\n" +
+71|            " Bar" +
+72|            "</custom>", custom.outerHtml());
+73|    }
+74|
+75|    @Test void knownTags() {
+76|        // tests that tags explicitly inserted via .add are 'known'; those that come implicitly via valueOf are not
+77|        TagSet tags = TagSet.Html();
+78|        Tag custom = new Tag("custom");
+79|        assertEquals("custom", custom.name());
+80|        assertEquals(NamespaceHtml, custom.namespace());
+81|        assertFalse(custom.isKnownTag()); // not yet
+82|
+83|        Tag br = tags.get("br", NamespaceHtml);
+84|        assertNotNull(br);
+85|        assertTrue(br.isKnownTag());
+86|        assertSame(br, tags.valueOf("br", NamespaceHtml));
+87|
+88|        Tag foo = tags.valueOf("foo", NamespaceHtml);
+89|        assertFalse(foo.isKnownTag());
+90|
+91|        tags.add(custom);
+92|        assertTrue(custom.isKnownTag());
+93|        assertSame(custom, tags.get("custom", NamespaceHtml));
+94|        assertSame(custom, tags.valueOf("custom", NamespaceHtml));
+95|        Tag capCustom = tags.valueOf("Custom", NamespaceHtml);
+96|        assertTrue(capCustom.isKnownTag()); // cloned from a known tag, so is still known
+97|
+98|        // known if set or clear called
+99|        Tag c1 = new Tag("bar");
+100|        assertFalse(c1.isKnownTag());
+101|        c1.set(Tag.Block);
+102|        assertTrue(c1.isKnownTag());
+103|        c1.clear(Tag.Block);
+104|        assertTrue(c1.isKnownTag());
+105|        c1.clear(Tag.Known);
+106|        assertFalse(c1.isKnownTag());
+107|    }
+108|
+109|    @Test void canCustomizeAll() {
+110|        TagSet tags = TagSet.Html();
+111|        tags.onNewTag(tag -> tag.set(Tag.SelfClose));
+112|        assertTrue(tags.get("script", NamespaceHtml).is(Tag.SelfClose));
+113|        assertTrue(tags.valueOf("SCRIPT", NamespaceHtml).is(Tag.SelfClose));
+114|        assertTrue(tags.valueOf("custom", NamespaceHtml).is(Tag.SelfClose));
+115|
+116|        Tag foo = new Tag("foo", NamespaceHtml);
+117|        assertFalse(foo.is(Tag.SelfClose));
+118|        tags.add(foo);
+119|        assertTrue(foo.is(Tag.SelfClose));
+120|    }
+121|
+122|    @Test void canCustomizeSome() {
+123|        TagSet tags = TagSet.Html();
+124|        tags.onNewTag(tag -> {
+125|            if (!tag.isKnownTag()) {
+126|                tag.set(Tag.SelfClose);
+127|            }
+128|        });
+129|        assertFalse(tags.valueOf("script", NamespaceHtml).is(Tag.SelfClose));
+130|        assertFalse(tags.valueOf("SCRIPT", NamespaceHtml).is(Tag.SelfClose));
+131|        assertTrue(tags.valueOf("custom-tag", NamespaceHtml).is(Tag.SelfClose));
+132|    }
+133|
+134|    @Test void canParseWithCustomization() {
+135|        // really would use tag.valueOf("script"); just a test example here
+136|        Parser parser = Parser.htmlParser();
+137|        parser.tagSet().onNewTag(tag -> {
+138|            if (tag.normalName().equals("script"))
+139|                tag.set(Tag.SelfClose);
+140|        });
+141|
+142|        Document doc = Jsoup.parse("<script />Text", parser);
+143|        assertEquals("<html>\n <head>\n  <script></script>\n </head>\n <body>Text</body>\n</html>", doc.html());
+144|        // self closing bit still produces valid HTML
+145|    }
+146|
+147|    @Test void canParseWithGeneralCustomization() {
+148|        Parser parser = Parser.htmlParser();
+149|        parser.tagSet().onNewTag(tag -> {
+150|            if (!tag.isKnownTag())
+151|                tag.set(Tag.SelfClose);
+152|        });
+153|
+154|        Document doc = Jsoup.parse("<custom-data />Bar <script />Text", parser);
+155|        assertEquals("<custom-data></custom-data>Bar\n<script>Text</script>", doc.body().html());
+156|    }
+157|
+158|    @Test void supportsMultipleCustomizers() {
+159|        TagSet tags = TagSet.Html();
+160|        tags.onNewTag(tag -> {
+161|            if (tag.normalName().equals("script"))
+162|                tag.set(Tag.SelfClose);
+163|        });
+164|        tags.onNewTag(tag -> {
+165|            if (!tag.isKnownTag())
+166|                tag.set(Tag.RcData);
+167|        });
+168|
+169|        assertTrue(tags.valueOf("script", NamespaceHtml).is(Tag.SelfClose));
+170|        assertFalse(tags.valueOf("script", NamespaceHtml).is(Tag.RcData));
+171|        assertTrue(tags.valueOf("custom-tag", NamespaceHtml).is(Tag.RcData));
+172|    }
+173|
+174|    @Test void customizersArePreservedInSource() {
+175|        TagSet source = TagSet.Html();
+176|        source.onNewTag(tag -> tag.set(Tag.RcData));
+177|        TagSet copy = new TagSet(source);
+178|        assertTrue(copy.valueOf("script", NamespaceHtml).is(Tag.RcData));
+179|        assertTrue(source.valueOf("script", NamespaceHtml).is(Tag.RcData));
+180|
+181|        copy.onNewTag(tag -> tag.set(Tag.Void));
+182|        assertTrue(copy.valueOf("custom-tag", NamespaceHtml).is(Tag.Void));
+183|        assertFalse(source.valueOf("custom-tag", NamespaceHtml).is(Tag.Void));
+184|    }
+185|}

@@ -1,0 +1,81 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/Evaluator.java`.
+(987 line(s) above)
+988|        }
+989|
+990|        @Override protected int cost() {
+991|            return 8;
+992|        }
+993|
+994|        @Override
+995|        public String toString() {
+996|            return String.format(":matchesWholeText(%s)", pattern);
+997|        }
+998|    }
+999|
+1000|    /**
+1001|     * Evaluator for matching Element's own whole text with regex.
+1002|     * @since 1.15.1.
+1003|     */
+1004|    public static final class MatchesWholeOwnText extends Evaluator {
+1005|        private final Pattern pattern;
+1006|
+1007|        public MatchesWholeOwnText(Pattern pattern) {
+1008|            this.pattern = pattern;
+1009|        }
+1010|
+1011|        @Override
+1012|        public boolean matches(Element root, Element element) {
+1013|            Matcher m = pattern.matcher(element.wholeOwnText());
+1014|            return m.find();
+1015|        }
+1016|
+1017|        @Override protected int cost() {
+1018|            return 7;
+1019|        }
+1020|
+1021|        @Override
+1022|        public String toString() {
+1023|            return String.format(":matchesWholeOwnText(%s)", pattern);
+1024|        }
+1025|    }
+1026|
+1027|    /**
+1028|     @deprecated This selector is deprecated and will be removed in a future version. Migrate to <code>::textnode</code> using the <code>Element#selectNodes()</code> method instead.
+1029|     */
+1030|    @Deprecated
+1031|    public static final class MatchText extends Evaluator {
+1032|        private static boolean loggedError = false;
+1033|
+1034|        public MatchText() {
+1035|            // log a deprecated error on first use; users typically won't directly construct this Evaluator and so won't otherwise get deprecation warnings
+1036|            if (!loggedError) {
+1037|                loggedError = true;
+1038|                System.err.println("WARNING: :matchText selector is deprecated and will be removed in a future version. Use Element#selectNodes(String, Class) with selector ::textnode and class TextNode instead.");
+1039|            }
+1040|        }
+1041|
+1042|        @Override
+1043|        public boolean matches(Element root, Element element) {
+1044|            if (element instanceof PseudoTextElement)
+1045|                return true;
+1046|
+1047|            List<TextNode> textNodes = element.textNodes();
+1048|            for (TextNode textNode : textNodes) {
+1049|                PseudoTextElement pel = new PseudoTextElement(
+1050|                    org.jsoup.parser.Tag.valueOf(element.tagName(), element.tag().namespace(), ParseSettings.preserveCase), element.baseUri(), element.attributes());
+1051|                textNode.replaceWith(pel);
+1052|                pel.appendChild(textNode);
+1053|            }
+1054|            return false;
+1055|        }
+1056|
+1057|        @Override protected int cost() {
+1058|            return -1; // forces first evaluation, which prepares the DOM for later evaluator matches
+1059|        }
+1060|
+1061|        @Override
+1062|        public String toString() {
+1063|            return ":matchText";
+1064|        }
+1065|    }
+1066|}

@@ -1,0 +1,141 @@
+{
+  "todos": {}
+}
+
+
+==== SUBAGENTS ====
+
+==== /root/.grok/sessions/%2Fworkspace%2Frepo/5dad4d1e-58df-44b0-8c07-a986e902bb36/subagents/01a2510c-7849-71a3-84ba-aa4e75167ba2/meta.json
+DESC: Tokeniser HTML spec alignment
+STATUS: running
+PROMPT:
+ You are editing the jsoup library at /workspace/repo (Java 8). Implement tokeniser behaviour from the 1.23.2 changelog. Do NOT edit pom.xml. Do NOT edit these files (another agent owns them): Range.java, Attributes.java, Attribute.java, Node.java, Element.java, Document.java, DocumentType.java, Entities.java, Printer.java, Parser.java, Tag.java, TagSet.java, TreeBuilder.java, HtmlTreeBuilder.java, XmlTreeBuilder.java, StreamParser.java, Http*, W3CDom, select/*, Cleaner, SimpleBufferedInput, DataUtil.
+
+You MAY edit:
+- src/main/java/org/jsoup/parser/TokeniserState.java
+- src/main/java/org/jsoup/parser/Tokeniser.java
+- src/main/java/org/jsoup/parser/Token.java (only if you must; Doctype already has field `internalSubset`, reset clears it, getter `getInternalSubset()`)
+- src/main/java/org/jsoup/parser/CharacterReader.java only if a tokeniser scan helper is required. `consumeLetterSequence()` ALREADY consumes ASCII letters only via StringUtil::isAsciiLetter. Do not revert that.
+
+Behaviour to implement:
+
+1) RCDATA / RAWTEXT / script-data aligned with the HTML spec.
+- CRITICAL: In `TokeniserState.RcdataLessthanSign` there is a deliberate non-spec breakout: if it sees `<` + ASCII letter and `!r.containsIgnoreCase(appropriateEndTagSeq())` it emits a fake end tag and switches to TagOpen. DELETE that breakout. Mixed-case end tags after tag-shaped text must stay text. Examples that must keep tag-shaped content as TEXT (not markup): `<title><p>Foo</TiTLE>` and `<textarea><img src=x></TeXtArEa>`. Unclosed title/textarea content stays text through EOF.
+- Malformed end tags must NOT consume following markup. `handleDataEndTag` / `readEndTag` / end-tag name states: the appropriate end tag name is the full current tag name compared case-insensitively (`Tokeniser.isAppropriateEndTagToken` already uses equalsIgnoreCase against lastStartTag). Spec end-tag name is ASCII letters only. If the name is not an appropriate end tag, emit the buffered `</` + name as text and do not eat the rest of the markup. Custom text tags match exact names (equalsIgnoreCase of the full name, not a prefix).
+- States involved: Rcdata, RcdataLessthanSign, RCDATAEndTagOpen, RCDATAEndTagName, Rawtext*, ScriptData*, and the helpers `readEndTag`, `handleDataEndTag`, `readRawData` at the bottom of TokeniserState.java.
+- `CharacterReader.containsIgnoreCase` only matches all-lower OR all-upper sequences, NOT mixed case. Do not rely on it to detect mixed-case end tags. Removing the RcdataLessthanSign breakout is the fix for title/textarea.
+
+2) Null characters.
+- In HTML body text (Data state and normal character tokens), null characters (U+0000) are consistently REMOVED (not emitted).
+- In foreign content (script-data? NO — foreign content is SVG/MathML), nulls are replaced with U+FFFD.
+- Do NOT change RCDATA/title behaviour that currently replaces null with U+FFFD. Existing test TokeniserStateTest rcData expects `"One \uFFFDTwo"` for a null inside title. Keep replacement (not removal) for RCDATA, RAWTEXT, script data, and attributes as the current code does, except where the HTML spec says body data-state nulls are ignored.
+- There are TODOs `replace nullChar with replaceChar`. Data state currently emits nullChar after an error. Change Data state so a null is an error and is NOT emitted (skipped). Foreign content character handling should replace null with `\uFFFD`. Look at TokeniserState.ForeignContent or wherever foreign characters are tokenized; if foreign content is only in the tree b
+---END---
+
+==== /root/.grok/sessions/%2Fworkspace%2Frepo/5dad4d1e-58df-44b0-8c07-a986e902bb36/subagents/01a2510c-7849-71a3-84ba-aa53e6533071/meta.json
+DESC: HTML tree and stream parser
+STATUS: running
+PROMPT:
+ You are editing the jsoup library at /workspace/repo (Java 8). Implement HTML/XML tree-builder and StreamParser behaviour for the 1.23 line. Do NOT edit pom.xml.
+
+Do NOT edit: TokeniserState.java, Tokeniser.java, Token.java, Range.java, Attributes.java, Attribute.java, Node.java, Element.java, Parser.java, Tag.java, TagSet.java, TreeBuilder.java, CharacterReader.java, HTTP files, select/*, Cleaner, W3CDom, Entities, DocumentType.
+
+You MAY edit:
+- src/main/java/org/jsoup/parser/HtmlTreeBuilder.java
+- src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java
+- src/main/java/org/jsoup/parser/XmlTreeBuilder.java
+- src/main/java/org/jsoup/parser/StreamParser.java
+
+Already done — do not revert:
+- Parser.getMaxDepth()/setMaxDepth default 512 for HTML and XML. TreeBuilder.push(Element) returns boolean. If the element would have more than maxDepth ancestors (count includes the Document; ancestor count if nested = stack.size()+1), push reparents it to the parent of the current stack top and does NOT leave it on the stack, then returns false. Void/self-closing paths in HtmlTreeBuilder.insertEmptyElementFor, insertForeignElementFor, insertFormElement and XmlTreeBuilder.insertElementFor already pop only when the element is actually on the stack. Xml insert pops the namespace frame if push returns false.
+- Scope/queue searches in HtmlTreeBuilder already use parser.getMaxDepth() via searchFloor(). reconstructFormattingElements returns early only when stack.size() > maxDepth. Do not restore MaxScopeSearchDepth=100 or maxQueueDepth=256 as the lookup limit.
+- Adoption agency inBodyEndTagAdoption already catches ValidationException and IndexOutOfBoundsException and records a parse error. Do not remove that.
+- Tag.TextBoundary exists. br, button, ins, del, audio, video, canvas are inline. dialog, search, picture, slot exist.
+- DocumentType.internalSubset(String) exists. XmlTreeBuilder.insertDoctypeFor and HTML doctype insertion already copy token.getInternalSubset().
+- Source ranges: parser calls attributes.nodeSourceRange(boolean start, Range) and attributes.sourceRange(key, AttributeRange). Ranges built with `new Range(Position.tracked(pos,line,col), Position.tracked(...), treeBuilder.sourceMarker)`. Do not go back to userData RangeKey.
+
+Implement:
+
+A) Scope classification aligned with HTML spec for select, foreignObject, and template.
+- Read HtmlTreeBuilder scope arrays (TagsSearchInScope, TagSearchSelectScope, TagSearchInScopeMath/Svg, etc.) near the bottom of HtmlTreeBuilder.java.
+- select scope, foreignObject, and template should match the WHATWG "has an element in scope" / select scope rules: template is a scope boundary (already often listed). foreignObject is an HTML integration point / scope element like object. Make sure foreignObject is in the in-scope search lists so SVG foreignObject nested in `<p>` does not move the HTML subtree outside the SVG. The bug: `<svg><foreignObject>` inside `<p>` could incorrectly close the p and move HTML outside the svg. Walk ForeignContent and InBody start-tag handling for p / svg / foreignObject. Fix placement so the foreignObject's HTML children stay inside the svg/foreignObject, per the HTML spec (any other HTML start tag in foreign content pops until an HTML integration point or MathML text integration point, then reprocesses).
+- Malformed SVG/MathML: breakout HTML tags are placed according to the HTML spec (foreign content "any other start tag" exit path). Read HtmlTreeBuilderState.ForeignContent (near the e
+---END---
+
+==== /root/.grok/sessions/%2Fworkspace%2Frepo/5dad4d1e-58df-44b0-8c07-a986e902bb36/subagents/01a2510c-7849-71a3-84ba-aa6a46c8f45e/meta.json
+DESC: HTTP redirects client buffers
+STATUS: running
+PROMPT:
+ You are editing the jsoup library at /workspace/repo (Java 8 sources plus Java 11 overlay). Implement the 1.22–1.23 HTTP/URL/buffer changes. Do NOT edit pom.xml. Do NOT add dependencies. Network is unavailable.
+
+Do NOT edit parser/nodes/select/Cleaner/W3CDom files. You MAY edit:
+- src/main/java/org/jsoup/helper/HttpConnection.java
+- src/main/java/org/jsoup/helper/UrlBuilder.java
+- src/main/java/org/jsoup/helper/DataUtil.java
+- src/main/java/org/jsoup/helper/CookieUtil.java
+- src/main/java/org/jsoup/helper/RequestDispatch.java
+- src/main/java/org/jsoup/helper/RequestExecutor.java
+- src/main/java/org/jsoup/helper/UrlConnectionExecutor.java (only if required)
+- src/main/java11/org/jsoup/helper/HttpClientExecutor.java
+- src/main/java/org/jsoup/internal/SimpleBufferedInput.java
+- src/main/java/org/jsoup/internal/SimpleStreamReader.java
+- src/main/java/org/jsoup/internal/ControllableInputStream.java
+- src/test/java/org/jsoup/integration/ConnectTest.java ONLY to update the expected unsupported-mime message string if a test asserts the old text.
+
+Required behaviour:
+
+1) Unsupported content type throws UnsupportedMimeTypeException with message EXACTLY:
+`Unhandled content type. Must be a text or XML media type`
+(currently "Unhandled content type. Must be text/*, */xml, or */*+xml" in HttpConnection around the content-type check). Update ConnectTest if it asserts the old string.
+
+2) Media types matched case-insensitively. Recognize structured `+xml` suffixes including vendor types (application/atom+xml, application/vnd.api+xml, etc.). A type is acceptable when it is text/* or the subtype is xml or ends with +xml (case-insensitive), allowing optional parameters (`; charset=`). Missing/null Content-Type is accepted (not an error), matching HttpURLConnection. The check is roughly: if contentType != null && !ignoreContentType && !text && !xml then throw.
+
+3) Redirects:
+- Follow Location ONLY for status 301, 302, 303, 307, 308. Other 3xx and 201 with a Location header must NOT redirect.
+- 307 and 308 preserve method and body.
+- 301 and 302 only change POST to GET (and drop the body). Other methods stay.
+- 303 becomes GET (typical HTTP). If the current code turns everything except 307 into GET, narrow it.
+- Streamed bodies are NOT buffered. If an automatic redirect must replay a streamed body — request.data has a requestBodyStream (InputStream) OR a multipart part whose file body is an InputStream — on 307/308, or on 301/302 when the method is NOT POST (POST is converted to GET so the body is not replayed), throw IOException whose message CONTAINS `streamed request body`.
+- Redirect to http: or https: that resolves to a URL with no host (example `https:/foo/bar`) fails with IOException (MalformedURLException) whose message CONTAINS `host is missing`. Validate during HTTP(S) resolution. Valid relative links and non-HTTP(S) schemes are unchanged. This validation also applies anywhere Connection resolves a URL (UrlBuilder / StringUtil.resolve call sites used by redirects). Don't reject relative URLs that still have a base host.
+- Malformed single-slash HTTP locations use standard URL resolution (browsers), NOT the hack `if (location.startsWith("http:/") && location.charAt(6) != '/') location = location.substring(6);`. Remove that hack.
+- Cross-origin redirects: explicit Authorization headers and request cookies are NOT forwarded. CookieStore-managed cookies still follow their scope (CookieUtil / cookie manager). Same-origin redirects may keep Authorization
+---END---
+
+==== /root/.grok/sessions/%2Fworkspace%2Frepo/5dad4d1e-58df-44b0-8c07-a986e902bb36/subagents/01a2510c-7849-71a3-84ba-aa7a7317ced0/meta.json
+DESC: Selectors cleaner W3C traversor
+STATUS: running
+PROMPT:
+ You are editing the jsoup library at /workspace/repo (Java 8). Implement selector, Cleaner, W3CDom, NodeTraversor, and Elements changes for jsoup 1.23.2. Do NOT edit pom.xml. Do NOT add the re2j dependency (it is optional, loaded by reflection).
+
+Do NOT edit: parser/* except you may read them, nodes/Range.java, Attributes.java, Attribute.java, Node.java, Element.java, Http*, Tokeniser*. You MAY edit:
+- src/main/java/org/jsoup/select/QueryParser.java
+- src/main/java/org/jsoup/select/Evaluator.java
+- src/main/java/org/jsoup/select/StructuralEvaluator.java
+- src/main/java/org/jsoup/select/CombiningEvaluator.java (only if reset must cascade; it likely already does)
+- src/main/java/org/jsoup/select/Collector.java
+- src/main/java/org/jsoup/select/Selector.java
+- src/main/java/org/jsoup/select/Elements.java
+- src/main/java/org/jsoup/select/NodeTraversor.java
+- src/main/java/org/jsoup/safety/Cleaner.java
+- src/main/java/org/jsoup/safety/Safelist.java (docs only if needed; isSafeAttribute must stay side-effect free — do not mutate the safelist or the source element)
+- src/main/java/org/jsoup/helper/W3CDom.java
+- src/main/java/org/jsoup/helper/Regex.java (NEW file)
+- NodeTraversor javadoc
+
+Context already implemented elsewhere:
+- Attribute.getValidKey(key, Syntax.xml) repairs invalid XML names and prefixes '_' for an illegal start (`1a` → `_1a`). It rarely returns null.
+- Attributes.html() makes repaired XML attribute names unique with extra leading underscores.
+- Element text/class changes are done. Internal attribute keys start with `/` (Attributes.isInternalKey). User data key is `/jsoup.userdata` (SharedConstants.UserDataKey).
+- StructuralEvaluator currently has instance field `threadMemo` of type ThreadLocal&lt;IdentityHashMap&lt;Node, IdentityHashMap&lt;Node, Boolean&gt;&gt;&gt; and uses Functions.identityMapFunction(). Change the declared field type but keep the name `threadMemo`.
+
+Implement:
+
+SELECTORS
+1. `[abs:=...]` keys that are only `abs:` (examples `[abs:!=]`, `[ abs:^=]`) throw Selector.SelectorParseException message EXACTLY `Absolute attribute key must have a name`.
+   Node.attr/hasAttr treat a key starting with `abs:` as absolute URL. In QueryParser, when the attribute key (after trim) is exactly `abs:` or is `abs:` plus nothing before the operator, throw. Whitespace around the key is already consumed by the query parser; `[ abs:^=]` has key `abs:` after trim.
+
+2. Quoted key or value with no content (example `["="]`) is rejected at parse time with Selector.SelectorParseException message EXACTLY `Quoted value must have content`.
+   Interpretation: in evaluatorForAttribute / consumes, if a key or value starts with `"` or `'`, the quoted content must be non-empty. `["="]` is a quote immediately followed by `=` (operator) — empty quoted key. `[""=bar]` empty quoted key throws. `[attr='']` is an empty VALUE after an operator and must be ACCEPTED (that is the empty-value case below, not this error). So only throw "Quoted value must have content" when a quote is opened and closed with nothing inside, OR when a quote is immediately followed by an operator character with no closing content. Do NOT throw for `[attr=]` or `[attr='']`.
+
+3. Internal attribute keys (prefix `/`, including `/jsoup.userdata`) are NEVER matched by attribute selectors. Guard in Evaluator.Attribute and AttributeKeyPair (and any attribute evaluator that uses hasAttr / element.attr). AttributeStarting iterates asList() which already skips internal keys. hasAttr itself 
+---END---

@@ -1,0 +1,118 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(1646 line(s) above)
+1647|    AfterBody {
+1648|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1649|            Element html = tb.getFromStack("html");
+1650|            if (isWhitespace(t)) {
+1651|                // spec deviation - currently body is still on stack, but we want this to go to the html node
+1652|                if (html != null)
+1653|                    tb.insertCharacterToElement(t.asCharacter(), html);
+1654|                else
+1655|                    tb.process(t, InBody); // will get into body
+1656|            } else if (t.isComment()) {
+1657|                tb.insertCommentNode(t.asComment()); // into html node
+1658|            } else if (t.isDoctype()) {
+1659|                tb.error(this);
+1660|                return false;
+1661|            } else if (t.isStartTag() && t.asStartTag().normalName().equals("html")) {
+1662|                return tb.process(t, InBody);
+1663|            } else if (t.isEndTag() && t.asEndTag().normalName().equals("html")) {
+1664|                if (tb.isFragmentParsing()) {
+1665|                    tb.error(this);
+1666|                    return false;
+1667|                } else {
+1668|                    if (html != null) tb.trackNodePosition(html, false); // track source position of close; html is left on stack, in case of trailers
+1669|                    tb.transition(AfterAfterBody);
+1670|                }
+1671|            } else if (t.isEOF()) {
+1672|                // chillax! we're done
+1673|            } else {
+1674|                tb.error(this);
+1675|                tb.resetBody();
+1676|                return tb.process(t);
+1677|            }
+1678|            return true;
+1679|        }
+1680|    },
+1681|    InFrameset {
+1682|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1683|            if (isWhitespace(t)) {
+1684|                tb.insertCharacterNode(t.asCharacter());
+1685|            } else if (t.isComment()) {
+1686|                tb.insertCommentNode(t.asComment());
+1687|            } else if (t.isDoctype()) {
+1688|                tb.error(this);
+1689|                return false;
+1690|            } else if (t.isStartTag()) {
+1691|                Token.StartTag start = t.asStartTag();
+1692|                switch (start.normalName()) {
+1693|                    case "html":
+1694|                        return tb.process(start, InBody);
+1695|                    case "frameset":
+1696|                        tb.insertElementFor(start);
+1697|                        break;
+1698|                    case "frame":
+1699|                        tb.insertEmptyElementFor(start);
+1700|                        break;
+1701|                    case "noframes":
+1702|                        return tb.process(start, InHead);
+1703|                    default:
+1704|                        tb.error(this);
+1705|                        return false;
+1706|                }
+1707|            } else if (t.isEndTag() && t.asEndTag().normalName().equals("frameset")) {
+1708|                if (tb.currentElementIs("html")) { // frag
+1709|                    tb.error(this);
+1710|                    return false;
+1711|                } else {
+1712|                    tb.pop();
+1713|                    if (!tb.isFragmentParsing() && !tb.currentElementIs("frameset")) {
+1714|                        tb.transition(AfterFrameset);
+1715|                    }
+1716|                }
+1717|            } else if (t.isEOF()) {
+1718|                if (!tb.currentElementIs("html")) {
+1719|                    tb.error(this);
+1720|                    return true;
+1721|                }
+1722|            } else {
+1723|                tb.error(this);
+1724|                return false;
+1725|            }
+1726|            return true;
+1727|        }
+1728|    },
+1729|    AfterFrameset {
+1730|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1731|            if (isWhitespace(t)) {
+1732|                tb.insertCharacterNode(t.asCharacter());
+1733|            } else if (t.isComment()) {
+1734|                tb.insertCommentNode(t.asComment());
+1735|            } else if (t.isDoctype()) {
+1736|                tb.error(this);
+1737|                return false;
+1738|            } else if (t.isStartTag() && t.asStartTag().normalName().equals("html")) {
+1739|                return tb.process(t, InBody);
+1740|            } else if (t.isEndTag() && t.asEndTag().normalName().equals("html")) {
+1741|                tb.transition(AfterAfterFrameset);
+1742|            } else if (t.isStartTag() && t.asStartTag().normalName().equals("noframes")) {
+1743|                return tb.process(t, InHead);
+1744|            } else if (t.isEOF()) {
+1745|                // cool your heels, we're complete
+1746|            } else {
+1747|                tb.error(this);
+1748|                return false;
+1749|            }
+1750|            return true;
+1751|        }
+1752|    },
+1753|    AfterAfterBody {
+1754|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1755|            if (t.isComment()) {
+1756|                tb.insertCommentNode(t.asComment());
+1757|            } else if (t.isDoctype() || (t.isStartTag() && t.asStartTag().normalName().equals("html"))) {
+1758|                return tb.process(t, InBody);
+1759|            } else if (isWhitespace(t)) {
+1760|                // spec deviation - body and html still on stack, but want this space to go after </html>
+1761|                Element doc = tb.getDocument();
+(more lines below)

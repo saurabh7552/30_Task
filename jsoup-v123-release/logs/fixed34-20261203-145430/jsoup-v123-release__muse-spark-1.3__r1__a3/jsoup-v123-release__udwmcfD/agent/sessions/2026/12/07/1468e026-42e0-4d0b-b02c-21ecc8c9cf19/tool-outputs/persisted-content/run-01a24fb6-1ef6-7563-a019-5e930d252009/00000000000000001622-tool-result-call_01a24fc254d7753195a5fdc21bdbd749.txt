@@ -1,0 +1,241 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Printer.java`.
+1|package org.jsoup.nodes;
+2|
+3|import org.jsoup.internal.QuietAppendable;
+4|import org.jsoup.internal.StringUtil;
+5|import org.jsoup.nodes.Document.OutputSettings;
+6|import org.jsoup.parser.Tag;
+7|import org.jsoup.select.NodeVisitor;
+8|import org.jspecify.annotations.Nullable;
+9|
+10|/** Base Printer */
+11|class Printer implements NodeVisitor {
+12|    final Node root;
+13|    final QuietAppendable accum;
+14|    final OutputSettings settings;
+15|
+16|    Printer(Node root, QuietAppendable accum, OutputSettings settings) {
+17|        this.root = root;
+18|        this.accum = accum;
+19|        this.settings = settings;
+20|    }
+21|
+22|    void addHead(Element el, int depth) {
+23|        el.outerHtmlHead(accum, settings);
+24|    }
+25|
+26|    void addTail(Element el, int depth) {
+27|        el.outerHtmlTail(accum, settings);
+28|    }
+29|
+30|    void addText(TextNode textNode, int textOptions, int depth) {
+31|        int options = Entities.ForText | textOptions;
+32|        Entities.escape(accum, textNode.coreValue(), settings, options);
+33|    }
+34|
+35|    void addNode(LeafNode node, int depth) {
+36|        node.outerHtmlHead(accum, settings);
+37|    }
+38|
+39|    void indent(int depth) {
+40|        accum.append('\n').append(StringUtil.padding(depth * settings.indentAmount(), settings.maxPaddingWidth()));
+41|    }
+42|
+43|    @Override
+44|    public void head(Node node, int depth) {
+45|        if (node.getClass() == TextNode.class)  addText((TextNode) node, 0, depth); // Excludes CData; falls to addNode
+46|        else if (node instanceof Element)       addHead((Element) node, depth);
+47|        else                                    addNode((LeafNode) node, depth);
+48|    }
+49|
+50|    @Override
+51|    public void tail(Node node, int depth) {
+52|        if (node instanceof Element) { // otherwise a LeafNode
+53|            addTail((Element) node, depth);
+54|        }
+55|    }
+56|
+57|    /** Pretty Printer */
+58|    static class Pretty extends Printer {
+59|        boolean preserveWhitespace = false;
+60|
+61|        Pretty(Node root, QuietAppendable accum, OutputSettings settings) {
+62|            super(root, accum, settings);
+63|
+64|            // check if there is a pre on stack
+65|            for (Node node = root; node != null; node = node.parentNode()) {
+66|                if (tagIs(Tag.PreserveWhitespace, node)) {
+67|                    preserveWhitespace = true;
+68|                    break;
+69|                }
+70|            }
+71|        }
+72|
+73|        @Override
+74|        void addHead(Element el, int depth) {
+75|            if (shouldIndent(el))
+76|                indent(depth);
+77|            super.addHead(el, depth);
+78|            if (tagIs(Tag.PreserveWhitespace, el)) preserveWhitespace = true;
+79|        }
+80|
+81|        @Override
+82|        void addTail(Element el, int depth) {
+83|            if (shouldIndent(nextNonBlank(el.firstChild()))) {
+84|                indent(depth);
+85|            }
+86|            super.addTail(el, depth);
+87|
+88|            // clear the preserveWhitespace if this element is not, and there are none on the stack above
+89|            if (preserveWhitespace && el.tag.is(Tag.PreserveWhitespace)) {
+90|                for (Element parent = el.parent(); parent != null; parent = parent.parent()) {
+91|                    if (parent.tag().preserveWhitespace()) return; // keep
+92|                }
+93|                preserveWhitespace = false;
+94|            }
+95|        }
+96|
+97|        @Override
+98|        void addNode(LeafNode node, int depth) {
+99|            if (shouldIndent(node))
+100|                indent(depth);
+101|            super.addNode(node, depth);
+102|        }
+103|
+104|        @Override
+105|        void addText(TextNode node, int textOptions, int depth) {
+106|            if (!preserveWhitespace) {
+107|                textOptions |= Entities.Normalise;
+108|                textOptions = textTrim(node, textOptions);
+109|
+110|                if (!node.isBlank() && isBlockEl(node.parentNode) && shouldIndent(node))
+111|                    indent(depth);
+112|            }
+113|
+114|            super.addText(node, textOptions, depth);
+115|        }
+116|
+117|        int textTrim(TextNode node, int options) {
+118|            if (!isBlockEl(node.parentNode)) return options; // don't trim inline, whitespace significant
+119|            Node prev = node.previousSibling();
+120|            Node next = node.nextSibling();
+121|
+122|            // if previous is not an inline element
+123|            if (!(prev instanceof Element && !isBlockEl(prev))) {
+124|                // if there is no previous sib; or not a text node and should be indented
+125|                if (prev == null || !(prev instanceof TextNode) && shouldIndent(prev))
+126|                    options |= Entities.TrimLeading;
+127|            }
+128|
+129|            if (next == null || !(next instanceof TextNode) && shouldIndent(next)) {
+130|                options |= Entities.TrimTrailing;
+131|            } else { // trim trailing whitespace if the next non-empty TextNode has leading whitespace
+132|                next = nextNonBlank(next);
+133|                if (next instanceof TextNode && StringUtil.isWhitespace(next.nodeValue().codePointAt(0)))
+134|                    options |= Entities.TrimTrailing;
+135|            }
+136|
+137|            return options;
+138|        }
+139|
+140|        boolean shouldIndent(@Nullable Node node) {
+141|            if (node == null || node == root || preserveWhitespace || isBlankText(node))
+142|                return false;
+143|            if (isBlockEl(node))
+144|                return true;
+145|
+146|            Node prevSib = previousNonblank(node);
+147|            if (isBlockEl(prevSib)) return true;
+148|
+149|            Element parent = node.parentNode;
+150|            if (!isBlockEl(parent) || parent.tag().is(Tag.InlineContainer) || !hasNonTextNodes(parent))
+151|                return false;
+152|
+153|            return prevSib == null ||
+154|                (!(prevSib instanceof TextNode) &&
+155|                    (isBlockEl(prevSib) || !(prevSib instanceof Element)));
+156|        }
+157|
+158|        boolean isBlockEl(@Nullable Node node) {
+159|            if (node == null) return false;
+160|            if (node instanceof Element) {
+161|                Element el = (Element) node;
+162|                return el.isBlock() ||
+163|                    (!el.tag.isKnownTag() && (el.parentNode instanceof Document || hasChildBlocks(el)));
+164|            }
+165|
+166|            return false;
+167|        }
+168|
+169|        /**
+170|         Returns true if any of the Element's child nodes should indent. Checks the last 5 nodes only (to minimize
+171|         scans).
+172|         */
+173|        static boolean hasChildBlocks(Element el) {
+174|            Element child = el.firstElementChild();
+175|            for (int i = 0; i < maxScan && child != null; i++) {
+176|                if (child.isBlock() || !child.tag.isKnownTag()) return true;
+177|                child = child.nextElementSibling();
+178|            }
+179|            return false;
+180|        }
+181|        static private final int maxScan = 5;
+182|
+183|        static boolean hasNonTextNodes(Element el) {
+184|            Node child = el.firstChild();
+185|            for (int i = 0; i < maxScan && child != null; i++) {
+186|                if (!(child instanceof TextNode)) return true;
+187|                child = child.nextSibling();
+188|            }
+189|            return false;
+190|        }
+191|
+192|        static @Nullable Node previousNonblank(Node node) {
+193|            Node prev = node.previousSibling();
+194|            while (isBlankText(prev)) prev = prev.previousSibling();
+195|            return prev;
+196|        }
+197|
+198|        static @Nullable Node nextNonBlank(@Nullable Node node) {
+199|            while (isBlankText(node)) node = node.nextSibling();
+200|            return node;
+201|        }
+202|
+203|        static boolean isBlankText(@Nullable Node node) {
+204|            return node instanceof TextNode && ((TextNode) node).isBlank();
+205|        }
+206|
+207|        static boolean tagIs(int option, @Nullable Node node) {
+208|            return node instanceof Element && ((Element) node).tag.is(option);
+209|        }
+210|    }
+211|
+212|    /** Outline Printer */
+213|    static class Outline extends Pretty {
+214|        Outline(Node root, QuietAppendable accum, OutputSettings settings) {
+215|            super(root, accum, settings);
+216|        }
+217|
+218|        @Override
+219|        boolean isBlockEl(@Nullable Node node) {
+220|            return node != null;
+221|        }
+222|
+223|        @Override
+224|        boolean shouldIndent(@Nullable Node node) {
+225|            if (node == null || node == root || preserveWhitespace || isBlankText(node))
+226|                return false;
+227|            if (node instanceof TextNode) {
+228|                return node.previousSibling() != null || node.nextSibling() != null;
+229|            }
+230|            return true;
+231|        }
+232|    }
+233|
+234|    static Printer printerFor(Node root, QuietAppendable accum) {
+235|        OutputSettings settings = NodeUtils.outputSettings(root);
+236|        if (settings.outline())     return new Printer.Outline(root, accum, settings);
+237|        if (settings.prettyPrint()) return new Printer.Pretty(root, accum, settings);
+238|        return new Printer(root, accum, settings);
+239|    }
+240|}

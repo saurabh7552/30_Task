@@ -1,0 +1,78 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java`.
+(439 line(s) above)
+440|    }
+441|
+442|    ArrayList<Element> getStack() {
+443|        return stack;
+444|    }
+445|
+446|    boolean onStack(Element el) {
+447|        return onStack(stack, el);
+448|    }
+449|
+450|    /** Checks if there is an HTML element with the given name on the stack. */
+451|    boolean onStack(String elName) {
+452|        return getFromStack(elName) != null;
+453|    }
+454|
+455|    private static final int maxQueueDepth = 256; // an arbitrary tension point between real HTML and crafted pain
+456|    private static boolean onStack(ArrayList<Element> queue, Element element) {
+457|        final int bottom = queue.size() - 1;
+458|        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
+459|        for (int pos = bottom; pos >= upper; pos--) {
+460|            Element next = queue.get(pos);
+461|            if (next == element) {
+462|                return true;
+463|            }
+464|        }
+465|        return false;
+466|    }
+467|
+468|    /** Gets the nearest (lowest) HTML element with the given name from the stack. */
+469|    @Nullable
+470|    Element getFromStack(String elName) {
+471|        final int bottom = stack.size() - 1;
+472|        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
+473|        for (int pos = bottom; pos >= upper; pos--) {
+474|            Element next = stack.get(pos);
+475|            if (next.elementIs(elName, NamespaceHtml)) {
+476|                return next;
+477|            }
+478|        }
+479|        return null;
+480|    }
+481|
+482|    boolean removeFromStack(Element el) {
+483|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+484|            Element next = stack.get(pos);
+485|            if (next == el) {
+486|                stack.remove(pos);
+487|                onNodeClosed(el);
+488|                return true;
+489|            }
+490|        }
+491|        return false;
+492|    }
+493|
+494|    /** Pops the stack until the given HTML element is removed. */
+495|    @Nullable
+496|    Element popStackToClose(String elName) {
+497|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+498|            Element el = pop();
+499|            if (el.elementIs(elName, NamespaceHtml)) {
+500|                return el;
+501|            }
+502|        }
+503|        return null;
+504|    }
+505|
+506|    /** Pops the stack until an element with the supplied name is removed, irrespective of namespace. */
+507|    @Nullable
+508|    Element popStackToCloseAnyNamespace(String elName) {
+509|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+510|            Element el = pop();
+511|            if (el.nameIs(elName)) {
+512|                return el;
+513|            }
+514|        }
+(more lines below)

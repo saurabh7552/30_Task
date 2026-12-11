@@ -1,0 +1,102 @@
+diff --git a/src/main/java/org/jsoup/parser/CharacterReader.java b/src/main/java/org/jsoup/parser/CharacterReader.java
+index 4ef0744..c740b57 100755
+--- a/src/main/java/org/jsoup/parser/CharacterReader.java
++++ b/src/main/java/org/jsoup/parser/CharacterReader.java
+@@ -484,7 +484,7 @@ public final class CharacterReader implements AutoCloseable {
+     }
+ 
+     String consumeLetterSequence() {
+-        return consumeMatching(Character::isLetter);
++        return consumeMatching(StringUtil::isAsciiLetter);
+     }
+ 
+     String consumeLetterThenDigitSequence() {
+diff --git a/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java b/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java
+index 1e33b82..631c66f 100755
+--- a/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java
++++ b/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java
+@@ -1,6 +1,7 @@
+ package org.jsoup.parser;
+ 
+ import org.jsoup.helper.Validate;
++import org.jsoup.helper.ValidationException;
+ import org.jsoup.internal.StringUtil;
+ import org.jsoup.nodes.Attribute;
+ import org.jsoup.nodes.Attributes;
+@@ -33,6 +34,7 @@ enum HtmlTreeBuilderState {
+                 DocumentType doctype = new DocumentType(
+                     tb.settings.normalizeTag(d.getName()), d.getPublicIdentifier(), d.getSystemIdentifier());
+                 doctype.setPubSysKey(d.getPubSysKey());
++                if (d.getInternalSubset() != null) doctype.internalSubset(d.getInternalSubset());
+                 tb.getDocument().appendChild(doctype);
+                 tb.onNodeInserted(doctype);
+                 // todo: quirk state check on more doctype ids, if deemed useful (most are ancient legacy and presumably irrelevant)
+@@ -828,6 +830,16 @@ enum HtmlTreeBuilderState {
+         }
+ 
+         private boolean inBodyEndTagAdoption(Token t, HtmlTreeBuilder tb) {
++            try {
++                return inBodyEndTagAdoptionInner(t, tb);
++            } catch (ValidationException | IndexOutOfBoundsException ex) {
++                // Particularly broken markup used to throw out of the adoption agency; record a parse error instead.
++                tb.error(this);
++                return true;
++            }
++        }
++
++        private boolean inBodyEndTagAdoptionInner(Token t, HtmlTreeBuilder tb) {
+             // https://html.spec.whatwg.org/multipage/parsing.html#adoption-agency-algorithm
+             // JH: Including the spec notes here to simplify tracking / correcting. It's a bit gnarly and there may still be some nuances I haven't caught. But test cases and comparisons to browsers check out.
+ 
+diff --git a/src/main/java/org/jsoup/parser/Token.java b/src/main/java/org/jsoup/parser/Token.java
+index 25ff30e..f25d777 100755
+--- a/src/main/java/org/jsoup/parser/Token.java
++++ b/src/main/java/org/jsoup/parser/Token.java
+@@ -54,6 +54,7 @@ abstract class Token {
+         final TokenData publicIdentifier = new TokenData();
+         final TokenData systemIdentifier = new TokenData();
+         boolean forceQuirks = false;
++        @Nullable String internalSubset;
+ 
+         Doctype() {
+             super(TokenType.Doctype);
+@@ -67,6 +68,7 @@ abstract class Token {
+             publicIdentifier.reset();
+             systemIdentifier.reset();
+             forceQuirks = false;
++            internalSubset = null;
+             return this;
+         }
+ 
+@@ -90,6 +92,10 @@ abstract class Token {
+             return forceQuirks;
+         }
+ 
++        @Nullable String getInternalSubset() {
++            return internalSubset;
++        }
++
+         @Override
+         public String toString() {
+             return "<!doctype " + getName() + ">";
+@@ -180,13 +186,16 @@ abstract class Token {
+                 // if there's no value (e.g. boolean), make it an implicit range at current
+                 if (!attrValue.hasData()) attrValStart = attrValEnd = attrNameEnd;
+ 
++                Object marker = start.treeBuilder.sourceMarker;
+                 Range.AttributeRange range = new Range.AttributeRange(
+                     new Range(
+-                        new Range.Position(attrNameStart, r.lineNumber(attrNameStart), r.columnNumber(attrNameStart)),
+-                        new Range.Position(attrNameEnd, r.lineNumber(attrNameEnd), r.columnNumber(attrNameEnd))),
++                        Range.Position.tracked(attrNameStart, r.lineNumber(attrNameStart), r.columnNumber(attrNameStart)),
++                        Range.Position.tracked(attrNameEnd, r.lineNumber(attrNameEnd), r.columnNumber(attrNameEnd)),
++                        marker),
+                     new Range(
+-                        new Range.Position(attrValStart, r.lineNumber(attrValStart), r.columnNumber(attrValStart)),
+-                        new Range.Position(attrValEnd, r.lineNumber(attrValEnd), r.columnNumber(attrValEnd)))
++                        Range.Position.tracked(attrValStart, r.lineNumber(attrValStart), r.columnNumber(attrValStart)),
++                        Range.Position.tracked(attrValEnd, r.lineNumber(attrValEnd), r.columnNumber(attrValEnd)),
++                        marker)
+                 );
+                 attributes.sourceRange(name, range);
+             }

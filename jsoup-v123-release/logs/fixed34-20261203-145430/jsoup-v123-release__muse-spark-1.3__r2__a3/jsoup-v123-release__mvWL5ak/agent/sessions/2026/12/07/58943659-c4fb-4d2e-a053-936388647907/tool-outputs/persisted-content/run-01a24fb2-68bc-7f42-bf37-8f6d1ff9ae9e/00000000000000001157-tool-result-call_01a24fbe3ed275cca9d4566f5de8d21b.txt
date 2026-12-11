@@ -1,0 +1,333 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/Evaluator.java`.
+(469 line(s) above)
+470|        public boolean matches(Element root, Element element) {
+471|            return root != element && element.elementSiblingIndex() < index;
+472|        }
+473|
+474|        @Override
+475|        public String toString() {
+476|            return String.format(":lt(%d)", index);
+477|        }
+478|
+479|    }
+480|
+481|    /**
+482|     * Evaluator for matching by sibling index number (e {@literal >} idx)
+483|     */
+484|    public static final class IndexGreaterThan extends IndexEvaluator {
+485|        public IndexGreaterThan(int index) {
+486|            super(index);
+487|        }
+488|
+489|        @Override
+490|        public boolean matches(Element root, Element element) {
+491|            return element.elementSiblingIndex() > index;
+492|        }
+493|
+494|        @Override
+495|        public String toString() {
+496|            return String.format(":gt(%d)", index);
+497|        }
+498|
+499|    }
+500|
+501|    /**
+502|     * Evaluator for matching by sibling index number (e = idx)
+503|     */
+504|    public static final class IndexEquals extends IndexEvaluator {
+505|        public IndexEquals(int index) {
+506|            super(index);
+507|        }
+508|
+509|        @Override
+510|        public boolean matches(Element root, Element element) {
+511|            return element.elementSiblingIndex() == index;
+512|        }
+513|
+514|        @Override
+515|        public String toString() {
+516|            return String.format(":eq(%d)", index);
+517|        }
+518|
+519|    }
+520|
+521|    /**
+522|     * Evaluator for matching the last sibling (css :last-child)
+523|     */
+524|    public static final class IsLastChild extends Evaluator {
+525|		@Override
+526|		public boolean matches(Element root, Element element) {
+527|			final Element p = element.parent();
+528|			return p != null && !(p instanceof Document) && element == p.lastElementChild();
+529|		}
+530|
+531|		@Override
+532|		public String toString() {
+533|			return ":last-child";
+534|		}
+535|    }
+536|
+537|    public static final class IsFirstOfType extends IsNthOfType {
+538|		public IsFirstOfType() {
+539|			super(0,1);
+540|		}
+541|		@Override
+542|		public String toString() {
+543|			return ":first-of-type";
+544|		}
+545|    }
+546|
+547|    public static final class IsLastOfType extends IsNthLastOfType {
+548|		public IsLastOfType() {
+549|			super(0,1);
+550|		}
+551|		@Override
+552|		public String toString() {
+553|			return ":last-of-type";
+554|		}
+555|    }
+556|
+557|
+558|    public static abstract class CssNthEvaluator extends Evaluator {
+559|        /** Step */
+560|        protected final int a;
+561|        /** Offset */
+562|        protected final int b;
+563|
+564|        public CssNthEvaluator(int step, int offset) {
+565|            this.a = step;
+566|            this.b = offset;
+567|        }
+568|
+569|        public CssNthEvaluator(int offset) {
+570|            this(0, offset);
+571|        }
+572|
+573|        @Override
+574|        public boolean matches(Element root, Element element) {
+575|            final Element p = element.parent();
+576|            if (p == null || (p instanceof Document)) return false;
+577|
+578|            final int pos = calculatePosition(root, element);
+579|            if (a == 0) return pos == b;
+580|
+581|            return (pos - b) * a >= 0 && (pos - b) % a == 0;
+582|        }
+583|
+584|        @Override
+585|        public String toString() {
+586|            String format =
+587|                (a == 0) ? ":%s(%3$d)"    // only offset (b)
+588|                : (b == 0) ? ":%s(%2$dn)" // only step (a)
+589|                : ":%s(%2$dn%3$+d)";      // step, offset
+590|            return String.format(format, getPseudoClass(), a, b);
+591|        }
+592|
+593|        protected abstract String getPseudoClass();
+594|
+595|        protected abstract int calculatePosition(Element root, Element element);
+596|    }
+597|
+598|
+599|    /**
+600|     * css-compatible Evaluator for :eq (css :nth-child)
+601|     *
+602|     * @see IndexEquals
+603|     */
+604|    public static final class IsNthChild extends CssNthEvaluator {
+605|        public IsNthChild(int step, int offset) {
+606|            super(step, offset);
+607|        }
+608|
+609|        @Override
+610|        protected int calculatePosition(Element root, Element element) {
+611|            return element.elementSiblingIndex() + 1;
+612|        }
+613|
+614|        @Override
+615|        protected String getPseudoClass() {
+616|            return "nth-child";
+617|        }
+618|    }
+619|
+620|    /**
+621|     * css pseudo class :nth-last-child)
+622|     *
+623|     * @see IndexEquals
+624|     */
+625|    public static final class IsNthLastChild extends CssNthEvaluator {
+626|        public IsNthLastChild(int step, int offset) {
+627|            super(step, offset);
+628|        }
+629|
+630|        @Override
+631|        protected int calculatePosition(Element root, Element element) {
+632|    	    if (element.parent() == null) return 0;
+633|        	return element.parent().childrenSize() - element.elementSiblingIndex();
+634|        }
+635|
+636|		@Override
+637|		protected String getPseudoClass() {
+638|			return "nth-last-child";
+639|		}
+640|    }
+641|
+642|    /**
+643|     * css pseudo class nth-of-type
+644|     *
+645|     */
+646|    public static class IsNthOfType extends CssNthEvaluator {
+647|        public IsNthOfType(int step, int offset) {
+648|            super(step, offset);
+649|        }
+650|
+651|        @Override protected int calculatePosition(Element root, Element element) {
+652|            Element parent = element.parent();
+653|            if (parent == null)
+654|                return 0;
+655|
+656|            int pos = 0;
+657|            final int size = parent.childNodeSize();
+658|            for (int i = 0; i < size; i++) {
+659|                Node node = parent.childNode(i);
+660|                if (node.normalName().equals(element.normalName())) pos++;
+661|                if (node == element) break;
+662|            }
+663|            return pos;
+664|        }
+665|
+666|        @Override
+667|        protected String getPseudoClass() {
+668|            return "nth-of-type";
+669|        }
+670|    }
+671|
+672|    public static class IsNthLastOfType extends CssNthEvaluator {
+673|        public IsNthLastOfType(int step, int offset) {
+674|            super(step, offset);
+675|        }
+676|
+677|        @Override
+678|        protected int calculatePosition(Element root, Element element) {
+679|            Element parent = element.parent();
+680|            if (parent == null)
+681|                return 0;
+682|
+683|            int pos = 0;
+684|            Element next = element;
+685|            while (next != null) {
+686|                if (next.normalName().equals(element.normalName()))
+687|                    pos++;
+688|                next = next.nextElementSibling();
+689|            }
+690|            return pos;
+691|        }
+692|
+693|        @Override
+694|        protected String getPseudoClass() {
+695|            return "nth-last-of-type";
+696|        }
+697|    }
+698|
+699|    /**
+700|     * Evaluator for matching the first sibling (css :first-child)
+701|     */
+702|    public static final class IsFirstChild extends Evaluator {
+703|    	@Override
+704|    	public boolean matches(Element root, Element element) {
+705|    		final Element p = element.parent();
+706|    		return p != null && !(p instanceof Document) && element == p.firstElementChild();
+707|    	}
+708|
+709|    	@Override
+710|    	public String toString() {
+711|    		return ":first-child";
+712|    	}
+713|    }
+714|
+715|    /**
+716|     * css3 pseudo-class :root
+717|     * @see <a href="http://www.w3.org/TR/selectors/#root-pseudo">:root selector</a>
+718|     *
+719|     */
+720|    public static final class IsRoot extends Evaluator {
+721|    	@Override
+722|    	public boolean matches(Element root, Element element) {
+723|    		final Element r = root instanceof Document ? root.firstElementChild() : root;
+724|    		return element == r;
+725|    	}
+726|
+727|        @Override protected int cost() {
+728|            return 1;
+729|        }
+730|
+731|    	@Override
+732|    	public String toString() {
+733|    		return ":root";
+734|    	}
+735|    }
+736|
+737|    public static final class IsOnlyChild extends Evaluator {
+738|		@Override
+739|		public boolean matches(Element root, Element element) {
+740|			final Element p = element.parent();
+741|			return p!=null && !(p instanceof Document) && element.siblingElements().isEmpty();
+742|		}
+743|    	@Override
+744|    	public String toString() {
+745|    		return ":only-child";
+746|    	}
+747|    }
+748|
+749|    public static final class IsOnlyOfType extends Evaluator {
+750|		@Override
+751|		public boolean matches(Element root, Element element) {
+752|			final Element p = element.parent();
+753|			if (p==null || p instanceof Document) return false;
+754|
+755|			int pos = 0;
+756|            Element next = p.firstElementChild();
+757|            while (next != null) {
+758|                if (next.normalName().equals(element.normalName()))
+759|                    pos++;
+760|                if (pos > 1)
+761|                    break;
+762|                next = next.nextElementSibling();
+763|            }
+764|        	return pos == 1;
+765|		}
+766|    	@Override
+767|    	public String toString() {
+768|    		return ":only-of-type";
+769|    	}
+770|    }
+771|
+772|    public static final class IsEmpty extends Evaluator {
+773|        @Override
+774|        public boolean matches(Element root, Element el) {
+775|            for (Node n = el.firstChild(); n != null; n = n.nextSibling()) {
+776|                if (n instanceof TextNode) {
+777|                    if (!((TextNode) n).isBlank())
+778|                        return false; // non-blank text: not empty
+779|                } else if (!(n instanceof Comment || n instanceof XmlDeclaration || n instanceof DocumentType))
+780|                    return false; // non "blank" element: not empty
+781|            }
+782|            return true;
+783|        }
+784|
+785|        @Override
+786|        public String toString() {
+787|            return ":empty";
+788|        }
+789|    }
+790|
+791|    /**
+792|     * Abstract evaluator for sibling index matching
+793|     *
+794|     * @author ant
+795|     */
+796|    public abstract static class IndexEvaluator extends Evaluator {
+797|        final int index;
+798|
+799|        public IndexEvaluator(int index) {
+(more lines below)

@@ -1,0 +1,103 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/HttpConnection.java`.
+(399 line(s) above)
+400|    @Override public Connection auth(@Nullable RequestAuthenticator authenticator) {
+401|        req.auth(authenticator);
+402|        return this;
+403|    }
+404|
+405|    @Override public Connection onResponseProgress(Progress<Connection.Response> handler) {
+406|        req.responseProgress = handler;
+407|        return this;
+408|    }
+409|
+410|    @SuppressWarnings("unchecked")
+411|    private static abstract class Base<T extends Connection.Base<T>> implements Connection.Base<T> {
+412|        private static final URL UnsetUrl; // only used if you created a new Request()
+413|        static {
+414|            try {
+415|                UnsetUrl = new URL("http://undefined/");
+416|            } catch (MalformedURLException e) {
+417|                throw new IllegalStateException(e);
+418|            }
+419|        }
+420|
+421|        URL url = UnsetUrl;
+422|        Method method = Method.GET;
+423|        Map<String, List<String>> headers;
+424|        Map<String, String> cookies;
+425|
+426|        private Base() {
+427|            headers = new LinkedHashMap<>();
+428|            cookies = new LinkedHashMap<>();
+429|        }
+430|
+431|        private Base(Base<T> copy) {
+432|            url = copy.url; // unmodifiable object
+433|            method = copy.method;
+434|            headers = new LinkedHashMap<>();
+435|            for (Map.Entry<String, List<String>> entry : copy.headers.entrySet()) {
+436|                headers.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+437|            }
+438|            cookies = new LinkedHashMap<>(); cookies.putAll(copy.cookies); // just holds strings
+439|        }
+440|
+441|        @Override
+442|        public URL url() {
+443|            if (url == UnsetUrl)
+444|                throw new IllegalArgumentException("URL not set. Make sure to call #url(...) before executing the request.");
+445|            return url;
+446|        }
+447|
+448|        @Override
+449|        public T url(URL url) {
+450|            Validate.notNullParam(url, "url");
+451|            this.url = new UrlBuilder(url).build();
+452|            return (T) this;
+453|        }
+454|
+455|        @Override
+456|        public Method method() {
+457|            return method;
+458|        }
+459|
+460|        @Override
+461|        public T method(Method method) {
+462|            Validate.notNullParam(method, "method");
+463|            this.method = method;
+464|            return (T) this;
+465|        }
+466|
+467|        @Override @Nullable
+468|        public String header(String name) {
+469|            Validate.notNullParam(name, "name");
+470|            List<String> vals = getHeadersCaseInsensitive(name);
+471|            if (!vals.isEmpty()) {
+472|                // https://www.w3.org/Protocols/rfc2616/rfc2616-sec4.html#sec4.2
+473|                return StringUtil.join(vals, ", ");
+474|            }
+475|
+476|            return null;
+477|        }
+478|
+479|        @Override
+480|        public T addHeader(String name, @Nullable String value) {
+481|            Validate.notEmptyParam(name, "name");
+482|            value = value == null ? "" : value;
+483|
+484|            List<String> values = headers(name);
+485|            if (values.isEmpty()) {
+486|                values = new ArrayList<>();
+487|                headers.put(name, values);
+488|            }
+489|            values.add(value);
+490|
+491|            return (T) this;
+492|        }
+493|
+494|        @Override
+495|        public List<String> headers(String name) {
+496|            Validate.notEmptyParam(name, "name");
+497|            return getHeadersCaseInsensitive(name);
+498|        }
+499|
+(more lines below)

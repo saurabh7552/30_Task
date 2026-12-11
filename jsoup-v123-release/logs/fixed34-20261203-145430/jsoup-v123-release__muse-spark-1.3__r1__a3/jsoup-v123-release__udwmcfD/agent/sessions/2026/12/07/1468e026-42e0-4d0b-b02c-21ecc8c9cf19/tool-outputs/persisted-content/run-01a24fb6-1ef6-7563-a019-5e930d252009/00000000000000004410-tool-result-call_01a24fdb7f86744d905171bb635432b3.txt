@@ -1,0 +1,73 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(127 line(s) above)
+128|                        Element el = tb.insertEmptyElementFor(start);
+129|                        // jsoup special: update base the first time it is seen
+130|                        if (name.equals("base") && el.hasAttr("href"))
+131|                            tb.maybeSetBaseUri(el);
+132|                    } else if (name.equals("meta")) {
+133|                        tb.insertEmptyElementFor(start);
+134|                    } else if (name.equals("title")) {
+135|                        HandleTextState(start, tb, tb.tagFor(start).textState());
+136|                    } else if (inSorted(name, InHeadRaw)) {
+137|                        HandleTextState(start, tb, tb.tagFor(start).textState());
+138|                    } else if (name.equals("noscript")) {
+139|                        // else if noscript && scripting flag = true: rawtext (jsoup doesn't run script, to handle as noscript)
+140|                        tb.insertElementFor(start);
+141|                        tb.transition(InHeadNoscript);
+142|                    } else if (name.equals("script")) {
+143|                        // skips some script rules as won't execute them
+144|                        tb.tokeniser.transition(TokeniserState.ScriptData);
+145|                        tb.markInsertionMode();
+146|                        tb.transition(Text);
+147|                        tb.insertElementFor(start);
+148|                    } else if (name.equals("head")) {
+149|                        tb.error(this);
+150|                        return false;
+151|                    } else if (name.equals("template")) {
+152|                        tb.insertElementFor(start);
+153|                        tb.insertMarkerToFormattingElements();
+154|                        tb.framesetOk(false);
+155|                        tb.transition(InTemplate);
+156|                        tb.pushTemplateMode(InTemplate);
+157|                    } else {
+158|                        return anythingElse(t, tb);
+159|                    }
+160|                    break;
+161|                case EndTag:
+162|                    Token.EndTag end = t.asEndTag();
+163|                    name = end.normalName();
+164|                    if (name.equals("head")) {
+165|                        tb.pop();
+166|                        tb.transition(AfterHead);
+167|                    } else if (inSorted(name, Constants.InHeadEnd)) {
+168|                        return anythingElse(t, tb);
+169|                    } else if (name.equals("template")) {
+170|                        if (!tb.onStack(name)) {
+171|                            tb.error(this);
+172|                        } else {
+173|                            tb.generateImpliedEndTags(true);
+174|                            if (!tb.currentElementIs(name)) tb.error(this);
+175|                            tb.popStackToClose(name);
+176|                            tb.clearFormattingElementsToLastMarker();
+177|                            tb.popTemplateMode();
+178|                            tb.resetInsertionMode();
+179|                        }
+180|                    }
+181|                    else {
+182|                        tb.error(this);
+183|                        return false;
+184|                    }
+185|                    break;
+186|                default:
+187|                    return anythingElse(t, tb);
+188|            }
+189|            return true;
+190|        }
+191|
+192|        private boolean anythingElse(Token t, TreeBuilder tb) {
+193|            tb.processEndTag("head");
+194|            return tb.process(t);
+195|        }
+196|    },
+197|    InHeadNoscript {
+(more lines below)

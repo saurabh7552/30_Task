@@ -1,0 +1,123 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Node.java`.
+(99 line(s) above)
+100|    /**
+101|     Checks if this node has a parent. Nodes won't have parents if (e.g.) they are newly created and not added as a child
+102|     to an existing node, or if they are a {@link #shallowClone()}. In such cases, {@link #parent()} will return {@code null}.
+103|     @return if this node has a parent.
+104|     */
+105|    public boolean hasParent() {
+106|        return parentNode != null;
+107|    }
+108|
+109|    /**
+110|     * Get an attribute's value by its key. <b>Case insensitive</b>
+111|     * <p>
+112|     * To get an absolute URL from an attribute that may be a relative URL, prefix the key with <code><b>abs:</b></code>,
+113|     * which is a shortcut to the {@link #absUrl} method.
+114|     * </p>
+115|     * E.g.:
+116|     * <blockquote><code>String url = a.attr("abs:href");</code></blockquote>
+117|     *
+118|     * @param attributeKey The attribute key.
+119|     * @return The attribute, or empty string if not present (to avoid nulls).
+120|     * @see #attributes()
+121|     * @see #hasAttr(String)
+122|     * @see #absUrl(String)
+123|     */
+124|    public String attr(String attributeKey) {
+125|        Validate.notNull(attributeKey);
+126|        if (!hasAttributes())
+127|            return EmptyString;
+128|
+129|        String val = attributes().getIgnoreCase(attributeKey);
+130|        if (val.length() > 0)
+131|            return val;
+132|        else if (attributeKey.startsWith("abs:"))
+133|            return absUrl(attributeKey.substring("abs:".length()));
+134|        else return "";
+135|    }
+136|
+137|    /**
+138|     * Get each of the Element's attributes.
+139|     * @return attributes (which implements Iterable, with the same order as presented in the original HTML).
+140|     */
+141|    public abstract Attributes attributes();
+142|
+143|    /**
+144|     Get the number of attributes that this Node has.
+145|     @return the number of attributes
+146|     @since 1.14.2
+147|     */
+148|    public int attributesSize() {
+149|        // added so that we can test how many attributes exist without implicitly creating the Attributes object
+150|        return hasAttributes() ? attributes().size() : 0;
+151|    }
+152|
+153|    /**
+154|     * Set an attribute (key=value). If the attribute already exists, it is replaced. The attribute key comparison is
+155|     * <b>case insensitive</b>. The key will be set with case sensitivity as set in the parser settings.
+156|     * @param attributeKey The attribute key.
+157|     * @param attributeValue The attribute value.
+158|     * @return this (for chaining)
+159|     */
+160|    public Node attr(String attributeKey, String attributeValue) {
+161|        Document doc = ownerDocument();
+162|        ParseSettings settings = doc != null ? doc.parser().settings() : ParseSettings.htmlDefault;
+163|        attributeKey = settings.normalizeAttribute(attributeKey);
+164|        attributes().putIgnoreCase(attributeKey, attributeValue);
+165|        return this;
+166|    }
+167|
+168|    /**
+169|     * Test if this Node has an attribute. <b>Case insensitive</b>.
+170|     * @param attributeKey The attribute key to check.
+171|     * @return true if the attribute exists, false if not.
+172|     */
+173|    public boolean hasAttr(String attributeKey) {
+174|        Validate.notNull(attributeKey);
+175|        if (!hasAttributes())
+176|            return false;
+177|
+178|        if (attributeKey.startsWith("abs:")) {
+179|            String key = attributeKey.substring("abs:".length());
+180|            if (attributes().hasKeyIgnoreCase(key) && !absUrl(key).isEmpty())
+181|                return true;
+182|        }
+183|        return attributes().hasKeyIgnoreCase(attributeKey);
+184|    }
+185|
+186|    /**
+187|     * Remove an attribute from this node.
+188|     * @param attributeKey The attribute to remove.
+189|     * @return this (for chaining)
+190|     */
+191|    public Node removeAttr(String attributeKey) {
+192|        Validate.notNull(attributeKey);
+193|        if (hasAttributes())
+194|            attributes().removeIgnoreCase(attributeKey);
+195|        return this;
+196|    }
+197|
+198|    /**
+199|     * Clear (remove) each of the attributes in this node.
+200|     * @return this, for chaining
+201|     */
+202|    public Node clearAttributes() {
+203|        if (hasAttributes()) {
+204|            Iterator<Attribute> it = attributes().iterator();
+205|            while (it.hasNext()) {
+206|                it.next();
+207|                it.remove();
+208|            }
+209|        }
+210|        return this;
+211|    }
+212|
+213|    /**
+214|     Get the base URI that applies to this node. Will return an empty string if not defined. Used to make relative links
+215|     absolute.
+216|
+217|     @return base URI
+218|     @see #absUrl
+219|     */
+(more lines below)

@@ -1,0 +1,50 @@
+edited
+changed lines: lines 384-402
+--- original
++++ updated
+@@
+-    /** Inserts the Element onto the stack. All element inserts must run through this method. Performs any general
+-     tests on the Element before insertion.
+-     * @param el the Element to insert and make the current element
+-     */
+-    private void doInsertElement(Element el) {
+-        if (formElement != null && el.tag().namespace.equals(NamespaceHtml) && StringUtil.inSorted(el.normalName(), TagFormListed))
+-            formElement.addElement(el); // connect form controls to their form element
+-
+-        // in HTML, the xmlns attribute if set must match what the parser set the tag's namespace to
+-        if (parser.getErrors().canAddError() && el.hasAttr("xmlns") && !el.attr("xmlns").equals(el.tag().namespace()))
+-            error("Invalid xmlns attribute [%s] on tag [%s]", el.attr("xmlns"), el.tagName());
+-
+-        if (isFosterInserts() && StringUtil.inSorted(currentElement().normalName(), InTableFoster))
+-            insertInFosterParent(el);
+-        else
+-            currentElement().appendChild(el);
+-
+-        push(el);
+-    }
++    /** Inserts the Element onto the stack. All element inserts must run through this method. Performs any general
++     tests on the Element before insertion. If the stack is at the parser's maximum depth, the element is attached to
++     the current element but is not pushed onto the stack.
++     * @param el the Element to insert and make the current element
++     * @return true if the element was pushed onto the stack
++     */
++    private boolean doInsertElement(Element el) {
++        if (formElement != null && el.tag().namespace.equals(NamespaceHtml) && StringUtil.inSorted(el.normalName(), TagFormListed))
++            formElement.addElement(el); // connect form controls to their form element
++
++        // in HTML, the xmlns attribute if set must match what the parser set the tag's namespace to
++        if (parser.getErrors().canAddError() && el.hasAttr("xmlns") && !el.attr("xmlns").equals(el.tag().namespace()))
++            error("Invalid xmlns attribute [%s] on tag [%s]", el.attr("xmlns"), el.tagName());
++
++        if (isFosterInserts() && StringUtil.inSorted(currentElement().normalName(), InTableFoster))
++            insertInFosterParent(el);
++        else
++            currentElement().appendChild(el);
++
++        if (stackAtMaxDepth()) {
++            onNodeInserted(el); // attached at the limited level, but not tracked on the stack; end tags will not find it
++            return false;
++        }
++        push(el);
++        return true;
++    }

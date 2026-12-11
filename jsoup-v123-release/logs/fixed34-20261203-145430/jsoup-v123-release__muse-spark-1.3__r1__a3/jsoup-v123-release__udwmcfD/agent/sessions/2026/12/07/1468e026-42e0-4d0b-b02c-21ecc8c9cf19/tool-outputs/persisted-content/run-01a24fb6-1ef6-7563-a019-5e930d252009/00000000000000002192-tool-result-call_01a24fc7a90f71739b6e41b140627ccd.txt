@@ -1,0 +1,58 @@
+edited
+changed lines: lines 363-388
+--- original
++++ updated
+@@
+-    Element insertEmptyElementFor(Token.StartTag startTag) {
+-        Element el = createElementFor(startTag, NamespaceHtml, false);
+-        doInsertElement(el);
+-        pop();
+-        return el;
+-    }
+-
+-    FormElement insertFormElement(Token.StartTag startTag, boolean onStack, boolean checkTemplateStack) {
+-        FormElement el = (FormElement) createElementFor(startTag, NamespaceHtml, false);
+-
+-        if (checkTemplateStack) {
+-            if(!onStack("template"))
+-                setFormElement(el);
+-        } else
+-            setFormElement(el);
+-
+-        doInsertElement(el);
+-        if (!onStack) pop();
+-        return el;
+-    }
+-
+-    /** Inserts the Element onto the stack. All element inserts must run through this method. Performs any general
+-     tests on the Element before insertion.
+-     * @param el the Element to insert and make the current element
+-     */
+-    private void doInsertElement(Element el) {
++    Element insertEmptyElementFor(Token.StartTag startTag) {
++        Element el = createElementFor(startTag, NamespaceHtml, false);
++        if (doInsertElement(el))
++            pop();
++        return el;
++    }
++
++    FormElement insertFormElement(Token.StartTag startTag, boolean onStack, boolean checkTemplateStack) {
++        FormElement el = (FormElement) createElementFor(startTag, NamespaceHtml, false);
++
++        if (checkTemplateStack) {
++            if(!onStack("template"))
++                setFormElement(el);
++        } else
++            setFormElement(el);
++
++        boolean pushed = doInsertElement(el);
++        if (!onStack && pushed) pop();
++        return el;
++    }
++
++    /** Inserts the Element onto the stack. All element inserts must run through this method. Performs any general
++     tests on the Element before insertion.
++     * @param el the Element to insert and make the current element
++     * @return true if the element was pushed (nested deeper), false if the depth cap left it at the current level
++     */
++    private boolean doInsertElement(Element el) {

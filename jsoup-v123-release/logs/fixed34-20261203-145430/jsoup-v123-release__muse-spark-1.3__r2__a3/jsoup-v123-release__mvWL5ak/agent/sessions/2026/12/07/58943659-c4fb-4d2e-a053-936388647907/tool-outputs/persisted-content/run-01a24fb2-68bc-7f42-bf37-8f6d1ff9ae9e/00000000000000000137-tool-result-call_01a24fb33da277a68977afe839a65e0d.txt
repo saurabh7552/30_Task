@@ -1,0 +1,122 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/Parser.java`.
+1|package org.jsoup.parser;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jsoup.nodes.Document;
+5|import org.jsoup.nodes.Element;
+6|import org.jsoup.nodes.Node;
+7|import org.jspecify.annotations.Nullable;
+8|
+9|import java.io.Reader;
+10|import java.io.StringReader;
+11|import java.util.List;
+12|import java.util.concurrent.locks.ReentrantLock;
+13|
+14|/**
+15| Parses HTML or XML into a {@link org.jsoup.nodes.Document}. Generally, it is simpler to use one of the parse methods in
+16| {@link org.jsoup.Jsoup}.
+17| <p>Note that a given Parser instance object is threadsafe, but not concurrent. (Concurrent parse calls will
+18| synchronize.) To reuse a Parser configuration in a multithreaded environment, use {@link #newInstance()} to make
+19| copies.</p>
+20| */
+21|public class Parser implements Cloneable {
+22|    public static final String NamespaceHtml = "http://www.w3.org/1999/xhtml";
+23|    public static final String NamespaceXml = "http://www.w3.org/XML/1998/namespace";
+24|    public static final String NamespaceMathml = "http://www.w3.org/1998/Math/MathML";
+25|    public static final String NamespaceSvg = "http://www.w3.org/2000/svg";
+26|
+27|    private final TreeBuilder treeBuilder;
+28|    private ParseErrorList errors;
+29|    private ParseSettings settings;
+30|    private boolean trackPosition = false;
+31|    private @Nullable TagSet tagSet;
+32|    private final ReentrantLock lock = new ReentrantLock();
+33|
+34|    /**
+35|     * Create a new Parser, using the specified TreeBuilder
+36|     * @param treeBuilder TreeBuilder to use to parse input into Documents.
+37|     */
+38|    public Parser(TreeBuilder treeBuilder) {
+39|        this.treeBuilder = treeBuilder;
+40|        settings = treeBuilder.defaultSettings();
+41|        errors = ParseErrorList.noTracking();
+42|    }
+43|
+44|    /**
+45|     Creates a new Parser as a deep copy of this; including initializing a new TreeBuilder. Allows independent (multi-threaded) use.
+46|     @return a copied parser
+47|     */
+48|    public Parser newInstance() {
+49|        return new Parser(this);
+50|    }
+51|
+52|    @SuppressWarnings("MethodDoesntCallSuperMethod") // because we use the copy constructor instead
+53|    @Override
+54|    public Parser clone() {
+55|        return new Parser(this);
+56|    }
+57|
+58|    private Parser(Parser copy) {
+59|        treeBuilder = copy.treeBuilder.newInstance(); // because extended
+60|        errors = new ParseErrorList(copy.errors); // only copies size, not contents
+61|        settings = new ParseSettings(copy.settings);
+62|        trackPosition = copy.trackPosition;
+63|    }
+64|
+65|    /**
+66|     Parse the contents of a String.
+67|
+68|     @param html HTML to parse
+69|     @param baseUri base URI of document (i.e. original fetch location), for resolving relative URLs.
+70|     @return parsed Document
+71|     */
+72|    public Document parseInput(String html, String baseUri) {
+73|        return parseInput(new StringReader(html), baseUri);
+74|    }
+75|
+76|    /**
+77|     Parse the contents of Reader.
+78|
+79|     @param inputHtml HTML to parse
+80|     @param baseUri base URI of document (i.e. original fetch location), for resolving relative URLs.
+81|     @return parsed Document
+82|     @throws java.io.UncheckedIOException if an I/O error occurs in the Reader
+83|     */
+84|    public Document parseInput(Reader inputHtml, String baseUri) {
+85|        try {
+86|            lock.lock(); // using a lock vs synchronized to support loom threads
+87|            return treeBuilder.parse(inputHtml, baseUri, this);
+88|        } finally {
+89|            lock.unlock();
+90|        }
+91|    }
+92|
+93|    /**
+94|     Parse a fragment of HTML into a list of nodes. The context element, if supplied, supplies parsing context.
+95|
+96|     @param fragment the fragment of HTML to parse
+97|     @param context (optional) the element that this HTML fragment is being parsed for (i.e. for inner HTML).
+98|     @param baseUri base URI of document (i.e. original fetch location), for resolving relative URLs.
+99|     @return list of nodes parsed from the input HTML.
+100|     */
+101|    public List<Node> parseFragmentInput(String fragment, @Nullable Element context, String baseUri) {
+102|        return parseFragmentInput(new StringReader(fragment), context, baseUri);
+103|    }
+104|
+105|    /**
+106|     Parse a fragment of HTML into a list of nodes. The context element, if supplied, supplies parsing context.
+107|
+108|     @param fragment the fragment of HTML to parse
+109|     @param context (optional) the element that this HTML fragment is being parsed for (i.e. for inner HTML).
+110|     @param baseUri base URI of document (i.e. original fetch location), for resolving relative URLs.
+111|     @return list of nodes parsed from the input HTML.
+112|     @throws java.io.UncheckedIOException if an I/O error occurs in the Reader
+113|     */
+114|    public List<Node> parseFragmentInput(Reader fragment, @Nullable Element context, String baseUri) {
+115|        try {
+116|            lock.lock();
+117|            return treeBuilder.parseFragment(fragment, context, baseUri, this);
+118|        } finally {
+119|            lock.unlock();
+120|        }
+(more lines below)

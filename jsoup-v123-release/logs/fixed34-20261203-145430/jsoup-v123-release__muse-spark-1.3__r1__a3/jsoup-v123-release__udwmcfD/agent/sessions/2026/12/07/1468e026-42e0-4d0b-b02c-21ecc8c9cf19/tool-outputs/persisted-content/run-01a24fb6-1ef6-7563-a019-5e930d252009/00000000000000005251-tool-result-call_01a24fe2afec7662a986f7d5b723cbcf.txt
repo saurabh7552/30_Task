@@ -1,0 +1,49 @@
+edited
+changed lines: lines 121-140
+--- original
++++ updated
+@@
+-            // initialise the tokeniser state:
+-            switch (contextName) {
+-                case "script":
+-                    tokeniser.transition(TokeniserState.ScriptData);
+-                    break;
+-                case "plaintext":
+-                    tokeniser.transition(TokeniserState.PLAINTEXT);
+-                    break;
+-                case "template":
+-                    tokeniser.transition(TokeniserState.Data);
+-                    pushTemplateMode(HtmlTreeBuilderState.InTemplate);
+-                    break;
+-                default:
+-                    Tag tag = contextElement.tag();
+-                    TokeniserState textState = tag.textState();
+-                    if (textState != null)
+-                        tokeniser.transition(textState); // style, xmp, title, textarea, etc; or custom
+-                    else
+-                        tokeniser.transition(TokeniserState.Data);
+-            }
++            // initialise the tokeniser state:
++            switch (contextName) {
++                case "script":
++                    tokeniser.transition(TokeniserState.ScriptData);
++                    break;
++                case "plaintext":
++                    tokeniser.transition(TokeniserState.PLAINTEXT);
++                    break;
++                case "template":
++                    tokeniser.transition(TokeniserState.Data);
++                    pushTemplateMode(HtmlTreeBuilderState.InTemplate);
++                    break;
++                default:
++                    Tag tag = contextElement.tag();
++                    if (contextName.equals("script") && tag.namespace().equals(NamespaceSvg))
++                        tokeniser.transition(TokeniserState.ScriptData); // svg script is always script data
++                    else {
++                        TokeniserState textState = tag.textState();
++                        if (textState != null)
++                            tokeniser.transition(textState); // style, xmp, title, textarea, etc; or custom
++                        else
++                            tokeniser.transition(TokeniserState.Data);
++                    }
++            }

@@ -1,0 +1,133 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/DataUtil.java`.
+(139 line(s) above)
+140|        StreamParser streamer = new StreamParser(parser);
+141|        String charsetName = charset != null? charset.name() : null;
+142|        try {
+143|            DataUtil.CharsetDoc charsetDoc = DataUtil.detectCharset(openStream(path), charsetName, baseUri, parser);
+144|            Reader reader = new SimpleStreamReader(charsetDoc.input, charsetDoc.charset);
+145|            streamer.parse(reader, baseUri); // initializes the parse and the document, but does not step() it
+146|        } catch (IOException e) {
+147|            streamer.close();
+148|            throw e;
+149|        }
+150|        return streamer;
+151|    }
+152|
+153|    /** Open an input stream from a file; if it's a gzip file, returns a GZIPInputStream to unzip it. */
+154|    private static ControllableInputStream openStream(Path path) throws IOException {
+155|        final SeekableByteChannel byteChannel = Files.newByteChannel(path);
+156|        InputStream stream = Channels.newInputStream(byteChannel);
+157|        String name = Normalizer.lowerCase(path.getFileName().toString());
+158|        if (name.endsWith(".gz") || name.endsWith(".z")) {
+159|            try {
+160|                final boolean zipped = (stream.read() == 0x1f && stream.read() == 0x8b); // gzip magic bytes
+161|                byteChannel.position(0); // reset to start of file
+162|                if (zipped) stream = new GZIPInputStream(stream);
+163|            } catch (IOException e) {
+164|                stream.close(); // error during our first read; close the stream and cascade close byteChannel
+165|                throw e;
+166|            }
+167|        }
+168|        return ControllableInputStream.wrap(stream, 0);
+169|    }
+170|
+171|    /**
+172|     * Parses a Document from an input steam.
+173|     * @param in input stream to parse. The stream will be closed after reading.
+174|     * @param charsetName character set of input (optional)
+175|     * @param baseUri base URI of document, to resolve relative links against
+176|     * @return Document
+177|     * @throws IOException on IO error
+178|     */
+179|    public static Document load(InputStream in, @Nullable String charsetName, String baseUri) throws IOException {
+180|        return parseInputStream(ControllableInputStream.wrap(in, 0), charsetName, baseUri, Parser.htmlParser());
+181|    }
+182|
+183|    /**
+184|     * Parses a Document from an input steam, using the provided Parser.
+185|     * @param in input stream to parse. The stream will be closed after reading.
+186|     * @param charsetName character set of input (optional)
+187|     * @param baseUri base URI of document, to resolve relative links against
+188|     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+189|     * @return Document
+190|     * @throws IOException on IO error
+191|     */
+192|    public static Document load(InputStream in, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+193|        return parseInputStream(ControllableInputStream.wrap(in, 0), charsetName, baseUri, parser);
+194|    }
+195|
+196|    /**
+197|     * Writes the input stream to the output stream. Doesn't close them.
+198|     * @param in input stream to read from
+199|     * @param out output stream to write to
+200|     * @throws IOException on IO error
+201|     */
+202|    static void crossStreams(final InputStream in, final OutputStream out) throws IOException {
+203|        final byte[] buffer = new byte[DefaultBufferSize];
+204|        int len;
+205|        while ((len = in.read(buffer)) != -1) {
+206|            out.write(buffer, 0, len);
+207|        }
+208|    }
+209|
+210|    /** A struct to return a detected charset, and a document (if fully read). */
+211|    static class CharsetDoc {
+212|        Charset charset;
+213|        InputStream input;
+214|        @Nullable Document doc;
+215|
+216|        CharsetDoc(Charset charset, @Nullable Document doc, InputStream input) {
+217|            this.charset = charset;
+218|            this.input = input;
+219|            this.doc = doc;
+220|        }
+221|    }
+222|
+223|    static Document parseInputStream(@Nullable ControllableInputStream input, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+224|        if (input == null) return new Document(baseUri); // empty body
+225|
+226|        final Document doc;
+227|        CharsetDoc charsetDoc = null;
+228|        try {
+229|            charsetDoc = detectCharset(input, charsetName, baseUri, parser);
+230|            doc = parseInputStream(charsetDoc, baseUri, parser);
+231|        } finally {
+232|            if (charsetDoc != null)
+233|                charsetDoc.input.close();
+234|        }
+235|        return doc;
+236|    }
+237|
+238|    private static final Evaluator metaCharset = Selector.evaluatorOf("meta[http-equiv=content-type], meta[charset]");
+239|
+240|    static CharsetDoc detectCharset(ControllableInputStream input, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+241|        Document doc = null;
+242|        // read the start of the stream and look for a BOM or meta charset:
+243|        // look for BOM - overrides any other header or input
+244|        String bomCharset = detectCharsetFromBom(input); // resets / consumes appropriately
+245|        if (bomCharset != null)
+246|            charsetName = bomCharset;
+247|
+248|        if (charsetName == null) { // read ahead and determine from meta. safe first parse as UTF-8
+249|            int origMax = input.max();
+250|            input.max(firstReadBufferSize);
+251|            input.mark(firstReadBufferSize);
+252|            input.allowClose(false); // ignores closes during parse, in case we need to rewind
+253|            try (Reader reader = new SimpleStreamReader(input, UTF_8)) { // input is currently capped to firstReadBufferSize
+254|                doc = parser.parseInput(reader, baseUri);
+255|                input.reset();
+256|                input.max(origMax); // reset for a full read if required
+257|            } catch (UncheckedIOException e) {
+258|                throw e.getCause();
+259|            } finally {
+260|                input.allowClose(true);
+261|            }
+262|
+263|            // look for <meta http-equiv="Content-Type" content="text/html;charset=gb2312"> or HTML5 <meta charset="gb2312">
+264|            Elements metaElements = doc.select(metaCharset);
+265|            String foundCharset = null; // if not found, will keep utf-8 as best attempt
+266|            for (Element meta : metaElements) {
+267|                if (meta.hasAttr("http-equiv"))
+268|                    foundCharset = getCharsetFromContentType(meta.attr("content"));
+269|                if (foundCharset == null && meta.hasAttr("charset"))
+(more lines below)

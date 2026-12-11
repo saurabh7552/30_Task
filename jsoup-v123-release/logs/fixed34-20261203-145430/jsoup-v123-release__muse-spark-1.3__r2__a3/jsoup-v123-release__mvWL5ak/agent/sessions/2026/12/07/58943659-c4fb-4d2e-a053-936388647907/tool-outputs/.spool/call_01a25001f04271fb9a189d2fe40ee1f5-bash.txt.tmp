@@ -1,0 +1,45 @@
+        do {} while (stepParser()); // run until stepParser sees EOF
+        completeParse();
+    }
+
+    boolean stepParser() {
+        // if we have reached the end already, step by popping off the stack, to hit nodeRemoved callbacks:
+        if (currentToken.type == Token.TokenType.EOF) {
+            if (stack == null) {
+                return false;
+            } if (stack.isEmpty()) {
+                onNodeClosed(doc); // the root doc is not on the stack, so let this final step close it
+                stack = null;
+                return true;
+            }
+            pop();
+            return true;
+        }
+        final Token token = tokeniser.read();
+        currentToken = token;
+        process(token);
+        token.reset();
+        return true;
+    }
+
+    abstract boolean process(Token token);
+
+    boolean processStartTag(String name) {
+        // these are "virtual" start tags (auto-created by the treebuilder), so not tracking the start position
+        final Token.StartTag start = this.start;
+        if (currentToken == start) { // don't recycle an in-use token
+            return process(new Token.StartTag(this).name(name));
+        }
+        return process(start.reset().name(name));
+    }
+
+    boolean processStartTag(String name, Attributes attrs) {
+        final Token.StartTag start = this.start;
+        if (currentToken == start) { // don't recycle an in-use token
+            return process(new Token.StartTag(this).nameAttr(name, attrs));
+        }
+        start.reset();
+        start.nameAttr(name, attrs);
+        return process(start);
+    }
+

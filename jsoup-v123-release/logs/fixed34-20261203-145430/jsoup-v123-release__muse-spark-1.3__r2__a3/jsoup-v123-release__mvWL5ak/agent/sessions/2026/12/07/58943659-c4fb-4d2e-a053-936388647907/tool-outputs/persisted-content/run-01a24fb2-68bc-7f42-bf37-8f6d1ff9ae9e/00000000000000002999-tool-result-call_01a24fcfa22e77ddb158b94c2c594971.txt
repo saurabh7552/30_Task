@@ -1,0 +1,167 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/HttpConnection.java`.
+(1258 line(s) above)
+1259|
+1260|        static void writePost(final HttpConnection.Request req, final OutputStream outputStream) throws IOException {
+1261|            try (OutputStreamWriter osw = new OutputStreamWriter(outputStream, req.postDataCharset());
+1262|                 BufferedWriter w = new BufferedWriter(osw)) {
+1263|                implWritePost(req, w, outputStream);
+1264|            }
+1265|        }
+1266|
+1267|        private static void implWritePost(final HttpConnection.Request req, final BufferedWriter w, final OutputStream outputStream) throws IOException {
+1268|            final Collection<Connection.KeyVal> data = req.data();
+1269|            final String boundary = req.mimeBoundary;
+1270|
+1271|            if (boundary != null) { // a multipart post
+1272|                for (Connection.KeyVal keyVal : data) {
+1273|                    w.write("--");
+1274|                    w.write(boundary);
+1275|                    w.write("\r\n");
+1276|                    w.write("Content-Disposition: form-data; name=\"");
+1277|                    w.write(encodeMimeName(keyVal.key())); // encodes " to %22
+1278|                    w.write("\"");
+1279|                    final InputStream input = keyVal.inputStream();
+1280|                    if (input != null) {
+1281|                        w.write("; filename=\"");
+1282|                        w.write(encodeMimeName(keyVal.value()));
+1283|                        w.write("\"\r\nContent-Type: ");
+1284|                        String contentType = keyVal.contentType();
+1285|                        w.write(contentType != null ? contentType : DefaultUploadType);
+1286|                        w.write("\r\n\r\n");
+1287|                        w.flush();
+1288|                        DataUtil.crossStreams(input, outputStream);
+1289|                        outputStream.flush();
+1290|                    } else {
+1291|                        w.write("\r\n\r\n");
+1292|                        w.write(keyVal.value());
+1293|                    }
+1294|                    w.write("\r\n");
+1295|                }
+1296|                w.write("--");
+1297|                w.write(boundary);
+1298|                w.write("--");
+1299|            } else if (req.body != null) { // a single body (bytes or plain text);  data will be in query string
+1300|                if (req.body instanceof String) {
+1301|                    w.write((String) req.body);
+1302|                } else if (req.body instanceof InputStream) {
+1303|                    DataUtil.crossStreams((InputStream) req.body, outputStream);
+1304|                    outputStream.flush();
+1305|                } else {
+1306|                    throw new IllegalStateException();
+1307|                }
+1308|            } else { // regular form data (application/x-www-form-urlencoded)
+1309|                boolean first = true;
+1310|                for (Connection.KeyVal keyVal : data) {
+1311|                    if (!first) w.append('&');
+1312|                    else first = false;
+1313|
+1314|                    w.write(URLEncoder.encode(keyVal.key(), req.postDataCharset()));
+1315|                    w.write('=');
+1316|                    w.write(URLEncoder.encode(keyVal.value(), req.postDataCharset()));
+1317|                }
+1318|            }
+1319|        }
+1320|
+1321|        // for get url reqs, serialise the data map into the url
+1322|        private static void serialiseRequestUrl(Connection.Request req) throws IOException {
+1323|            UrlBuilder in = new UrlBuilder(req.url());
+1324|
+1325|            for (Connection.KeyVal keyVal : req.data()) {
+1326|                Validate.isFalse(keyVal.hasInputStream(), "InputStream data not supported in URL query string.");
+1327|                in.appendKeyVal(keyVal);
+1328|            }
+1329|            req.url(in.build());
+1330|            req.data().clear(); // moved into url as get params
+1331|        }
+1332|    }
+1333|
+1334|    private static boolean needsMultipart(Connection.Request req) {
+1335|        // multipart mode, for files. add the header if we see something with an inputstream, and return a non-null boundary
+1336|        for (Connection.KeyVal keyVal : req.data()) {
+1337|            if (keyVal.hasInputStream())
+1338|                return true;
+1339|        }
+1340|        return false;
+1341|    }
+1342|
+1343|    public static class KeyVal implements Connection.KeyVal {
+1344|        private String key;
+1345|        private String value;
+1346|        private @Nullable InputStream stream;
+1347|        private @Nullable String contentType;
+1348|
+1349|        public static KeyVal create(String key, String value) {
+1350|            return new KeyVal(key, value);
+1351|        }
+1352|
+1353|        public static KeyVal create(String key, String filename, InputStream stream) {
+1354|            return new KeyVal(key, filename)
+1355|                .inputStream(stream);
+1356|        }
+1357|
+1358|        private KeyVal(String key, String value) {
+1359|            Validate.notEmptyParam(key, "key");
+1360|            Validate.notNullParam(value, "value");
+1361|            this.key = key;
+1362|            this.value = value;
+1363|        }
+1364|
+1365|        @Override
+1366|        public KeyVal key(String key) {
+1367|            Validate.notEmptyParam(key, "key");
+1368|            this.key = key;
+1369|            return this;
+1370|        }
+1371|
+1372|        @Override
+1373|        public String key() {
+1374|            return key;
+1375|        }
+1376|
+1377|        @Override
+1378|        public KeyVal value(String value) {
+1379|            Validate.notNullParam(value, "value");
+1380|            this.value = value;
+1381|            return this;
+1382|        }
+1383|
+1384|        @Override
+1385|        public String value() {
+1386|            return value;
+1387|        }
+1388|
+1389|        @Override
+1390|        public KeyVal inputStream(InputStream inputStream) {
+1391|            Validate.notNullParam(value, "inputStream");
+1392|            this.stream = inputStream;
+1393|            return this;
+1394|        }
+1395|
+1396|        @Override @Nullable
+1397|        public InputStream inputStream() {
+1398|            return stream;
+1399|        }
+1400|
+1401|        @Override
+1402|        public boolean hasInputStream() {
+1403|            return stream != null;
+1404|        }
+1405|
+1406|        @Override
+1407|        public Connection.KeyVal contentType(String contentType) {
+1408|            Validate.notEmpty(contentType);
+1409|            this.contentType = contentType;
+1410|            return this;
+1411|        }
+1412|
+1413|        @Override @Nullable
+1414|        public String contentType() {
+1415|            return contentType;
+1416|        }
+1417|
+1418|        @Override
+1419|        public String toString() {
+1420|            return key + "=" + value;
+1421|        }
+1422|    }
+1423|}

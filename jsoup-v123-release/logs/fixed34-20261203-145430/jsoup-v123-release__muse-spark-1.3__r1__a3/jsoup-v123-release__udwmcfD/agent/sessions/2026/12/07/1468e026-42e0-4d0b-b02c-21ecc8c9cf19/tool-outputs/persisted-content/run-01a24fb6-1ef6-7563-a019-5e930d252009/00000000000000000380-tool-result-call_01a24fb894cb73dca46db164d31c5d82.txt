@@ -1,0 +1,333 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java`.
+(449 line(s) above)
+450|            if (next == element) {
+451|                return true;
+452|            }
+453|        }
+454|        return false;
+455|    }
+456|
+457|    /** Gets the nearest (lowest) HTML element with the given name from the stack. */
+458|    @Nullable
+459|    Element getFromStack(String elName) {
+460|        final int bottom = stack.size() - 1;
+461|        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
+462|        for (int pos = bottom; pos >= upper; pos--) {
+463|            Element next = stack.get(pos);
+464|            if (next.elementIs(elName, NamespaceHtml)) {
+465|                return next;
+466|            }
+467|        }
+468|        return null;
+469|    }
+470|
+471|    boolean removeFromStack(Element el) {
+472|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+473|            Element next = stack.get(pos);
+474|            if (next == el) {
+475|                stack.remove(pos);
+476|                onNodeClosed(el);
+477|                return true;
+478|            }
+479|        }
+480|        return false;
+481|    }
+482|
+483|    /** Pops the stack until the given HTML element is removed. */
+484|    @Nullable
+485|    Element popStackToClose(String elName) {
+486|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+487|            Element el = pop();
+488|            if (el.elementIs(elName, NamespaceHtml)) {
+489|                return el;
+490|            }
+491|        }
+492|        return null;
+493|    }
+494|
+495|    /** Pops the stack until an element with the supplied name is removed, irrespective of namespace. */
+496|    @Nullable
+497|    Element popStackToCloseAnyNamespace(String elName) {
+498|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+499|            Element el = pop();
+500|            if (el.nameIs(elName)) {
+501|                return el;
+502|            }
+503|        }
+504|        return null;
+505|    }
+506|
+507|    /** Pops the stack until one of the given HTML elements is removed. */
+508|    void popStackToClose(String... elNames) { // elnames is sorted, comes from Constants
+509|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+510|            Element el = pop();
+511|            if (inSorted(el.normalName(), elNames) && NamespaceHtml.equals(el.tag().namespace())) {
+512|                break;
+513|            }
+514|        }
+515|    }
+516|
+517|    void clearStackToTableContext() {
+518|        clearStackToContext("table", "template");
+519|    }
+520|
+521|    void clearStackToTableBodyContext() {
+522|        clearStackToContext("tbody", "tfoot", "thead", "template");
+523|    }
+524|
+525|    void clearStackToTableRowContext() {
+526|        clearStackToContext("tr", "template");
+527|    }
+528|
+529|    /** Removes elements from the stack until one of the supplied HTML elements is removed. */
+530|    private void clearStackToContext(String... nodeNames) {
+531|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+532|            Element next = stack.get(pos);
+533|            if (NamespaceHtml.equals(next.tag().namespace()) &&
+534|                (StringUtil.in(next.normalName(), nodeNames) || next.nameIs("html")))
+535|                break;
+536|            else
+537|                pop();
+538|        }
+539|    }
+540|
+541|    /**
+542|     Gets the Element immediately above the supplied element on the stack. Which due to adoption, may not necessarily be
+543|     its parent.
+544|
+545|     @param el
+546|     @return the Element immediately above the supplied element, or null if there is no such element.
+547|     */
+548|    @Nullable Element aboveOnStack(Element el) {
+549|        if (!onStack(el)) return null;
+550|        for (int pos = stack.size() -1; pos > 0; pos--) {
+551|            Element next = stack.get(pos);
+552|            if (next == el) {
+553|                return stack.get(pos-1);
+554|            }
+555|        }
+556|        return null;
+557|    }
+558|
+559|    void insertOnStackAfter(Element after, Element in) {
+560|        int i = stack.lastIndexOf(after);
+561|        Validate.isTrue(i != -1);
+562|        stack.add(i+1, in);
+563|    }
+564|
+565|    void replaceOnStack(Element out, Element in) {
+566|        replaceInQueue(stack, out, in);
+567|    }
+568|
+569|    private static void replaceInQueue(ArrayList<Element> queue, Element out, Element in) {
+570|        int i = queue.lastIndexOf(out);
+571|        Validate.isTrue(i != -1);
+572|        queue.set(i, in);
+573|    }
+574|
+575|    /**
+576|     * Reset the insertion mode, by searching up the stack for an appropriate insertion mode. The stack search depth
+577|     * is limited to {@link #maxQueueDepth}.
+578|     * @return true if the insertion mode was actually changed.
+579|     */
+580|    boolean resetInsertionMode() {
+581|        // https://html.spec.whatwg.org/multipage/parsing.html#the-insertion-mode
+582|        boolean last = false;
+583|        final int bottom = stack.size() - 1;
+584|        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
+585|        final HtmlTreeBuilderState origState = this.state;
+586|
+587|        if (stack.size() == 0) { // nothing left of stack, just get to body
+588|            transition(HtmlTreeBuilderState.InBody);
+589|        }
+590|
+591|        LOOP: for (int pos = bottom; pos >= upper; pos--) {
+592|            Element node = stack.get(pos);
+593|            if (pos == upper) {
+594|                last = true;
+595|                if (fragmentParsing)
+596|                    node = contextElement;
+597|            }
+598|            String name = node != null ? node.normalName() : "";
+599|            if (!NamespaceHtml.equals(node.tag().namespace()))
+600|                continue; // only looking for HTML elements here
+601|
+602|            switch (name) {
+603|                case "select":
+604|                    transition(HtmlTreeBuilderState.InSelect);
+605|                    // todo - should loop up (with some limit) and check for table or template hits
+606|                    break LOOP;
+607|                case "td":
+608|                case "th":
+609|                    if (!last) {
+610|                        transition(HtmlTreeBuilderState.InCell);
+611|                        break LOOP;
+612|                    }
+613|                    break;
+614|                case "tr":
+615|                    transition(HtmlTreeBuilderState.InRow);
+616|                    break LOOP;
+617|                case "tbody":
+618|                case "thead":
+619|                case "tfoot":
+620|                    transition(HtmlTreeBuilderState.InTableBody);
+621|                    break LOOP;
+622|                case "caption":
+623|                    transition(HtmlTreeBuilderState.InCaption);
+624|                    break LOOP;
+625|                case "colgroup":
+626|                    transition(HtmlTreeBuilderState.InColumnGroup);
+627|                    break LOOP;
+628|                case "table":
+629|                    transition(HtmlTreeBuilderState.InTable);
+630|                    break LOOP;
+631|                case "template":
+632|                    HtmlTreeBuilderState tmplState = currentTemplateMode();
+633|                    Validate.notNull(tmplState, "Bug: no template insertion mode on stack!");
+634|                    transition(tmplState);
+635|                    break LOOP;
+636|                case "head":
+637|                    if (!last) {
+638|                        transition(HtmlTreeBuilderState.InHead);
+639|                        break LOOP;
+640|                    }
+641|                    break;
+642|                case "body":
+643|                    transition(HtmlTreeBuilderState.InBody);
+644|                    break LOOP;
+645|                case "frameset":
+646|                    transition(HtmlTreeBuilderState.InFrameset);
+647|                    break LOOP;
+648|                case "html":
+649|                    transition(headElement == null ? HtmlTreeBuilderState.BeforeHead : HtmlTreeBuilderState.AfterHead);
+650|                    break LOOP;
+651|            }
+652|            if (last) {
+653|                transition(HtmlTreeBuilderState.InBody);
+654|                break;
+655|            }
+656|        }
+657|        return state != origState;
+658|    }
+659|
+660|    /** Places the body back onto the stack and moves to InBody, for cases in AfterBody / AfterAfterBody when more content comes */
+661|    void resetBody() {
+662|        if (!onStack("body")) {
+663|            stack.add(doc.body()); // not onNodeInserted, as already seen
+664|        }
+665|        transition(HtmlTreeBuilderState.InBody);
+666|    }
+667|
+668|    // todo: tidy up in specific scope methods
+669|    private final String[] specificScopeTarget = {null};
+670|
+671|    private boolean inSpecificScope(String targetName, String[] baseTypes, String[] extraTypes) {
+672|        specificScopeTarget[0] = targetName;
+673|        return inSpecificScope(specificScopeTarget, baseTypes, extraTypes);
+674|    }
+675|
+676|    private boolean inSpecificScope(String[] targetNames, String[] baseTypes, @Nullable String[] extraTypes) {
+677|        // https://html.spec.whatwg.org/multipage/parsing.html#has-an-element-in-the-specific-scope
+678|        final int bottom = stack.size() -1;
+679|        final int top = bottom > MaxScopeSearchDepth ? bottom - MaxScopeSearchDepth : 0;
+680|        // don't walk too far up the tree
+681|        for (int pos = bottom; pos >= top; pos--) {
+682|            Element el = stack.get(pos);
+683|            String elName = el.normalName();
+684|            // namespace checks - arguments provided are always in html ns, with this bolt-on for math and svg:
+685|            String ns = el.tag().namespace();
+686|            if (ns.equals(NamespaceHtml)) {
+687|                if (inSorted(elName, targetNames))
+688|                    return true;
+689|                if (inSorted(elName, baseTypes))
+690|                    return false;
+691|                if (extraTypes != null && inSorted(elName, extraTypes))
+692|                    return false;
+693|            } else if (baseTypes == TagsSearchInScope) {
+694|                if (ns.equals(NamespaceMathml) && inSorted(elName, TagSearchInScopeMath))
+695|                    return false;
+696|                if (ns.equals(NamespaceSvg) && inSorted(elName, TagSearchInScopeSvg))
+697|                    return false;
+698|            }
+699|        }
+700|        //Validate.fail("Should not be reachable"); // would end up false because hitting 'html' at root (basetypes)
+701|        return false;
+702|    }
+703|
+704|    boolean inScope(String[] targetNames) {
+705|        return inSpecificScope(targetNames, TagsSearchInScope, null);
+706|    }
+707|
+708|    boolean inScope(String targetName) {
+709|        return inScope(targetName, null);
+710|    }
+711|
+712|    boolean inScope(String targetName, String[] extras) {
+713|        return inSpecificScope(targetName, TagsSearchInScope, extras);
+714|    }
+715|
+716|    boolean inListItemScope(String targetName) {
+717|        return inScope(targetName, TagSearchList);
+718|    }
+719|
+720|    boolean inButtonScope(String targetName) {
+721|        return inScope(targetName, TagSearchButton);
+722|    }
+723|
+724|    boolean inTableScope(String targetName) {
+725|        return inSpecificScope(targetName, TagSearchTableScope, null);
+726|    }
+727|
+728|    boolean inSelectScope(String targetName) {
+729|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+730|            Element el = stack.get(pos);
+731|            String elName = el.normalName();
+732|            if (elName.equals(targetName))
+733|                return true;
+734|            if (!inSorted(elName, TagSearchSelectScope)) // all elements except
+735|                return false;
+736|        }
+737|        return false; // nothing left on stack
+738|    }
+739|
+740|    /** Tests if there is some element on the stack that is not in the provided set. */
+741|    boolean onStackNot(String[] allowedTags) {
+742|        final int bottom = stack.size() -1;
+743|        final int top = bottom > MaxScopeSearchDepth ? bottom - MaxScopeSearchDepth : 0;
+744|        // don't walk too far up the tree
+745|
+746|        for (int pos = bottom; pos >= top; pos--) {
+747|            final String elName = stack.get(pos).normalName();
+748|            if (!inSorted(elName, allowedTags))
+749|                return true;
+750|        }
+751|        return false;
+752|    }
+753|
+754|    void setHeadElement(Element headElement) {
+755|        this.headElement = headElement;
+756|    }
+757|
+758|    Element getHeadElement() {
+759|        return headElement;
+760|    }
+761|
+762|    boolean isFosterInserts() {
+763|        return fosterInserts;
+764|    }
+765|
+766|    void setFosterInserts(boolean fosterInserts) {
+767|        this.fosterInserts = fosterInserts;
+768|    }
+769|
+770|    @Nullable FormElement getFormElement() {
+771|        return formElement;
+772|    }
+773|
+774|    void setFormElement(FormElement formElement) {
+775|        this.formElement = formElement;
+776|    }
+777|
+778|    void resetPendingTableCharacters() {
+779|        pendingTableCharacters.clear();
+(more lines below)

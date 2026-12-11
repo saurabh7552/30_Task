@@ -1,0 +1,83 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Element.java`.
+(1739 line(s) above)
+1740|                // this shouldn't really happen because the html parser won't see the cdata as anything special when parsing script.
+1741|                // but in case another type gets through.
+1742|                CDataNode cDataNode = (CDataNode) childNode;
+1743|                sb.append(cDataNode.getWholeText());
+1744|            }
+1745|        });
+1746|        return StringUtil.releaseBuilder(sb);
+1747|    }
+1748|
+1749|    /**
+1750|     * Gets the literal value of this element's "class" attribute, which may include multiple class names, space
+1751|     * separated. (E.g. on <code>&lt;div class="header gray"&gt;</code> returns, "<code>header gray</code>")
+1752|     * @return The literal class attribute, or <b>empty string</b> if no class attribute set.
+1753|     */
+1754|    public String className() {
+1755|        return attr("class").trim();
+1756|    }
+1757|
+1758|    /**
+1759|     * Get each of the element's class names. E.g. on element {@code <div class="header gray">},
+1760|     * returns a set of two elements {@code "header", "gray"}. Note that modifications to this set are not pushed to
+1761|     * the backing {@code class} attribute; use the {@link #classNames(java.util.Set)} method to persist them.
+1762|     * @return set of classnames, empty if no class attribute
+1763|     */
+1764|    public Set<String> classNames() {
+1765|    	String[] names = ClassSplit.split(className());
+1766|    	Set<String> classNames = new LinkedHashSet<>(Arrays.asList(names));
+1767|    	classNames.remove(""); // if classNames() was empty, would include an empty class
+1768|
+1769|        return classNames;
+1770|    }
+1771|
+1772|    /**
+1773|     Set the element's {@code class} attribute to the supplied class names.
+1774|     @param classNames set of classes
+1775|     @return this element, for chaining
+1776|     */
+1777|    public Element classNames(Set<String> classNames) {
+1778|        Validate.notNull(classNames);
+1779|        if (classNames.isEmpty()) {
+1780|            attributes().remove("class");
+1781|        } else {
+1782|            attributes().put("class", StringUtil.join(classNames, " "));
+1783|        }
+1784|        return this;
+1785|    }
+1786|
+1787|    /**
+1788|     * Tests if this element has a class. Case-insensitive.
+1789|     * @param className name of class to check for
+1790|     * @return true if it does, false if not
+1791|     */
+1792|    // performance sensitive
+1793|    public boolean hasClass(String className) {
+1794|        if (attributes == null)
+1795|            return false;
+1796|
+1797|        final String classAttr = attributes.getIgnoreCase("class");
+1798|        final int len = classAttr.length();
+1799|        final int wantLen = className.length();
+1800|
+1801|        if (len == 0 || len < wantLen) {
+1802|            return false;
+1803|        }
+1804|
+1805|        // if both lengths are equal, only need compare the className with the attribute
+1806|        if (len == wantLen) {
+1807|            return className.equalsIgnoreCase(classAttr);
+1808|        }
+1809|
+1810|        // otherwise, scan for whitespace and compare regions (with no string or arraylist allocations)
+1811|        boolean inClass = false;
+1812|        int start = 0;
+1813|        for (int i = 0; i < len; i++) {
+1814|            if (Character.isWhitespace(classAttr.charAt(i))) {
+1815|                if (inClass) {
+1816|                    // white space ends a class name, compare it with the requested one, ignore case
+1817|                    if (i - start == wantLen && classAttr.regionMatches(true, start, className, 0, wantLen)) {
+1818|                        return true;
+1819|                    }
+(more lines below)

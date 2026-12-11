@@ -1,0 +1,64 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/safety/Cleaner.java`.
+(178 line(s) above)
+179|    }
+180|
+181|    private ElementMeta createSafeElement(Element sourceEl) {
+182|        Element dest = sourceEl.shallowClone(); // reuses tag, clones attributes and preserves any user data
+183|        String sourceTag = sourceEl.tagName();
+184|        Attributes destAttrs = dest.attributes();
+185|        dest.clearAttributes(); // clear all non-internal attributes, ready for safe copy
+186|
+187|        Attributes enforcedAttrs = safelist.getEnforcedAttributes(sourceTag);
+188|        // special case for <a href rel=nofollow>, only apply to external links (compared by hostname):
+189|        if (sourceEl.nameIs("a") && enforcedAttrs.get("rel").equals("nofollow")) {
+190|            String href = sourceEl.absUrl("href");
+191|            if (isSameHost(href, sourceEl.baseUri())) { // same site, so don't set the nofollow
+192|                enforcedAttrs.remove("rel");
+193|            }
+194|        }
+195|
+196|        int numDiscarded = 0;
+197|        Attributes sourceAttrs = sourceEl.attributes();
+198|        for (Attribute sourceAttr : sourceAttrs) {
+199|            if (safelist.isSafeAttribute(sourceTag, sourceEl, sourceAttr)) {
+200|                if (enforcedAttrs.hasKeyIgnoreCase(sourceAttr.getKey()))
+201|                    continue; // a case-variant of an enforced attribute; the enforced attribute wins below
+202|                destAttrs.put(sourceAttr);
+203|                // normalize URL attributes to absolute in the cleaned output only; the input is left untouched
+204|                if (!safelist.preserveRelativeLinks() && safelist.isUrlAttribute(sourceTag, sourceAttr.getKey())) {
+205|                    String absUrl = dest.absUrl(sourceAttr.getKey());
+206|                    if (!absUrl.isEmpty())
+207|                        destAttrs.put(sourceAttr.getKey(), absUrl);
+208|                }
+209|            } else
+210|                numDiscarded++;
+211|        }
+212|
+213|        destAttrs.addAll(enforcedAttrs);
+214|        dest.attributes().addAll(destAttrs); // re-attach, if removed in clear
+215|        return new ElementMeta(dest, numDiscarded);
+216|    }
+217|
+218|    /** Tests if two URLs are on the same host (compared case-insensitively). */
+219|    private static boolean isSameHost(String href, String baseUri) {
+220|        try {
+221|            URL hrefUrl = new URL(href);
+222|            URL baseUrl = new URL(baseUri);
+223|            String hrefHost = hrefUrl.getHost();
+224|            return !hrefHost.isEmpty() && hrefHost.equalsIgnoreCase(baseUrl.getHost());
+225|        } catch (MalformedURLException e) {
+226|            return false;
+227|        }
+228|    }
+229|
+230|    private static class ElementMeta {
+231|        Element el;
+232|        int numAttribsDiscarded;
+233|
+234|        ElementMeta(Element el, int numAttribsDiscarded) {
+235|            this.el = el;
+236|            this.numAttribsDiscarded = numAttribsDiscarded;
+237|        }
+238|    }
+239|
+240|}

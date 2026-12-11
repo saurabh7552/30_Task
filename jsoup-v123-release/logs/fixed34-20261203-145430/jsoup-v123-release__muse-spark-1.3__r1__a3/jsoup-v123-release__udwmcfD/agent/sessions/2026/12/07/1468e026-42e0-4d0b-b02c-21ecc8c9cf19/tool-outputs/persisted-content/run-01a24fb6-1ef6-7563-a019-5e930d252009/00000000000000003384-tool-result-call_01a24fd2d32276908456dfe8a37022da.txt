@@ -1,0 +1,97 @@
+edited
+changed lines: lines 37-81
+--- original
++++ updated
+@@
+-public class XmlTreeBuilder extends TreeBuilder {
+-    static final String XmlnsKey = "xmlns";
+-    static final String XmlnsPrefix = "xmlns:";
+-    private final ArrayDeque<HashMap<String, String>> namespacesStack = new ArrayDeque<>(); // stack of namespaces, prefix => urn
+-
+-    @Override ParseSettings defaultSettings() {
+-        return ParseSettings.preserveCase;
+-    }
+-
+-    @Override
+-    protected void initialiseParse(Reader input, String baseUri, Parser parser) {
+-        super.initialiseParse(input, baseUri, parser);
+-        doc.outputSettings()
+-            .syntax(Document.OutputSettings.Syntax.xml)
+-            .escapeMode(Entities.EscapeMode.xhtml)
+-            .prettyPrint(false); // as XML, we don't understand what whitespace is significant or not
+-
+-        namespacesStack.clear();
+-        HashMap<String, String> ns = new HashMap<>();
+-        ns.put("xml", NamespaceXml);
+-        ns.put("", NamespaceXml);
+-        namespacesStack.push(ns);
+-    }
+-
+-    @Override
+-    void initialiseParseFragment(@Nullable Element context) {
+-        super.initialiseParseFragment(context);
+-        if (context == null) return;
+-
+-        // transition to the tag's text state if available
+-        TokeniserState textState = context.tag().textState();
+-        if (textState != null) tokeniser.transition(textState);
+-
+-        // reconstitute the namespace stack by traversing the element and its parents (top down)
+-        Elements chain = context.parents();
+-        chain.add(0, context);
+-        for (int i = chain.size() - 1; i >= 0; i--) {
+-            Element el = chain.get(i);
+-            HashMap<String, String> namespaces = new HashMap<>(namespacesStack.peek());
+-            namespacesStack.push(namespaces);
+-            if (el.attributesSize() > 0) {
+-                processNamespaces(el.attributes(), namespaces);
+-            }
+-        }
+-    }
++public class XmlTreeBuilder extends TreeBuilder {
++    static final String XmlnsKey = "xmlns";
++    static final String XmlnsPrefix = "xmlns:";
++    // Stack of per-element namespace declarations (prefix => urn). Only the declarations at each element's scope are
++    // recorded (not full copies), so documents with many nested declarations stay compact; scopes resolve top-down.
++    private final ArrayDeque<HashMap<String, String>> namespacesStack = new ArrayDeque<>();
++
++    @Override ParseSettings defaultSettings() {
++        return ParseSettings.preserveCase;
++    }
++
++    @Override
++    protected void initialiseParse(Reader input, String baseUri, Parser parser) {
++        super.initialiseParse(input, baseUri, parser);
++        doc.outputSettings()
++            .syntax(Document.OutputSettings.Syntax.xml)
++            .escapeMode(Entities.EscapeMode.xhtml)
++            .prettyPrint(false); // as XML, we don't understand what whitespace is significant or not
++
++        namespacesStack.clear();
++        HashMap<String, String> ns = new HashMap<>();
++        ns.put("xml", NamespaceXml);
++        ns.put("", ""); // no default namespace; must be explicitly declared. An empty declaration shadows an
++        namespacesStack.push(ns); // inherited binding only within its own scope (popped with the element).
++    }
++
++    @Override
++    void initialiseParseFragment(@Nullable Element context) {
++        super.initialiseParseFragment(context);
++        if (context == null) return;
++
++        // transition to the tag's text state if available
++        TokeniserState textState = context.tag().textState();
++        if (textState != null) tokeniser.transition(textState);
++
++        // reconstitute the namespace stack by traversing the element and its parents (top down)
++        Elements chain = context.parents();
++        chain.add(0, context);
++        for (int i = chain.size() - 1; i >= 0; i--) {
++            Element el = chain.get(i);
++            HashMap<String, String> namespaces = new HashMap<>();
++            namespacesStack.push(namespaces);
++            if (el.attributesSize() > 0) {
++                processNamespaces(el.attributes(), namespaces);
++            }
++        }
++    }

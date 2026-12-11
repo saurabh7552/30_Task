@@ -1,0 +1,38 @@
+edited
+changed lines: lines 656-669
+--- original
++++ updated
+@@
+-    @Test public void testNoImagesInNoScriptInHead() {
+-        // jsoup used to allow, but against spec if parsing with noscript
+-        Document doc = Jsoup.parse("<html><head><noscript><img src='foo'></noscript></head><body><p>Hello</p></body></html>");
+-        assertEquals("<html><head><noscript>&lt;img src=\"foo\"&gt;</noscript></head><body><p>Hello</p></body></html>", TextUtil.stripNewlines(doc.html()));
+-    }
+-
+-    @Test public void testUnclosedNoscriptInHead() {
+-        // Was getting "EOF" in html output, because the #anythingElse handler was calling an undefined toString, so used object.toString.
+-        String[] strings = {"<noscript>", "<noscript>One"};
+-        for (String html : strings) {
+-            Document doc = Jsoup.parse(html);
+-            assertEquals(html + "</noscript>", TextUtil.stripNewlines(doc.head().html()));
+-        }
+-    }
++    @Test public void testNoImagesInNoScriptInHead() {
++        // noscript content is parsed into an inspectable DOM subtree (scripting disabled)
++        Document doc = Jsoup.parse("<html><head><noscript><img src='foo'></noscript></head><body><p>Hello</p></body></html>");
++        assertEquals("<html><head><noscript><img src=\"foo\"></noscript></head><body><p>Hello</p></body></html>", TextUtil.stripNewlines(doc.html()));
++        assertEquals("foo", doc.head().selectFirst("noscript img").attr("src"));
++    }
++
++    @Test public void testUnclosedNoscriptInHead() {
++        // Was getting "EOF" in html output, because the #anythingElse handler was calling an undefined toString, so used object.toString.
++        String[] strings = {"<noscript>", "<noscript>One"};
++        for (String html : strings) {
++            Document doc = Jsoup.parse(html);
++            assertEquals(html + "</noscript>", TextUtil.stripNewlines(doc.head().html()));
++        }
++        // malformed markup stays contained in the noscript island
++        Document doc = Jsoup.parse("<head><noscript><p>One</noscript></head><body>after</body>");
++        assertEquals("<noscript><p>One</p></noscript>", TextUtil.stripNewlines(doc.head().html()));
++        assertEquals("after", doc.body().text());
++    }

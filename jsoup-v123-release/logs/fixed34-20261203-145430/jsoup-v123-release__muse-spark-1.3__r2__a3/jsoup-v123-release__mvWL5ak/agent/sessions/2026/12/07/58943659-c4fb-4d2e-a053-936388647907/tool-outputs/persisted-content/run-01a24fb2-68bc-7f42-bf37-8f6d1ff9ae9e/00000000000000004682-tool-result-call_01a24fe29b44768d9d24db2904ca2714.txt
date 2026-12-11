@@ -1,0 +1,51 @@
+edited
+changed lines: lines 98-115
+--- original
++++ updated
+@@
+-    @Override
+-    void outerHtmlHead(QuietAppendable accum, Document.OutputSettings out) {
+-        if (out.syntax() == Syntax.html && !has(PublicId) && !has(SystemId)) {
+-            // looks like a html5 doctype, go lowercase for aesthetics
+-            accum.append("<!doctype");
+-        } else {
+-            accum.append("<!DOCTYPE");
+-        }
+-        if (has(NameKey))
+-            accum.append(" ").append(attr(NameKey));
+-        if (has(PubSysKey))
+-            accum.append(" ").append(attr(PubSysKey));
+-        if (has(PublicId))
+-            accum.append(" \"").append(attr(PublicId)).append('"');
+-        if (has(SystemId))
+-            accum.append(" \"").append(attr(SystemId)).append('"');
+-        accum.append('>');
+-    }
++    @Override
++    void outerHtmlHead(QuietAppendable accum, Document.OutputSettings out) {
++        if (out.syntax() == Syntax.html && !has(PublicId) && !has(SystemId)) {
++            // looks like a html5 doctype, go lowercase for aesthetics
++            accum.append("<!doctype");
++        } else {
++            accum.append("<!DOCTYPE");
++        }
++        if (has(NameKey))
++            accum.append(" ").append(attr(NameKey));
++        if (has(PubSysKey))
++            accum.append(" ").append(attr(PubSysKey));
++        if (has(PublicId))
++            appendQuoted(accum, attr(PublicId));
++        if (has(SystemId))
++            appendQuoted(accum, attr(SystemId));
++        if (!internalSubset().isEmpty())
++            accum.append(" [").append(internalSubset()).append(']');
++        accum.append('>');
++    }
++
++    /** Appends a quoted doctype identifier. Uses single quotes when the value contains a double quote, to keep the output valid. */
++    private static void appendQuoted(QuietAppendable accum, String value) {
++        if (value.indexOf('"') != -1 && value.indexOf('\'') == -1)
++            accum.append(" '").append(value).append('\'');
++        else
++            accum.append(" \"").append(value).append('"');
++    }

@@ -1,0 +1,33 @@
+                case "i":
+                case "s":
+                case "small":
+                case "strike":
+                case "strong":
+                case "tt":
+                case "u":
+                    tb.reconstructFormattingElements();
+                    el = tb.insertElementFor(startTag);
+                    tb.pushActiveFormattingElements(el);
+                    break;
+                default:
+                    Tag tag = tb.tagFor(startTag);
+                    TokeniserState textState = tag.textState();
+                    if (textState != null) { // custom rcdata or rawtext (if we were in head, will have auto-transitioned here)
+                        HandleTextState(startTag, tb, textState);
+                    } else if (!tag.isKnownTag()) { // no other special rules for custom tags
+                        tb.insertElementFor(startTag);
+                    } else if (inSorted(name, Constants.InBodyStartPClosers)) {
+                        if (tb.inButtonScope("p")) tb.processEndTag("p");
+                        tb.insertElementFor(startTag);
+                    } else if (inSorted(name, Constants.InBodyStartToHead)) {
+                        return tb.process(t, InHead);
+                    } else if (inSorted(name, Constants.InBodyStartApplets)) {
+                        tb.reconstructFormattingElements();
+                        tb.insertElementFor(startTag);
+                        tb.insertMarkerToFormattingElements();
+                        tb.framesetOk(false);
+                    } else if (inSorted(name, Constants.InBodyStartMedia)) {
+                        tb.insertEmptyElementFor(startTag);
+                    } else if (inSorted(name, Constants.InBodyStartDrop)) {
+                        tb.error(this);
+                        return false;

@@ -1,0 +1,123 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java`.
+(359 line(s) above)
+360|        return el;
+361|    }
+362|
+363|    Element insertEmptyElementFor(Token.StartTag startTag) {
+364|        Element el = createElementFor(startTag, NamespaceHtml, false);
+365|        doInsertElement(el);
+366|        pop();
+367|        return el;
+368|    }
+369|
+370|    FormElement insertFormElement(Token.StartTag startTag, boolean onStack, boolean checkTemplateStack) {
+371|        FormElement el = (FormElement) createElementFor(startTag, NamespaceHtml, false);
+372|
+373|        if (checkTemplateStack) {
+374|            if(!onStack("template"))
+375|                setFormElement(el);
+376|        } else
+377|            setFormElement(el);
+378|
+379|        doInsertElement(el);
+380|        if (!onStack) pop();
+381|        return el;
+382|    }
+383|
+384|    /** Inserts the Element onto the stack. All element inserts must run through this method. Performs any general
+385|     tests on the Element before insertion.
+386|     * @param el the Element to insert and make the current element
+387|     */
+388|    private void doInsertElement(Element el) {
+389|        if (formElement != null && el.tag().namespace.equals(NamespaceHtml) && StringUtil.inSorted(el.normalName(), TagFormListed))
+390|            formElement.addElement(el); // connect form controls to their form element
+391|
+392|        // in HTML, the xmlns attribute if set must match what the parser set the tag's namespace to
+393|        if (parser.getErrors().canAddError() && el.hasAttr("xmlns") && !el.attr("xmlns").equals(el.tag().namespace()))
+394|            error("Invalid xmlns attribute [%s] on tag [%s]", el.attr("xmlns"), el.tagName());
+395|
+396|        if (isFosterInserts() && StringUtil.inSorted(currentElement().normalName(), InTableFoster))
+397|            insertInFosterParent(el);
+398|        else
+399|            currentElement().appendChild(el);
+400|
+401|        push(el);
+402|    }
+403|
+404|    void insertCommentNode(Token.Comment token) {
+405|        Comment node = new Comment(token.getData());
+406|        currentElement().appendChild(node);
+407|        onNodeInserted(node);
+408|    }
+409|
+410|    /** Inserts the provided character token into the current element. */
+411|    void insertCharacterNode(Token.Character characterToken) {
+412|        Element el = currentElement(); // will be doc if no current element; allows for whitespace to be inserted into the doc root object (not on the stack)
+413|        insertCharacterToElement(characterToken, el);
+414|    }
+415|
+416|    /** Inserts the provided character token into the provided element. */
+417|    void insertCharacterToElement(Token.Character characterToken, Element el) {
+418|        final Node node;
+419|        final String data = characterToken.getData();
+420|
+421|        if (characterToken.isCData())
+422|            node = new CDataNode(data);
+423|        else if (el.tag().is(Tag.Data))
+424|            node = new DataNode(data);
+425|        else
+426|            node = new TextNode(data);
+427|        el.appendChild(node); // doesn't use insertNode, because we don't foster these; and will always have a stack.
+428|        onNodeInserted(node);
+429|    }
+430|
+431|    ArrayList<Element> getStack() {
+432|        return stack;
+433|    }
+434|
+435|    boolean onStack(Element el) {
+436|        return onStack(stack, el);
+437|    }
+438|
+439|    /** Checks if there is an HTML element with the given name on the stack. */
+440|    boolean onStack(String elName) {
+441|        return getFromStack(elName) != null;
+442|    }
+443|
+444|    private static final int maxQueueDepth = 256; // an arbitrary tension point between real HTML and crafted pain
+445|    private static boolean onStack(ArrayList<Element> queue, Element element) {
+446|        final int bottom = queue.size() - 1;
+447|        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
+448|        for (int pos = bottom; pos >= upper; pos--) {
+449|            Element next = queue.get(pos);
+450|            if (next == element) {
+451|                return true;
+452|            }
+453|        }
+454|        return false;
+455|    }
+456|
+457|    /** Gets the nearest (lowest) HTML element with the given name from the stack. */
+458|    @Nullable
+459|    Element getFromStack(String elName) {
+460|        final int bottom = stack.size() - 1;
+461|        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
+462|        for (int pos = bottom; pos >= upper; pos--) {
+463|            Element next = stack.get(pos);
+464|            if (next.elementIs(elName, NamespaceHtml)) {
+465|                return next;
+466|            }
+467|        }
+468|        return null;
+469|    }
+470|
+471|    boolean removeFromStack(Element el) {
+472|        for (int pos = stack.size() -1; pos >= 0; pos--) {
+473|            Element next = stack.get(pos);
+474|            if (next == el) {
+475|                stack.remove(pos);
+476|                onNodeClosed(el);
+477|                return true;
+478|            }
+479|        }
+(more lines below)

@@ -1,0 +1,218 @@
+diff --git a/src/main/java/org/jsoup/nodes/Attributes.java b/src/main/java/org/jsoup/nodes/Attributes.java
+index eb40072..afac93b 100755
+--- a/src/main/java/org/jsoup/nodes/Attributes.java
++++ b/src/main/java/org/jsoup/nodes/Attributes.java
+@@ -4,6 +4,7 @@ import org.jsoup.helper.Validate;
+ import org.jsoup.internal.QuietAppendable;
+ import org.jsoup.internal.SharedConstants;
+ import org.jsoup.internal.StringUtil;
++import org.jsoup.nodes.Document.OutputSettings;
+ import org.jsoup.parser.ParseSettings;
+ import org.jspecify.annotations.Nullable;
+ 
+@@ -14,6 +15,7 @@ import java.util.Arrays;
+ import java.util.Collections;
+ import java.util.ConcurrentModificationException;
+ import java.util.HashMap;
++import java.util.HashSet;
+ import java.util.Iterator;
+ import java.util.List;
+ import java.util.Map;
+@@ -22,7 +24,6 @@ import java.util.Objects;
+ import java.util.Set;
+ 
+ import static org.jsoup.internal.Normalizer.lowerCase;
+-import static org.jsoup.internal.SharedConstants.AttrRangeKey;
+ import static org.jsoup.nodes.Range.AttributeRange.UntrackedAttr;
+ 
+ /**
+@@ -57,6 +58,16 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+     int size = 0; // number of slots used (not total capacity, which is keys.length). Package visible for actual size (incl internal)
+     @Nullable String[] keys = new String[InitialCapacity]; // keys is not null, but contents may be. Same for vals
+     @Nullable Object[] vals = new Object[InitialCapacity]; // Genericish: all non-internal attribute values must be Strings and are cast on access.
++
++    // Compact source spans (parser-owned). Positions are materialized lazily. Attribute spans are index-aligned with keys
++    // so a rename keeps its range and a removal shifts it. Internal keys occupy slots but do not share another attribute's span.
++    @Nullable Object sourceOwner;
++    @Nullable int[] nodeStart; // 6 ints: start pos,line,col + end pos,line,col
++    @Nullable int[] nodeEnd;
++    @Nullable Range cachedNodeStart;
++    @Nullable Range cachedNodeEnd;
++    @Nullable int[][] attrSpans; // [i] 12 ints, or null when that attribute has no tracked range
++    @Nullable Range.AttributeRange[] attrRangeCache;
+     // todo - make keys iterable without creating Attribute objects
+ 
+     // check there's room for more
+@@ -71,6 +82,8 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+ 
+         keys = Arrays.copyOf(keys, newCap);
+         vals = Arrays.copyOf(vals, newCap);
++        if (attrSpans != null) attrSpans = Arrays.copyOf(attrSpans, newCap);
++        if (attrRangeCache != null) attrRangeCache = Arrays.copyOf(attrRangeCache, newCap);
+     }
+ 
+     int indexOfKey(String key) {
+@@ -256,8 +269,13 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+      */
+     public Attributes put(Attribute attribute) {
+         Validate.notNull(attribute);
++        Range.AttributeRange range = attribute.parent != null ? attribute.sourceRange() : null;
++        if (range != null && range.isTracked() && sourceOwner != null && range.owner() != sourceOwner)
++            throw new IllegalArgumentException("Source ranges must come from the same parse");
+         put(attribute.getKey(), attribute.getValue());
+         attribute.parent = this;
++        if (range != null && range.isTracked())
++            sourceRange(attribute.getKey(), range);
+         return this;
+     }
+ 
+@@ -269,10 +287,14 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+         if (shifted > 0) {
+             System.arraycopy(keys, index + 1, keys, index, shifted);
+             System.arraycopy(vals, index + 1, vals, index, shifted);
++            if (attrSpans != null) System.arraycopy(attrSpans, index + 1, attrSpans, index, shifted);
++            if (attrRangeCache != null) System.arraycopy(attrRangeCache, index + 1, attrRangeCache, index, shifted);
+         }
+         size--;
+         keys[size] = null; // release hold
+         vals[size] = null;
++        if (attrSpans != null) attrSpans[size] = null;
++        if (attrRangeCache != null) attrRangeCache[size] = null;
+     }
+ 
+     /**
+@@ -390,21 +412,24 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+      @since 1.17.1
+      */
+     public Range.AttributeRange sourceRange(String key) {
+-        if (!hasKey(key)) return UntrackedAttr;
+-        Map<String, Range.AttributeRange> ranges = getRanges();
+-        if (ranges == null) return Range.AttributeRange.UntrackedAttr;
+-        Range.AttributeRange range = ranges.get(key);
+-        return range != null ? range : Range.AttributeRange.UntrackedAttr;
+-    }
+-
+-    /** Get the Ranges, if tracking is enabled; null otherwise. */
+-    @Nullable Map<String, Range.AttributeRange> getRanges() {
+-        //noinspection unchecked
+-        return (Map<String, Range.AttributeRange>) userData(AttrRangeKey);
++        int i = indexOfKey(key);
++        if (i == NotFound) return UntrackedAttr;
++        if (attrRangeCache != null && i < attrRangeCache.length && attrRangeCache[i] != null)
++            return attrRangeCache[i];
++        if (attrSpans == null || i >= attrSpans.length || attrSpans[i] == null) return UntrackedAttr;
++        Range.AttributeRange built = unpackAttr(attrSpans[i]);
++        if (attrRangeCache == null || attrRangeCache.length < keys.length)
++            attrRangeCache = attrRangeCache == null
++                ? new Range.AttributeRange[keys.length]
++                : Arrays.copyOf(attrRangeCache, keys.length);
++        attrRangeCache[i] = built;
++        return built;
+     }
+ 
+     /**
+      Set the source ranges (start to end position) from which this attribute's <b>name</b> and <b>value</b> were parsed.
++     <p>On attributes recorded by a tracked parse, {@code range} must come from that same parse. Any other range throws
++     {@code IllegalArgumentException} ({@code Source ranges must come from the same parse}) and changes nothing.</p>
+      @param key the attribute name
+      @param range the range for the attribute's name and value
+      @return these attributes, for chaining
+@@ -413,15 +438,89 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+     public Attributes sourceRange(String key, Range.AttributeRange range) {
+         Validate.notNull(key);
+         Validate.notNull(range);
+-        Map<String, Range.AttributeRange> ranges = getRanges();
+-        if (ranges == null) {
+-            ranges = new HashMap<>();
+-            userData(AttrRangeKey, ranges);
+-        }
+-        ranges.put(key, range);
++        if (sourceOwner != null && range.owner() != sourceOwner)
++            throw new IllegalArgumentException("Source ranges must come from the same parse");
++        int i = indexOfKey(key);
++        if (i == NotFound) return this; // nothing bound; leave these attributes unchanged
++        if (sourceOwner == null && range.owner() != null) sourceOwner = range.owner();
++        ensureAttrSpans();
++        attrSpans[i] = packAttr(range);
++        if (attrRangeCache == null || attrRangeCache.length < keys.length)
++            attrRangeCache = attrRangeCache == null
++                ? new Range.AttributeRange[keys.length]
++                : Arrays.copyOf(attrRangeCache, keys.length);
++        attrRangeCache[i] = range;
+         return this;
+     }
+ 
++    /** Node start ({@code true}) or end ({@code false}) range. Package use by the parser and {@link Range#of}. */
++    Range nodeRange(boolean start) {
++        if (start) {
++            if (cachedNodeStart != null) return cachedNodeStart;
++            if (nodeStart == null) return Range.Untracked;
++            return cachedNodeStart = unpackRange(nodeStart);
++        }
++        if (cachedNodeEnd != null) return cachedNodeEnd;
++        if (nodeEnd == null) return Range.Untracked;
++        return cachedNodeEnd = unpackRange(nodeEnd);
++    }
++
++    /** Record a node start or end range. Same-parse rule as {@link #sourceRange(String, Range.AttributeRange)}. */
++    void nodeSourceRange(boolean start, Range range) {
++        Validate.notNull(range);
++        if (sourceOwner != null && range.owner != sourceOwner)
++            throw new IllegalArgumentException("Source ranges must come from the same parse");
++        if (sourceOwner == null && range.owner != null) sourceOwner = range.owner;
++        int[] packed = packRange(range);
++        if (start) {
++            nodeStart = packed;
++            cachedNodeStart = range;
++        } else {
++            nodeEnd = packed;
++            cachedNodeEnd = range;
++        }
++    }
++
++    private void ensureAttrSpans() {
++        if (attrSpans == null) attrSpans = new int[keys.length][];
++        else if (attrSpans.length < keys.length) attrSpans = Arrays.copyOf(attrSpans, keys.length);
++    }
++
++    private static int[] packRange(Range range) {
++        return new int[] {
++            range.start().pos(), range.start().lineNumber(), range.start().columnNumber(),
++            range.end().pos(), range.end().lineNumber(), range.end().columnNumber()
++        };
++    }
++
++    private static int[] packAttr(Range.AttributeRange range) {
++        int[] name = packRange(range.nameRange());
++        int[] value = packRange(range.valueRange());
++        int[] packed = new int[12];
++        System.arraycopy(name, 0, packed, 0, 6);
++        System.arraycopy(value, 0, packed, 6, 6);
++        return packed;
++    }
++
++    private Range unpackRange(int[] span) {
++        return new Range(
++            Range.Position.tracked(span[0], span[1], span[2]),
++            Range.Position.tracked(span[3], span[4], span[5]),
++            sourceOwner);
++    }
++
+====
+diff --git a/src/main/java/org/jsoup/internal/Functions.java b/src/main/java/org/jsoup/internal/Functions.java
+index 40227d8..3347597 100755
+--- a/src/main/java/org/jsoup/internal/Functions.java
++++ b/src/main/java/org/jsoup/internal/Functions.java
+@@ -10,8 +10,11 @@ import java.util.Set;
+ import java.util.function.Function;
+ 
+ /**
+- * An internal class containing functions for use with {@link Map#computeIfAbsent(Object, Function)}.
++ An internal class containing functions for use with {@link Map#computeIfAbsent(Object, Function)}.
++ @deprecated Previously used for Android API levels without full {@code java.util.function} coverage. Scheduled for
++ removal in jsoup 1.23.1; callers should use the JDK functions directly.
+  */
++@Deprecated
+ @SuppressWarnings({"rawtypes", "unchecked"})
+ public final class Functions {
+     private static final Function ListFunction = key -> new ArrayList<>();

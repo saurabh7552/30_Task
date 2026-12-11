@@ -1,0 +1,61 @@
+            final String name;
+
+            switch (t.type) {
+                case Character:
+                    Token.Character c = t.asCharacter();
+                    if (c.getData().equals(nullString)) {
+                        tb.error(this);
+                        return false;
+                    } else {
+                        tb.insertCharacterNode(c);
+                    }
+                    break;
+                case Comment:
+                    tb.insertCommentNode(t.asComment());
+                    break;
+                case Doctype:
+                    tb.error(this);
+                    return false;
+                case StartTag:
+                    Token.StartTag start = t.asStartTag();
+                    name = start.normalName();
+                    if (name.equals("html"))
+                        return tb.process(start, InBody);
+                    else if (name.equals("option")) {
+                        if (tb.currentElementIs("option"))
+                            tb.processEndTag("option");
+                        tb.insertElementFor(start);
+                    } else if (name.equals("optgroup")) {
+                        if (tb.currentElementIs("option"))
+                            tb.processEndTag("option"); // pop option and flow to pop optgroup
+                        if (tb.currentElementIs("optgroup"))
+                            tb.processEndTag("optgroup");
+                        tb.insertElementFor(start);
+                    } else if (name.equals("select")) {
+                        tb.error(this);
+                        return tb.processEndTag("select");
+                    } else if (inSorted(name, InSelectEnd)) {
+                        tb.error(this);
+                        if (!tb.inSelectScope("select"))
+                            return false; // frag
+                        // spec says close select then reprocess; leads to recursion. iter directly:
+                        do {
+                            tb.popStackToClose("select");
+                            tb.resetInsertionMode();
+                        } while (tb.inSelectScope("select")); // collapse invalid nested selects
+                        return tb.process(start);
+                    } else if (name.equals("script") || name.equals("template")) {
+                        return tb.process(t, InHead);
+                    } else {
+                        return anythingElse(t, tb);
+                    }
+                    break;
+                case EndTag:
+                    Token.EndTag end = t.asEndTag();
+                    name = end.normalName();
+                    switch (name) {
+                        case "optgroup":
+                            if (tb.currentElementIs("option") && tb.aboveOnStack(tb.currentElement()) != null && tb.aboveOnStack(tb.currentElement()).nameIs("optgroup"))
+                                tb.processEndTag("option");
+                            if (tb.currentElementIs("optgroup"))
+                                tb.pop();

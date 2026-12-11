@@ -1,0 +1,56 @@
+edited
+changed lines: lines 92-104
+--- original
++++ updated
+@@
+-        bufLength = bufPos;
+-        int read = in.read(byteBuf, bufPos, byteBuf.length - bufPos);
+-        if (read > 0) {
+-            bufLength = read + bufPos;
+-            while (byteBuf.length - bufLength > 0) { // read in more if we have space, without blocking
+-                if (in.available() < 1) break;
+-                read = in.read(byteBuf, bufLength, byteBuf.length - bufLength);
+-                if (read <= 0) break;
+-                bufLength += read;
+-            }
+-        }
+-        closeIfDone(read);
+-    }
++        bufLength = bufPos;
++        int read = readFromBase(byteBuf, bufPos, byteBuf.length - bufPos);
++        if (read > 0) {
++            bufLength = read + bufPos;
++            while (byteBuf.length - bufLength > 0) { // read in more if we have space, without blocking
++                if (availableQuietly(in) < 1) break;
++                read = readFromBase(byteBuf, bufLength, byteBuf.length - bufLength);
++                if (read <= 0) break;
++                bufLength += read;
++            }
++        }
++        closeIfDone(read);
++    }
++
++    /**
++     Reads from the underlying stream. If the stream reports end-of-stream (-1) but also reports buffered bytes
++     available, the -1 may be spurious (a buffering behavior seen on some streams), so the read is retried once
++     before trusting it.
++     */
++    private int readFromBase(byte[] dest, int offset, int len) throws IOException {
++        int read = in.read(dest, offset, len);
++        if (read == -1 && availableQuietly(in) > 0) {
++            read = in.read(dest, offset, len); // retry once; a second -1 is trusted
++        }
++        return read;
++    }
++
++    /**
++     An advisory check of how many bytes can be read without blocking. Streams that cannot answer (throwing an
++     IOException) are treated as having nothing buffered, rather than failing the read.
++     */
++    private static int availableQuietly(InputStream in) {
++        try {
++            return in.available();
++        } catch (IOException e) {
++            return 0;
++        }
++    }

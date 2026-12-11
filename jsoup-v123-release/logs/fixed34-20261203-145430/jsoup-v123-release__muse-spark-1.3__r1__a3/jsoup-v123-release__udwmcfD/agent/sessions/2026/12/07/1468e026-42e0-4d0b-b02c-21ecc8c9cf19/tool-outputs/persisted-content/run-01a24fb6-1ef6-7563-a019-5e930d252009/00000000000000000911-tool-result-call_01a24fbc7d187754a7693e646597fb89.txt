@@ -1,0 +1,69 @@
+edited
+changed lines: lines 370-397
+--- original
++++ updated
+@@
+-            // send the final element out:
+-            if (tail != null) {
+-                next = tail;
+-                tail = null;
+-            }
+-        }
+-
+-        @Override public void remove() {
+-            if (current == null) throw new NoSuchElementException();
+-            current.remove();
+-        }
+-
+-        // NodeVisitor Interface:
+-        @Override public void head(Node node, int depth) {
+-            if (node instanceof Element) {
+-                Element prev = node.previousElementSibling();
+-                // We prefer to wait until an element has a next sibling before emitting it; otherwise, get it in tail
+-                if (prev != null) emitQueue.add(prev);
+-            }
+-        }
+-
+-        @Override public void tail(Node node, int depth) {
+-            if (node instanceof Element) {
+-                tail = (Element) node; // kept for final hit
+-                Element lastChild = tail.lastElementChild(); // won't get a nextsib, so emit that:
+-                if (lastChild != null) emitQueue.add(lastChild);
+-            }
+-        }
++            // send the final element out:
++            if (tail != null) {
++                next = tail;
++                emitted.add(tail);
++                tail = null;
++            }
++        }
++
++        @Override public void remove() {
++            if (current == null) throw new NoSuchElementException();
++            emitted.remove(current);
++            current.remove();
++        }
++
++        // NodeVisitor Interface:
++        @Override public void head(Node node, int depth) {
++            if (node instanceof Element) {
++                Element prev = node.previousElementSibling();
++                // We prefer to wait until an element has a next sibling before emitting it; otherwise, get it in tail
++                if (prev != null) {
++                    emitQueue.add(prev);
++                    emitted.add(prev);
++                }
++            }
++        }
++
++        @Override public void tail(Node node, int depth) {
++            if (node instanceof Element) {
++                tail = (Element) node; // kept for final hit
++                Element lastChild = tail.lastElementChild(); // won't get a nextsib, so emit that:
++                if (lastChild != null) {
++                    emitQueue.add(lastChild);
++                    emitted.add(lastChild);
++                }
++            }
++        }

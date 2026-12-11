@@ -1,0 +1,31 @@
+                        tb.framesetOk(false);
+                    } else if (inSorted(name, Constants.InBodyStartMedia)) {
+                        tb.insertEmptyElementFor(startTag);
+                    } else if (inSorted(name, Constants.InBodyStartDrop)) {
+                        tb.error(this);
+                        return false;
+                    } else {
+                        tb.reconstructFormattingElements();
+                        tb.insertElementFor(startTag);
+                    }
+            }
+            return true;
+        }
+        private static final int MaxStackScan = 24; // used for DD / DT scan, prevents runaway
+
+        private boolean inBodyEndTag(Token t, HtmlTreeBuilder tb) {
+            final Token.EndTag endTag = t.asEndTag();
+            final String name = endTag.normalName();
+
+            switch (name) {
+                case "template":
+                    tb.process(t, InHead);
+                    break;
+                case "sarcasm": // *sigh*
+                case "span":
+                    // same as final fall through, but saves short circuit
+                    return anyOtherEndTag(t, tb);
+                case "li":
+                    if (!tb.inListItemScope(name)) {
+                        tb.error(this);
+                        return false;

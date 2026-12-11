@@ -1,0 +1,104 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/DocumentType.java`.
+1|package org.jsoup.nodes;
+2|
+3|import org.jsoup.internal.QuietAppendable;
+4|import org.jsoup.internal.StringUtil;
+5|import org.jsoup.helper.Validate;
+6|import org.jsoup.nodes.Document.OutputSettings.Syntax;
+7|import org.jspecify.annotations.Nullable;
+8|
+9|
+10|/**
+11| * A {@code <!DOCTYPE>} node.
+12| */
+13|public class DocumentType extends LeafNode {
+14|    // todo needs a bit of a chunky cleanup. this level of detail isn't needed
+15|    public static final String PUBLIC_KEY = "PUBLIC";
+16|    public static final String SYSTEM_KEY = "SYSTEM";
+17|    private static final String NameKey = "name";
+18|    private static final String PubSysKey = "pubSysKey"; // PUBLIC or SYSTEM
+19|    private static final String PublicId = "publicId";
+20|    private static final String SystemId = "systemId";
+21|
+22|    /**
+23|     * Create a new doctype element.
+24|     * @param name the doctype's name
+25|     * @param publicId the doctype's public ID
+26|     * @param systemId the doctype's system ID
+27|     */
+28|    public DocumentType(String name, String publicId, String systemId) {
+29|        super(name);
+30|        Validate.notNull(publicId);
+31|        Validate.notNull(systemId);
+32|        attributes()
+33|            .add(NameKey, name)
+34|            .add(PublicId, publicId)
+35|            .add(SystemId, systemId);
+36|        updatePubSyskey();
+37|    }
+38|
+39|    public void setPubSysKey(@Nullable String value) {
+40|        if (value != null)
+41|            attr(PubSysKey, value);
+42|    }
+43|
+44|    private void updatePubSyskey() {
+45|        if (has(PublicId)) {
+46|            attributes().add(PubSysKey, PUBLIC_KEY);
+47|        } else if (has(SystemId))
+48|            attributes().add(PubSysKey, SYSTEM_KEY);
+49|    }
+50|
+51|    /**
+52|     * Get this doctype's name (when set, or empty string)
+53|     * @return doctype name
+54|     */
+55|    public String name() {
+56|        return attr(NameKey);
+57|    }
+58|
+59|    /**
+60|     * Get this doctype's Public ID (when set, or empty string)
+61|     * @return doctype Public ID
+62|     */
+63|    public String publicId() {
+64|        return attr(PublicId);
+65|    }
+66|
+67|    /**
+68|     * Get this doctype's System ID (when set, or empty string)
+69|     * @return doctype System ID
+70|     */
+71|    public String systemId() {
+72|        return attr(SystemId);
+73|    }
+74|
+75|    @Override
+76|    public String nodeName() {
+77|        return "#doctype";
+78|    }
+79|
+80|    @Override
+81|    void outerHtmlHead(QuietAppendable accum, Document.OutputSettings out) {
+82|        if (out.syntax() == Syntax.html && !has(PublicId) && !has(SystemId)) {
+83|            // looks like a html5 doctype, go lowercase for aesthetics
+84|            accum.append("<!doctype");
+85|        } else {
+86|            accum.append("<!DOCTYPE");
+87|        }
+88|        if (has(NameKey))
+89|            accum.append(" ").append(attr(NameKey));
+90|        if (has(PubSysKey))
+91|            accum.append(" ").append(attr(PubSysKey));
+92|        if (has(PublicId))
+93|            accum.append(" \"").append(attr(PublicId)).append('"');
+94|        if (has(SystemId))
+95|            accum.append(" \"").append(attr(SystemId)).append('"');
+96|        accum.append('>');
+97|    }
+98|
+99|
+100|    private boolean has(final String attribute) {
+101|        return !StringUtil.isBlank(attr(attribute));
+102|    }
+103|}

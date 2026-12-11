@@ -1,0 +1,54 @@
+src/main/java/org/jsoup/parser/TreeBuilder.java:240:    void error(String msg) {
+src/main/java/org/jsoup/parser/TreeBuilder.java:249:    void error(String msg, Object... args) {
+src/main/java/org/jsoup/parser/HtmlTreeBuilder.java:300:    void error(HtmlTreeBuilderState state) {
+            return false;
+        Element current = currentElement();
+        return current != null && current.normalName().equals(normalName)
+            && current.tag().namespace().equals(namespace);
+    }
+
+    /**
+     * If the parser is tracking errors, add an error at the current position.
+     * @param msg error message
+     */
+    void error(String msg) {
+        error(msg, (Object[]) null);
+    }
+
+    /**
+     * If the parser is tracking errors, add an error at the current position.
+     * @param msg error message template
+     * @param args template arguments
+     */
+    void error(String msg, Object... args) {
+        ParseErrorList errors = parser.getErrors();
+        if (errors.canAddError())
+            errors.add(new ParseError(reader, msg, args));
+    }
+
+    Tag tagFor(String tagName, String normalName, String namespace, ParseSettings settings) {
+        return tagSet.valueOf(tagName, normalName, namespace, settings.preserveTagCase());
+    }
+
+    Tag tagFor(Token.Tag token) {
+        return tagSet.valueOf(token.name(), token.normalName, defaultNamespace(), settings.preserveTagCase());
+    }
+
+    /**
+     Gets the default namespace for this TreeBuilder
+     * @return the default namespace
+     */
+    String defaultNamespace() {
+        return NamespaceHtml;
+    }
+
+    TagSet defaultTagSet() {
+        return TagSet.Html();
+    }
+
+    /**
+     Called by implementing TreeBuilders when a node has been inserted. This implementation includes optionally tracking
+     the source range of the node.  @param node the node that was just inserted
+     */
+    void onNodeInserted(Node node) {
+        trackNodePosition(node, true);

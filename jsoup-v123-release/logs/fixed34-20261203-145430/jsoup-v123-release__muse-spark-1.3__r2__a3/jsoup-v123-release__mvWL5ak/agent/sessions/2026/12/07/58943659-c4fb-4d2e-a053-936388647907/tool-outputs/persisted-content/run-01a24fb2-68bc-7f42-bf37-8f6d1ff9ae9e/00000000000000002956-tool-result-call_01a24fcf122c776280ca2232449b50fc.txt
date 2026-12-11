@@ -1,0 +1,263 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/HttpConnection.java`.
+(829 line(s) above)
+830|    }
+831|
+832|    public static class Response extends HttpConnection.Base<Connection.Response> implements Connection.Response {
+833|        private static final int MAX_REDIRECTS = 20;
+834|        private static final String LOCATION = "Location";
+835|        int statusCode;
+836|        String statusMessage = "";
+837|        private @Nullable ByteBuffer byteData;
+838|        private @Nullable ControllableInputStream bodyStream;
+839|        @Nullable RequestExecutor executor;
+840|        private @Nullable String charset;
+841|        @Nullable String contentType;
+842|        int contentLength;
+843|        private boolean executed = false;
+844|        private boolean inputStreamRead = false;
+845|        private int numRedirects = 0;
+846|        private final HttpConnection.Request req;
+847|
+848|        /*
+849|         * Matches XML content types (like text/xml, image/svg+xml, application/xhtml+xml;charset=UTF8, etc)
+850|         */
+851|        private static final Pattern xmlContentTypeRxp = Pattern.compile("(\\w+)/\\w*\\+?xml.*");
+852|
+853|        /**
+854|         <b>Internal only! </b>Creates a dummy HttpConnection.Response, useful for testing. All actual responses
+855|         are created from the HttpURLConnection and fields defined.
+856|         */
+857|        Response() {
+858|            super();
+859|            statusCode = 400;
+860|            statusMessage = "Request not made";
+861|            req = new Request();
+862|            contentType = null;
+863|        }
+864|
+865|        static Response execute(HttpConnection.Request req) throws IOException {
+866|            return execute(req, null);
+867|        }
+868|
+869|        static Response execute(HttpConnection.Request req, @Nullable Response prevRes) throws IOException {
+870|            Validate.isTrue(req.executing.tryLock(), "Multiple threads were detected trying to execute the same request concurrently. Make sure to use Connection#newRequest() and do not share an executing request between threads.");
+871|            Validate.notNullParam(req, "req");
+872|            URL url = req.url();
+873|            Validate.notNull(url, "URL must be specified to connect");
+874|            String protocol = url.getProtocol();
+875|            if (!protocol.equals("http") && !protocol.equals("https"))
+876|                throw new MalformedURLException("Only http & https protocols supported");
+877|            final boolean supportsBody = req.method().hasBody();
+878|            final boolean hasBody = req.body != null;
+879|            if (!supportsBody)
+880|                Validate.isFalse(hasBody, "Cannot set a request body for HTTP method " + req.method());
+881|
+882|            // set up the request for execution
+883|            if (!req.data().isEmpty() && (!supportsBody || hasBody))
+884|                serialiseRequestUrl(req);
+885|            else if (supportsBody)
+886|                setOutputContentType(req);
+887|
+888|            long startTime = System.nanoTime();
+889|            RequestExecutor executor = RequestDispatch.get(req, prevRes);
+890|            Response res = null;
+891|            try {
+892|                res = executor.execute();
+893|
+894|                // redirect if there's a location header (from 3xx, or 201 etc)
+895|                if (res.hasHeader(LOCATION) && req.followRedirects()) {
+896|                    if (res.statusCode != HTTP_TEMP_REDIR) {
+897|                        req.method(Method.GET); // always redirect with a get. any data param from original req are dropped.
+898|                        req.data().clear();
+899|                        req.requestBody(null);
+900|                        req.removeHeader(CONTENT_TYPE);
+901|                    }
+902|
+903|                    String location = res.header(LOCATION);
+904|                    Validate.notNull(location);
+905|                    if (location.startsWith("http:/") && location.charAt(6) != '/') // fix broken Location: http:/temp/AAG_New/en/index.php
+906|                        location = location.substring(6);
+907|                    URL redir = StringUtil.resolve(req.url(), location);
+908|                    req.url(redir);
+909|
+910|                    return execute(req, res);
+911|                }
+912|                if ((res.statusCode < 200 || res.statusCode >= 400) && !req.ignoreHttpErrors())
+913|                        throw new HttpStatusException("HTTP error fetching URL", res.statusCode, req.url().toString());
+914|
+915|                // check that we can handle the returned content type; if not, abort before fetching it
+916|                String contentType = res.contentType();
+917|                if (contentType != null
+918|                        && !req.ignoreContentType()
+919|                        && !contentType.startsWith("text/")
+920|                        && !xmlContentTypeRxp.matcher(contentType).matches()
+921|                        )
+922|                    throw new UnsupportedMimeTypeException("Unhandled content type. Must be text/*, */xml, or */*+xml",
+923|                            contentType, req.url().toString());
+924|
+925|                // switch to the XML parser if content type is xml and not parser not explicitly set
+926|                if (contentType != null && xmlContentTypeRxp.matcher(contentType).matches()) {
+927|                    if (!req.parserDefined) req.parser(Parser.xmlParser());
+928|                }
+929|
+930|                res.charset = DataUtil.getCharsetFromContentType(res.contentType); // may be null, readInputStream deals with it
+931|                if (res.contentLength != 0 && req.method() != HEAD) { // -1 means unknown, chunked. sun throws an IO exception on 500 response with no content when trying to read body
+932|                    InputStream stream = executor.responseBody();
+933|                    if (res.hasHeaderWithValue(CONTENT_ENCODING, "gzip"))
+934|                        stream = new GZIPInputStream(stream);
+935|                    else if (res.hasHeaderWithValue(CONTENT_ENCODING, "deflate"))
+936|                        stream = new InflaterInputStream(stream, new Inflater(true));
+937|                    
+938|                    res.bodyStream = ControllableInputStream.wrap(
+939|                        stream, DefaultBufferSize, req.maxBodySize())
+940|                        .timeout(startTime, req.timeout());
+941|
+942|                    if (req.responseProgress != null) // set response progress listener
+943|                        res.bodyStream.onProgress(res.contentLength, req.responseProgress, res);
+944|                } else {
+945|                    res.byteData = DataUtil.emptyByteBuffer();
+946|                }
+947|            } catch (IOException e) {
+948|                if (res != null) res.safeClose(); // will be non-null if got to conn
+949|                throw e;
+950|            } finally {
+951|                req.executing.unlock();
+952|
+953|                // detach any thread local auth delegate
+954|                if (req.authenticator != null)
+955|                    AuthenticationHandler.handler.remove();
+956|            }
+957|
+958|            res.executed = true;
+959|            return res;
+960|        }
+961|
+962|        @Override
+963|        public int statusCode() {
+964|            return statusCode;
+965|        }
+966|
+967|        @Override
+968|        public String statusMessage() {
+969|            return statusMessage;
+970|        }
+971|
+972|        @Override @Nullable
+973|        public String charset() {
+974|            return charset;
+975|        }
+976|
+977|        @Override
+978|        public Response charset(String charset) {
+979|            this.charset = charset;
+980|            return this;
+981|        }
+982|
+983|        @Override @Nullable
+984|        public String contentType() {
+985|            return contentType;
+986|        }
+987|
+988|        /** Called from parse() or streamParser(), validates and prepares the input stream, and aligns common settings. */
+989|        private ControllableInputStream prepareParse() {
+990|            Validate.isTrue(executed, "Request must be executed (with .execute(), .get(), or .post() before parsing response");
+991|            ControllableInputStream stream = bodyStream;
+992|            if (byteData != null) { // bytes have been read in to the buffer, parse that
+993|                ByteArrayInputStream bytes = new ByteArrayInputStream(byteData.array(), 0, byteData.limit());
+994|                stream = ControllableInputStream.wrap(bytes, 0); // no max
+995|                inputStreamRead = false; // ok to reparse if in bytes
+996|            }
+997|            Validate.isFalse(inputStreamRead, "Input stream already read and parsed, cannot re-read.");
+998|            Validate.notNull(stream);
+999|            inputStreamRead = true;
+1000|            return stream;
+1001|        }
+1002|
+1003|        @Override public Document parse() throws IOException {
+1004|            ControllableInputStream stream = prepareParse();
+1005|            Document doc = DataUtil.parseInputStream(stream, charset, url.toExternalForm(), req.parser());
+1006|            doc.connection(new HttpConnection(req, this)); // because we're static, don't have the connection obj. // todo - maybe hold in the req?
+1007|            charset = doc.outputSettings().charset().name(); // update charset from meta-equiv, possibly
+1008|            safeClose();
+1009|            return doc;
+1010|        }
+1011|
+1012|        @Override public StreamParser streamParser() throws IOException {
+1013|            ControllableInputStream stream = prepareParse();
+1014|            String baseUri = url.toExternalForm();
+1015|            DataUtil.CharsetDoc charsetDoc = DataUtil.detectCharset(stream, charset, baseUri, req.parser());
+1016|            // note that there may be a document in CharsetDoc as a result of scanning meta-data -- but as requires a stream parse, it is not used here. todo - revisit.
+1017|
+1018|            // set up the stream parser and rig this connection up to the parsed doc:
+1019|            StreamParser streamer = new StreamParser(req.parser());
+1020|            BufferedReader reader = new BufferedReader(new InputStreamReader(stream, charsetDoc.charset));
+1021|            streamer.parse(reader, baseUri); // initializes the parse and the document, but does not step() it
+1022|            streamer.document().connection(new HttpConnection(req, this));
+1023|            charset = charsetDoc.charset.name();
+1024|
+1025|            // we don't safeClose() as in parse(); caller must close streamParser to close InputStream stream
+1026|            return streamer;
+1027|        }
+1028|
+1029|        /**
+1030|         Reads the bodyStream into byteData. A no-op if already executed.
+1031|         */
+1032|        @Override
+1033|        public Connection.Response readFully() throws IOException {
+1034|            Validate.isTrue(executed, "Request must be executed (with .execute(), .get(), or .post() before getting response body");
+1035|            if (bodyStream != null && byteData == null) {
+1036|                Validate.isFalse(inputStreamRead, "Request has already been read (with .parse())");
+1037|                try {
+1038|                    byteData = DataUtil.readToByteBuffer(bodyStream, req.maxBodySize());
+1039|                } finally {
+1040|                    inputStreamRead = true;
+1041|                    safeClose();
+1042|                }
+1043|            }
+1044|            return this;
+1045|        }
+1046|
+1047|        /**
+1048|         Reads the body, but throws an UncheckedIOException if an IOException occurs.
+1049|         @throws UncheckedIOException if an IOException occurs
+1050|         */
+1051|        private void readByteDataUnchecked() {
+1052|            try {
+1053|                readFully();
+1054|            } catch (IOException e) {
+1055|                throw new UncheckedIOException(e);
+1056|            }
+1057|        }
+1058|
+1059|        @Override
+1060|        public String readBody() throws IOException {
+1061|            readFully();
+1062|            return body();
+1063|        }
+1064|
+1065|        @Override
+1066|        public String body() {
+1067|            readByteDataUnchecked();
+1068|            Validate.notNull(byteData);
+1069|            // charset gets set from header on execute, and from meta-equiv on parse. parse may not have happened yet
+1070|            String body = (charset == null ? UTF_8 : Charset.forName(charset))
+1071|                .decode(byteData).toString();
+1072|            ((Buffer)byteData).rewind(); // cast to avoid covariant return type change in jdk9
+1073|            return body;
+1074|        }
+1075|
+1076|        @Override
+1077|        public byte[] bodyAsBytes() {
+1078|            readByteDataUnchecked();
+1079|            Validate.notNull(byteData);
+1080|            Validate.isTrue(byteData.hasArray()); // we made it, so it should
+1081|
+1082|            byte[] array = byteData.array();
+1083|            int offset = byteData.arrayOffset();
+1084|            int length = byteData.limit();
+1085|
+1086|            if (offset == 0 && length == array.length) { // exact, just return it
+1087|                return array;
+1088|            } else { // trim to size
+1089|                byte[] exactArray = new byte[length];
+(more lines below)

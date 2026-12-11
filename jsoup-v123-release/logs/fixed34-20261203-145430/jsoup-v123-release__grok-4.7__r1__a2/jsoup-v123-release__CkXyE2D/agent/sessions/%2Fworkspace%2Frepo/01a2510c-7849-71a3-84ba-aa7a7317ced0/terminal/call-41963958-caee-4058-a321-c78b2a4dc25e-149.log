@@ -1,0 +1,35 @@
+        key = getValidKey(key, out.syntax());
+        if (key == null) return; // can't write it :(
+        htmlNoValidate(key, val, accum, out);
+    }
+
+    /** @deprecated internal method and will be removed in a future version */
+    @Deprecated
+    protected void html(Appendable accum, Document.OutputSettings out) throws IOException {
+        html(key, val, accum, out);
+    }
+
+    /** @deprecated internal method and will be removed in a future version */
+    @Deprecated
+    protected static void html(String key, @Nullable String val, Appendable accum, Document.OutputSettings out) throws IOException {
+        html(key, val, QuietAppendable.wrap(accum), out);
+    }
+
+    static void htmlNoValidate(String key, @Nullable String val, QuietAppendable accum, Document.OutputSettings out) {
+        // structured like this so that Attributes can check we can write first, so it can add whitespace correctly
+        accum.append(key);
+        if (!shouldCollapseAttribute(key, val, out)) {
+--
+    @Nullable public static String getValidKey(String key, Syntax syntax) {
+        if (syntax == Syntax.xml && !isValidXmlKey(key)) {
+            key = xmlKeyReplace.matcher(key).replaceAll("_");
+src/main/java/org/jsoup/internal/Normalizer.java:34:    @Nullable public static String xmlSafeTagName(final String tagname) {
+src/main/java/org/jsoup/parser/Parser.java:23:    public static final String NamespaceXml = "http://www.w3.org/XML/1998/namespace";
+13:     First char is `!` if isDeclaration, like in {@code  <!ENTITY ...>}.
+16:    private final boolean isDeclaration;
+21:     * @param isDeclaration {@code true} if a declaration (first char is `!`), otherwise a processing instruction (first char is `?`).
+23:    public XmlDeclaration(String name, boolean isDeclaration) {
+25:        this.isDeclaration = isDeclaration;
+36:    public String name() {
+71:            .append(isDeclaration ? "!" : "?")
+75:            .append(isDeclaration ? "" : "?")

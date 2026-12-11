@@ -1,0 +1,123 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/nodes/Element.java`.
+(1529 line(s) above)
+1530|     * @return all elements
+1531|     */
+1532|    public Elements getAllElements() {
+1533|        return Collector.collect(new Evaluator.AllElements(), this);
+1534|    }
+1535|
+1536|    /**
+1537|     Gets the <b>normalized, combined text</b> of this element and all its children. Whitespace is normalized and
+1538|     trimmed.
+1539|     <p>For example, given HTML {@code <p>Hello  <b>there</b> now! </p>}, {@code p.text()} returns {@code "Hello there
+1540|    now!"}
+1541|     <p>If you do not want normalized text, use {@link #wholeText()}. If you want just the text of this node (and not
+1542|     children), use {@link #ownText()}
+1543|     <p>Note that this method returns the textual content that would be presented to a reader. The contents of data
+1544|     nodes (such as {@code <script>} tags) are not considered text. Use {@link #data()} or {@link #html()} to retrieve
+1545|     that content.
+1546|
+1547|     @return decoded, normalized text, or empty string if none.
+1548|     @see #wholeText()
+1549|     @see #ownText()
+1550|     @see #textNodes()
+1551|     */
+1552|    public String text() {
+1553|        final StringBuilder accum = StringUtil.borrowBuilder();
+1554|        new TextAccumulator(accum).traverse(this);
+1555|        return StringUtil.releaseBuilder(accum).trim();
+1556|    }
+1557|
+1558|    private static class TextAccumulator implements NodeVisitor {
+1559|        private final StringBuilder accum;
+1560|
+1561|        public TextAccumulator(StringBuilder accum) {
+1562|            this.accum = accum;
+1563|        }
+1564|
+1565|        @Override public void head(Node node, int depth) {
+1566|            if (node instanceof TextNode) {
+1567|                TextNode textNode = (TextNode) node;
+1568|                appendNormalisedText(accum, textNode);
+1569|            } else if (node instanceof Element) {
+1570|                Element element = (Element) node;
+1571|                if (accum.length() > 0 &&
+1572|                    (element.isBlock() || element.nameIs("br")) &&
+1573|                    !lastCharIsWhitespace(accum))
+1574|                    accum.append(' ');
+1575|            }
+1576|        }
+1577|
+1578|        @Override public void tail(Node node, int depth) {
+1579|            // make sure there is a space between block tags and immediately following text nodes or inline elements <div>One</div>Two should be "One Two".
+1580|            if (node instanceof Element) {
+1581|                Element element = (Element) node;
+1582|                Node next = node.nextSibling();
+1583|                if (!element.tag.isInline() && (next instanceof TextNode || next instanceof Element && ((Element) next).tag.isInline()) && !lastCharIsWhitespace(accum))
+1584|                    accum.append(' ');
+1585|            }
+1586|
+1587|        }
+1588|    }
+1589|
+1590|    /**
+1591|     Get the non-normalized, decoded text of this element and its children, including only any newlines and spaces
+1592|     present in the original source.
+1593|     @return decoded, non-normalized text
+1594|     @see #text()
+1595|     @see #wholeOwnText()
+1596|     */
+1597|    public String wholeText() {
+1598|        return wholeTextOf(nodeStream());
+1599|    }
+1600|
+1601|    /**
+1602|     An Element's nodeValue is its whole own text.
+1603|     */
+1604|    @Override
+1605|    public String nodeValue() {
+1606|        return wholeOwnText();
+1607|    }
+1608|
+1609|    private static String wholeTextOf(Stream<Node> stream) {
+1610|        return stream.map(node -> {
+1611|            if (node instanceof TextNode) return ((TextNode) node).getWholeText();
+1612|            if (node.nameIs("br")) return "\n";
+1613|            return "";
+1614|        }).collect(StringUtil.joining(""));
+1615|    }
+1616|
+1617|    /**
+1618|     Get the non-normalized, decoded text of this element, <b>not including</b> any child elements, including any
+1619|     newlines and spaces present in the original source.
+1620|     @return decoded, non-normalized text that is a direct child of this Element
+1621|     @see #text()
+1622|     @see #wholeText()
+1623|     @see #ownText()
+1624|     @since 1.15.1
+1625|     */
+1626|    public String wholeOwnText() {
+1627|        return wholeTextOf(childNodes.stream());
+1628|    }
+1629|
+1630|    /**
+1631|     * Gets the (normalized) text owned by this element only; does not get the combined text of all children.
+1632|     * <p>
+1633|     * For example, given HTML {@code <p>Hello <b>there</b> now!</p>}, {@code p.ownText()} returns {@code "Hello now!"},
+1634|     * whereas {@code p.text()} returns {@code "Hello there now!"}.
+1635|     * Note that the text within the {@code b} element is not returned, as it is not a direct child of the {@code p} element.
+1636|     *
+1637|     * @return decoded text, or empty string if none.
+1638|     * @see #text()
+1639|     * @see #textNodes()
+1640|     */
+1641|    public String ownText() {
+1642|        StringBuilder sb = StringUtil.borrowBuilder();
+1643|        ownText(sb);
+1644|        return StringUtil.releaseBuilder(sb).trim();
+1645|    }
+1646|
+1647|    private void ownText(StringBuilder accum) {
+1648|        for (int i = 0; i < childNodeSize(); i++) {
+1649|            Node child = childNodes.get(i);
+(more lines below)

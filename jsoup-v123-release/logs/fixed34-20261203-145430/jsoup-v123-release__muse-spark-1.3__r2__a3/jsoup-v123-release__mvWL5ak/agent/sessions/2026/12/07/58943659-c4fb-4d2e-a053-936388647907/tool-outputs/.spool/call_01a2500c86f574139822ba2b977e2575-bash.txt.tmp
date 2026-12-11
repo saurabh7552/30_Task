@@ -1,0 +1,150 @@
+diff --git a/src/main/java/org/jsoup/parser/Parser.java b/src/main/java/org/jsoup/parser/Parser.java
+index f0d472b..bf766e2 100755
+--- a/src/main/java/org/jsoup/parser/Parser.java
++++ b/src/main/java/org/jsoup/parser/Parser.java
+@@ -24,11 +24,15 @@ public class Parser implements Cloneable {
+     public static final String NamespaceMathml = "http://www.w3.org/1998/Math/MathML";
+     public static final String NamespaceSvg = "http://www.w3.org/2000/svg";
+ 
++    /** The default maximum parser depth, for both HTML and XML parsers. Counts the {@code Document} node itself. */
++    public static final int DefaultMaxDepth = 512;
++
+     private final TreeBuilder treeBuilder;
+     private ParseErrorList errors;
+     private ParseSettings settings;
+     private boolean trackPosition = false;
+     private @Nullable TagSet tagSet;
++    private int maxDepth = DefaultMaxDepth;
+     private final ReentrantLock lock = new ReentrantLock();
+ 
+     /**
+@@ -60,6 +64,8 @@ public class Parser implements Cloneable {
+         errors = new ParseErrorList(copy.errors); // only copies size, not contents
+         settings = new ParseSettings(copy.settings);
+         trackPosition = copy.trackPosition;
++        maxDepth = copy.maxDepth;
++        tagSet = copy.tagSet != null ? new TagSet(copy.tagSet) : null;
+     }
+ 
+     /**
+@@ -224,6 +230,31 @@ public class Parser implements Cloneable {
+         return getTreeBuilder().defaultNamespace();
+     }
+ 
++    /**
++     * Get the maximum parser depth, which limits the number of open elements on the stack (counting the
++     * {@code Document} itself) to protect against stack growth on deeply nested input. Deeper elements are still
++     * added to the DOM at the limited level, but are not pushed onto the stack.
++     * @return the maximum parser depth; defaults to {@value #DefaultMaxDepth} for both HTML and XML.
++     * @since 1.22.1
++     */
++    public int getMaxDepth() {
++        return maxDepth;
++    }
++
++    /**
++     * Set the maximum parser depth, which limits the number of open elements on the stack (counting the
++     * {@code Document} itself) to protect against stack growth on deeply nested input. Deeper elements are still
++     * added to the DOM at the limited level, but are not pushed onto the stack.
++     * @param maxDepth the maximum parser depth
++     * @return this Parser, for chaining
++     * @since 1.22.1
++     */
++    public Parser setMaxDepth(int maxDepth) {
++        Validate.isTrue(maxDepth >= 1);
++        this.maxDepth = maxDepth;
++        return this;
++    }
++
+     // static parse functions below
+     /**
+      * Parse HTML into a Document.
+@@ -299,6 +330,27 @@ public class Parser implements Cloneable {
+         return doc;
+     }
+ 
++    /**
++     * Unescape HTML entities in the given string, using this parser's configuration (for example, to support error
++     * tracking via {@link #setTrackErrors(int)}).
++     * @param string string to unescape
++     * @param inAttribute if the string is to be unescaped in strict mode (as attributes are)
++     * @return an unescaped string
++     * @since 1.22.1
++     */
++    public String unescape(String string, boolean inAttribute) {
++        Validate.notNull(string);
++        if (string.indexOf('&') < 0) return string; // nothing to unescape
++        try {
++            lock.lock();
++            treeBuilder.initialiseParse(new StringReader(string), "", this);
++            Tokeniser tokeniser = new Tokeniser(treeBuilder);
++            return tokeniser.unescapeEntities(inAttribute);
++        } finally {
++            lock.unlock();
++        }
++    }
++
+     /**
+      * Utility method to unescape HTML entities from a string
+      * @param string HTML escaped string
+diff --git a/src/main/java/org/jsoup/parser/TreeBuilder.java b/src/main/java/org/jsoup/parser/TreeBuilder.java
+index 6911027..acc7e2f 100755
+--- a/src/main/java/org/jsoup/parser/TreeBuilder.java
++++ b/src/main/java/org/jsoup/parser/TreeBuilder.java
+@@ -51,6 +51,7 @@ abstract class TreeBuilder {
+         settings = parser.settings();
+         reader = new CharacterReader(input);
+         trackSourceRange = parser.isTrackPosition();
++        sourceToken = trackSourceRange ? new Object() : null;
+         reader.trackNewlines(parser.isTrackErrors() || trackSourceRange); // when tracking errors or source ranges, enable newline tracking for better legibility
+         if (parser.isTrackErrors()) parser.getErrors().clear();
+         tokeniser = new Tokeniser(this);
+@@ -80,7 +81,12 @@ abstract class TreeBuilder {
+     List<Node> parseFragment(Reader inputFragment, @Nullable Element context, String baseUri, Parser parser) {
+         initialiseParse(inputFragment, baseUri, parser);
+         initialiseParseFragment(context);
+-        runParser();
++        try {
++            runParser();
++        } catch (IndexOutOfBoundsException e) {
++            // crafted fragment input can otherwise break out of the stack tracking; log and return the best effort
++            error("Index out of bounds while parsing fragment: %s", e.getMessage());
++        }
+         return completeParseFragment();
+     }
+ 
+@@ -174,6 +180,25 @@ abstract class TreeBuilder {
+         onNodeInserted(element);
+     }
+ 
++    /**
++     Tests if pushing another element would exceed the parser's configured maximum depth. The limit counts the
++     {@link Document} itself, so the stack holds at most {@code maxDepth - 1} open elements. Elements inserted while
++     at the limit are attached to the current element but are not pushed onto the stack.
++     * @return true if at the maximum depth
++     */
++    boolean stackAtMaxDepth() {
++        return stack.size() + 1 >= parser.getMaxDepth();
++    }
++
++    /**
++     Gets the configured maximum depth to scan when looking up elements on the stack, aligned to the parser's
++     configured maximum depth.
++     * @return the maximum stack lookup depth
++     */
++    int maxStackScanDepth() {
++        return parser.getMaxDepth();
++    }
++
+     /**
+      Get the current element (last on the stack). If all items have been removed, returns the document instead
+      (which might not actually be on the stack; use stack.size() == 0 to test if required.
+@@ -299,11 +324,22 @@ abstract class TreeBuilder {
+             }
+         }
+ 
+-        Range.Position startPosition = new Range.Position
++        Range.Position startPosition = Range.Position.tracked
+             (startPos, reader.lineNumber(startPos), reader.columnNumber(startPos));
+-        Range.Position endPosition = new Range.Position
++        Range.Position endPosition = Range.Position.tracked

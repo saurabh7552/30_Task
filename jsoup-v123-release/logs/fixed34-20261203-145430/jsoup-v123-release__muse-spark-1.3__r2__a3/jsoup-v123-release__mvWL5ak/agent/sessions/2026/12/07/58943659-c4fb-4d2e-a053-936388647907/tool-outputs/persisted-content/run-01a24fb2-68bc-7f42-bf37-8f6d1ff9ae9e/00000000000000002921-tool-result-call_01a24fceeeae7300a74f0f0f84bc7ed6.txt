@@ -1,0 +1,50 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/RequestDispatch.java`.
+1|package org.jsoup.helper;
+2|
+3|import org.jsoup.internal.SharedConstants;
+4|import org.jspecify.annotations.Nullable;
+5|
+6|import static org.jsoup.helper.HttpConnection.Request;
+7|import static org.jsoup.helper.HttpConnection.Response;
+8|
+9|import java.lang.reflect.Constructor;
+10|
+11|/**
+12| Handles requests using either HttpClient (available in JVM 11+) or HttpURLConnection. During initialization, the
+13| HttpClientExecutor class is used if it can be instantiated, unless the system property
+14| {@link SharedConstants#UseHttpClient} is explicitly set to {@code false}.
+15| */
+16|class RequestDispatch {
+17|
+18|    @Nullable
+19|    static Constructor<RequestExecutor> clientConstructor;
+20|
+21|    static {
+22|        try {
+23|            //noinspection unchecked
+24|            Class<RequestExecutor> httpClass =
+25|                (Class<RequestExecutor>) Class.forName("org.jsoup.helper.HttpClientExecutor");
+26|            clientConstructor = httpClass.getConstructor(Request.class, Response.class);
+27|        } catch (Exception ignored) {
+28|            // either not on Java11+, or on Android; will provide UrlConnectionExecutor
+29|        }
+30|
+31|    }
+32|
+33|    static RequestExecutor get(Request request, @Nullable Response previousResponse) {
+34|        boolean useHttpClient = Boolean.parseBoolean(System.getProperty(SharedConstants.UseHttpClient, "true"));
+35|
+36|        if (request.sslSocketFactory() != null) // downgrade if a socket factory is set, as it can't be supplied to the HttpClient
+37|            useHttpClient = false;
+38|
+39|        if (useHttpClient && clientConstructor != null) {
+40|            try {
+41|                return clientConstructor.newInstance(request, previousResponse);
+42|            } catch (Exception e) {
+43|                return new UrlConnectionExecutor(request, previousResponse);
+44|            }
+45|        } else {
+46|            return new UrlConnectionExecutor(request, previousResponse);
+47|        }
+48|    }
+49|}

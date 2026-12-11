@@ -1,0 +1,58 @@
+edited
+changed lines: lines 609-628
+--- original
++++ updated
+@@
+-    /** Used to check presence of </title>, </style> when we're in RCData and see a <xxx. Only finds consistent case. */
+-    boolean containsIgnoreCase(String seq) {
+-        if (seq.equals(lastIcSeq)) {
+-            if (lastIcIndex == -1) return false;
+-            if (lastIcIndex >= bufPos) return true;
+-        }
+-        lastIcSeq = seq;
+-
+-        String loScan = seq.toLowerCase(Locale.ENGLISH);
+-        int lo = nextIndexOf(loScan);
+-        if (lo > -1) {
+-            lastIcIndex = bufPos + lo; return true;
+-        }
+-
+-        String hiScan = seq.toUpperCase(Locale.ENGLISH);
+-        int hi = nextIndexOf(hiScan);
+-        boolean found = hi > -1;
+-        lastIcIndex = found ? bufPos + hi : -1; // we don't care about finding the nearest, just that buf contains
+-        return found;
+-    }
++    /** Used to check presence of </title>, </style> when we're in RCData and see a <xxx. Matches any case. */
++    boolean containsIgnoreCase(String seq) {
++        if (seq.equals(lastIcSeq)) {
++            if (lastIcIndex == -1) return false;
++            if (lastIcIndex >= bufPos) return true;
++        }
++        lastIcSeq = seq;
++
++        int found = indexOfIgnoreCase(bufPos, seq);
++        lastIcIndex = found; // we don't care about finding the nearest, just that buf contains
++        return found != -1;
++    }
++
++    /** Case-insensitive search for seq in the buffer from start. Returns the absolute buffer index, or -1. */
++    private int indexOfIgnoreCase(int start, String seq) {
++        bufferUp();
++        final int seqLen = seq.length();
++        if (seqLen == 0) return start;
++        final char[] val = charBuf;
++        outer:
++        for (int i = start; i + seqLen <= bufLength; i++) {
++            for (int j = 0; j < seqLen; j++) {
++                char a = val[i + j];
++                char b = seq.charAt(j);
++                if (a == b) continue;
++                if (a >= 'A' && a <= 'Z') a += ('a' - 'A');
++                if (b >= 'A' && b <= 'Z') b += ('a' - 'A');
++                if (a != b) continue outer;
++            }
++            return i;
++        }
++        return -1;
++    }

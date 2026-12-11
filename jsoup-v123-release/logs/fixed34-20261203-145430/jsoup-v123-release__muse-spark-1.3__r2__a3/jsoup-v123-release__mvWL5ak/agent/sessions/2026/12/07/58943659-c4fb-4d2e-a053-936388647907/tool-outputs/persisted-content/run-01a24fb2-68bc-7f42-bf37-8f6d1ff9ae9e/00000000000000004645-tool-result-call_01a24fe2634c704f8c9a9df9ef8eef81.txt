@@ -1,0 +1,126 @@
+edited
+changed lines: lines 1607-1633
+--- original
++++ updated
+@@
+-    AfterDoctypeSystemIdentifier {
+-        @Override void read(Tokeniser t, CharacterReader r) {
+-            char c = r.consume();
+-            switch (c) {
+-                case '\t':
+-                case '\n':
+-                case '\r':
+-                case '\f':
+-                case ' ':
+-                    break;
+-                case '>':
+-                    t.emitDoctypePending();
+-                    t.transition(Data);
+-                    break;
+-                case eof:
+-                    t.eofError(this);
+-                    t.doctypePending.forceQuirks = true;
+-                    t.emitDoctypePending();
+-                    t.transition(Data);
+-                    break;
+-                default:
+-                    t.error(this);
+-                    t.transition(BogusDoctype);
+-                    // NOT force quirks
+-            }
+-        }
+-    },
++    AfterDoctypeSystemIdentifier {
++        @Override void read(Tokeniser t, CharacterReader r) {
++            char c = r.consume();
++            switch (c) {
++                case '\t':
++                case '\n':
++                case '\r':
++                case '\f':
++                case ' ':
++                    break;
++                case '>':
++                    t.emitDoctypePending();
++                    t.transition(Data);
++                    break;
++                case '[':
++                    if (t.syntax == xml) {
++                        // internal subset (XML only); preserved as raw text
++                        t.doctypePending.internalSubsetDepth = 1;
++                        t.transition(DoctypeInternalSubset);
++                        break;
++                    }
++                    // else fall through to bogus
++                case eof:
++                    if (c == eof) {
++                        t.eofError(this);
++                        t.doctypePending.forceQuirks = true;
++                        t.emitDoctypePending();
++                        t.transition(Data);
++                        break;
++                    }
++                    // else fall through to bogus
++                default:
++                    t.error(this);
++                    t.transition(BogusDoctype);
++                    // NOT force quirks
++            }
++        }
++    },
++    DoctypeInternalSubset {
++        @Override void read(Tokeniser t, CharacterReader r) {
++            // Internal subset (XML only), preserved as raw text. Brackets balance; the subset ends when the
++            // opening bracket is closed. Entities are not expanded and external DTDs are not loaded.
++            if (r.isEmpty()) {
++                t.eofError(this);
++                t.doctypePending.forceQuirks = true;
++                t.emitDoctypePending();
++                t.transition(Data);
++                return;
++            }
++            char c = r.consume();
++            if (c == '[') {
++                t.doctypePending.internalSubsetDepth++;
++                t.doctypePending.internalSubset.append(c);
++            } else if (c == ']') {
++                t.doctypePending.internalSubset.append(c);
++                if (--t.doctypePending.internalSubsetDepth <= 0) {
++                    t.doctypePending.internalSubsetDepth = 0;
++                    t.transition(AfterDoctypeInternalSubset);
++                }
++            } else if (c == nullChar) {
++                t.error(this);
++                t.doctypePending.internalSubset.append(replacementChar);
++            } else {
++                t.doctypePending.internalSubset.append(c);
++            }
++        }
++    },
++    AfterDoctypeInternalSubset {
++        @Override void read(Tokeniser t, CharacterReader r) {
++            char c = r.consume();
++            switch (c) {
++                case '\t':
++                case '\n':
++                case '\r':
++                case '\f':
++                case ' ':
++                    break;
++                case '>':
++                    t.emitDoctypePending();
++                    t.transition(Data);
++                    break;
++                case eof:
++                    t.eofError(this);
++                    t.doctypePending.forceQuirks = true;
++                    t.emitDoctypePending();
++                    t.transition(Data);
++                    break;
++                default:
++                    t.error(this);
++                    t.doctypePending.forceQuirks = true;
++                    t.transition(BogusDoctype);
++            }
++        }
++    },

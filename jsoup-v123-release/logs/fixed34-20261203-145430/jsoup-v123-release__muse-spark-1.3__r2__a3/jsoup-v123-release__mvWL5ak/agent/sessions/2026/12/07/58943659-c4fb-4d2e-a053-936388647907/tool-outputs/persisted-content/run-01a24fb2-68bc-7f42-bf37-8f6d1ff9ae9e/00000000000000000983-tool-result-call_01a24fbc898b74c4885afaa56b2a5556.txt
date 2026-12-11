@@ -1,0 +1,54 @@
+edited
+changed lines: lines 170-193
+--- original
++++ updated
+@@
+-        private void trackAttributeRange(String name) {
+-            if (trackSource && isStartTag()) {
+-                final StartTag start = asStartTag();
+-                final CharacterReader r = start.treeBuilder.reader;
+-                final boolean preserve = start.treeBuilder.settings.preserveAttributeCase();
+-
+-                assert attributes != null;
+-                if (!preserve) name = Normalizer.lowerCase(name);
+-                if (attributes.sourceRange(name).nameRange().isTracked()) return; // dedupe ranges as we go; actual attributes get deduped later for error count
+-
+-                // if there's no value (e.g. boolean), make it an implicit range at current
+-                if (!attrValue.hasData()) attrValStart = attrValEnd = attrNameEnd;
+-
+-                Range.AttributeRange range = new Range.AttributeRange(
+-                    new Range(
+-                        new Range.Position(attrNameStart, r.lineNumber(attrNameStart), r.columnNumber(attrNameStart)),
+-                        new Range.Position(attrNameEnd, r.lineNumber(attrNameEnd), r.columnNumber(attrNameEnd))),
+-                    new Range(
+-                        new Range.Position(attrValStart, r.lineNumber(attrValStart), r.columnNumber(attrValStart)),
+-                        new Range.Position(attrValEnd, r.lineNumber(attrValEnd), r.columnNumber(attrValEnd)))
+-                );
+-                attributes.sourceRange(name, range);
+-            }
+-        }
++        private void trackAttributeRange(String name) {
++            if (trackSource && isStartTag()) {
++                final StartTag start = asStartTag();
++                final CharacterReader r = start.treeBuilder.reader;
++                final boolean preserve = start.treeBuilder.settings.preserveAttributeCase();
++
++                assert attributes != null;
++                if (!preserve) name = Normalizer.lowerCase(name);
++                if (attributes.sourceRange(name).nameRange().isTracked()) return; // dedupe ranges as we go; actual attributes get deduped later for error count
++
++                // if there's no value (e.g. boolean), make it an implicit range at current
++                if (!attrValue.hasData()) attrValStart = attrValEnd = attrNameEnd;
++
++                Range.AttributeRange range = new Range.AttributeRange(
++                    new Range(
++                        Range.Position.tracked(attrNameStart, r.lineNumber(attrNameStart), r.columnNumber(attrNameStart)),
++                        Range.Position.tracked(attrNameEnd, r.lineNumber(attrNameEnd), r.columnNumber(attrNameEnd))),
++                    new Range(
++                        Range.Position.tracked(attrValStart, r.lineNumber(attrValStart), r.columnNumber(attrValStart)),
++                        Range.Position.tracked(attrValEnd, r.lineNumber(attrValEnd), r.columnNumber(attrValEnd))),
++                    start.treeBuilder.sourceToken()
++                );
++                attributes.sourceRange(name, range);
++            }
++        }

@@ -1,0 +1,49 @@
+edited
+changed lines: lines 528-539
+--- original
++++ updated
+@@
+-    final void html(final QuietAppendable accum, final Document.OutputSettings out) {
+-        final int sz = size;
+-        for (int i = 0; i < sz; i++) {
+-            String key = keys[i];
+-            assert key != null;
+-            if (isInternalKey(key))
+-                continue;
+-            final String validated = Attribute.getValidKey(key, out.syntax());
+-            if (validated != null)
+-                Attribute.htmlNoValidate(validated, (String) vals[i], accum.append(' '), out);
+-        }
+-    }
++    final void html(final QuietAppendable accum, final Document.OutputSettings out) {
++        final int sz = size;
++        Set<String> seen = null; // output names emitted so far; only tracked once a repaired name needs uniqueness
++        for (int i = 0; i < sz; i++) {
++            String key = keys[i];
++            assert key != null;
++            if (isInternalKey(key))
++                continue;
++            String validated = Attribute.getValidKey(key, out.syntax());
++            if (validated == null)
++                continue; // cannot be represented; skip
++            boolean repaired = !validated.equals(key);
++            if (seen != null || repaired) {
++                if (seen == null) {
++                    seen = new HashSet<>();
++                    for (int j = 0; j < i; j++) { // names emitted so far, in validated form
++                        String prior = keys[j];
++                        assert prior != null;
++                        if (isInternalKey(prior)) continue;
++                        String priorValidated = Attribute.getValidKey(prior, out.syntax());
++                        if (priorValidated != null) seen.add(priorValidated);
++                    }
++                }
++                if (repaired) {
++                    while (!seen.add(validated)) validated = "_" + validated; // keep repaired names unique
++                } else {
++                    seen.add(validated);
++                }
++            }
++            Attribute.htmlNoValidate(validated, (String) vals[i], accum.append(' '), out);
++        }
++    }

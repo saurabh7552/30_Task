@@ -1,0 +1,41 @@
+                    if (!tb.inScope(Constants.Headings)) {
+                        tb.error(this);
+                        return false;
+                    } else {
+                        tb.generateImpliedEndTags(name);
+                        if (!tb.currentElementIs(name))
+                            tb.error(this);
+                        tb.popStackToClose(Constants.Headings);
+                    }
+                    break;
+                case "br":
+                    tb.error(this);
+                    tb.processStartTag("br");
+                    return false;
+                default:
+                    // todo - move rest to switch if desired
+                    if (inSorted(name, Constants.InBodyEndAdoptionFormatters)) {
+                        return inBodyEndTagAdoption(t, tb);
+                    } else if (inSorted(name, Constants.InBodyEndClosers)) {
+                        if (!tb.inScope(name)) {
+                            // nothing to close
+                            tb.error(this);
+                            return false;
+                        } else {
+                            tb.generateImpliedEndTags();
+                            if (!tb.currentElementIs(name))
+                                tb.error(this);
+                            tb.popStackToClose(name);
+                        }
+                    } else if (inSorted(name, Constants.InBodyStartApplets)) {
+                        if (!tb.inScope("name")) {
+                            if (!tb.inScope(name)) {
+                                tb.error(this);
+                                return false;
+                            }
+                            tb.generateImpliedEndTags();
+                            if (!tb.currentElementIs(name))
+                                tb.error(this);
+                            tb.popStackToClose(name);
+                            tb.clearFormattingElementsToLastMarker();
+                        }

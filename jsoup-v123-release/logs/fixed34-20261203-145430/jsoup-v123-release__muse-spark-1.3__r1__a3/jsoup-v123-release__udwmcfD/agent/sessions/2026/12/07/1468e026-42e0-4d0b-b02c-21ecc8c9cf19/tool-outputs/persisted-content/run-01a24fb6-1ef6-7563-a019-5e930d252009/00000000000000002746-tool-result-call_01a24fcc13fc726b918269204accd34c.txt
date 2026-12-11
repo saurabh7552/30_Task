@@ -1,0 +1,46 @@
+edited
+changed lines: lines 86-105
+--- original
++++ updated
+@@
+-    private static void appendToAscii(String s, boolean spaceAsPlus, StringBuilder sb) throws UnsupportedEncodingException {
+-        for (int i = 0; i < s.length(); i++) {
+-            int c = s.codePointAt(i);
+-            if (c == ' ') {
+-                sb.append(spaceAsPlus ? '+' : "%20");
+-            } else if (c == '%') { // if already a valid escape, pass; otherwise, escape
+-                if (i < s.length() - 2 && isHex(s.charAt(i + 1)) && isHex(s.charAt(i + 2))) {
+-                    sb.append('%').append(s.charAt(i + 1)).append(s.charAt(i + 2));
+-                    i += 2; // skip the next two characters
+-                } else {
+-                    sb.append("%25");
+-                }
+-            } else if (c > 127 || unsafeCharacters.indexOf(c) != -1) { // past ascii, or otherwise unsafe
+-                sb.append(URLEncoder.encode(new String(Character.toChars(c)), UTF_8.name()));
+-                if (Character.charCount(c) == 2) i++; // advance past supplemental
+-            } else {
+-                sb.append((char) c);
+-            }
+-        }
+-    }
++    private static void appendToAscii(String s, boolean spaceAsPlus, boolean encodeHash, StringBuilder sb) throws UnsupportedEncodingException {
++        for (int i = 0; i < s.length(); i++) {
++            int c = s.codePointAt(i);
++            if (c == ' ') {
++                sb.append(spaceAsPlus ? '+' : "%20");
++            } else if (c == '%') { // if already a valid escape, pass; otherwise, escape
++                if (i < s.length() - 2 && isHex(s.charAt(i + 1)) && isHex(s.charAt(i + 2))) {
++                    sb.append('%').append(s.charAt(i + 1)).append(s.charAt(i + 2));
++                    i += 2; // skip the next two characters
++                } else {
++                    sb.append("%25");
++                }
++            } else if (c < 0x20 || c == 0x7f || (encodeHash && c == '#') // ASCII controls, DEL, embedded fragment delimiters
++                || c > 127 || unsafeCharacters.indexOf(c) != -1) { // past ascii, or otherwise unsafe
++                sb.append(URLEncoder.encode(new String(Character.toChars(c)), UTF_8.name()));
++                if (Character.charCount(c) == 2) i++; // advance past supplemental
++            } else {
++                sb.append((char) c);
++            }
++        }
++    }

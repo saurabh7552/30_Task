@@ -1,0 +1,69 @@
+edited
+changed lines: lines 459-484
+--- original
++++ updated
+@@
+-    public abstract static class AttributeKeyPair extends Evaluator {
+-        final String key;
+-        final String value;
+-
+-        public AttributeKeyPair(String key, String value) {
+-            this(key, value, true);
+-        }
+-
+-        public AttributeKeyPair(String key, String value, boolean trimQuoted) {
+-            Validate.notEmpty(key);
+-            Validate.notEmpty(value);
+-
+-            this.key = normalize(key);
+-            boolean quoted = value.startsWith("'") && value.endsWith("'")
+-                || value.startsWith("\"") && value.endsWith("\"");
+-            if (quoted)
+-                value = value.substring(1, value.length() - 1);
+-
+-            // normalize value based on whether it was quoted and trimQuoted flag
+-            // keeps whitespace for attribute val starting or ending, when quoted
+-            if (trimQuoted || !quoted)
+-                this.value = normalize(value); // lowercase and trims
+-            else
+-                this.value = lowerCase(value); // only lowercase
+-        }
+-    }
++    public abstract static class AttributeKeyPair extends Evaluator {
++        final String key;
++        final String value;
++        final boolean abs;
++
++        public AttributeKeyPair(String key, String value) {
++            this(key, value, true);
++        }
++
++        public AttributeKeyPair(String key, String value, boolean trimQuoted) {
++            Validate.notEmpty(key);
++            Validate.notNull(value);
++
++            AbsKey absKey = AbsKey.parse(key);
++            this.key = absKey.key;
++            this.abs = absKey.abs;
++
++            boolean quoted = value.length() >= 2
++                && (value.startsWith("'") && value.endsWith("'")
++                    || value.startsWith("\"") && value.endsWith("\""));
++            if (quoted)
++                value = value.substring(1, value.length() - 1);
++            else
++                value = value.trim(); // unquoted values may carry selector separator whitespace (e.g. "[title=foo ]")
++
++            // compare literally: quoted values keep their whitespace; lowercase for case-insensitive matching
++            this.value = lowerCase(value);
++        }
++
++        /** Gets the value to match against: the absolute URL when this is an {@code abs:} key. */
++        String valueOf(Element element) {
++            return abs ? element.absUrl(key) : element.attr(key);
++        }
++
++        String absPrefix() {
++            return abs ? "abs:" : "";
++        }
++    }

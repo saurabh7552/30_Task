@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TreeBuilder.java`.
+(85 line(s) above)
+86|        return completeParseFragment();
+87|    }
+88|
+89|    void initialiseParseFragment(@Nullable Element context) {
+90|        // in Html, sets up context; no-op in XML
+91|    }
+92|
+93|    abstract List<Node> completeParseFragment();
+94|
+95|    /** Set the node listener, which will then get callbacks for node insert and removals. */
+96|    void nodeListener(NodeVisitor nodeListener) {
+97|        this.nodeListener = nodeListener;
+98|    }
+99|
+100|    /**
+101|     Create a new copy of this TreeBuilder
+102|     @return copy, ready for a new parse
+103|     */
+104|    abstract TreeBuilder newInstance();
+105|
+106|    void runParser() {
+107|        do {} while (stepParser()); // run until stepParser sees EOF
+108|        completeParse();
+109|    }
+110|
+111|    boolean stepParser() {
+112|        // if we have reached the end already, step by popping off the stack, to hit nodeRemoved callbacks:
+113|        if (currentToken.type == Token.TokenType.EOF) {
+114|            if (stack == null) {
+115|                return false;
+116|            } if (stack.isEmpty()) {
+117|                onNodeClosed(doc); // the root doc is not on the stack, so let this final step close it
+118|                stack = null;
+119|                return true;
+120|            }
+121|            pop();
+122|            return true;
+123|        }
+124|        final Token token = tokeniser.read();
+125|        currentToken = token;
+126|        process(token);
+127|        token.reset();
+128|        return true;
+129|    }
+130|
+131|    abstract boolean process(Token token);
+132|
+133|    boolean processStartTag(String name) {
+134|        // these are "virtual" start tags (auto-created by the treebuilder), so not tracking the start position
+135|        final Token.StartTag start = this.start;
+136|        if (currentToken == start) { // don't recycle an in-use token
+137|            return process(new Token.StartTag(this).name(name));
+138|        }
+139|        return process(start.reset().name(name));
+140|    }
+141|
+142|    boolean processStartTag(String name, Attributes attrs) {
+143|        final Token.StartTag start = this.start;
+144|        if (currentToken == start) { // don't recycle an in-use token
+145|            return process(new Token.StartTag(this).nameAttr(name, attrs));
+146|        }
+147|        start.reset();
+148|        start.nameAttr(name, attrs);
+149|        return process(start);
+150|    }
+(more lines below)

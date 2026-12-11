@@ -1,0 +1,83 @@
+edited
+changed lines: lines 179-208
+--- original
++++ updated
+@@
+-    private ElementMeta createSafeElement(Element sourceEl) {
+-        Element dest = sourceEl.shallowClone(); // reuses tag, clones attributes and preserves any user data
+-        String sourceTag = sourceEl.tagName();
+-        Attributes destAttrs = dest.attributes();
+-        dest.clearAttributes(); // clear all non-internal attributes, ready for safe copy
+-
+-        int numDiscarded = 0;
+-        Attributes sourceAttrs = sourceEl.attributes();
+-        for (Attribute sourceAttr : sourceAttrs) {
+-            if (safelist.isSafeAttribute(sourceTag, sourceEl, sourceAttr))
+-                destAttrs.put(sourceAttr);
+-            else
+-                numDiscarded++;
+-        }
+-
+-
+-        Attributes enforcedAttrs = safelist.getEnforcedAttributes(sourceTag);
+-        // special case for <a href rel=nofollow>, only apply to external links:
+-        if (sourceEl.nameIs("a") && enforcedAttrs.get("rel").equals("nofollow")) {
+-            String href = sourceEl.absUrl("href");
+-            String sourceBase = sourceEl.baseUri();
+-            if (!href.isEmpty() && !sourceBase.isEmpty() && href.startsWith(sourceBase)) { // same site, so don't set the nofollow
+-                enforcedAttrs.remove("rel");
+-            }
+-        }
+-
+-        destAttrs.addAll(enforcedAttrs);
+-        dest.attributes().addAll(destAttrs); // re-attach, if removed in clear
+-        return new ElementMeta(dest, numDiscarded);
+-    }
++    private ElementMeta createSafeElement(Element sourceEl) {
++        Element dest = sourceEl.shallowClone(); // reuses tag, clones attributes and preserves any user data
++        String sourceTag = sourceEl.tagName();
++        Attributes destAttrs = dest.attributes();
++        dest.clearAttributes(); // clear all non-internal attributes, ready for safe copy
++
++        int numDiscarded = 0;
++        Attributes sourceAttrs = sourceEl.attributes();
++        for (Attribute sourceAttr : sourceAttrs) {
++            // copy to the destination first, so that URL normalization in isSafeAttribute applies to the cleaned
++            // output only, leaving the input document unchanged
++            Attribute destAttr = new Attribute(sourceAttr.getKey(),
++                sourceAttr.hasDeclaredValue() ? sourceAttr.getValue() : null);
++            if (safelist.isSafeAttribute(sourceTag, sourceEl, destAttr))
++                destAttrs.put(destAttr);
++            else
++                numDiscarded++;
++        }
++
++
++        Attributes enforcedAttrs = safelist.getEnforcedAttributes(sourceTag);
++        // special case for <a href rel=nofollow>, only apply to external links:
++        if (sourceEl.nameIs("a") && enforcedAttrs.get("rel").equals("nofollow")) {
++            if (isSameSite(sourceEl.absUrl("href"), sourceEl.baseUri())) { // same site, so don't set the nofollow
++                enforcedAttrs.remove("rel");
++            }
++        }
++
++        for (Attribute enforced : enforcedAttrs) {
++            destAttrs.removeIgnoreCase(enforced.getKey()); // replace any case-variant source attribute
++            destAttrs.put(enforced.getKey(), enforced.getValue());
++        }
++        dest.attributes().addAll(destAttrs); // re-attach, if removed in clear
++        return new ElementMeta(dest, numDiscarded);
++    }
++
++    /** If both URLs are on the same site (compared by hostname). */
++    private static boolean isSameSite(String href, String baseUri) {
++        if (href.isEmpty() || baseUri.isEmpty())
++            return false;
++        try {
++            java.net.URL hrefUrl = new java.net.URL(href);
++            java.net.URL baseUrl = new java.net.URL(baseUri);
++            return hrefUrl.getHost().equalsIgnoreCase(baseUrl.getHost());
++        } catch (java.net.MalformedURLException e) {
++            return false;
++        }
++    }

@@ -1,0 +1,51 @@
+edited
+changed lines: lines 1564-1586
+--- original
++++ updated
+@@
+-        @Override public void head(Node node, int depth) {
+-            if (node instanceof TextNode) {
+-                TextNode textNode = (TextNode) node;
+-                appendNormalisedText(accum, textNode);
+-            } else if (node instanceof Element) {
+-                Element element = (Element) node;
+-                if (accum.length() > 0 &&
+-                    (element.isBlock() || element.nameIs("br")) &&
+-                    !lastCharIsWhitespace(accum))
+-                    accum.append(' ');
+-            }
+-        }
+-
+-        @Override public void tail(Node node, int depth) {
+-            // make sure there is a space between block tags and immediately following text nodes or inline elements <div>One</div>Two should be "One Two".
+-            if (node instanceof Element) {
+-                Element element = (Element) node;
+-                Node next = node.nextSibling();
+-                if (!element.tag.isInline() && (next instanceof TextNode || next instanceof Element && ((Element) next).tag.isInline()) && !lastCharIsWhitespace(accum))
+-                    accum.append(' ');
+-            }
+-
+-        }
++        @Override public void head(Node node, int depth) {
++            if (node instanceof TextNode) {
++                TextNode textNode = (TextNode) node;
++                appendNormalisedText(accum, textNode);
++            } else if (node instanceof Element) {
++                Element element = (Element) node;
++                if (accum.length() > 0 &&
++                    (element.isBlock() || element.nameIs("br") || element.tag.textBoundary()) &&
++                    !lastCharIsWhitespace(accum))
++                    accum.append(' ');
++            }
++        }
++
++        @Override public void tail(Node node, int depth) {
++            // make sure there is a space between block tags and immediately following text nodes or inline elements <div>One</div>Two should be "One Two".
++            if (node instanceof Element) {
++                Element element = (Element) node;
++                Node next = node.nextSibling();
++                if ((!element.tag.isInline() || element.tag.textBoundary()) && (next instanceof TextNode || next instanceof Element && ((Element) next).tag.isInline()) && !lastCharIsWhitespace(accum))
++                    accum.append(' ');
++            }
++
++        }

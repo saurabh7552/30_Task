@@ -1,0 +1,343 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/HttpConnection.java`.
+(579 line(s) above)
+580|
+581|        @Override
+582|        public T cookie(String name, String value) {
+583|            Validate.notEmptyParam(name, "name");
+584|            Validate.notNullParam(value, "value");
+585|            cookies.put(name, value);
+586|            return (T) this;
+587|        }
+588|
+589|        @Override
+590|        public boolean hasCookie(String name) {
+591|            Validate.notEmptyParam(name, "name");
+592|            return cookies.containsKey(name);
+593|        }
+594|
+595|        @Override
+596|        public T removeCookie(String name) {
+597|            Validate.notEmptyParam(name, "name");
+598|            cookies.remove(name);
+599|            return (T) this;
+600|        }
+601|
+602|        @Override
+603|        public Map<String, String> cookies() {
+604|            return cookies;
+605|        }
+606|    }
+607|
+608|    public static class Request extends HttpConnection.Base<Connection.Request> implements Connection.Request {
+609|        static {
+610|            System.setProperty("sun.net.http.allowRestrictedHeaders", "true");
+611|            // make sure that we can send Sec-Fetch-Site headers etc.
+612|        }
+613|
+614|        HttpConnection connection;
+615|        private @Nullable Proxy proxy;
+616|        private int timeoutMilliseconds;
+617|        private int maxBodySizeBytes;
+618|        private boolean followRedirects;
+619|        private final Collection<Connection.KeyVal> data;
+620|        private @Nullable Object body = null; // String or InputStream
+621|        @Nullable String mimeBoundary;
+622|        private boolean ignoreHttpErrors = false;
+623|        private boolean ignoreContentType = false;
+624|        private Parser parser;
+625|        private boolean parserDefined = false; // called parser(...) vs initialized in ctor
+626|        private String postDataCharset = DataUtil.defaultCharsetName;
+627|        private @Nullable SSLSocketFactory sslSocketFactory;
+628|        @Nullable SSLContext sslContext;
+629|        private CookieManager cookieManager;
+630|        @Nullable RequestAuthenticator authenticator;
+631|        private @Nullable Progress<Connection.Response> responseProgress;
+632|
+633|        private final ReentrantLock executing = new ReentrantLock(); // detects and warns if same request used concurrently
+634|
+635|        Request() {
+636|            super();
+637|            timeoutMilliseconds = 30000; // 30 seconds
+638|            maxBodySizeBytes = 1024 * 1024 * 2; // 2MB
+639|            followRedirects = true;
+640|            data = new ArrayList<>();
+641|            method = Method.GET;
+642|            addHeader("Accept-Encoding", "gzip");
+643|            addHeader(USER_AGENT, DEFAULT_UA);
+644|            parser = Parser.htmlParser();
+645|            cookieManager = new CookieManager(); // creates a default InMemoryCookieStore
+646|        }
+647|
+648|        Request(Request copy) {
+649|            super(copy);
+650|            connection = copy.connection;
+651|            proxy = copy.proxy;
+652|            postDataCharset = copy.postDataCharset;
+653|            timeoutMilliseconds = copy.timeoutMilliseconds;
+654|            maxBodySizeBytes = copy.maxBodySizeBytes;
+655|            followRedirects = copy.followRedirects;
+656|            data = new ArrayList<>(); // data not copied
+657|            //body not copied
+658|            ignoreHttpErrors = copy.ignoreHttpErrors;
+659|            ignoreContentType = copy.ignoreContentType;
+660|            parser = copy.parser.newInstance(); // parsers and their tree-builders maintain state, so need a fresh copy
+661|            parserDefined = copy.parserDefined;
+662|            sslSocketFactory = copy.sslSocketFactory; // these are all synchronized so safe to share
+663|            sslContext = copy.sslContext;
+664|            cookieManager = copy.cookieManager;
+665|            authenticator = copy.authenticator;
+666|            responseProgress = copy.responseProgress;
+667|        }
+668|
+669|        @Override @Nullable
+670|        public Proxy proxy() {
+671|            return proxy;
+672|        }
+673|
+674|        @Override
+675|        public Request proxy(@Nullable Proxy proxy) {
+676|            this.proxy = proxy;
+677|            return this;
+678|        }
+679|
+680|        @Override
+681|        public Request proxy(String host, int port) {
+682|            this.proxy = new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port));
+683|            return this;
+684|        }
+685|
+686|        @Override
+687|        public int timeout() {
+688|            return timeoutMilliseconds;
+689|        }
+690|
+691|        @Override
+692|        public Request timeout(int millis) {
+693|            Validate.isTrue(millis >= 0, "Timeout milliseconds must be 0 (infinite) or greater");
+694|            timeoutMilliseconds = millis;
+695|            return this;
+696|        }
+697|
+698|        @Override
+699|        public int maxBodySize() {
+700|            return maxBodySizeBytes;
+701|        }
+702|
+703|        @Override
+704|        public Connection.Request maxBodySize(int bytes) {
+705|            Validate.isTrue(bytes >= 0, "maxSize must be 0 (unlimited) or larger");
+706|            maxBodySizeBytes = bytes;
+707|            return this;
+708|        }
+709|
+710|        @Override
+711|        public boolean followRedirects() {
+712|            return followRedirects;
+713|        }
+714|
+715|        @Override
+716|        public Connection.Request followRedirects(boolean followRedirects) {
+717|            this.followRedirects = followRedirects;
+718|            return this;
+719|        }
+720|
+721|        @Override
+722|        public boolean ignoreHttpErrors() {
+723|            return ignoreHttpErrors;
+724|        }
+725|
+726|        @Override @Nullable
+727|        public SSLSocketFactory sslSocketFactory() {
+728|            return sslSocketFactory;
+729|        }
+730|
+731|        @Override
+732|        public void sslSocketFactory(SSLSocketFactory sslSocketFactory) {
+733|            this.sslSocketFactory = sslSocketFactory;
+734|        }
+735|
+736|        @Override @Nullable
+737|        public SSLContext sslContext() {
+738|            return sslContext;
+739|        }
+740|
+741|        @Override
+742|        public Connection.Request sslContext(SSLContext sslContext) {
+743|            this.sslContext = sslContext;
+744|            return this;
+745|        }
+746|
+747|        @Override
+748|        public Connection.Request ignoreHttpErrors(boolean ignoreHttpErrors) {
+749|            this.ignoreHttpErrors = ignoreHttpErrors;
+750|            return this;
+751|        }
+752|
+753|        @Override
+754|        public boolean ignoreContentType() {
+755|            return ignoreContentType;
+756|        }
+757|
+758|        @Override
+759|        public Connection.Request ignoreContentType(boolean ignoreContentType) {
+760|            this.ignoreContentType = ignoreContentType;
+761|            return this;
+762|        }
+763|
+764|        @Override
+765|        public Request data(Connection.KeyVal keyval) {
+766|            Validate.notNullParam(keyval, "keyval");
+767|            data.add(keyval);
+768|            return this;
+769|        }
+770|
+771|        @Override
+772|        public Collection<Connection.KeyVal> data() {
+773|            return data;
+774|        }
+775|
+776|        @Override
+777|        public Connection.Request requestBody(@Nullable String body) {
+778|            this.body = body;
+779|            return this;
+780|        }
+781|
+782|        @Override @Nullable
+783|        public String requestBody() {
+784|            return body instanceof String ? (String) body : null;
+785|        }
+786|
+787|        @Override
+788|        public Connection.Request requestBodyStream(InputStream stream) {
+789|            body = stream;
+790|            return this;
+791|        }
+792|
+793|        @Override
+794|        public Request parser(Parser parser) {
+795|            this.parser = parser;
+796|            parserDefined = true;
+797|            return this;
+798|        }
+799|
+800|        @Override
+801|        public Parser parser() {
+802|            return parser;
+803|        }
+804|
+805|        @Override
+806|        public Connection.Request postDataCharset(String charset) {
+807|            Validate.notNullParam(charset, "charset");
+808|            if (!Charset.isSupported(charset)) throw new IllegalCharsetNameException(charset);
+809|            this.postDataCharset = charset;
+810|            return this;
+811|        }
+812|
+813|        @Override
+814|        public String postDataCharset() {
+815|            return postDataCharset;
+816|        }
+817|
+818|        CookieManager cookieManager() {
+819|            return cookieManager;
+820|        }
+821|
+822|        @Override public Connection.Request auth(@Nullable RequestAuthenticator authenticator) {
+823|            this.authenticator = authenticator;
+824|            return this;
+825|        }
+826|
+827|        @Override @Nullable public RequestAuthenticator auth() {
+828|            return authenticator;
+829|        }
+830|    }
+831|
+832|    public static class Response extends HttpConnection.Base<Connection.Response> implements Connection.Response {
+833|        private static final int MAX_REDIRECTS = 20;
+834|        private static final String LOCATION = "Location";
+835|        int statusCode;
+836|        String statusMessage = "";
+837|        private @Nullable ByteBuffer byteData;
+838|        private @Nullable ControllableInputStream bodyStream;
+839|        @Nullable RequestExecutor executor;
+840|        private @Nullable String charset;
+841|        @Nullable String contentType;
+842|        int contentLength;
+843|        private boolean executed = false;
+844|        private boolean inputStreamRead = false;
+845|        private int numRedirects = 0;
+846|        private final HttpConnection.Request req;
+847|
+848|        /*
+849|         * Matches XML content types (like text/xml, image/svg+xml, application/xhtml+xml;charset=UTF8, etc)
+850|         */
+851|        private static final Pattern xmlContentTypeRxp = Pattern.compile("(\\w+)/\\w*\\+?xml.*");
+852|
+853|        /**
+854|         <b>Internal only! </b>Creates a dummy HttpConnection.Response, useful for testing. All actual responses
+855|         are created from the HttpURLConnection and fields defined.
+856|         */
+857|        Response() {
+858|            super();
+859|            statusCode = 400;
+860|            statusMessage = "Request not made";
+861|            req = new Request();
+862|            contentType = null;
+863|        }
+864|
+865|        static Response execute(HttpConnection.Request req) throws IOException {
+866|            return execute(req, null);
+867|        }
+868|
+869|        static Response execute(HttpConnection.Request req, @Nullable Response prevRes) throws IOException {
+870|            Validate.isTrue(req.executing.tryLock(), "Multiple threads were detected trying to execute the same request concurrently. Make sure to use Connection#newRequest() and do not share an executing request between threads.");
+871|            Validate.notNullParam(req, "req");
+872|            URL url = req.url();
+873|            Validate.notNull(url, "URL must be specified to connect");
+874|            String protocol = url.getProtocol();
+875|            if (!protocol.equals("http") && !protocol.equals("https"))
+876|                throw new MalformedURLException("Only http & https protocols supported");
+877|            final boolean supportsBody = req.method().hasBody();
+878|            final boolean hasBody = req.body != null;
+879|            if (!supportsBody)
+880|                Validate.isFalse(hasBody, "Cannot set a request body for HTTP method " + req.method());
+881|
+882|            // set up the request for execution
+883|            if (!req.data().isEmpty() && (!supportsBody || hasBody))
+884|                serialiseRequestUrl(req);
+885|            else if (supportsBody)
+886|                setOutputContentType(req);
+887|
+888|            long startTime = System.nanoTime();
+889|            RequestExecutor executor = RequestDispatch.get(req, prevRes);
+890|            Response res = null;
+891|            try {
+892|                res = executor.execute();
+893|
+894|                // redirect if there's a location header (from 3xx, or 201 etc)
+895|                if (res.hasHeader(LOCATION) && req.followRedirects()) {
+896|                    if (res.statusCode != HTTP_TEMP_REDIR) {
+897|                        req.method(Method.GET); // always redirect with a get. any data param from original req are dropped.
+898|                        req.data().clear();
+899|                        req.requestBody(null);
+900|                        req.removeHeader(CONTENT_TYPE);
+901|                    }
+902|
+903|                    String location = res.header(LOCATION);
+904|                    Validate.notNull(location);
+905|                    if (location.startsWith("http:/") && location.charAt(6) != '/') // fix broken Location: http:/temp/AAG_New/en/index.php
+906|                        location = location.substring(6);
+907|                    URL redir = StringUtil.resolve(req.url(), location);
+908|                    req.url(redir);
+909|
+910|                    return execute(req, res);
+911|                }
+912|                if ((res.statusCode < 200 || res.statusCode >= 400) && !req.ignoreHttpErrors())
+913|                        throw new HttpStatusException("HTTP error fetching URL", res.statusCode, req.url().toString());
+914|
+915|                // check that we can handle the returned content type; if not, abort before fetching it
+916|                String contentType = res.contentType();
+917|                if (contentType != null
+918|                        && !req.ignoreContentType()
+919|                        && !contentType.startsWith("text/")
+(more lines below)

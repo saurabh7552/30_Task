@@ -1,0 +1,53 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(105 line(s) above)
+106|        }
+107|    },
+108|    InHead {
+109|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+110|            if (isWhitespace(t)) {
+111|                tb.insertCharacterNode(t.asCharacter()); // out of spec - include whitespace
+112|                return true;
+113|            }
+114|            final String name;
+115|            switch (t.type) {
+116|                case Comment:
+117|                    tb.insertCommentNode(t.asComment());
+118|                    break;
+119|                case Doctype:
+120|                    tb.error(this);
+121|                    return false;
+122|                case StartTag:
+123|                    Token.StartTag start = t.asStartTag();
+124|                    name = start.normalName();
+125|                    if (name.equals("html")) {
+126|                        return InBody.process(t, tb);
+127|                    } else if (inSorted(name, InHeadEmpty)) {
+128|                        Element el = tb.insertEmptyElementFor(start);
+129|                        // jsoup special: update base the first time it is seen
+130|                        if (name.equals("base") && el.hasAttr("href"))
+131|                            tb.maybeSetBaseUri(el);
+132|                    } else if (name.equals("meta")) {
+133|                        tb.insertEmptyElementFor(start);
+134|                    } else if (name.equals("title")) {
+135|                        HandleTextState(start, tb, tb.tagFor(start).textState());
+136|                    } else if (inSorted(name, InHeadRaw)) {
+137|                        HandleTextState(start, tb, tb.tagFor(start).textState());
+138|                    } else if (name.equals("noscript")) {
+139|                        // jsoup doesn't run scripts, so the scripting flag is disabled and noscript content is
+140|                        // parsed into an inspectable DOM subtree (a contained parsing island); stay in head
+141|                        tb.insertElementFor(start);
+142|                    } else if (name.equals("script")) {
+143|                        // skips some script rules as won't execute them
+144|                        tb.tokeniser.transition(TokeniserState.ScriptData);
+145|                        tb.markInsertionMode();
+146|                        tb.transition(Text);
+147|                        tb.insertElementFor(start);
+148|                    } else if (name.equals("head")) {
+149|                        tb.error(this);
+150|                        return false;
+151|                    } else if (name.equals("template")) {
+152|                        tb.insertElementFor(start);
+153|                        tb.insertMarkerToFormattingElements();
+154|                        tb.framesetOk(false);
+155|                        tb.transition(InTemplate);
+(more lines below)

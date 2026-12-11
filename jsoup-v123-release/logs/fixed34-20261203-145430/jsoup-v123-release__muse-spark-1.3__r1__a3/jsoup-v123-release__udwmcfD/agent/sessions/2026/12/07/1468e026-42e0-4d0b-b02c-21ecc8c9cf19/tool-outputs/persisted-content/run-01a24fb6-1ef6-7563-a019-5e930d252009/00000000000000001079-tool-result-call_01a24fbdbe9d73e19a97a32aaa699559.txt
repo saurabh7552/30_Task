@@ -1,0 +1,163 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/select/NodeTraversor.java`.
+1|package org.jsoup.select;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jsoup.nodes.Element;
+5|import org.jsoup.nodes.Node;
+6|import org.jsoup.select.NodeFilter.FilterResult;
+7|
+8|/**
+9| A depth-first node traversor. Use to walk through all nodes under and including the specified root node, in document
+10| order. The {@link NodeVisitor#head(Node, int)} and {@link NodeVisitor#tail(Node, int)} methods will be called for
+11| each node.
+12| <p> During traversal, structural changes to nodes are supported (e.g. {{@link Node#replaceWith(Node)},
+13| {@link Node#remove()}}
+14| </p>
+15| */
+16|public class NodeTraversor {
+17|    /**
+18|     Run a depth-first traverse of the root and all of its descendants.
+19|     @param visitor Node visitor.
+20|     @param root the initial node point to traverse.
+21|     @see NodeVisitor#traverse(Node root)
+22|     */
+23|    public static void traverse(NodeVisitor visitor, Node root) {
+24|        Validate.notNull(visitor);
+25|        Validate.notNull(root);
+26|        Node node = root;
+27|        int depth = 0;
+28|
+29|        while (node != null) {
+30|            Node parent = node.parentNode(); // remember parent to find nodes that get replaced in .head
+31|            int origSize = parent != null ? parent.childNodeSize() : 0;
+32|            Node next = node.nextSibling();
+33|
+34|            visitor.head(node, depth); // visit current node
+35|
+36|            // check for modifications to the tree
+37|            if (parent != null && !node.hasParent()) { // removed or replaced
+38|                if (origSize == parent.childNodeSize()) { // replaced
+39|                    node = parent.childNode(node.siblingIndex()); // replace ditches parent but keeps sibling index
+40|                    continue;
+41|                }
+42|                // else, removed
+43|                node = next;
+44|                if (node == null) {
+45|                    // was last in parent. need to walk up the tree, tail()ing on the way, until we find a suitable next. Otherwise, would revisit ancestor nodes.
+46|                    node = parent;
+47|                    while (true) {
+48|                        depth--;
+49|                        visitor.tail(node, depth);
+50|                        if (node == root) break;
+51|                        if (node.nextSibling() != null) {
+52|                            node = node.nextSibling();
+53|                            break;
+54|                        }
+55|                        node = node.parentNode();
+56|                        if (node == null) break;
+57|                    }
+58|                    if (node == root || node == null) break; // done, break outer
+59|                }
+60|                continue; // don't tail removed
+61|            }
+62|
+63|            if (node.childNodeSize() > 0) { // descend
+64|                node = node.childNode(0);
+65|                depth++;
+66|            } else {
+67|                while (true) {
+68|                    assert node != null; // as depth > 0, will have parent
+69|                    if (!(node.nextSibling() == null && depth > 0)) break;
+70|                    visitor.tail(node, depth); // when no more siblings, ascend
+71|                    node = node.parentNode();
+72|                    depth--;
+73|                }
+74|                visitor.tail(node, depth);
+75|                if (node == root)
+76|                    break;
+77|                node = node.nextSibling();
+78|            }
+79|        }
+80|    }
+81|
+82|    /**
+83|     Run a depth-first traversal of each Element.
+84|     @param visitor Node visitor.
+85|     @param elements Elements to traverse.
+86|     */
+87|    public static void traverse(NodeVisitor visitor, Elements elements) {
+88|        Validate.notNull(visitor);
+89|        Validate.notNull(elements);
+90|        for (Element el : elements)
+91|            traverse(visitor, el);
+92|    }
+93|
+94|    /**
+95|     Run a depth-first filtered traversal of the root and all of its descendants.
+96|     @param filter NodeFilter visitor.
+97|     @param root the root node point to traverse.
+98|     @return The filter result of the root node, or {@link FilterResult#STOP}.
+99|
+100|     @see NodeFilter
+101|     */
+102|    public static FilterResult filter(NodeFilter filter, Node root) {
+103|        Node node = root;
+104|        int depth = 0;
+105|
+106|        while (node != null) {
+107|            FilterResult result = filter.head(node, depth);
+108|            if (result == FilterResult.STOP)
+109|                return result;
+110|            // Descend into child nodes:
+111|            if (result == FilterResult.CONTINUE && node.childNodeSize() > 0) {
+112|                node = node.childNode(0);
+113|                ++depth;
+114|                continue;
+115|            }
+116|            // No siblings, move upwards:
+117|            while (true) {
+118|                assert node != null; // depth > 0, so has parent
+119|                if (!(node.nextSibling() == null && depth > 0)) break;
+120|                // 'tail' current node:
+121|                if (result == FilterResult.CONTINUE || result == FilterResult.SKIP_CHILDREN) {
+122|                    result = filter.tail(node, depth);
+123|                    if (result == FilterResult.STOP)
+124|                        return result;
+125|                }
+126|                Node prev = node; // In case we need to remove it below.
+127|                node = node.parentNode();
+128|                depth--;
+129|                if (result == FilterResult.REMOVE)
+130|                    prev.remove(); // Remove AFTER finding parent.
+131|                result = FilterResult.CONTINUE; // Parent was not pruned.
+132|            }
+133|            // 'tail' current node, then proceed with siblings:
+134|            if (result == FilterResult.CONTINUE || result == FilterResult.SKIP_CHILDREN) {
+135|                result = filter.tail(node, depth);
+136|                if (result == FilterResult.STOP)
+137|                    return result;
+138|            }
+139|            if (node == root)
+140|                return result;
+141|            Node prev = node; // In case we need to remove it below.
+142|            node = node.nextSibling();
+143|            if (result == FilterResult.REMOVE)
+144|                prev.remove(); // Remove AFTER finding sibling.
+145|        }
+146|        // root == null?
+147|        return FilterResult.CONTINUE;
+148|    }
+149|
+150|    /**
+151|     Run a depth-first filtered traversal of each Element.
+152|     @param filter NodeFilter visitor.
+153|     @see NodeFilter
+154|     */
+155|    public static void filter(NodeFilter filter, Elements elements) {
+156|        Validate.notNull(filter);
+157|        Validate.notNull(elements);
+158|        for (Element el : elements)
+159|            if (filter(filter, el) == FilterResult.STOP)
+160|                break;
+161|    }
+162|}

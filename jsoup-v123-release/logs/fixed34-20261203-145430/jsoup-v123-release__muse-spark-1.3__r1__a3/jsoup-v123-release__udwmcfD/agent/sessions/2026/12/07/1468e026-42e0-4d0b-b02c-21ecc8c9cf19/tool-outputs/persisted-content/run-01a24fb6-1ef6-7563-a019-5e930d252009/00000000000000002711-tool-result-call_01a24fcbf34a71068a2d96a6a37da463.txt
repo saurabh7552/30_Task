@@ -1,0 +1,58 @@
+edited
+changed lines: lines 176-194
+--- original
++++ updated
+@@
+-    static HttpRequest.BodyPublisher requestBody(final HttpConnection.Request req) throws IOException {
+-        if (req.method.hasBody()) {
+-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+-            writePost(req, buf);
+-            return HttpRequest.BodyPublishers.ofByteArray(buf.toByteArray());
+-        } else {
+-            return HttpRequest.BodyPublishers.noBody();
+-        }
+-    }
+-
+-    static class ProxyWrap extends ProxySelector {
+-        // empty list for no proxy:
+-        static final List<Proxy> NoProxy = new ArrayList<>(0);
+-
+-        @Override
+-        public List<Proxy> select(URI uri) {
+-            Proxy proxy = perRequestProxy.get();
+-            return proxy != null ? Collections.singletonList(proxy) : NoProxy;
+-        }
++    static HttpRequest.BodyPublisher requestBody(final HttpConnection.Request req) throws IOException {
++        if (req.method.hasBody()) {
++            // large file-backed uploads stream directly instead of being loaded fully into memory first
++            Object body = req.body();
++            if (body instanceof InputStream)
++                return HttpRequest.BodyPublishers.ofInputStream((InputStream) body);
++            ByteArrayOutputStream buf = new ByteArrayOutputStream();
++            writePost(req, buf);
++            return HttpRequest.BodyPublishers.ofByteArray(buf.toByteArray());
++        } else {
++            return HttpRequest.BodyPublishers.noBody();
++        }
++    }
++
++    static class ProxyWrap extends ProxySelector {
++        // empty list for no proxy:
++        static final List<Proxy> NoProxy = new ArrayList<>(0);
++
++        @Override
++        public List<Proxy> select(URI uri) {
++            Proxy proxy = perRequestProxy.get();
++            if (proxy != null) return Collections.singletonList(proxy);
++            // no per-request proxy; use the system default proxy, if any
++            ProxySelector def = ProxySelector.getDefault();
++            if (def != null && def != this) {
++                try {
++                    List<Proxy> proxies = def.select(uri);
++                    if (proxies != null) return proxies;
++                } catch (IllegalArgumentException ignored) {
++                    // fall through to no proxy
++                }
++            }
++            return NoProxy;
++        }

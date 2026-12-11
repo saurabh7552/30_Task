@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(196 line(s) above)
+197|    InHeadNoscript {
+198|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+199|            if (t.isDoctype()) {
+200|                tb.error(this);
+201|            } else if (t.isStartTag() && t.asStartTag().normalName().equals("html")) {
+202|                return tb.process(t, InBody);
+203|            } else if (t.isEndTag() && t.asEndTag().normalName().equals("noscript")) {
+204|                tb.pop();
+205|                tb.transition(InHead);
+206|            } else if (isWhitespace(t) || t.isComment() || (t.isStartTag() && inSorted(t.asStartTag().normalName(),
+207|                    InHeadNoScriptHead))) {
+208|                return tb.process(t, InHead);
+209|            } else if (t.isEndTag() && t.asEndTag().normalName().equals("br")) {
+210|                return anythingElse(t, tb);
+211|            } else if ((t.isStartTag() && inSorted(t.asStartTag().normalName(), InHeadNoscriptIgnore)) || t.isEndTag()) {
+212|                tb.error(this);
+213|                return false;
+214|            } else {
+215|                return anythingElse(t, tb);
+216|            }
+217|            return true;
+218|        }
+219|
+220|        private boolean anythingElse(Token t, HtmlTreeBuilder tb) {
+221|            // note that this deviates from spec, which is to pop out of noscript and reprocess in head:
+222|            // https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inheadnoscript
+223|            // allows content to be inserted as data
+224|            tb.error(this);
+225|            tb.insertCharacterNode(new Token.Character().data(t.toString()));
+226|            return true;
+227|        }
+228|    },
+229|    AfterHead {
+230|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+231|            if (isWhitespace(t)) {
+232|                tb.insertCharacterNode(t.asCharacter());
+233|            } else if (t.isComment()) {
+234|                tb.insertCommentNode(t.asComment());
+235|            } else if (t.isDoctype()) {
+236|                tb.error(this);
+237|            } else if (t.isStartTag()) {
+238|                Token.StartTag startTag = t.asStartTag();
+239|                String name = startTag.normalName();
+240|                if (name.equals("html")) {
+241|                    return tb.process(t, InBody);
+242|                } else if (name.equals("body")) {
+243|                    tb.insertElementFor(startTag);
+244|                    tb.framesetOk(false);
+245|                    tb.transition(InBody);
+246|                } else if (name.equals("frameset")) {
+247|                    tb.insertElementFor(startTag);
+248|                    tb.transition(InFrameset);
+249|                } else if (inSorted(name, InBodyStartToHead)) {
+250|                    tb.error(this);
+251|                    Element head = tb.getHeadElement();
+252|                    boolean pushed = tb.push(head);
+253|                    tb.process(t, InHead);
+254|                    if (pushed) tb.removeFromStack(head);
+255|                } else if (name.equals("head")) {
+256|                    tb.error(this);
+257|                    return false;
+258|                } else {
+259|                    anythingElse(t, tb);
+260|                }
+261|            } else if (t.isEndTag()) {
+(more lines below)

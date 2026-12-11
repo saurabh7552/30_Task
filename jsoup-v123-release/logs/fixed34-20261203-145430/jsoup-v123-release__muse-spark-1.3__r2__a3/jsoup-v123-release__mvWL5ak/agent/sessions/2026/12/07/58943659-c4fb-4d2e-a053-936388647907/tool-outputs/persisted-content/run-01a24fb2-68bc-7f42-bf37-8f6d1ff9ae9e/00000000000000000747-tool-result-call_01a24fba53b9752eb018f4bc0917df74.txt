@@ -1,0 +1,50 @@
+edited
+changed lines: lines 360-377
+--- original
++++ updated
+@@
+-    /**
+-     Add all the attributes from the incoming set to this set.
+-     @param incoming attributes to add to these attributes.
+-     */
+-    public void addAll(Attributes incoming) {
+-        int incomingSize = incoming.size(); // not adding internal
+-        if (incomingSize == 0) return;
+-        checkCapacity(size + incomingSize);
+-
+-        boolean needsPut = size != 0; // if this set is empty, no need to check existing set, so can add() vs put()
+-        // (and save bashing on the indexOfKey()
+-        for (Attribute attr : incoming) {
+-            if (needsPut)
+-                put(attr);
+-            else
+-                addObject(attr.getKey(), attr.getValue());
+-        }
+-    }
++    /**
++     Add all the attributes from the incoming set to this set. Valueless (boolean) attributes are preserved as such.
++     @param incoming attributes to add to these attributes.
++     */
++    public void addAll(Attributes incoming) {
++        int incomingSize = incoming.size(); // not adding internal
++        if (incomingSize == 0) return;
++        checkCapacity(size + incomingSize);
++
++        boolean needsPut = size != 0; // if this set is empty, no need to check existing set, so can add() vs put()
++        // (and save bashing on the indexOfKey()
++        // note: copies the raw value slots (which may be null for valueless attributes), so that valueless
++        // attributes stay valueless, instead of being coerced to empty strings via Attribute.getValue()
++        for (int i = 0; i < incoming.size; i++) {
++            String key = incoming.keys[i];
++            if (key == null || isInternalKey(key)) continue; // skip internal keys
++            Object val = incoming.vals[i];
++            if (needsPut) {
++                int idx = indexOfKey(key);
++                if (idx != NotFound)
++                    vals[idx] = val;
++                else
++                    addObject(key, val);
++            } else
++                addObject(key, val);
++        }
++    }

@@ -1,0 +1,142 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/DataUtil.java`.
+1|package org.jsoup.helper;
+2|
+3|import org.jsoup.Connection;
+4|import org.jsoup.internal.ControllableInputStream;
+5|import org.jsoup.internal.Normalizer;
+6|import org.jsoup.internal.SimpleStreamReader;
+7|import org.jsoup.internal.StringUtil;
+8|import org.jsoup.nodes.Comment;
+9|import org.jsoup.nodes.Document;
+10|import org.jsoup.nodes.Element;
+11|import org.jsoup.nodes.Node;
+12|import org.jsoup.nodes.XmlDeclaration;
+13|import org.jsoup.parser.Parser;
+14|import org.jsoup.parser.StreamParser;
+15|import org.jsoup.select.Elements;
+16|import org.jsoup.select.Evaluator;
+17|import org.jsoup.select.Selector;
+18|import org.jspecify.annotations.Nullable;
+19|
+20|import java.io.File;
+21|import java.io.IOException;
+22|import java.io.InputStream;
+23|import java.io.OutputStream;
+24|import java.io.Reader;
+25|import java.io.UncheckedIOException;
+26|import java.nio.ByteBuffer;
+27|import java.nio.channels.Channels;
+28|import java.nio.channels.SeekableByteChannel;
+29|import java.nio.charset.Charset;
+30|import java.nio.charset.IllegalCharsetNameException;
+31|import java.nio.file.Files;
+32|import java.nio.file.Path;
+33|import java.util.Locale;
+34|import java.util.Random;
+35|import java.util.regex.Matcher;
+36|import java.util.regex.Pattern;
+37|import java.util.zip.GZIPInputStream;
+38|
+39|import static org.jsoup.internal.SharedConstants.DefaultBufferSize;
+40|
+41|/**
+42| * Internal static utilities for handling data.
+43| *
+44| */
+45|@SuppressWarnings("CharsetObjectCanBeUsed")
+46|public final class DataUtil {
+47|    private static final Pattern charsetPattern = Pattern.compile("(?i)\\bcharset=\\s*(?:[\"'])?([^\\s,;\"']*)");
+48|    public static final Charset UTF_8 = Charset.forName("UTF-8"); // Don't use StandardCharsets, as those only appear in Android API 19, and we target 10.
+49|    static final String defaultCharsetName = UTF_8.name(); // used if not found in header or meta charset
+50|    private static final int firstReadBufferSize = 1024 * 5;
+51|    private static final char[] mimeBoundaryChars =
+52|            "-_1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".toCharArray();
+53|    static final int boundaryLength = 32;
+54|
+55|    private DataUtil() {}
+56|
+57|    /**
+58|     * Loads and parses a file to a Document, with the HtmlParser. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+59|     * are supported in addition to uncompressed files.
+60|     *
+61|     * @param file file to load
+62|     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+63|     *     the file will always override this setting.
+64|     * @param baseUri base URI of document, to resolve relative links against
+65|     * @return Document
+66|     * @throws IOException on IO error
+67|     */
+68|    public static Document load(File file, @Nullable String charsetName, String baseUri) throws IOException {
+69|        return load(file.toPath(), charsetName, baseUri);
+70|    }
+71|
+72|    /**
+73|     * Loads and parses a file to a Document. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+74|     * are supported in addition to uncompressed files.
+75|     *
+76|     * @param file file to load
+77|     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+78|     *     the file will always override this setting.
+79|     * @param baseUri base URI of document, to resolve relative links against
+80|     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+81|
+82|     * @return Document
+83|     * @throws IOException on IO error
+84|     * @since 1.14.2
+85|     */
+86|    public static Document load(File file, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+87|        return load(file.toPath(), charsetName, baseUri, parser);
+88|    }
+89|
+90|    /**
+91|     * Loads and parses a file to a Document, with the HtmlParser. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+92|     * are supported in addition to uncompressed files.
+93|     *
+94|     * @param path file to load
+95|     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+96|     *     the file will always override this setting.
+97|     * @param baseUri base URI of document, to resolve relative links against
+98|     * @return Document
+99|     * @throws IOException on IO error
+100|     */
+101|    public static Document load(Path path, @Nullable String charsetName, String baseUri) throws IOException {
+102|        return load(path, charsetName, baseUri, Parser.htmlParser());
+103|    }
+104|
+105|    /**
+106|     * Loads and parses a file to a Document. Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+107|     * are supported in addition to uncompressed files.
+108|     *
+109|     * @param path file to load
+110|     * @param charsetName (optional) character set of input; specify {@code null} to attempt to autodetect. A BOM in
+111|     * the file will always override this setting.
+112|     * @param baseUri base URI of document, to resolve relative links against
+113|     * @param parser alternate {@link Parser#xmlParser() parser} to use.
+114|
+115|     * @return Document
+116|     * @throws IOException on IO error
+117|     * @since 1.17.2
+118|     */
+119|    public static Document load(Path path, @Nullable String charsetName, String baseUri, Parser parser) throws IOException {
+120|        return parseInputStream(openStream(path), charsetName, baseUri, parser);
+121|    }
+122|
+123|    /**
+124|     * Returns a {@link StreamParser} that will parse the supplied file progressively.
+125|     * Files that are compressed with gzip (and end in {@code .gz} or {@code .z})
+126|     * are supported in addition to uncompressed files.
+127|     *
+128|     * @param path file to load
+129|     * @param charset (optional) character set of input; specify {@code null} to attempt to autodetect from metadata.
+130|     * A BOM in the file will always override this setting.
+131|     * @param baseUri base URI of document, to resolve relative links against
+132|     * @param parser underlying HTML or XML parser to use.
+133|
+134|     * @return Document
+135|     * @throws IOException on IO error
+136|     * @since 1.18.2
+137|     * @see Connection.Response#streamParser()
+138|     */
+139|    public static StreamParser streamParser(Path path, @Nullable Charset charset, String baseUri, Parser parser) throws IOException {
+140|        StreamParser streamer = new StreamParser(parser);
+(more lines below)

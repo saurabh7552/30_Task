@@ -1,0 +1,82 @@
+edited
+changed lines: lines 346-382
+--- original
++++ updated
+@@
+-    @Test public void handlesCdata() {
+-        // todo: as this is html namespace, should actually treat as bogus comment, not cdata. keep as cdata for now
+-        String h = "<div id=1><![CDATA[<html>\n <foo><&amp;]]></div>"; // the &amp; in there should remain literal
+-        Document doc = Jsoup.parse(h);
+-        Element div = doc.getElementById("1");
+-        assertEquals("<html>\n <foo><&amp;", div.text());
+-        assertEquals(0, div.children().size());
+-        assertEquals(1, div.childNodeSize()); // no elements, one text node
+-    }
+-
+-    @Test public void roundTripsCdata() {
+-        String h = "<div id=1><![CDATA[\n<html>\n <foo><&amp;]]></div>";
+-        Document doc = Jsoup.parse(h);
+-        Element div = doc.getElementById("1");
+-        assertEquals("<html>\n <foo><&amp;", div.text());
+-        assertEquals(0, div.children().size());
+-        assertEquals(1, div.childNodeSize()); // no elements, one text node
+-
+-        assertEquals("<div id=\"1\"><![CDATA[\n<html>\n <foo><&amp;]]></div>", div.outerHtml());
+-
+-        CDataNode cdata = (CDataNode) div.textNodes().get(0);
+-        assertEquals("\n<html>\n <foo><&amp;", cdata.text());
+-    }
+-
+-    @Test public void handlesCdataAcrossBuffer() {
+-        StringBuilder sb = new StringBuilder();
+-        while (sb.length() <= CharacterReader.BufferSize) {
+-            sb.append("A suitable amount of CData.\n");
+-        }
+-        String cdata = sb.toString();
+-        String h = "<div><![CDATA[" + cdata + "]]></div>";
+-        Document doc = Jsoup.parse(h);
+-        Element div = doc.selectFirst("div");
+-
+-        CDataNode node = (CDataNode) div.textNodes().get(0);
+-        assertEquals(cdata, node.text());
+-    }
++    @Test public void handlesCdata() {
++        // in HTML content, CDATA sections are parsed as bogus comments (to the first >)
++        String h = "<div id=1><![CDATA[<html>\n <foo><&amp;]]></div>";
++        Document doc = Jsoup.parse(h);
++        Element div = doc.getElementById("1");
++        assertEquals("", div.text()); // comments are not text
++        assertEquals(1, div.childrenSize()); // <foo> parsed as an element after the comment closed
++        Comment comment = (Comment) div.childNode(0);
++        assertEquals("[CDATA[<html", comment.getData()); // the &amp; in there remains literal in output
++    }
++
++    @Test public void roundTripsCdata() {
++        // in HTML content, CDATA sections are parsed as bogus comments; in SVG, MathML, and XML they stay CDATA
++        String h = "<div id=1><![CDATA[\nfoo &amp; bar]]></div>";
++        Document doc = Jsoup.parse(h);
++        Element div = doc.getElementById("1");
++        assertEquals("", div.text());
++        assertEquals(0, div.children().size());
++        assertEquals(1, div.childNodeSize()); // no elements, one comment node
++
++        assertEquals("<div id=\"1\"><!--[CDATA[\nfoo &amp; bar]]--></div>", TextUtil.stripNewlines(div.outerHtml()));
++
++        Comment comment = (Comment) div.childNode(0);
++        assertEquals("[CDATA[\nfoo &amp; bar]]", comment.getData());
++    }
++
++    @Test public void handlesCdataAcrossBuffer() {
++        StringBuilder sb = new StringBuilder();
++        while (sb.length() <= CharacterReader.BufferSize) {
++            sb.append("A suitable amount of CData.\n");
++        }
++        String cdata = sb.toString();
++        String h = "<div><![CDATA[" + cdata + "]]></div>";
++        Document doc = Jsoup.parse(h);
++        Element div = doc.selectFirst("div");
++
++        assertEquals(1, div.childNodeSize());
++        Comment node = (Comment) div.childNode(0);
++        assertEquals("[CDATA[" + cdata + "]]", node.getData());
++    }

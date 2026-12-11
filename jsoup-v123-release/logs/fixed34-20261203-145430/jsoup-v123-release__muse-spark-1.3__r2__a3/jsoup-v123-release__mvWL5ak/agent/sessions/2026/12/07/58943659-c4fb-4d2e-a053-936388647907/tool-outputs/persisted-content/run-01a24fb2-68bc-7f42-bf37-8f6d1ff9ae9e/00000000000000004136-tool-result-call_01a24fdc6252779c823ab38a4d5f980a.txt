@@ -1,0 +1,61 @@
+edited
+changed lines: lines 42-64
+--- original
++++ updated
+@@
+-            // check for modifications to the tree
+-            if (parent != null && !node.hasParent()) { // removed, replaced, or unwrapped
+-                if (!isDescendantOfRoot(parent, root)) break; // edits detached us from the root; stay within it
+-                int index = node.siblingIndex(); // stale (node is detached), but marks the edit position
+-                int size = parent.childNodeSize();
+-                if (origSize == size && node.childNodeSize() > 0) {
+-                    // replaced: the detached node kept its children, so the node now at the edit position is the
+-                    // replacement. Don't revisit the replacement itself (it could match again and loop), but do
+-                    // traverse into its children by falling through to the descend logic below.
+-                    node = parent.childNode(index);
+-                } else {
+-                    // removed (or unwrapped): continue at whatever node is now at the edit position -- the next
+-                    // sibling, the first unwrapped child, or walk up if the edit was last in its parent
+-                    if (index < size) {
+-                        node = parent.childNode(index);
+-                        continue; // head it next iteration
+-                    }
+-                    node = walkUp(parent, root, visitor, depth);
+-                    if (node == null) break; // done, break outer
+-                    depth = walkDepth; // walkUp tail()ed its way up; sync depth
+-                    continue; // don't tail removed
+-                }
+-            }
++            // check for modifications to the tree
++            if (parent != null && !node.hasParent()) { // removed, replaced, or unwrapped
++                if (!isWithinRoot(parent, root)) break; // edits detached us from the root; stay within it
++                int index = node.siblingIndex(); // stale (node is detached), but marks the edit position
++                int size = parent.childNodeSize();
++                if (origSize == size && node.childNodeSize() > 0) {
++                    // replaced: the detached node kept its children, so the node now at the edit position is the
++                    // replacement. Don't revisit the replacement itself (it could match again and loop), but do
++                    // traverse into its children by falling through to the descend logic below.
++                    node = parent.childNode(index);
++                } else if (index < size) {
++                    // removed (or unwrapped): continue at whatever node is now at the edit position -- the next
++                    // sibling, or the first unwrapped child
++                    node = parent.childNode(index);
++                    continue; // head it next iteration
++                } else {
++                    // was last in parent. need to walk up the tree, tail()ing on the way, until we find a suitable next. Otherwise, would revisit ancestor nodes.
++                    node = parent;
++                    while (true) {
++                        depth--;
++                        visitor.tail(node, depth);
++                        if (node == root) break;
++                        if (node.nextSibling() != null) {
++                            node = node.nextSibling();
++                            break;
++                        }
++                        node = node.parentNode();
++                        if (node == null) break;
++                    }
++                    if (node == root || node == null) break; // done, break outer
++                    continue; // don't tail removed
++                }
++            }

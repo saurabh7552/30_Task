@@ -1,0 +1,67 @@
+edited
+changed lines: lines 94-119
+--- original
++++ updated
+@@
+-        // not found; clone on demand from source if exists. The source chain is read without modification, so that
+-        // lazy lookups on a copy never mutate (or contend on) their template.
+-        if (source != null) {
+-            Tag tag = source.findSourceTag(tagName, namespace);
+-            if (tag != null) {
+-                Tag copy = tag.clone();
+-                doAdd(copy);
+-                return copy;
+-            }
+-        }
+-
+-        return null;
+-    }
+-
+-    /** Non-mutating lookup up the source chain. */
+-    private @Nullable Tag findSourceTag(String tagName, String namespace) {
+-        for (TagSet tagSet = this; tagSet != null; tagSet = tagSet.source) {
+-            Map<String, Tag> nsTags = tagSet.tags.get(namespace);
+-            if (nsTags != null) {
+-                Tag tag = nsTags.get(tagName);
+-                if (tag != null)
+-                    return tag;
+-            }
+-        }
+-        return null;
+-    }
++        // not found; clone on demand from source if exists. The source chain is read without modification, so
++        // that lazy lookups on a copy never mutate (or contend on) their template.
++        if (source != null) {
++            Tag tag = source.inheritedTag(tagName, namespace);
++            if (tag != null) {
++                Tag copy = tag.clone();
++                doAdd(copy);
++                return copy;
++            }
++        }
++
++        return null;
++    }
++
++    /**
++     Looks up a tag up the source chain, without storing anything. Each level's customizers are applied to the
++     inherited tag, so copies see the same customizations as a direct lookup would.
++     */
++    private @Nullable Tag inheritedTag(String tagName, String namespace) {
++        Map<String, Tag> nsTags = tags.get(namespace);
++        if (nsTags != null) {
++            Tag tag = nsTags.get(tagName);
++            if (tag != null)
++                return tag;
++        }
++        if (source == null)
++            return null;
++        Tag inherited = source.inheritedTag(tagName, namespace);
++        if (inherited == null || customizers == null)
++            return inherited;
++        Tag copy = inherited.clone(); // apply this level's customizers without storing into the template
++        for (Consumer<Tag> customizer : customizers) {
++            customizer.accept(copy);
++        }
++        return copy;
++    }

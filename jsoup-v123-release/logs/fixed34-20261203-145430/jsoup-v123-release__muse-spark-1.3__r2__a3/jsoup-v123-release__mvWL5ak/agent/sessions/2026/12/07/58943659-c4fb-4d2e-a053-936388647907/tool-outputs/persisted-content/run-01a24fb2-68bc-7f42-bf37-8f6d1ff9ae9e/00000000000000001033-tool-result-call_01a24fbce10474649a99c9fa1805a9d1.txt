@@ -1,0 +1,52 @@
+edited
+changed lines: lines 415-432
+--- original
++++ updated
+@@
+-    /**
+-     Set the source ranges (start to end position) from which this attribute's <b>name</b> and <b>value</b> were parsed.
+-     @param key the attribute name
+-     @param range the range for the attribute's name and value
+-     @return these attributes, for chaining
+-     @since 1.18.2
+-     */
+-    public Attributes sourceRange(String key, Range.AttributeRange range) {
+-        Validate.notNull(key);
+-        Validate.notNull(range);
+-        Map<String, Range.AttributeRange> ranges = getRanges();
+-        if (ranges == null) {
+-            ranges = new HashMap<>();
+-            userData(AttrRangeKey, ranges);
+-        }
+-        ranges.put(key, range);
+-        return this;
+-    }
++    /**
++     Set the source ranges (start to end position) from which this attribute's <b>name</b> and <b>value</b> were parsed.
++     The range must have been recorded by the same parse as these attributes; ranges from another parse, or built by
++     hand, are rejected.
++     @param key the attribute name
++     @param range the range for the attribute's name and value
++     @return these attributes, for chaining
++     @throws IllegalArgumentException if the range was not recorded by the same parse as these attributes
++     @since 1.18.2
++     */
++    public Attributes sourceRange(String key, Range.AttributeRange range) {
++        Validate.notNull(key);
++        Validate.notNull(range);
++        Object rangeSource = range.source();
++        Object mySource = hasUserData() ? userData().get(SharedConstants.SourceKey) : null;
++        if (mySource == null) {
++            if (rangeSource != null)
++                userData(SharedConstants.SourceKey, rangeSource);
++        } else if (rangeSource != mySource) {
++            throw new IllegalArgumentException("Source ranges must come from the same parse");
++        }
++        Map<String, Range.AttributeRange> ranges = getRanges();
++        if (ranges == null) {
++            ranges = new HashMap<>();
++            userData(AttrRangeKey, ranges);
++        }
++        ranges.put(key, range);
++        return this;
++    }

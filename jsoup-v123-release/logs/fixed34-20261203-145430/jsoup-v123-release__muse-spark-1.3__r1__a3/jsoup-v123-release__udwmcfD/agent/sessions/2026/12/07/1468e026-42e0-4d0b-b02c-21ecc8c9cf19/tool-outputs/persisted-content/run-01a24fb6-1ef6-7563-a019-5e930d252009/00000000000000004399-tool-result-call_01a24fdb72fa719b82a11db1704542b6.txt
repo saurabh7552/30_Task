@@ -1,0 +1,83 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(1572 line(s) above)
+1573|            }
+1574|        }
+1575|    },
+1576|    InTemplate {
+1577|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1578|            final String name;
+1579|            switch (t.type) {
+1580|                case Character:
+1581|                case Comment:
+1582|                case Doctype:
+1583|                    tb.process(t, InBody);
+1584|                    break;
+1585|                case StartTag:
+1586|                    name = t.asStartTag().normalName();
+1587|                    if (inSorted(name, InTemplateToHead))
+1588|                        tb.process(t, InHead);
+1589|                    else if (inSorted(name, InTemplateToTable)) {
+1590|                        tb.popTemplateMode();
+1591|                        tb.pushTemplateMode(InTable);
+1592|                        tb.transition(InTable);
+1593|                        return tb.process(t);
+1594|                    }
+1595|                    else if (name.equals("col")) {
+1596|                        tb.popTemplateMode();
+1597|                        tb.pushTemplateMode(InColumnGroup);
+1598|                        tb.transition(InColumnGroup);
+1599|                        return tb.process(t);
+1600|                    } else if (name.equals("tr")) {
+1601|                        tb.popTemplateMode();
+1602|                        tb.pushTemplateMode(InTableBody);
+1603|                        tb.transition(InTableBody);
+1604|                        return tb.process(t);
+1605|                    } else if (name.equals("td") || name.equals("th")) {
+1606|                        tb.popTemplateMode();
+1607|                        tb.pushTemplateMode(InRow);
+1608|                        tb.transition(InRow);
+1609|                        return tb.process(t);
+1610|                    } else {
+1611|                        tb.popTemplateMode();
+1612|                        tb.pushTemplateMode(InBody);
+1613|                        tb.transition(InBody);
+1614|                        return tb.process(t);
+1615|                    }
+1616|
+1617|                    break;
+1618|                case EndTag:
+1619|                    name = t.asEndTag().normalName();
+1620|                    if (name.equals("template"))
+1621|                        tb.process(t, InHead);
+1622|                    else {
+1623|                        tb.error(this);
+1624|                        return false;
+1625|                    }
+1626|                    break;
+1627|                case EOF:
+1628|                    if (!tb.onStack("template")) {// stop parsing
+1629|                        return true;
+1630|                    }
+1631|                    tb.error(this);
+1632|                    tb.popStackToClose("template");
+1633|                    tb.clearFormattingElementsToLastMarker();
+1634|                    tb.popTemplateMode();
+1635|                    tb.resetInsertionMode();
+1636|                    // spec deviation - if we did not break out of Template, stop processing, and don't worry about cleaning up ultra-deep template stacks
+1637|                    // limited depth because this can recurse and will blow stack if too deep
+1638|                    if (tb.state() != InTemplate && tb.templateModeSize() < 12)
+1639|                        return tb.process(t);
+1640|                    else return true;
+1641|                default:
+1642|                    Validate.wtf("Unexpected state: " + t.type); // XmlDecl only in XmlTreeBuilder
+1643|            }
+1644|            return true;
+1645|        }
+1646|    },
+1647|    AfterBody {
+1648|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+1649|            Element html = tb.getFromStack("html");
+1650|            if (isWhitespace(t)) {
+1651|                // spec deviation - currently body is still on stack, but we want this to go to the html node
+1652|                if (html != null)
+(more lines below)

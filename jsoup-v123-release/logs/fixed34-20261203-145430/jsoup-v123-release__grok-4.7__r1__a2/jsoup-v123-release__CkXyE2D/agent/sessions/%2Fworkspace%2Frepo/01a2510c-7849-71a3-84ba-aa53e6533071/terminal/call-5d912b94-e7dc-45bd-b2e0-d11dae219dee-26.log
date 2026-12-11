@@ -1,0 +1,229 @@
+ src/main/java/org/jsoup/internal/Functions.java    |   5 +-
+ src/main/java/org/jsoup/nodes/Attribute.java       |  24 ++--
+ src/main/java/org/jsoup/nodes/Attributes.java      | 158 ++++++++++++++++++---
+ src/main/java/org/jsoup/nodes/Document.java        |   8 ++
+ src/main/java/org/jsoup/nodes/DocumentType.java    |  41 +++++-
+ src/main/java/org/jsoup/nodes/Element.java         |  58 ++++++--
+ src/main/java/org/jsoup/nodes/Entities.java        |  28 ++--
+ src/main/java/org/jsoup/nodes/Node.java            |  30 +++-
+ src/main/java/org/jsoup/nodes/Printer.java         |   2 +-
+ src/main/java/org/jsoup/nodes/Range.java           |  80 +++++++++--
+ .../java/org/jsoup/parser/CharacterReader.java     |   2 +-
+ .../java/org/jsoup/parser/HtmlTreeBuilder.java     |  33 +++--
+ .../org/jsoup/parser/HtmlTreeBuilderState.java     |  12 ++
+ src/main/java/org/jsoup/parser/Parser.java         |  52 ++++++-
+ src/main/java/org/jsoup/parser/Tag.java            |   8 +-
+ src/main/java/org/jsoup/parser/TagSet.java         |  23 ++-
+ src/main/java/org/jsoup/parser/Token.java          |  17 ++-
+ src/main/java/org/jsoup/parser/TreeBuilder.java    |  36 ++++-
+ src/main/java/org/jsoup/parser/XmlTreeBuilder.java |  13 +-
+ 19 files changed, 515 insertions(+), 115 deletions(-)
+==== HtmlTreeBuilder ====
+diff --git a/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java b/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java
+index 6ef85a5..a3913ec 100755
+--- a/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java
++++ b/src/main/java/org/jsoup/parser/HtmlTreeBuilder.java
+@@ -354,7 +354,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+ 
+         if (startTag.isSelfClosing()) { // foreign els are OK to self-close
+             el.tag().setSeenSelfClose(); // remember this is self-closing for output
+-            pop();
++            if (!stack.isEmpty() && stack.get(stack.size() - 1) == el) pop();
+         }
+ 
+         return el;
+@@ -362,8 +362,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+ 
+     Element insertEmptyElementFor(Token.StartTag startTag) {
+         Element el = createElementFor(startTag, NamespaceHtml, false);
+-        doInsertElement(el);
+-        pop();
++        if (doInsertElement(el)) pop(); // a depth-capped insert is not on the stack; don't pop its parent
+         return el;
+     }
+ 
+@@ -376,8 +375,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+         } else
+             setFormElement(el);
+ 
+-        doInsertElement(el);
+-        if (!onStack) pop();
++        if (doInsertElement(el) && !onStack) pop();
+         return el;
+     }
+ 
+@@ -385,7 +383,8 @@ public class HtmlTreeBuilder extends TreeBuilder {
+      tests on the Element before insertion.
+      * @param el the Element to insert and make the current element
+      */
+-    private void doInsertElement(Element el) {
++    /** @return true if {@code el} was left on the open-element stack */
++    private boolean doInsertElement(Element el) {
+         if (formElement != null && el.tag().namespace.equals(NamespaceHtml) && StringUtil.inSorted(el.normalName(), TagFormListed))
+             formElement.addElement(el); // connect form controls to their form element
+ 
+@@ -398,7 +397,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+         else
+             currentElement().appendChild(el);
+ 
+-        push(el);
++        return push(el);
+     }
+ 
+     void insertCommentNode(Token.Comment token) {
+@@ -441,10 +440,14 @@ public class HtmlTreeBuilder extends TreeBuilder {
+         return getFromStack(elName) != null;
+     }
+ 
+-    private static final int maxQueueDepth = 256; // an arbitrary tension point between real HTML and crafted pain
++    private int searchFloor(int bottom) {
++        int limit = parser != null ? parser.getMaxDepth() : MaxScopeSearchDepth;
++        return bottom >= limit ? bottom - limit : 0;
++    }
++
+     private static boolean onStack(ArrayList<Element> queue, Element element) {
+         final int bottom = queue.size() - 1;
+-        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
++        final int upper = 0; // identity scan; the open stack is already capped at max depth
+         for (int pos = bottom; pos >= upper; pos--) {
+             Element next = queue.get(pos);
+             if (next == element) {
+@@ -458,7 +461,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+     @Nullable
+     Element getFromStack(String elName) {
+         final int bottom = stack.size() - 1;
+-        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
++        final int upper = searchFloor(bottom);
+         for (int pos = bottom; pos >= upper; pos--) {
+             Element next = stack.get(pos);
+             if (next.elementIs(elName, NamespaceHtml)) {
+@@ -574,14 +577,14 @@ public class HtmlTreeBuilder extends TreeBuilder {
+ 
+     /**
+      * Reset the insertion mode, by searching up the stack for an appropriate insertion mode. The stack search depth
+-     * is limited to {@link #maxQueueDepth}.
++     * is limited to the configured parser maximum depth.
+      * @return true if the insertion mode was actually changed.
+      */
+     boolean resetInsertionMode() {
+         // https://html.spec.whatwg.org/multipage/parsing.html#the-insertion-mode
+         boolean last = false;
+         final int bottom = stack.size() - 1;
+-        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
++        final int upper = searchFloor(bottom);
+         final HtmlTreeBuilderState origState = this.state;
+ 
+         if (stack.size() == 0) { // nothing left of stack, just get to body
+@@ -676,7 +679,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+     private boolean inSpecificScope(String[] targetNames, String[] baseTypes, @Nullable String[] extraTypes) {
+         // https://html.spec.whatwg.org/multipage/parsing.html#has-an-element-in-the-specific-scope
+         final int bottom = stack.size() -1;
+-        final int top = bottom > MaxScopeSearchDepth ? bottom - MaxScopeSearchDepth : 0;
++        final int top = searchFloor(bottom);
+         // don't walk too far up the tree
+         for (int pos = bottom; pos >= top; pos--) {
+             Element el = stack.get(pos);
+@@ -740,7 +743,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+     /** Tests if there is some element on the stack that is not in the provided set. */
+     boolean onStackNot(String[] allowedTags) {
+         final int bottom = stack.size() -1;
+-        final int top = bottom > MaxScopeSearchDepth ? bottom - MaxScopeSearchDepth : 0;
++        final int top = searchFloor(bottom);
+         // don't walk too far up the tree
+ 
+         for (int pos = bottom; pos >= top; pos--) {
+@@ -910,7 +913,7 @@ public class HtmlTreeBuilder extends TreeBuilder {
+     }
+ 
+     void reconstructFormattingElements() {
+-        if (stack.size() > maxQueueDepth)
++        if (parser != null && stack.size() > parser.getMaxDepth())
+             return;
+         Element last = lastFormattingElement();
+         if (last == null || onStack(last))
+==== HtmlTreeBuilderState ====
+diff --git a/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java b/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java
+index 1e33b82..631c66f 100755
+--- a/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java
++++ b/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java
+@@ -1,6 +1,7 @@
+ package org.jsoup.parser;
+ 
+ import org.jsoup.helper.Validate;
++import org.jsoup.helper.ValidationException;
+ import org.jsoup.internal.StringUtil;
+ import org.jsoup.nodes.Attribute;
+ import org.jsoup.nodes.Attributes;
+@@ -33,6 +34,7 @@ enum HtmlTreeBuilderState {
+                 DocumentType doctype = new DocumentType(
+                     tb.settings.normalizeTag(d.getName()), d.getPublicIdentifier(), d.getSystemIdentifier());
+                 doctype.setPubSysKey(d.getPubSysKey());
++                if (d.getInternalSubset() != null) doctype.internalSubset(d.getInternalSubset());
+                 tb.getDocument().appendChild(doctype);
+                 tb.onNodeInserted(doctype);
+                 // todo: quirk state check on more doctype ids, if deemed useful (most are ancient legacy and presumably irrelevant)
+@@ -828,6 +830,16 @@ enum HtmlTreeBuilderState {
+         }
+ 
+         private boolean inBodyEndTagAdoption(Token t, HtmlTreeBuilder tb) {
++            try {
++                return inBodyEndTagAdoptionInner(t, tb);
++            } catch (ValidationException | IndexOutOfBoundsException ex) {
++                // Particularly broken markup used to throw out of the adoption agency; record a parse error instead.
++                tb.error(this);
++                return true;
++            }
++        }
++
++        private boolean inBodyEndTagAdoptionInner(Token t, HtmlTreeBuilder tb) {
+             // https://html.spec.whatwg.org/multipage/parsing.html#adoption-agency-algorithm
+             // JH: Including the spec notes here to simplify tracking / correcting. It's a bit gnarly and there may still be some nuances I haven't caught. But test cases and comparisons to browsers check out.
+ 
+==== XmlTreeBuilder ====
+diff --git a/src/main/java/org/jsoup/parser/XmlTreeBuilder.java b/src/main/java/org/jsoup/parser/XmlTreeBuilder.java
+index 355712d..cf860c4 100755
+--- a/src/main/java/org/jsoup/parser/XmlTreeBuilder.java
++++ b/src/main/java/org/jsoup/parser/XmlTreeBuilder.java
+@@ -156,9 +156,11 @@ public class XmlTreeBuilder extends TreeBuilder {
+         Tag tag = tagFor(tagName, startTag.normalName, ns, settings);
+         Element el = new Element(tag, null, attributes);
+         currentElement().appendChild(el);
+-        push(el);
+-
+-        if (startTag.isSelfClosing()) {
++        boolean pushed = push(el);
++        if (!pushed) {
++            // Depth cap reparented the element and did not stack it; drop the namespace scope pushed for it.
++            namespacesStack.pop();
++        } else if (startTag.isSelfClosing()) {
+             tag.setSeenSelfClose();
+             pop(); // push & pop ensures onNodeInserted & onNodeClosed
+         } else if (tag.isEmpty()) {
+@@ -231,6 +233,7 @@ public class XmlTreeBuilder extends TreeBuilder {
+     void insertDoctypeFor(Token.Doctype token) {
+         DocumentType doctypeNode = new DocumentType(settings.normalizeTag(token.getName()), token.getPublicIdentifier(), token.getSystemIdentifier());
+         doctypeNode.setPubSysKey(token.getPubSysKey());
++        if (token.getInternalSubset() != null) doctypeNode.internalSubset(token.getInternalSubset());
+         insertLeafNode(doctypeNode);
+     }
+ 
+@@ -258,7 +261,8 @@ public class XmlTreeBuilder extends TreeBuilder {
+         Element firstFound = null;
+ 
+         final int bottom = stack.size() - 1;
+-        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
++        final int limit = parser != null ? parser.getMaxDepth() : bottom + 1;
++        final int upper = bottom >= limit ? bottom - limit : 0;
+ 
+         for (int pos = stack.size() -1; pos >= upper; pos--) {
+             Element next = stack.get(pos);
+@@ -277,5 +281,4 @@ public class XmlTreeBuilder extends TreeBuilder {
+             }
+         }
+     }
+-    private static final int maxQueueDepth = 256; // an arbitrary tension point between real XML and crafted pain
+ }
+==== StreamParser ====
+src/main/java/org/jsoup/parser/StreamParser.java
+On branch main
+nothing to commit, working tree clean

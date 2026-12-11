@@ -1,0 +1,84 @@
+edited
+changed lines: lines 277-315
+--- original
++++ updated
+@@
+-    @Override
+-    Element pop() {
+-        namespacesStack.pop();
+-        return super.pop();
+-    }
+-
+-    /**
+-     * If the stack contains an element with this tag's name, pop up the stack to remove the first occurrence. If not
+-     * found, skips.
+-     *
+-     * @param endTag tag to close
+-     */
+-    protected void popStackToClose(Token.EndTag endTag) {
+-        // like in HtmlTreeBuilder - don't scan up forever for very (artificially) deeply nested stacks
+-        String elName = settings.normalizeTag(endTag.name());
+-        Element firstFound = null;
+-
+-        final int bottom = stack.size() - 1;
+-        final int upper = bottom >= maxQueueDepth ? bottom - maxQueueDepth : 0;
+-
+-        for (int pos = stack.size() -1; pos >= upper; pos--) {
+-            Element next = stack.get(pos);
+-            if (next.nodeName().equals(elName)) {
+-                firstFound = next;
+-                break;
+-            }
+-        }
+-        if (firstFound == null)
+-            return; // not found, skip
+-
+-        for (int pos = stack.size() -1; pos >= 0; pos--) {
+-            Element next = pop();
+-            if (next == firstFound) {
+-                break;
+-            }
+-        }
+-    }
+-    private static final int maxQueueDepth = 256; // an arbitrary tension point between real XML and crafted pain
+-}
++    @Override
++    Element pop() {
++        popNamespaces();
++        return super.pop();
++    }
++
++    /**
++     * If the stack contains an element with this tag's name, pop up the stack to remove the first occurrence. If not
++     * found, skips.
++     *
++     * @param endTag tag to close
++     */
++    protected void popStackToClose(Token.EndTag endTag) {
++        // like in HtmlTreeBuilder - don't scan up forever for very (artificially) deeply nested stacks; scan depth is
++        // aligned to the configured maximum depth
++        String elName = settings.normalizeTag(endTag.name());
++        Element firstFound = null;
++
++        final int bottom = stack.size() - 1;
++        final int scanDepth = maxStackScanDepth();
++        final int upper = bottom >= scanDepth ? bottom - scanDepth : 0;
++
++        for (int pos = stack.size() -1; pos >= upper; pos--) {
++            Element next = stack.get(pos);
++            if (next.nodeName().equals(elName)) {
++                firstFound = next;
++                break;
++            }
++        }
++        if (firstFound == null)
++            return; // not found, skip
++
++        for (int pos = stack.size() -1; pos >= 0; pos--) {
++            Element next = pop();
++            if (next == firstFound) {
++                break;
++            }
++        }
++    }
++}

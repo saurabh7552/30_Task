@@ -1,0 +1,333 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/HttpConnection.java`.
+(499 line(s) above)
+500|        @Override
+501|        public T header(String name, String value) {
+502|            Validate.notEmptyParam(name, "name");
+503|            removeHeader(name); // ensures we don't get an "accept-encoding" and an "Accept-Encoding"
+504|            addHeader(name, value);
+505|            return (T) this;
+506|        }
+507|
+508|        @Override
+509|        public boolean hasHeader(String name) {
+510|            Validate.notEmptyParam(name, "name");
+511|            return !getHeadersCaseInsensitive(name).isEmpty();
+512|        }
+513|
+514|        /**
+515|         * Test if the request has a header with this value (case-insensitive).
+516|         */
+517|        @Override
+518|        public boolean hasHeaderWithValue(String name, String value) {
+519|            Validate.notEmpty(name);
+520|            Validate.notEmpty(value);
+521|            List<String> values = headers(name);
+522|            for (String candidate : values) {
+523|                if (value.equalsIgnoreCase(candidate))
+524|                    return true;
+525|            }
+526|            return false;
+527|        }
+528|
+529|        @Override
+530|        public T removeHeader(String name) {
+531|            Validate.notEmptyParam(name, "name");
+532|            Map.Entry<String, List<String>> entry = scanHeaders(name); // remove is case-insensitive too
+533|            if (entry != null)
+534|                headers.remove(entry.getKey()); // ensures correct case
+535|            return (T) this;
+536|        }
+537|
+538|        @Override
+539|        public Map<String, String> headers() {
+540|            LinkedHashMap<String, String> map = new LinkedHashMap<>(headers.size());
+541|            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+542|                String header = entry.getKey();
+543|                List<String> values = entry.getValue();
+544|                if (!values.isEmpty())
+545|                    map.put(header, values.get(0));
+546|            }
+547|            return map;
+548|        }
+549|
+550|        @Override
+551|        public Map<String, List<String>> multiHeaders() {
+552|            return headers;
+553|        }
+554|
+555|        private List<String> getHeadersCaseInsensitive(String name) {
+556|            Validate.notNull(name);
+557|
+558|            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+559|                if (name.equalsIgnoreCase(entry.getKey()))
+560|                    return entry.getValue();
+561|            }
+562|
+563|            return Collections.emptyList();
+564|        }
+565|
+566|        private Map.@Nullable Entry<String, List<String>> scanHeaders(String name) {
+567|            String lc = lowerCase(name);
+568|            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+569|                if (lowerCase(entry.getKey()).equals(lc))
+570|                    return entry;
+571|            }
+572|            return null;
+573|        }
+574|
+575|        @Override
+576|        public String cookie(String name) {
+577|            Validate.notEmptyParam(name, "name");
+578|            return cookies.get(name);
+579|        }
+580|
+581|        @Override
+582|        public T cookie(String name, String value) {
+583|            Validate.notEmptyParam(name, "name");
+584|            Validate.notNullParam(value, "value");
+585|            cookies.put(name, value);
+586|            return (T) this;
+587|        }
+588|
+589|        @Override
+590|        public boolean hasCookie(String name) {
+591|            Validate.notEmptyParam(name, "name");
+592|            return cookies.containsKey(name);
+593|        }
+594|
+595|        @Override
+596|        public T removeCookie(String name) {
+597|            Validate.notEmptyParam(name, "name");
+598|            cookies.remove(name);
+599|            return (T) this;
+600|        }
+601|
+602|        @Override
+603|        public Map<String, String> cookies() {
+604|            return cookies;
+605|        }
+606|    }
+607|
+608|    public static class Request extends HttpConnection.Base<Connection.Request> implements Connection.Request {
+609|        static {
+610|            System.setProperty("sun.net.http.allowRestrictedHeaders", "true");
+611|            // make sure that we can send Sec-Fetch-Site headers etc.
+612|        }
+613|
+614|        HttpConnection connection;
+615|        private @Nullable Proxy proxy;
+616|        private int timeoutMilliseconds;
+617|        private int maxBodySizeBytes;
+618|        private boolean followRedirects;
+619|        private final Collection<Connection.KeyVal> data;
+620|        private @Nullable Object body = null; // String or InputStream
+621|        @Nullable String mimeBoundary;
+622|        private boolean ignoreHttpErrors = false;
+623|        private boolean ignoreContentType = false;
+624|        private Parser parser;
+625|        private boolean parserDefined = false; // called parser(...) vs initialized in ctor
+626|        private String postDataCharset = DataUtil.defaultCharsetName;
+627|        private @Nullable SSLSocketFactory sslSocketFactory;
+628|        @Nullable SSLContext sslContext;
+629|        private CookieManager cookieManager;
+630|        @Nullable RequestAuthenticator authenticator;
+631|        private @Nullable Progress<Connection.Response> responseProgress;
+632|
+633|        private final ReentrantLock executing = new ReentrantLock(); // detects and warns if same request used concurrently
+634|
+635|        Request() {
+636|            super();
+637|            timeoutMilliseconds = 30000; // 30 seconds
+638|            maxBodySizeBytes = 1024 * 1024 * 2; // 2MB
+639|            followRedirects = true;
+640|            data = new ArrayList<>();
+641|            method = Method.GET;
+642|            addHeader("Accept-Encoding", "gzip");
+643|            addHeader(USER_AGENT, DEFAULT_UA);
+644|            parser = Parser.htmlParser();
+645|            cookieManager = new CookieManager(); // creates a default InMemoryCookieStore
+646|        }
+647|
+648|        Request(Request copy) {
+649|            super(copy);
+650|            connection = copy.connection;
+651|            proxy = copy.proxy;
+652|            postDataCharset = copy.postDataCharset;
+653|            timeoutMilliseconds = copy.timeoutMilliseconds;
+654|            maxBodySizeBytes = copy.maxBodySizeBytes;
+655|            followRedirects = copy.followRedirects;
+656|            data = new ArrayList<>(); // data not copied
+657|            //body not copied
+658|            ignoreHttpErrors = copy.ignoreHttpErrors;
+659|            ignoreContentType = copy.ignoreContentType;
+660|            parser = copy.parser.newInstance(); // parsers and their tree-builders maintain state, so need a fresh copy
+661|            parserDefined = copy.parserDefined;
+662|            sslSocketFactory = copy.sslSocketFactory; // these are all synchronized so safe to share
+663|            sslContext = copy.sslContext;
+664|            cookieManager = copy.cookieManager;
+665|            authenticator = copy.authenticator;
+666|            responseProgress = copy.responseProgress;
+667|        }
+668|
+669|        @Override @Nullable
+670|        public Proxy proxy() {
+671|            return proxy;
+672|        }
+673|
+674|        @Override
+675|        public Request proxy(@Nullable Proxy proxy) {
+676|            this.proxy = proxy;
+677|            return this;
+678|        }
+679|
+680|        @Override
+681|        public Request proxy(String host, int port) {
+682|            this.proxy = new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, port));
+683|            return this;
+684|        }
+685|
+686|        @Override
+687|        public int timeout() {
+688|            return timeoutMilliseconds;
+689|        }
+690|
+691|        @Override
+692|        public Request timeout(int millis) {
+693|            Validate.isTrue(millis >= 0, "Timeout milliseconds must be 0 (infinite) or greater");
+694|            timeoutMilliseconds = millis;
+695|            return this;
+696|        }
+697|
+698|        @Override
+699|        public int maxBodySize() {
+700|            return maxBodySizeBytes;
+701|        }
+702|
+703|        @Override
+704|        public Connection.Request maxBodySize(int bytes) {
+705|            Validate.isTrue(bytes >= 0, "maxSize must be 0 (unlimited) or larger");
+706|            maxBodySizeBytes = bytes;
+707|            return this;
+708|        }
+709|
+710|        @Override
+711|        public boolean followRedirects() {
+712|            return followRedirects;
+713|        }
+714|
+715|        @Override
+716|        public Connection.Request followRedirects(boolean followRedirects) {
+717|            this.followRedirects = followRedirects;
+718|            return this;
+719|        }
+720|
+721|        @Override
+722|        public boolean ignoreHttpErrors() {
+723|            return ignoreHttpErrors;
+724|        }
+725|
+726|        @Override @Nullable
+727|        public SSLSocketFactory sslSocketFactory() {
+728|            return sslSocketFactory;
+729|        }
+730|
+731|        @Override
+732|        public void sslSocketFactory(SSLSocketFactory sslSocketFactory) {
+733|            this.sslSocketFactory = sslSocketFactory;
+734|        }
+735|
+736|        @Override @Nullable
+737|        public SSLContext sslContext() {
+738|            return sslContext;
+739|        }
+740|
+741|        @Override
+742|        public Connection.Request sslContext(SSLContext sslContext) {
+743|            this.sslContext = sslContext;
+744|            return this;
+745|        }
+746|
+747|        @Override
+748|        public Connection.Request ignoreHttpErrors(boolean ignoreHttpErrors) {
+749|            this.ignoreHttpErrors = ignoreHttpErrors;
+750|            return this;
+751|        }
+752|
+753|        @Override
+754|        public boolean ignoreContentType() {
+755|            return ignoreContentType;
+756|        }
+757|
+758|        @Override
+759|        public Connection.Request ignoreContentType(boolean ignoreContentType) {
+760|            this.ignoreContentType = ignoreContentType;
+761|            return this;
+762|        }
+763|
+764|        @Override
+765|        public Request data(Connection.KeyVal keyval) {
+766|            Validate.notNullParam(keyval, "keyval");
+767|            data.add(keyval);
+768|            return this;
+769|        }
+770|
+771|        @Override
+772|        public Collection<Connection.KeyVal> data() {
+773|            return data;
+774|        }
+775|
+776|        @Override
+777|        public Connection.Request requestBody(@Nullable String body) {
+778|            this.body = body;
+779|            return this;
+780|        }
+781|
+782|        @Override @Nullable
+783|        public String requestBody() {
+784|            return body instanceof String ? (String) body : null;
+785|        }
+786|
+787|        @Override
+788|        public Connection.Request requestBodyStream(InputStream stream) {
+789|            body = stream;
+790|            return this;
+791|        }
+792|
+793|        @Override
+794|        public Request parser(Parser parser) {
+795|            this.parser = parser;
+796|            parserDefined = true;
+797|            return this;
+798|        }
+799|
+800|        @Override
+801|        public Parser parser() {
+802|            return parser;
+803|        }
+804|
+805|        @Override
+806|        public Connection.Request postDataCharset(String charset) {
+807|            Validate.notNullParam(charset, "charset");
+808|            if (!Charset.isSupported(charset)) throw new IllegalCharsetNameException(charset);
+809|            this.postDataCharset = charset;
+810|            return this;
+811|        }
+812|
+813|        @Override
+814|        public String postDataCharset() {
+815|            return postDataCharset;
+816|        }
+817|
+818|        CookieManager cookieManager() {
+819|            return cookieManager;
+820|        }
+821|
+822|        @Override public Connection.Request auth(@Nullable RequestAuthenticator authenticator) {
+823|            this.authenticator = authenticator;
+824|            return this;
+825|        }
+826|
+827|        @Override @Nullable public RequestAuthenticator auth() {
+828|            return authenticator;
+829|        }
+(more lines below)

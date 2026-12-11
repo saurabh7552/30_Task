@@ -1,0 +1,68 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TokenQueue.java`.
+(129 line(s) above)
+130|    /**
+131|     Consumes to the first sequence provided, or to the end of the queue. Leaves the terminator on the queue.
+132|     @param seq any number of terminators to consume to. <b>Case-insensitive.</b>
+133|     @return consumed string
+134|     */
+135|    public String consumeToAny(String... seq) {
+136|        StringBuilder sb = StringUtil.borrowBuilder();
+137|        OUT: while (!isEmpty()) {
+138|            for (String s : seq) {
+139|                if (reader.matchesIgnoreCase(s)) break OUT;
+140|            }
+141|            sb.append(consume());
+142|        }
+143|        return StringUtil.releaseBuilder(sb);
+144|    }
+145|
+146|    /**
+147|     Pulls a balanced string off the queue. E.g. if queue is "(one (two) three) four", (,) will return "one (two) three",
+148|     and leave " four" on the queue. Unbalanced openers and closers can be quoted (with ' or ") or escaped (with \).
+149|     Those escapes will be left in the returned string, which is suitable for regexes (where we need to preserve the
+150|     escape), but unsuitable for contains text strings; use unescape for that.
+151|
+152|     @param open opener
+153|     @param close closer
+154|     @return data matched from the queue
+155|     */
+156|    public String chompBalanced(char open, char close) {
+157|        StringBuilder accum = StringUtil.borrowBuilder();
+158|        int depth = 0;
+159|        char prev = 0;
+160|        boolean inSingle = false;
+161|        boolean inDouble = false;
+162|        boolean inRegexQE = false; // regex \Q .. \E escapes from Pattern.quote()
+163|        reader.mark(); // mark the initial position to restore if needed
+164|
+165|        do {
+166|            if (isEmpty()) break;
+167|            char c = consume();
+168|            if (prev == Esc) {
+169|                if      (c == 'Q') inRegexQE = true;
+170|                else if (c == 'E') inRegexQE = false;
+171|                accum.append(c);
+172|            } else {
+173|                if      (c == '\'' && c != open && !inDouble) inSingle = !inSingle;
+174|                else if (c == '"'  && c != open && !inSingle) inDouble = !inDouble;
+175|
+176|                if (inSingle || inDouble || inRegexQE) {
+177|                    accum.append(c);
+178|                } else if (c == open) {
+179|                    depth++;
+180|                    if (depth > 1) accum.append(c); // don't include the outer match pair in the return
+181|                } else if (c == close) {
+182|                    depth--;
+183|                    if (depth > 0) accum.append(c);
+184|                } else {
+185|                    accum.append(c);
+186|                }
+187|            }
+188|            prev = c;
+189|        } while (depth > 0);
+190|
+191|        String out = StringUtil.releaseBuilder(accum);
+192|        if (depth > 0) {// ran out of queue before seeing enough )
+193|            reader.rewindToMark(); // restore position if we don't have a balanced string
+194|            Validate.fail("Did not find balanced marker at '" + out + "'");
+(more lines below)

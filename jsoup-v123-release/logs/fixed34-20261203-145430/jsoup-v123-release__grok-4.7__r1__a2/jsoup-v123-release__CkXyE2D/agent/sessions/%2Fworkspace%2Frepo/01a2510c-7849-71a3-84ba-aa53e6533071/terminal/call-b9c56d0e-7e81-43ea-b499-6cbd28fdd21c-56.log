@@ -1,0 +1,166 @@
+29:@@ -57,6 +58,16 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+31:     @Nullable String[] keys = new String[InitialCapacity]; // keys is not null, but contents may be. Same for vals
+41:+    @Nullable int[][] attrSpans; // [i] 12 ints, or null when that attribute has no tracked range
+46:@@ -71,6 +82,8 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+50:+        if (attrSpans != null) attrSpans = Arrays.copyOf(attrSpans, newCap);
+51:+        if (attrRangeCache != null) attrRangeCache = Arrays.copyOf(attrRangeCache, newCap);
+55:@@ -256,8 +269,13 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+57:     public Attributes put(Attribute attribute) {
+59:+        Range.AttributeRange range = attribute.parent != null ? attribute.sourceRange() : null;
+60:+        if (range != null && range.isTracked() && sourceOwner != null && range.owner() != sourceOwner)
+64:+        if (range != null && range.isTracked())
+69:@@ -269,10 +287,14 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+73:+            if (attrSpans != null) System.arraycopy(attrSpans, index + 1, attrSpans, index, shifted);
+74:+            if (attrRangeCache != null) System.arraycopy(attrRangeCache, index + 1, attrRangeCache, index, shifted);
+77:         keys[size] = null; // release hold
+78:         vals[size] = null;
+79:+        if (attrSpans != null) attrSpans[size] = null;
+80:+        if (attrRangeCache != null) attrRangeCache[size] = null;
+84:@@ -390,21 +412,24 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+87:     public Range.AttributeRange sourceRange(String key) {
+90:-        if (ranges == null) return Range.AttributeRange.UntrackedAttr;
+92:-        return range != null ? range : Range.AttributeRange.UntrackedAttr;
+95:-    /** Get the Ranges, if tracking is enabled; null otherwise. */
+101:+        if (attrRangeCache != null && i < attrRangeCache.length && attrRangeCache[i] != null)
+103:+        if (attrSpans == null || i >= attrSpans.length || attrSpans[i] == null) return UntrackedAttr;
+105:+        if (attrRangeCache == null || attrRangeCache.length < keys.length)
+106:+            attrRangeCache = attrRangeCache == null
+120:@@ -413,15 +438,89 @@ public class Attributes implements Iterable<Attribute>, Cloneable {
+121:     public Attributes sourceRange(String key, Range.AttributeRange range) {
+125:-        if (ranges == null) {
+130:+        if (sourceOwner != null && range.owner() != sourceOwner)
+134:+        if (sourceOwner == null && range.owner() != null) sourceOwner = range.owner();
+137:+        if (attrRangeCache == null || attrRangeCache.length < keys.length)
+138:+            attrRangeCache = attrRangeCache == null
+148:+            if (cachedNodeStart != null) return cachedNodeStart;
+149:+            if (nodeStart == null) return Range.Untracked;
+152:+        if (cachedNodeEnd != null) return cachedNodeEnd;
+153:+        if (nodeEnd == null) return Range.Untracked;
+158:+    void nodeSourceRange(boolean start, Range range) {
+160:+        if (sourceOwner != null && range.owner != sourceOwner)
+---
+diff --git a/src/main/java/org/jsoup/nodes/Attribute.java b/src/main/java/org/jsoup/nodes/Attribute.java
+index d90ed7f..2a74ff6 100755
+--- a/src/main/java/org/jsoup/nodes/Attribute.java
++++ b/src/main/java/org/jsoup/nodes/Attribute.java
+@@ -74,15 +74,7 @@ public class Attribute implements Map.Entry<String, String>, Cloneable  {
+         if (parent != null) {
+             int i = parent.indexOfKey(this.key);
+             if (i != Attributes.NotFound) {
+-                String oldKey = parent.keys[i];
+-                parent.keys[i] = key;
+-
+-                // if tracking source positions, update the key in the range map
+-                Map<String, Range.AttributeRange> ranges = parent.getRanges();
+-                if (ranges != null) {
+-                    Range.AttributeRange range = ranges.remove(oldKey);
+-                    ranges.put(key, range);
+-                }
++                parent.keys[i] = key; // source range is index-aligned, so it follows the rename
+             }
+         }
+         this.key = key;
+@@ -202,13 +194,13 @@ public class Attribute implements Map.Entry<String, String>, Cloneable  {
+         htmlNoValidate(key, val, accum, out);
+     }
+ 
+-    /** @deprecated internal method and will be removed in a future version */
++    /** @deprecated internal method and will be removed in jsoup 1.24.1 */
+     @Deprecated
+     protected void html(Appendable accum, Document.OutputSettings out) throws IOException {
+         html(key, val, accum, out);
+     }
+ 
+-    /** @deprecated internal method and will be removed in a future version */
++    /** @deprecated internal method and will be removed in jsoup 1.24.1 */
+     @Deprecated
+     protected static void html(String key, @Nullable String val, Appendable accum, Document.OutputSettings out) throws IOException {
+         html(key, val, QuietAppendable.wrap(accum), out);
+@@ -234,8 +226,8 @@ public class Attribute implements Map.Entry<String, String>, Cloneable  {
+      */
+     @Nullable public static String getValidKey(String key, Syntax syntax) {
+         if (syntax == Syntax.xml && !isValidXmlKey(key)) {
+-            key = xmlKeyReplace.matcher(key).replaceAll("_");
+-            return isValidXmlKey(key) ? key : null; // null if could not be coerced
++            key = repairXmlName(key);
++            return isValidXmlKey(key) ? key : "_";
+         }
+         else if (syntax == Syntax.html && !isValidHtmlKey(key)) {
+             key = htmlKeyReplace.matcher(key).replaceAll("_");
+@@ -244,6 +236,16 @@ public class Attribute implements Map.Entry<String, String>, Cloneable  {
+         return key;
+     }
+ 
++    /** Replace characters that are illegal in an XML Name, and prefix '_' while the start character is illegal (e.g. {@code 1a} → {@code _1a}). */
++    private static String repairXmlName(String key) {
++        String cleaned = xmlKeyReplace.matcher(key).replaceAll("_");
++        if (cleaned.isEmpty()) return "_";
++        int guard = 0;
++        while (!isValidXmlKey(cleaned) && guard++ < 16)
++            cleaned = "_" + cleaned;
++        return cleaned;
++    }
++
+     // perf critical in html() so using manual scan vs regex:
+     // note that we aren't using anything in supplemental space, so OK to iter charAt
+     private static boolean isValidXmlKey(String key) {
+@@ -306,7 +308,7 @@ public class Attribute implements Map.Entry<String, String>, Cloneable  {
+      * 
+      * @param out output settings
+      * @return  Returns whether collapsible or not
+-     * @deprecated internal method and will be removed in a future version
++     * @deprecated internal method and will be removed in jsoup 1.24.1
+      */
+     @Deprecated
+     protected final boolean shouldCollapseAttribute(Document.OutputSettings out) {
+---
+7:import org.jsoup.nodes.Document.OutputSettings;
+34: * {@link #add(String, String)} vs {@link #put(String, String)} is used.
+45:    // The Attributes object is only created on the first use of an attribute; the Element will just have a null
+59:    @Nullable String[] keys = new String[InitialCapacity]; // keys is not null, but contents may be. Same for vals
+69:    @Nullable int[][] attrSpans; // [i] 12 ints, or null when that attribute has no tracked range
+85:        if (attrSpans != null) attrSpans = Arrays.copyOf(attrSpans, newCap);
+86:        if (attrRangeCache != null) attrRangeCache = Arrays.copyOf(attrRangeCache, newCap);
+107:    // we track boolean attributes as null in values - they're just keys. so returns empty for consumers
+110:        return val == null ? EmptyString : (String) val;
+129:     @return the Attribute for this key, or null if not present.
+134:        return i == NotFound ? null : new Attribute(key, checkNotNull(vals[i]), this);
+149:     * @see Attributes#put(String, String)
+165:     * @param key case sensitive attribute key (not null)
+166:     * @param value attribute value (which can be null, to set a true boolean attribute)
+169:    public Attributes put(String key, @Nullable String value) {
+195:        assert userData != null;
+209:     * @return the object associated to this key, or {@code null} if not found.
+216:        if (!hasUserData()) return null; // no user data exists
+224:     * @param value object value. Providing a {@code null} value has the effect of removing the key from the userData map.
+231:        if (value == null && !hasKey(SharedConstants.UserDataKey)) return this; // no user data exists, so short-circuit
+233:        if (value == null)  userData.remove(key);
+234:        else                userData.put(key, value);
+238:    void putIgnoreCase(String key, @Nullable String value) {
+243:            assert old != null;
+257:    public Attributes put(String key, boolean value) {
+259:            putIgnoreCase(key, null);
+270:    public Attributes put(Attribute attribute) {
+272:        Range.AttributeRange range = attribute.parent != null ? attribute.sourceRange() : null;
+273:        if (range != null && range.isTracked() && sourceOwner != null && range.owner() != sourceOwner)
+275:        put(attribute.getKey(), attribute.getValue());
+277:        if (range != null && range.isTracked())
+290:            if (attrSpans != null) System.arraycopy(attrSpans, index + 1, attrSpans, index, shifted);
+291:            if (attrRangeCache != null) System.arraycopy(attrRangeCache, index + 1, attrRangeCache, index, shifted);
+294:        keys[size] = null; // release hold
+295:        vals[size] = null;
+296:        if (attrSpans != null) attrSpans[size] = null;
+297:        if (attrRangeCache != null) attrRangeCache[size] = null;
+345:        return i != NotFound && vals[i] != null;
+355:        return i != NotFound && vals[i] != null;
+391:        boolean needsPut = size != 0; // if this set is empty, no need to check existing set, so can add() vs put()
+395:                put(attr);
+402:     Get the source ranges (start to end position) in the original input source from which this attribute's <b>name</b>
+417:        if (attrRangeCache != null && i < attrRangeCache.length && attrRangeCache[i] != null)
+419:        if (attrSpans == null || i >= attrSpans.length || attrSpans[i] == null) return UntrackedAttr;
+421:        if (attrRangeCache == null || attrRangeCache.length < keys.length)
+422:            attrRangeCache = attrRangeCache == null
+441:        if (sourceOwner != null && range.owner() != sourceOwner)
+445:        if (sourceOwner == null && range.owner() != null) sourceOwner = range.owner();
+448:        if (attrRangeCache == null || attrRangeCache.length < keys.length)
+449:            attrRangeCache = attrRangeCache == null

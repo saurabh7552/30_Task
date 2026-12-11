@@ -1,0 +1,51 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TreeBuilder.java`.
+(289 line(s) above)
+290|    }
+291|
+292|    /**
+293|     Called by implementing TreeBuilders when a node is explicitly closed. This implementation includes optionally
+294|     tracking the closing source range of the node.  @param node the node being closed
+295|     */
+296|    void onNodeClosed(Node node) {
+297|        trackNodePosition(node, false);
+298|
+299|        if (nodeListener != null)
+300|            nodeListener.tail(node, stack.size());
+301|    }
+302|
+303|    void trackNodePosition(Node node, boolean isStart) {
+304|        if (!trackSourceRange) return;
+305|
+306|        final Token token = currentToken;
+307|        int startPos = token.startPos();
+308|        int endPos = token.endPos();
+309|
+310|        // handle implicit element open / closes.
+311|        if (node instanceof Element) {
+312|            final Element el = (Element) node;
+313|            if (token.isEOF()) {
+314|                if (el.endSourceRange().isTracked())
+315|                    return; // /body and /html are left on stack until EOF, don't reset them
+316|                startPos = endPos = reader.pos();
+317|            } else if (isStart) { // opening tag
+318|                if  (!token.isStartTag() || !el.normalName().equals(token.asStartTag().normalName)) {
+319|                    endPos = startPos;
+320|                }
+321|            } else { // closing tag
+322|                if (!el.tag().isEmpty() && !el.tag().isSelfClosing()) {
+323|                    if (!token.isEndTag() || !el.normalName().equals(token.asEndTag().normalName)) {
+324|                        endPos = startPos;
+325|                    }
+326|                }
+327|            }
+328|        }
+329|
+330|        Range.Position startPosition = Range.Position.tracked
+331|            (startPos, reader.lineNumber(startPos), reader.columnNumber(startPos));
+332|        Range.Position endPosition = Range.Position.tracked
+333|            (endPos, reader.lineNumber(endPos), reader.columnNumber(endPos));
+334|        Range range = new Range(startPosition, endPosition);
+335|        node.attributes().userData(isStart ? SharedConstants.RangeKey : SharedConstants.EndRangeKey, range);
+336|        node.attributes().userData(SharedConstants.RangeTagKey, rangeTag);
+337|    }
+338|}

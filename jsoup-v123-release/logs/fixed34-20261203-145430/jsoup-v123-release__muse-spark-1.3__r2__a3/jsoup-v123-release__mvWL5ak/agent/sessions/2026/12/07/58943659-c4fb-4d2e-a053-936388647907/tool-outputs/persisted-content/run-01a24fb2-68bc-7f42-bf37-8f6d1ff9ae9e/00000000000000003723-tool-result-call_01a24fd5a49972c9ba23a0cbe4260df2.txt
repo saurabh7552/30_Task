@@ -1,0 +1,158 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/internal/SimpleBufferedInput.java`.
+1|package org.jsoup.internal;
+2|
+3|import org.jsoup.helper.Validate;
+4|import org.jspecify.annotations.Nullable;
+5|
+6|import java.io.FilterInputStream;
+7|import java.io.IOException;
+8|import java.io.InputStream;
+9|
+10|import static org.jsoup.internal.SharedConstants.DefaultBufferSize;
+11|
+12|/**
+13| A simple implementation of a buffered input stream, in which we can control the byte[] buffer to recycle it. Not safe for
+14| use between threads; no sync or locks. The buffer is borrowed on initial demand in fill.
+15| @since 1.18.2
+16| */
+17|class SimpleBufferedInput extends FilterInputStream {
+18|    static final int BufferSize = DefaultBufferSize;
+19|    static final SoftPool<byte[]> BufferPool = new SoftPool<>(() -> new byte[BufferSize]);
+20|
+21|    private byte @Nullable [] byteBuf; // the byte buffer; recycled via SoftPool. Created in fill if required
+22|    private int bufPos;
+23|    private int bufLength;
+24|    private int bufMark = -1;
+25|    private boolean inReadFully = false; // true when the underlying inputstream has been read fully
+26|
+27|    SimpleBufferedInput(@Nullable InputStream in) {
+28|        super(in);
+29|        if (in == null) inReadFully = true; // effectively an empty stream
+30|    }
+31|
+32|    @Override
+33|    public int read() throws IOException {
+34|        if (bufPos >= bufLength) {
+35|            fill();
+36|            if (bufPos >= bufLength)
+37|                return -1;
+38|        }
+39|        return getBuf()[bufPos++] & 0xff;
+40|    }
+41|
+42|    @Override
+43|    public int read(byte[] dest, int offset, int desiredLen) throws IOException {
+44|        Validate.notNull(dest);
+45|        if (offset < 0 || desiredLen < 0 || desiredLen > dest.length - offset) {
+46|            throw new IndexOutOfBoundsException();
+47|        } else if (desiredLen == 0) {
+48|            return 0;
+49|        }
+50|
+51|        int bufAvail = bufLength - bufPos;
+52|        if (bufAvail <= 0) { // can't serve from the buffer
+53|            if (!inReadFully && bufMark < 0) {
+54|                // skip creating / copying into a local buffer; just pass through
+55|                int read = in.read(dest, offset, desiredLen);
+56|                closeIfDone(read);
+57|                return read;
+58|            }
+59|            fill();
+60|            bufAvail = bufLength - bufPos;
+61|        }
+62|
+63|        int read = Math.min(bufAvail, desiredLen);
+64|        if (read <= 0) {
+65|            return -1;
+66|        }
+67|
+68|        System.arraycopy(getBuf(), bufPos, dest, offset, read);
+69|        bufPos += read;
+70|        return read;
+71|    }
+72|
+73|    private void fill() throws IOException {
+74|        if (inReadFully) return;
+75|        if (byteBuf == null) { // get one on first demand
+76|            byteBuf = BufferPool.borrow();
+77|        }
+78|
+79|        if (bufMark < 0) { // no mark, can lose buffer (assumes we've read to bufLen)
+80|            bufPos = 0;
+81|        } else if (bufPos >= BufferSize) { // no room left in buffer
+82|            if (bufMark > 0) { // can throw away early part of the buffer
+83|                int size = bufPos - bufMark;
+84|                System.arraycopy(byteBuf, bufMark, byteBuf, 0, size);
+85|                bufPos = size;
+86|                bufMark = 0;
+87|            } else { // invalidate mark
+88|                bufMark = -1;
+89|                bufPos = 0;
+90|            }
+91|        }
+92|        bufLength = bufPos;
+93|        int read = in.read(byteBuf, bufPos, byteBuf.length - bufPos);
+94|        if (read > 0) {
+95|            bufLength = read + bufPos;
+96|            while (byteBuf.length - bufLength > 0) { // read in more if we have space, without blocking
+97|                if (in.available() < 1) break;
+98|                read = in.read(byteBuf, bufLength, byteBuf.length - bufLength);
+99|                if (read <= 0) break;
+100|                bufLength += read;
+101|            }
+102|        }
+103|        closeIfDone(read);
+104|    }
+105|
+106|    private void closeIfDone(int read) throws IOException {
+107|        if (read == -1) {
+108|            inReadFully = true;
+109|            super.close(); // close underlying stream immediately; frees resources a little earlier
+110|        }
+111|    }
+112|
+113|    byte[] getBuf() {
+114|        Validate.notNull(byteBuf);
+115|        return byteBuf;
+116|    }
+117|
+118|    /**
+119|     Check if the underlying InputStream has been read fully. There may still content in this buffer to be consumed.
+120|     @return true if the underlying inputstream has been read fully.
+121|     */
+122|    boolean baseReadFully() {
+123|        return inReadFully;
+124|    }
+125|
+126|    @Override
+127|    public int available() throws IOException {
+128|        if (byteBuf != null && bufLength - bufPos > 0)
+129|            return bufLength - bufPos; // doesn't include those in.available(), but mostly used as a block test
+130|        return inReadFully ? 0 : in.available();
+131|    }
+132|
+133|    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // explicitly not synced
+134|    @Override
+135|    public void mark(int readlimit) {
+136|        if (readlimit > BufferSize) {
+137|            throw new IllegalArgumentException("Read-ahead limit is greater than buffer size");
+138|        }
+139|        bufMark = bufPos;
+140|    }
+141|
+142|    @SuppressWarnings("NonSynchronizedMethodOverridesSynchronizedMethod") // explicitly not synced
+143|    @Override
+144|    public void reset() throws IOException {
+145|        if (bufMark < 0)
+146|            throw new IOException("Resetting to invalid mark");
+147|        bufPos = bufMark;
+148|    }
+149|
+150|    @Override
+151|    public void close() throws IOException {
+152|        if (in != null) super.close();
+153|        if (byteBuf == null) return; // already closed, or never allocated
+154|        BufferPool.release(byteBuf); // return the buffer to the pool
+155|        byteBuf = null; // NPE further attempts to read
+156|    }
+157|}

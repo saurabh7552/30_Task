@@ -1,0 +1,61 @@
+                        return tb.process(t); // re-process
+                    }
+
+                case "form":
+                    if (!tb.onStack("template")) {
+                        Element currentForm = tb.getFormElement();
+                        tb.setFormElement(null);
+                        if (currentForm == null || !tb.inScope(name)) {
+                            tb.error(this);
+                            return false;
+                        }
+                        tb.generateImpliedEndTags();
+                        if (!tb.currentElementIs(name))
+                            tb.error(this);
+                        // remove currentForm from stack. will shift anything under up.
+                        tb.removeFromStack(currentForm);
+                    } else { // template on stack
+                        if (!tb.inScope(name)) {
+                            tb.error(this);
+                            return false;
+                        }
+                        tb.generateImpliedEndTags();
+                        if (!tb.currentElementIs(name)) tb.error(this);
+                        tb.popStackToClose(name);
+                    }
+                    break;
+                case "p":
+                    if (!tb.inButtonScope(name)) {
+                        tb.error(this);
+                        tb.processStartTag(name); // if no p to close, creates an empty <p></p>
+                        // if the stack is at the maximum depth, the created element is attached but not pushed, so
+                        // the end tag would never find it; drop it instead of recursing
+                        if (!tb.inButtonScope(name))
+                            return false;
+                        return tb.process(endTag);
+                    } else {
+                        tb.generateImpliedEndTags(name);
+                        if (!tb.currentElementIs(name))
+                            tb.error(this);
+                        tb.popStackToClose(name);
+                    }
+                    break;
+                case "dd":
+                case "dt":
+                    if (!tb.inScope(name)) {
+                        tb.error(this);
+                        return false;
+                    } else {
+                        tb.generateImpliedEndTags(name);
+                        if (!tb.currentElementIs(name))
+                            tb.error(this);
+                        tb.popStackToClose(name);
+                    }
+                    break;
+                case "h1":
+                case "h2":
+                case "h3":
+                case "h4":
+                case "h5":
+                case "h6":
+                    if (!tb.inScope(Constants.Headings)) {

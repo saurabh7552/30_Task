@@ -1,0 +1,175 @@
+Read text file `/workspace/repo/src/main/java11/org/jsoup/helper/HttpClientExecutor.java`.
+1|package org.jsoup.helper;
+2|
+3|import org.jsoup.Connection;
+4|import org.jspecify.annotations.Nullable;
+5|
+6|import java.io.ByteArrayOutputStream;
+7|import java.io.IOException;
+8|import java.io.InputStream;
+9|import java.net.Proxy;
+10|import java.net.ProxySelector;
+11|import java.net.SocketAddress;
+12|import java.net.URI;
+13|import java.net.URISyntaxException;
+14|import java.net.http.HttpClient;
+15|import java.net.http.HttpHeaders;
+16|import java.net.http.HttpRequest;
+17|import java.net.http.HttpResponse;
+18|import java.time.Duration;
+19|import java.util.ArrayList;
+20|import java.util.Collections;
+21|import java.util.List;
+22|
+23|import static org.jsoup.helper.HttpConnection.Response;
+24|import static org.jsoup.helper.HttpConnection.Response.writePost;
+25|
+26|/**
+27| Executes requests using the HttpClient, for http/2 support. Enabled by default when available. To disable, set
+28| property {@code jsoup.useHttpClient} to {@code false}.
+29| */
+30|class HttpClientExecutor extends RequestExecutor {
+31|    // HttpClient expects proxy settings per client; we do per request, so held as a thread local. Can't do same for
+32|    // auth because that callback is on a worker thread, so can only do auth per Connection. So we create a new client
+33|    // if the authenticator is different between requests
+34|    static ThreadLocal<Proxy> perRequestProxy = new ThreadLocal<>();
+35|
+36|    @Nullable
+37|    HttpResponse<InputStream> hRes;
+38|
+39|    public HttpClientExecutor(HttpConnection.Request request, HttpConnection.@Nullable Response previousResponse) {
+40|        super(request, previousResponse);
+41|    }
+42|
+43|    /**
+44|     Retrieve the HttpClient from the Connection, or create a new one. Allows for connection pooling of requests in the
+45|     same Connection (session).
+46|     */
+47|    HttpClient client() {
+48|        // we try to reuse the same Client across requests in a given Connection; but if the request's auth or ssl context have changed, we need to create a new client
+49|        if (req.connection.client != null) {
+50|            HttpClient client = (HttpClient) req.connection.client;
+51|            boolean reuse = true;
+52|
+53|            RequestAuthenticator prevAuth = req.connection.lastAuth;
+54|            req.connection.lastAuth = req.authenticator;
+55|            if (prevAuth != req.authenticator) // might both be null
+56|                reuse = false;
+57|            if (req.sslContext != null && !(client.sslContext() == req.sslContext)) // client returns default context if not otherwise set
+58|                reuse = false;
+59|            if (reuse) return client;
+60|        }
+61|
+62|        HttpClient.Builder builder = HttpClient.newBuilder();
+63|        builder.followRedirects(HttpClient.Redirect.NEVER); // customized redirects
+64|        builder.proxy(new ProxyWrap()); // thread local impl for per request; called on executing thread
+65|        if (req.authenticator != null) builder.authenticator(new AuthenticationHandler(req.authenticator));
+66|        if (req.sslContext    != null) builder.sslContext(req.sslContext);
+67|
+68|        HttpClient client = builder.build();
+69|        req.connection.client = client;
+70|        return client;
+71|    }
+72|
+73|    @Override
+74|    HttpConnection.Response execute() throws IOException {
+75|        try {
+76|            HttpRequest.Builder reqBuilder =
+77|                HttpRequest.newBuilder(req.url.toURI()).method(req.method.name(), requestBody(req));
+78|            if (req.timeout() > 0) reqBuilder.timeout(
+79|                Duration.ofMillis(req.timeout())); // infinite if unset (UrlConnection / jsoup uses 0 for same)
+80|            CookieUtil.applyCookiesToRequest(req, reqBuilder::header);
+81|
+82|            // headers:
+83|            req.multiHeaders().forEach((key, values) -> {
+84|                values.forEach(value -> reqBuilder.header(key, value));
+85|            });
+86|
+87|            if (req.proxy() != null) perRequestProxy.set(req.proxy()); // set up per request proxy
+88|            HttpRequest hReq = reqBuilder.build();
+89|            HttpClient client = client();
+90|            hRes = client.send(hReq, HttpResponse.BodyHandlers.ofInputStream());
+91|            HttpHeaders headers = hRes.headers();
+92|
+93|            // set up the response
+94|            Response res = new Response(req);
+95|            res.executor = this;
+96|            res.method = Connection.Method.valueOf(hRes.request().method());
+97|            res.url = hRes.uri().toURL();
+98|            res.statusCode = hRes.statusCode();
+99|            res.statusMessage = StatusMessage(res.statusCode);
+100|            res.contentType = headers.firstValue("content-type").orElse("");
+101|            long length = headers.firstValueAsLong("content-length").orElse(-1);
+102|            res.contentLength = length < Integer.MAX_VALUE ? (int) length : -1;
+103|            res.prepareResponse(headers.map(), prevRes);
+104|
+105|            return res;
+106|        } catch (IOException e) {
+107|            safeClose();
+108|            throw e;
+109|        } catch (InterruptedException e) {
+110|            safeClose();
+111|            Thread.currentThread().interrupt();
+112|            throw new IOException(e);
+113|        } catch (URISyntaxException e) {
+114|            throw new IllegalArgumentException("Malformed URL: " + req.url, e);
+115|        } finally {
+116|            // detach per request proxy
+117|            perRequestProxy.remove();
+118|        }
+119|    }
+120|
+121|    /**
+122|     As HTTP/2 no longer provides a server-set status message, and HttpClient doesn't parse it for 1.1, just provide minimal stock ones, for loggers.
+123|     */
+124|    static String StatusMessage(int statusCode) {
+125|        if (statusCode < 400) return "OK";
+126|        if (statusCode == 404) return "Not Found";
+127|        return "Error " + statusCode;
+128|    }
+129|
+130|    @Override
+131|    InputStream responseBody() throws IOException {
+132|        if (hRes == null) throw new IllegalStateException("Not yet executed");
+133|        return hRes.body();
+134|    }
+135|
+136|    @Override
+137|    void safeClose() {
+138|        if (hRes != null) {
+139|            InputStream body = hRes.body();
+140|            if (body != null) {
+141|                try {
+142|                    body.close();
+143|                } catch (IOException ignored) {}
+144|            }
+145|            hRes = null;
+146|        }
+147|    }
+148|
+149|    static HttpRequest.BodyPublisher requestBody(final HttpConnection.Request req) throws IOException {
+150|        if (req.method.hasBody()) {
+151|            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+152|            writePost(req, buf);
+153|            return HttpRequest.BodyPublishers.ofByteArray(buf.toByteArray());
+154|        } else {
+155|            return HttpRequest.BodyPublishers.noBody();
+156|        }
+157|    }
+158|
+159|    static class ProxyWrap extends ProxySelector {
+160|        // empty list for no proxy:
+161|        static final List<Proxy> NoProxy = new ArrayList<>(0);
+162|
+163|        @Override
+164|        public List<Proxy> select(URI uri) {
+165|            Proxy proxy = perRequestProxy.get();
+166|            return proxy != null ? Collections.singletonList(proxy) : NoProxy;
+167|        }
+168|
+169|        @Override
+170|        public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
+171|            // no-op
+172|        }
+173|    }
+174|}

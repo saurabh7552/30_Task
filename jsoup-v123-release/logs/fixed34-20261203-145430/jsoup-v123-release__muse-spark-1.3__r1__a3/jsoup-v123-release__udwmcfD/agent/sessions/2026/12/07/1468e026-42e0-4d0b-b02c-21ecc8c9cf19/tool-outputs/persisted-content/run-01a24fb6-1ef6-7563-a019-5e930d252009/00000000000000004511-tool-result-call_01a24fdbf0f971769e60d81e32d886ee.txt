@@ -1,0 +1,148 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/TokeniserState.java`.
+(184 line(s) above)
+185|    RcdataLessthanSign {
+186|        // from < in rcdata
+187|        @Override void read(Tokeniser t, CharacterReader r) {
+188|            if (r.matches('/')) {
+189|                t.createTempBuffer();
+190|                t.advanceTransition(RCDATAEndTagOpen);
+191|            } else if (r.readFully() && r.matchesAsciiAlpha() && t.appropriateEndTagName() != null &&  !r.containsIgnoreCase(t.appropriateEndTagSeq())) {
+192|                // diverge from spec: got a start tag, but there's no appropriate end tag (</title>), so rather than
+193|                // consuming to EOF; break out here
+194|                t.tagPending = t.createTagPending(false).name(t.appropriateEndTagName());
+195|                t.emitTagPending();
+196|                t.transition(TagOpen); // straight into TagOpen, as we came from < and looks like we're on a start tag
+197|            } else {
+198|                t.emit('<');
+199|                t.transition(Rcdata);
+200|            }
+201|        }
+202|    },
+203|    RCDATAEndTagOpen {
+204|        @Override void read(Tokeniser t, CharacterReader r) {
+205|            if (r.matchesAsciiAlpha()) {
+206|                t.createTagPending(false);
+207|                t.tagPending.appendTagName(r.current());
+208|                t.dataBuffer.append(r.current());
+209|                t.advanceTransition(RCDATAEndTagName);
+210|            } else {
+211|                t.emit("</");
+212|                t.transition(Rcdata);
+213|            }
+214|        }
+215|    },
+216|    RCDATAEndTagName {
+217|        @Override void read(Tokeniser t, CharacterReader r) {
+218|            if (r.matchesAsciiAlpha()) {
+219|                String name = r.consumeTagName();
+220|                t.tagPending.appendTagName(name);
+221|                t.dataBuffer.append(name);
+222|                return;
+223|            }
+224|
+225|            char c = r.consume();
+226|            switch (c) {
+227|                case '\t':
+228|                case '\n':
+229|                case '\r':
+230|                case '\f':
+231|                case ' ':
+232|                    if (t.isAppropriateEndTagToken())
+233|                        t.transition(BeforeAttributeName);
+234|                    else
+235|                        anythingElse(t, r);
+236|                    break;
+237|                case '/':
+238|                    if (t.isAppropriateEndTagToken())
+239|                        t.transition(SelfClosingStartTag);
+240|                    else
+241|                        anythingElse(t, r);
+242|                    break;
+243|                case '>':
+244|                    if (t.isAppropriateEndTagToken()) {
+245|                        t.emitTagPending();
+246|                        t.transition(Data);
+247|                    }
+248|                    else
+249|                        anythingElse(t, r);
+250|                    break;
+251|                default:
+252|                    anythingElse(t, r);
+253|            }
+254|        }
+255|
+256|        private void anythingElse(Tokeniser t, CharacterReader r) {
+257|            t.emit("</");
+258|            t.emit(t.dataBuffer.value());
+259|            r.unconsume();
+260|            t.transition(Rcdata);
+261|        }
+262|    },
+263|    RawtextLessthanSign {
+264|        @Override void read(Tokeniser t, CharacterReader r) {
+265|            if (r.matches('/')) {
+266|                t.createTempBuffer();
+267|                t.advanceTransition(RawtextEndTagOpen);
+268|            } else {
+269|                t.emit('<');
+270|                t.transition(Rawtext);
+271|            }
+272|        }
+273|    },
+274|    RawtextEndTagOpen {
+275|        @Override void read(Tokeniser t, CharacterReader r) {
+276|            readEndTag(t, r, RawtextEndTagName, Rawtext);
+277|        }
+278|    },
+279|    RawtextEndTagName {
+280|        @Override void read(Tokeniser t, CharacterReader r) {
+281|            handleDataEndTag(t, r, Rawtext);
+282|        }
+283|    },
+284|    ScriptDataLessthanSign {
+285|        @Override void read(Tokeniser t, CharacterReader r) {
+286|            switch (r.consume()) {
+287|                case '/':
+288|                    t.createTempBuffer();
+289|                    t.transition(ScriptDataEndTagOpen);
+290|                    break;
+291|                case '!':
+292|                    t.emit("<!");
+293|                    t.transition(ScriptDataEscapeStart);
+294|                    break;
+295|                case eof:
+296|                    t.emit('<');
+297|                    t.eofError(this);
+298|                    t.transition(Data);
+299|                    break;
+300|                default:
+301|                    t.emit('<');
+302|                    r.unconsume();
+303|                    t.transition(ScriptData);
+304|            }
+305|        }
+306|    },
+307|    ScriptDataEndTagOpen {
+308|        @Override void read(Tokeniser t, CharacterReader r) {
+309|            readEndTag(t, r, ScriptDataEndTagName, ScriptData);
+310|        }
+311|    },
+312|    ScriptDataEndTagName {
+313|        @Override void read(Tokeniser t, CharacterReader r) {
+314|            handleDataEndTag(t, r, ScriptData);
+315|        }
+316|    },
+317|    ScriptDataEscapeStart {
+318|        @Override void read(Tokeniser t, CharacterReader r) {
+319|            if (r.matches('-')) {
+320|                t.emit('-');
+321|                t.advanceTransition(ScriptDataEscapeStartDash);
+322|            } else {
+323|                t.transition(ScriptData);
+324|            }
+325|        }
+326|    },
+327|    ScriptDataEscapeStartDash {
+328|        @Override void read(Tokeniser t, CharacterReader r) {
+329|            if (r.matches('-')) {
+(more lines below)

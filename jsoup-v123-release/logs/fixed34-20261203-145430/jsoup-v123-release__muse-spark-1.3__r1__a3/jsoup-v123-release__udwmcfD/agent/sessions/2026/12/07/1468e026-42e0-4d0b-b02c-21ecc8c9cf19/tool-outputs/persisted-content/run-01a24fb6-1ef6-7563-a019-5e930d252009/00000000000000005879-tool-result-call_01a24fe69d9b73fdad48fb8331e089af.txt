@@ -1,0 +1,54 @@
+edited
+changed lines: lines 330-338
+--- original
++++ updated
+@@
+-        Range.Position startPosition = Range.Position.tracked
+-            (startPos, reader.lineNumber(startPos), reader.columnNumber(startPos));
+-        Range.Position endPosition = Range.Position.tracked
+-            (endPos, reader.lineNumber(endPos), reader.columnNumber(endPos));
+-        Range range = new Range(startPosition, endPosition);
+-        node.attributes().userData(isStart ? SharedConstants.RangeKey : SharedConstants.EndRangeKey, range);
+-        node.attributes().userData(SharedConstants.RangeTagKey, rangeTag);
+-    }
+-}
++        Range.Position startPosition = Range.Position.tracked
++            (startPos, reader.lineNumber(startPos), reader.columnNumber(startPos));
++        Range.Position endPosition = Range.Position.tracked
++            (endPos, reader.lineNumber(endPos), reader.columnNumber(endPos));
++        Range range = new Range(startPosition, endPosition);
++        node.attributes().userData(isStart ? SharedConstants.RangeKey : SharedConstants.EndRangeKey, range);
++        node.attributes().userData(SharedConstants.RangeTagKey, rangeTag);
++    }
++
++    /**
++     Copies tracked source ranges (node and attribute) from one node to another. Used when the parser recreates
++     elements (e.g. in the adoption agency algorithm), so the recreated elements keep tracking where the original
++     was parsed from.
++     */
++    void copySourceRange(Node from, Node to) {
++        if (!trackSourceRange) return;
++        Range start = from.sourceRange();
++        if (start.isTracked())
++            to.attributes().userData(SharedConstants.RangeKey, start);
++        if (from instanceof Element) {
++            Range end = ((Element) from).endSourceRange();
++            if (end.isTracked())
++                to.attributes().userData(SharedConstants.EndRangeKey, end);
++        }
++        to.attributes().userData(SharedConstants.RangeTagKey, rangeTag);
++        Attributes fromAttrs = from.attributes();
++        Attributes toAttrs = to.attributes();
++        if (fromAttrs == toAttrs) return;
++        for (Attribute attr : fromAttrs) {
++            Range.AttributeRange range = fromAttrs.sourceRange(attr.getKey());
++            if (range.isTracked()) {
++                try {
++                    toAttrs.sourceRange(attr.getKey(), range);
++                } catch (IllegalArgumentException e) {
++                    // from another parse; leave untracked
++                }
++            }
++        }
++    }
++}

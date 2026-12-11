@@ -1,0 +1,112 @@
+edited
+changed lines: lines 30-71
+--- original
++++ updated
+@@
+-class HttpClientExecutor extends RequestExecutor {
+-    // HttpClient expects proxy settings per client; we do per request, so held as a thread local. Can't do same for
+-    // auth because that callback is on a worker thread, so can only do auth per Connection. So we create a new client
+-    // if the authenticator is different between requests
+-    static ThreadLocal<Proxy> perRequestProxy = new ThreadLocal<>();
+-
+-    @Nullable
+-    HttpResponse<InputStream> hRes;
+-
+-    public HttpClientExecutor(HttpConnection.Request request, HttpConnection.@Nullable Response previousResponse) {
+-        super(request, previousResponse);
+-    }
+-
+-    /**
+-     Retrieve the HttpClient from the Connection, or create a new one. Allows for connection pooling of requests in the
+-     same Connection (session).
+-     */
+-    HttpClient client() {
+-        // we try to reuse the same Client across requests in a given Connection; but if the request's auth or ssl context have changed, we need to create a new client
+-        if (req.connection.client != null) {
+-            HttpClient client = (HttpClient) req.connection.client;
+-            boolean reuse = true;
+-
+-            RequestAuthenticator prevAuth = req.connection.lastAuth;
+-            req.connection.lastAuth = req.authenticator;
+-            if (prevAuth != req.authenticator) // might both be null
+-                reuse = false;
+-            if (req.sslContext != null && !(client.sslContext() == req.sslContext)) // client returns default context if not otherwise set
+-                reuse = false;
+-            if (reuse) return client;
+-        }
+-
+-        HttpClient.Builder builder = HttpClient.newBuilder();
+-        builder.followRedirects(HttpClient.Redirect.NEVER); // customized redirects
+-        builder.proxy(new ProxyWrap()); // thread local impl for per request; called on executing thread
+-        if (req.authenticator != null) builder.authenticator(new AuthenticationHandler(req.authenticator));
+-        if (req.sslContext    != null) builder.sslContext(req.sslContext);
+-
+-        HttpClient client = builder.build();
+-        req.connection.client = client;
+-        return client;
+-    }
++class HttpClientExecutor extends RequestExecutor {
++    // HttpClient expects proxy settings per client; we do per request, so held as a thread local. Can't do same for
++    // auth because that callback is on a worker thread, so can only do auth per Connection. So we create a new client
++    // if the authenticator is different between requests
++    static ThreadLocal<Proxy> perRequestProxy = new ThreadLocal<>();
++
++    // Client shared by requests without per-request settings (auth or SSL context), whether or not they belong to a
++    // session. Null until the first such request creates it. Reset in tests via reflection.
++    private static volatile HttpClient sharedClientState;
++
++    @Nullable
++    HttpResponse<InputStream> hRes;
++
++    public HttpClientExecutor(HttpConnection.Request request, HttpConnection.@Nullable Response previousResponse) {
++        super(request, previousResponse);
++    }
++
++    /**
++     Retrieve the HttpClient for this request. Requests without per-request settings (authenticator or SSL context)
++     share a single static client, whether or not they belong to a session. Sessions with custom authentication or
++     SSL contexts use their own client.
++     */
++    HttpClient client() {
++        if (req.authenticator == null && req.sslContext == null) {
++            HttpClient shared = sharedClientState;
++            if (shared == null) {
++                synchronized (HttpClientExecutor.class) {
++                    shared = sharedClientState;
++                    if (shared == null) {
++                        shared = newClient(null, null);
++                        sharedClientState = shared;
++                    }
++                }
++            }
++            return shared;
++        }
++
++        // we try to reuse the same Client across requests in a given Connection; but if the request's auth or ssl context have changed, we need to create a new client
++        if (req.connection.client != null) {
++            HttpClient client = (HttpClient) req.connection.client;
++            boolean reuse = true;
++
++            RequestAuthenticator prevAuth = req.connection.lastAuth;
++            req.connection.lastAuth = req.authenticator;
++            if (prevAuth != req.authenticator) // might both be null
++                reuse = false;
++            if (req.sslContext != null && !(client.sslContext() == req.sslContext)) // client returns default context if not otherwise set
++                reuse = false;
++            if (reuse) return client;
++        }
++
++        HttpClient client = newClient(req.authenticator, req.sslContext);
++        req.connection.client = client;
++        return client;
++    }
++
++    /** Creates a new HttpClient. Per-request proxies are supplied via a thread local; auth and SSL are per client. */
++    private static HttpClient newClient(@Nullable RequestAuthenticator authenticator, @Nullable SSLContext sslContext) {
++        HttpClient.Builder builder = HttpClient.newBuilder();
++        builder.followRedirects(HttpClient.Redirect.NEVER); // customized redirects
++        builder.proxy(new ProxyWrap()); // thread local impl for per request; called on executing thread
++        if (authenticator != null) builder.authenticator(new AuthenticationHandler(authenticator));
++        if (sslContext    != null) builder.sslContext(sslContext);
++        return builder.build();
++    }

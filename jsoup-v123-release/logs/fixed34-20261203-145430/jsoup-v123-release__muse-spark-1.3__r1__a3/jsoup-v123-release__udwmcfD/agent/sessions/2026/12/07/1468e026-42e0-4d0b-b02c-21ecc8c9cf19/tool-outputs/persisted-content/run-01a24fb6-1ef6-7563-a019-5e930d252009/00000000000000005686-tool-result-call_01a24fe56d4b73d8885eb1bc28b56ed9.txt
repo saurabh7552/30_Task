@@ -1,0 +1,63 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(854 line(s) above)
+855|                }
+856|            }
+857|            return true;
+858|        }
+859|
+860|        private boolean inBodyEndTagAdoption(Token t, HtmlTreeBuilder tb) {
+861|            // https://html.spec.whatwg.org/multipage/parsing.html#adoption-agency-algorithm
+862|            // JH: Including the spec notes here to simplify tracking / correcting. It's a bit gnarly and there may still be some nuances I haven't caught. But test cases and comparisons to browsers check out.
+863|
+864|            // The adoption agency algorithm, which takes as its only argument a token token for which the algorithm is being run, consists of the following steps:
+865|            final Token.EndTag endTag = t.asEndTag();
+866|            final String subject = endTag.normalName; // 1. Let subject be token's tag name.
+867|
+868|            // 2. If the [current node] is an [HTML element] whose tag name is subject, and the [current node] is not in the [list of active formatting elements], then pop the [current node] off the [stack of open elements] and return.
+869|            if (tb.currentElement().normalName().equals(subject) && !tb.isInActiveFormattingElements(tb.currentElement())) {
+870|                tb.pop();
+871|                return true;
+872|            }
+873|            int outer = 0; // 3. Let outerLoopCounter be 0.
+874|            while (true) { // 4. While true:
+875|                if (outer >= 8) { // 1. If outerLoopCounter is greater than or equal to 8, then return.
+876|                    return true;
+877|                }
+878|                outer++; // 2. Increment outerLoopCounter by 1.
+879|
+880|                // 3. Let formattingElement be the last element in the [list of active formatting elements] that:
+881|                //  - is between the end of the list and the last [marker] in the list, if any, or the start of the list otherwise, and
+882|                //  - has the tag name subject.
+883|                //  If there is no such element, then return and instead act as described in the "any other end tag" entry above.
+884|                Element formatEl = null;
+885|                for (int i = tb.formattingElements.size() - 1; i >= 0; i--) {
+886|                    Element next = tb.formattingElements.get(i);
+887|                    if (next == null) // marker
+888|                        break;
+889|                    if (next.normalName().equals(subject)) {
+890|                        formatEl = next;
+891|                        break;
+892|                    }
+893|                }
+894|                if (formatEl == null) {
+895|                    return anyOtherEndTag(t, tb);
+896|                }
+897|
+898|                // 4. If formattingElement is not in the [stack of open elements], then this is a [parse error]; remove the element from the list, and return.
+899|                if (!tb.onStack(formatEl)) {
+900|                    tb.error(this);
+901|                    tb.removeFromActiveFormattingElements(formatEl);
+902|                    return true;
+903|                }
+904|
+905|                //  5. If formattingElement is in the [stack of open elements], but the element is not [in scope], then this is a [parse error]; return.
+906|                if (!tb.inScope(formatEl.normalName())) {
+907|                    tb.error(this);
+908|                    return false;
+909|                } else if (tb.currentElement() != formatEl) { //  6. If formattingElement is not the [current node], this is a [parse error].
+910|                    tb.error(this);
+911|                }
+912|
+913|                //  7. Let furthestBlock be the topmost node in the [stack of open elements] that is lower in the stack than formattingElement, and is an element in the [special]category. There might not be one.
+914|                Element furthestBlock = null;
+(more lines below)

@@ -1,0 +1,63 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(28 line(s) above)
+29|                tb.insertCommentNode(t.asComment());
+30|            } else if (t.isDoctype()) {
+31|                // todo: parse error check on expected doctypes
+32|                Token.Doctype d = t.asDoctype();
+33|                DocumentType doctype = new DocumentType(
+34|                    tb.settings.normalizeTag(d.getName()), d.getPublicIdentifier(), d.getSystemIdentifier());
+35|                doctype.setPubSysKey(d.getPubSysKey());
+36|                tb.getDocument().appendChild(doctype);
+37|                tb.onNodeInserted(doctype);
+38|                // todo: quirk state check on more doctype ids, if deemed useful (most are ancient legacy and presumably irrelevant)
+39|                if (d.isForceQuirks() || !doctype.name().equals("html") || doctype.publicId().equalsIgnoreCase("HTML"))
+40|                    tb.getDocument().quirksMode(Document.QuirksMode.quirks);
+41|                tb.transition(BeforeHtml);
+42|            } else {
+43|                // todo: check not iframe srcdoc
+44|                tb.getDocument().quirksMode(Document.QuirksMode.quirks); // missing doctype
+45|                tb.transition(BeforeHtml);
+46|                return tb.process(t); // re-process token
+47|            }
+48|            return true;
+49|        }
+50|    },
+51|    BeforeHtml {
+52|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+53|            if (t.isDoctype()) {
+54|                tb.error(this);
+55|                return false;
+56|            } else if (t.isComment()) {
+57|                tb.insertCommentNode(t.asComment());
+58|            } else if (isWhitespace(t)) {
+59|                tb.insertCharacterNode(t.asCharacter()); // out of spec - include whitespace
+60|            } else if (t.isStartTag() && t.asStartTag().normalName().equals("html")) {
+61|                tb.insertElementFor(t.asStartTag());
+62|                tb.transition(BeforeHead);
+63|            } else if (t.isEndTag() && (inSorted(t.asEndTag().normalName(), BeforeHtmlToHead))) {
+64|                return anythingElse(t, tb);
+65|            } else if (t.isEndTag()) {
+66|                tb.error(this);
+67|                return false;
+68|            } else {
+69|                return anythingElse(t, tb);
+70|            }
+71|            return true;
+72|        }
+73|
+74|        private boolean anythingElse(Token t, HtmlTreeBuilder tb) {
+75|            tb.processStartTag("html");
+76|            tb.transition(BeforeHead);
+77|            return tb.process(t);
+78|        }
+79|    },
+80|    BeforeHead {
+81|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+82|            if (isWhitespace(t)) {
+83|                tb.insertCharacterNode(t.asCharacter()); // out of spec - include whitespace
+84|            } else if (t.isComment()) {
+85|                tb.insertCommentNode(t.asComment());
+86|            } else if (t.isDoctype()) {
+87|                tb.error(this);
+88|                return false;
+(more lines below)

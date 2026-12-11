@@ -1,0 +1,78 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/parser/HtmlTreeBuilderState.java`.
+(155 line(s) above)
+156|                        tb.pushTemplateMode(InTemplate);
+157|                    } else if (tb.inNoscript()) {
+158|                        // contained parsing island; insert into the noscript subtree instead of popping out of head
+159|                        tb.insertElementFor(start);
+160|                    } else {
+161|                        return anythingElse(t, tb);
+162|                    }
+163|                    break;
+164|                case EndTag:
+165|                    Token.EndTag end = t.asEndTag();
+166|                    name = end.normalName();
+167|                    if (name.equals("head")) {
+168|                        if (tb.inNoscript()) {
+169|                            // contained parsing island; the head stays open until outside the noscript
+170|                            tb.error(this);
+171|                            return true;
+172|                        }
+173|                        tb.pop();
+174|                        tb.transition(AfterHead);
+175|                    } else if (name.equals("noscript")) {
+176|                        if (!tb.onStack(name)) {
+177|                            tb.error(this);
+178|                        } else {
+179|                            tb.generateImpliedEndTags();
+180|                            tb.popStackToClose(name);
+181|                        }
+182|                    } else if (inSorted(name, Constants.InHeadEnd) && !tb.inNoscript()) {
+183|                        return anythingElse(t, tb);
+184|                    } else if (name.equals("template")) {
+185|                        if (!tb.onStack(name)) {
+186|                            tb.error(this);
+187|                        } else {
+188|                            tb.generateImpliedEndTags(true);
+189|                            if (!tb.currentElementIs(name)) tb.error(this);
+190|                            tb.popStackToClose(name);
+191|                            tb.clearFormattingElementsToLastMarker();
+192|                            tb.popTemplateMode();
+193|                            tb.resetInsertionMode();
+194|                        }
+195|                    }
+196|                    else if (tb.inNoscript()) {
+197|                        // contained parsing island; close matching opens without leaving the head
+198|                        return tb.process(t, InBody);
+199|                    }
+200|                    else {
+201|                        tb.error(this);
+202|                        return false;
+203|                    }
+204|                    break;
+205|                default:
+206|                    return anythingElse(t, tb);
+207|            }
+208|            return true;
+209|        }
+210|
+211|        private boolean anythingElse(Token t, TreeBuilder tb) {
+212|            tb.processEndTag("head");
+213|            return tb.process(t);
+214|        }
+215|    },
+216|    InHeadNoscript {
+217|        @Override boolean process(Token t, HtmlTreeBuilder tb) {
+218|            if (t.isDoctype()) {
+219|                tb.error(this);
+220|            } else if (t.isStartTag() && t.asStartTag().normalName().equals("html")) {
+221|                return tb.process(t, InBody);
+222|            } else if (t.isEndTag() && t.asEndTag().normalName().equals("noscript")) {
+223|                tb.pop();
+224|                tb.transition(InHead);
+225|            } else if (isWhitespace(t) || t.isComment() || (t.isStartTag() && inSorted(t.asStartTag().normalName(),
+226|                    InHeadNoScriptHead))) {
+227|                return tb.process(t, InHead);
+228|            } else if (t.isEndTag() && t.asEndTag().normalName().equals("br")) {
+229|                return anythingElse(t, tb);
+230|            } else if ((t.isStartTag() && inSorted(t.asStartTag().normalName(), InHeadNoscriptIgnore)) || t.isEndTag()) {
+(more lines below)

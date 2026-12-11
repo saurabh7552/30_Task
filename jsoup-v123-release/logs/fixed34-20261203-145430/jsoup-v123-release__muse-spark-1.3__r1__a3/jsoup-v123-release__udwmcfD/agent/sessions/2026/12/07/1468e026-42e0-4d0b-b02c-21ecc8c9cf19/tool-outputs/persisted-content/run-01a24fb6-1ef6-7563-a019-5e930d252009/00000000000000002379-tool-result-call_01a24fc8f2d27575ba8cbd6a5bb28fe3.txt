@@ -1,0 +1,343 @@
+Read text file `/workspace/repo/src/main/java/org/jsoup/helper/HttpConnection.java`.
+(239 line(s) above)
+240|    public Connection data(String key, String filename, InputStream inputStream, String contentType) {
+241|        req.data(KeyVal.create(key, filename, inputStream).contentType(contentType));
+242|        return this;
+243|    }
+244|
+245|    @Override
+246|    public Connection data(Map<String, String> data) {
+247|        Validate.notNullParam(data, "data");
+248|        for (Map.Entry<String, String> entry : data.entrySet()) {
+249|            req.data(KeyVal.create(entry.getKey(), entry.getValue()));
+250|        }
+251|        return this;
+252|    }
+253|
+254|    @Override
+255|    public Connection data(String... keyvals) {
+256|        Validate.notNullParam(keyvals, "keyvals");
+257|        Validate.isTrue(keyvals.length %2 == 0, "Must supply an even number of key value pairs");
+258|        for (int i = 0; i < keyvals.length; i += 2) {
+259|            String key = keyvals[i];
+260|            String value = keyvals[i+1];
+261|            Validate.notEmpty(key, "Data key must not be empty");
+262|            Validate.notNull(value, "Data value must not be null");
+263|            req.data(KeyVal.create(key, value));
+264|        }
+265|        return this;
+266|    }
+267|
+268|    @Override
+269|    public Connection data(Collection<Connection.KeyVal> data) {
+270|        Validate.notNullParam(data, "data");
+271|        for (Connection.KeyVal entry: data) {
+272|            req.data(entry);
+273|        }
+274|        return this;
+275|    }
+276|
+277|    @Override
+278|    public Connection.@Nullable KeyVal data(String key) {
+279|        Validate.notEmptyParam(key, "key");
+280|        for (Connection.KeyVal keyVal : request().data()) {
+281|            if (keyVal.key().equals(key))
+282|                return keyVal;
+283|        }
+284|        return null;
+285|    }
+286|
+287|    @Override
+288|    public Connection requestBody(String body) {
+289|        req.requestBody(body);
+290|        return this;
+291|    }
+292|
+293|    @Override
+294|    public Connection requestBodyStream(InputStream stream) {
+295|        req.requestBodyStream(stream);
+296|        return this;
+297|    }
+298|
+299|    @Override
+300|    public Connection header(String name, String value) {
+301|        req.header(name, value);
+302|        return this;
+303|    }
+304|
+305|    @Override
+306|    public Connection headers(Map<String,String> headers) {
+307|        Validate.notNullParam(headers, "headers");
+308|        for (Map.Entry<String,String> entry : headers.entrySet()) {
+309|            req.header(entry.getKey(),entry.getValue());
+310|        }
+311|        return this;
+312|    }
+313|
+314|    @Override
+315|    public Connection cookie(String name, String value) {
+316|        req.cookie(name, value);
+317|        return this;
+318|    }
+319|
+320|    @Override
+321|    public Connection cookies(Map<String, String> cookies) {
+322|        Validate.notNullParam(cookies, "cookies");
+323|        for (Map.Entry<String, String> entry : cookies.entrySet()) {
+324|            req.cookie(entry.getKey(), entry.getValue());
+325|        }
+326|        return this;
+327|    }
+328|
+329|    @Override
+330|    public Connection cookieStore(CookieStore cookieStore) {
+331|        // create a new cookie manager using the new store
+332|        req.cookieManager = new CookieManager(cookieStore, null);
+333|        return this;
+334|    }
+335|
+336|    @Override
+337|    public CookieStore cookieStore() {
+338|        return req.cookieManager.getCookieStore();
+339|    }
+340|
+341|    @Override
+342|    public Connection parser(Parser parser) {
+343|        req.parser(parser);
+344|        return this;
+345|    }
+346|
+347|    @Override
+348|    public Document get() throws IOException {
+349|        req.method(Method.GET);
+350|        execute();
+351|        Validate.notNull(res);
+352|        return res.parse();
+353|    }
+354|
+355|    @Override
+356|    public Document post() throws IOException {
+357|        req.method(Method.POST);
+358|        execute();
+359|        Validate.notNull(res);
+360|        return res.parse();
+361|    }
+362|
+363|    @Override
+364|    public Connection.Response execute() throws IOException {
+365|        res = Response.execute(req);
+366|        return res;
+367|    }
+368|
+369|    @Override
+370|    public Connection.Request request() {
+371|        return req;
+372|    }
+373|
+374|    @Override
+375|    public Connection request(Connection.Request request) {
+376|        req = (HttpConnection.Request) request; // will throw a class-cast exception if the user has extended some but not all of Connection; that's desired
+377|        return this;
+378|    }
+379|
+380|    @Override
+381|    public Connection.Response response() {
+382|        if (res == null) {
+383|            throw new IllegalArgumentException("You must execute the request before getting a response.");
+384|        }
+385|        return res;
+386|    }
+387|
+388|    @Override
+389|    public Connection response(Connection.Response response) {
+390|        res = response;
+391|        return this;
+392|    }
+393|
+394|    @Override
+395|    public Connection postDataCharset(String charset) {
+396|        req.postDataCharset(charset);
+397|        return this;
+398|    }
+399|
+400|    @Override public Connection auth(@Nullable RequestAuthenticator authenticator) {
+401|        req.auth(authenticator);
+402|        return this;
+403|    }
+404|
+405|    @Override public Connection onResponseProgress(Progress<Connection.Response> handler) {
+406|        req.responseProgress = handler;
+407|        return this;
+408|    }
+409|
+410|    @SuppressWarnings("unchecked")
+411|    private static abstract class Base<T extends Connection.Base<T>> implements Connection.Base<T> {
+412|        private static final URL UnsetUrl; // only used if you created a new Request()
+413|        static {
+414|            try {
+415|                UnsetUrl = new URL("http://undefined/");
+416|            } catch (MalformedURLException e) {
+417|                throw new IllegalStateException(e);
+418|            }
+419|        }
+420|
+421|        URL url = UnsetUrl;
+422|        Method method = Method.GET;
+423|        Map<String, List<String>> headers;
+424|        Map<String, String> cookies;
+425|
+426|        private Base() {
+427|            headers = new LinkedHashMap<>();
+428|            cookies = new LinkedHashMap<>();
+429|        }
+430|
+431|        private Base(Base<T> copy) {
+432|            url = copy.url; // unmodifiable object
+433|            method = copy.method;
+434|            headers = new LinkedHashMap<>();
+435|            for (Map.Entry<String, List<String>> entry : copy.headers.entrySet()) {
+436|                headers.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+437|            }
+438|            cookies = new LinkedHashMap<>(); cookies.putAll(copy.cookies); // just holds strings
+439|        }
+440|
+441|        @Override
+442|        public URL url() {
+443|            if (url == UnsetUrl)
+444|                throw new IllegalArgumentException("URL not set. Make sure to call #url(...) before executing the request.");
+445|            return url;
+446|        }
+447|
+448|        @Override
+449|        public T url(URL url) {
+450|            Validate.notNullParam(url, "url");
+451|            this.url = new UrlBuilder(url).build();
+452|            return (T) this;
+453|        }
+454|
+455|        @Override
+456|        public Method method() {
+457|            return method;
+458|        }
+459|
+460|        @Override
+461|        public T method(Method method) {
+462|            Validate.notNullParam(method, "method");
+463|            this.method = method;
+464|            return (T) this;
+465|        }
+466|
+467|        @Override @Nullable
+468|        public String header(String name) {
+469|            Validate.notNullParam(name, "name");
+470|            List<String> vals = getHeadersCaseInsensitive(name);
+471|            if (!vals.isEmpty()) {
+472|                // https://www.w3.org/Protocols/rfc2616/rfc2616-sec4.html#sec4.2
+473|                return StringUtil.join(vals, ", ");
+474|            }
+475|
+476|            return null;
+477|        }
+478|
+479|        @Override
+480|        public T addHeader(String name, @Nullable String value) {
+481|            Validate.notEmptyParam(name, "name");
+482|            value = value == null ? "" : value;
+483|
+484|            List<String> values = headers(name);
+485|            if (values.isEmpty()) {
+486|                values = new ArrayList<>();
+487|                headers.put(name, values);
+488|            }
+489|            values.add(value);
+490|
+491|            return (T) this;
+492|        }
+493|
+494|        @Override
+495|        public List<String> headers(String name) {
+496|            Validate.notEmptyParam(name, "name");
+497|            return getHeadersCaseInsensitive(name);
+498|        }
+499|
+500|        @Override
+501|        public T header(String name, String value) {
+502|            Validate.notEmptyParam(name, "name");
+503|            removeHeader(name); // ensures we don't get an "accept-encoding" and an "Accept-Encoding"
+504|            addHeader(name, value);
+505|            return (T) this;
+506|        }
+507|
+508|        @Override
+509|        public boolean hasHeader(String name) {
+510|            Validate.notEmptyParam(name, "name");
+511|            return !getHeadersCaseInsensitive(name).isEmpty();
+512|        }
+513|
+514|        /**
+515|         * Test if the request has a header with this value (case-insensitive).
+516|         */
+517|        @Override
+518|        public boolean hasHeaderWithValue(String name, String value) {
+519|            Validate.notEmpty(name);
+520|            Validate.notEmpty(value);
+521|            List<String> values = headers(name);
+522|            for (String candidate : values) {
+523|                if (value.equalsIgnoreCase(candidate))
+524|                    return true;
+525|            }
+526|            return false;
+527|        }
+528|
+529|        @Override
+530|        public T removeHeader(String name) {
+531|            Validate.notEmptyParam(name, "name");
+532|            Map.Entry<String, List<String>> entry = scanHeaders(name); // remove is case-insensitive too
+533|            if (entry != null)
+534|                headers.remove(entry.getKey()); // ensures correct case
+535|            return (T) this;
+536|        }
+537|
+538|        @Override
+539|        public Map<String, String> headers() {
+540|            LinkedHashMap<String, String> map = new LinkedHashMap<>(headers.size());
+541|            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+542|                String header = entry.getKey();
+543|                List<String> values = entry.getValue();
+544|                if (!values.isEmpty())
+545|                    map.put(header, values.get(0));
+546|            }
+547|            return map;
+548|        }
+549|
+550|        @Override
+551|        public Map<String, List<String>> multiHeaders() {
+552|            return headers;
+553|        }
+554|
+555|        private List<String> getHeadersCaseInsensitive(String name) {
+556|            Validate.notNull(name);
+557|
+558|            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+559|                if (name.equalsIgnoreCase(entry.getKey()))
+560|                    return entry.getValue();
+561|            }
+562|
+563|            return Collections.emptyList();
+564|        }
+565|
+566|        private Map.@Nullable Entry<String, List<String>> scanHeaders(String name) {
+567|            String lc = lowerCase(name);
+568|            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+569|                if (lowerCase(entry.getKey()).equals(lc))
+570|                    return entry;
+571|            }
+572|            return null;
+573|        }
+574|
+575|        @Override
+576|        public String cookie(String name) {
+577|            Validate.notEmptyParam(name, "name");
+578|            return cookies.get(name);
+579|        }
+(more lines below)
