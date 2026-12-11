@@ -1,0 +1,71 @@
+Skipping image OS validation for hb__89556f464156230417d021f43e420ae3: docker inspect returned 1
+Running command: curl -fsSL https://antigravity.google/cli/install.sh | bash
+Command outputs captured
+Running command: $HOME/.local/bin/agy --version
+Command outputs captured
+Running command: printf "\nLOGIN_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/login-antigravity-oauth-token && chown 0:0 /installed-agent/login-antigravity-oauth-token && chmod 700 /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Running command: chown 0:0 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token && chmod 600 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token
+Command outputs captured
+Running command: mkdir -p "$HOME"/.gemini/antigravity-cli && mv /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && chmod 600 "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && rmdir /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Agent 'antigravity-cli' exposes no native web search or fetch tools for Harbor to disable; continuing. Sandbox network policy still applies.
+antigravity-cli auth: Gemini API key mode
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json && mkdir -p ~/.gemini/config && printf %s '{
+  "mcpServers": {}
+}' > ~/.gemini/config/mcp_config.json
+Command outputs captured
+Running command: $HOME/.local/bin/agy models </dev/null
+Command outputs captured
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json
+Command outputs captured
+Running command: touch /tmp/.antigravity-run-start
+Command outputs captured
+Running command: $HOME/.local/bin/agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json --add-dir "$PWD" --model gemini-4-neon --effort medium --prompt='Our tailnet control plane runs a hotfix build of headscale that we shipped months ago. The branch it was built from is gone. What we still have:
+
+- the deployed binary, copied into this container as `/opt/reference/headscale`;
+- `/workspace/repo`: the headscale v0.23.0 checkout that branch started from (Go; `go build -o /tmp/hs ./cmd/headscale`; the module cache is pre-filled and there is no network).
+
+We need `/workspace/repo` to become the source of the deployed build again **for everything about DNS and node names**: your build must behave exactly like `/opt/reference/headscale` on the surface below, for any configuration and any sequence of events, not just the ones you try.
+
+**How behaviour is observed.** `/opt/probe/dnsprobe BIN SCENARIO.json` (documentation in `/opt/probe/README.txt`, source next to it) starts a headscale binary on a throw-away directory, creates users and pre-auth keys with the binary'"'"'s own CLI, registers test nodes over the real node protocol, fetches their network maps and prints JSON. Run it against the reference and against your own build; two builds are the same when the printed JSON is the same for the same scenario. A scenario can be a plain `configtest`, or `serve` plus any mix of the steps documented in the README. The compared output is:
+
+- whether the server starts (or `configtest` passes), the exit status, and the text of the error or fatal message that stops it (any "failed to load configuration ..." prefix is ignored);
+- whether a node is allowed to register;
+- for every node: the control `Domain`, the complete DNS configuration (resolvers, routes, search domains, extra records, ...), the node'"'"'s own DNS name and its peers'"'"' names, also after later events (hostname reported by the client, `nodes rename`, edits of files the configuration points to);
+- `nodes list`: the stored hostname and the name given to each node, and the exit status of `nodes rename`.
+
+All other settings stay at the defaults the probe generates; you may override anything in your own scenarios. Order inside lists that are sets (extra records, peers) is not compared.
+
+**What we remember from the hotfix'"'"'s release notes** (incomplete and imprecise; the binary is the specification wherever they disagree):
+
+- MagicDNS no longer requires you to configure upstream nameservers.
+- A few DNS configuration options were reworked: one was removed, one was added, and the safety check that relates `server_url` to the tailnet base domain was rewritten.
+- Extra DNS records can also come from a file, which is watched while the server runs.
+- The domain that nodes are told about is no longer the tailnet base domain.
+- Node DNS names are derived from the hostnames that clients report in a different way than before, they are kept in step with hostname changes, and renaming a node by hand is validated more strictly. Names in network maps are written differently.
+
+Anything the notes do not mention should still behave as the checkout does today. Experiment with the reference (the config files and docs in the repo are a start, but most differences only show on inputs you write yourself), compare with your build, and keep going until you cannot find a difference.
+
+Constraints:
+
+- The result must be real source code in `/workspace/repo`. Your build is checked without `/opt/reference` present, so it must not call, copy or embed the reference binary. Compiled programs left in the tree are ignored (the checker builds from source), but a tree that grew by more than 1 MiB over the original checkout, or has a file over 2 MiB, is rejected.
+- `go build ./cmd/headscale` and `go build ./...` must keep working. Go package APIs are free to change; update or remove existing tests that contradict the reference. Other behaviour (the gRPC/CLI surface, policy, OIDC, ...) is not compared, but the server must keep starting and serving nodes normally.
+' 2>/logs/agent/antigravity-cli.err </dev/null | tee /logs/agent/antigravity-stream.jsonl; rc=$?; if [ $rc -ne 0 ]; then tail -c 262144 /logs/agent/antigravity-cli.err >&2; fi; exit $rc
+Command outputs captured
+Running command: src=$(find "$HOME/.gemini/antigravity-cli/brain" -type f -name 'transcript_full.jsonl' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" /logs/agent/antigravity-cli.trajectory.jsonl; else src=$(find "$HOME/.agy/antigravity-cli/tmp" -type f \( -name 'session-*.jsonl' -o -name 'session-*.json' \) -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" "/logs/agent/antigravity-cli.trajectory.${src##*.}"; fi; fi; db=$(find "$HOME/.gemini/antigravity-cli/conversations" -type f -name '*.db' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$db" ]; then cp -- "$db" /logs/agent/antigravity-conversation.db; for ext in -wal -shm; do [ -f "${db}${ext}" ] && cp -- "${db}${ext}" "/logs/agent/antigravity-conversation.db${ext}"; done; fi; true
+Command outputs captured
+Collecting main service artifacts
+Skipping image OS validation for hb__89556f464156230417d021f43e420ae3: docker inspect returned 1

@@ -1,0 +1,613 @@
+{
+ "failed": [
+  "cfg.ok.bad_extra_inline",
+  "cfg.prec.nons_letsencrypt",
+  "cfg.prec.srv_scheme",
+  "cfg.srv.24",
+  "cfg.srv.25",
+  "net.extra.start_dir",
+  "net.extra.start_dups",
+  "net.extra.start_empty_file",
+  "net.live.to_dups",
+  "net.live.to_null"
+ ],
+ "first_diffs": {
+  "cfg.ok.bad_extra_inline": {
+   "expected": {
+    "exit": 1,
+    "logs": [
+     " // '[0]' expected a map, got 'int' // fatal: Error initializing | unmarshalling dns extra records: decoding failed due to the following error(s):"
+    ]
+   },
+   "got": {
+    "exit": 1,
+    "logs": [
+     " // '[0]' expected a map, got 'int' // fatal: Error initializing | unmarshaling dns extra records: decoding failed due to the following error(s):"
+    ]
+   }
+  },
+  "cfg.prec.nons_letsencrypt": {
+   "expected": {
+    "exit": 1,
+    "logs": [
+     "Fatal config error: dns.nameservers.global must be set when dns.override_local_dns is true // fatal: Error initializing | Fatal config error: set either tls_letsencrypt_hostname or tls_cert_path/tls_key_path, not both"
+    ]
+   },
+   "got": {
+    "exit": 1,
+    "logs": [
+     "fatal: Error initializing | Fatal config error: set either tls_letsencrypt_hostname or tls_cert_path/tls_key_path, not both"
+    ]
+   }
+  },
+  "cfg.prec.srv_scheme": {
+   "expected": {
+    "exit": 1,
+    "logs": [
+     "Fatal config error: dns.nameservers.global must be set when dns.override_local_dns is true // fatal: Error initializing | Fatal config error: server_url must start with https:// or http://"
+    ]
+   },
+   "got": {
+    "exit": 1,
+    "logs": [
+     "fatal: Error initializing | Fatal config error: server_url must start with https:// or http://"
+    ]
+   }
+  },
+  "cfg.srv.24": {
+   "expected": {
+    "exit": 1,
+    "logs": [
+     "fatal: Error initializing | parse \"https://hs.exa mple.com\": invalid character \" \" in host name"
+    ]
+   },
+   "got": {
+    "exit": 1,
+    "logs": [
+     "fatal: Error initializing | parsing server_url: parse \"https://hs.exa mple.com\": invalid character \" \" in host name"
+    ]
+   }
+  },
+  "cfg.srv.25": {
+   "expected": {
+    "exit": 1,
+    "logs": [
+     "fatal: Error initializing | parse \"https://hs.example.com:abc\": invalid port \":abc\" after host"
+    ]
+   },
+   "got": {
+    "exit": 1,
+    "logs": [
+     "fatal: Error initializing | parsing server_url: parse \"https://hs.example.com:abc\": invalid port \":abc\" after host"
+    ]
+   }
+  },
+  "net.extra.start_dir": {
+   "expected": {
+    "start": {
+     "exit": 1,
+     "logs": [
+      "fatal: Headscale ran into an error and had to shut down. | setting up extrarecord manager: path is a directory, only file is supported: sub"
+     ],
+     "ok": false
+    }
+   },
+   "got": {
+    "start": {
+     "exit": 1,
+     "logs": [
+      "fatal: Headscale ran into an error and had to shut down. | setting up extrarecord manager: reading extra records from path: read sub: is a directory"
+     ],
+     "ok": false
+    }
+   }
+  },
+  "net.extra.start_dups": {
+   "expected": {
+    "start": {
+     "exit": 0,
+     "logs": null,
+     "ok": true
+    },
+    "steps": [
+     {
+      "i": 0,
+      "op": "register",
+      "result": {
+       "accepted": true
+      }
+     },
+     {
+      "i": 1,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     }
+    ]
+   },
+   "got": {
+    "start": {
+     "exit": 0,
+     "logs": null,
+     "ok": true
+    },
+    "steps": [
+     {
+      "i": 0,
+      "op": "register",
+      "result": {
+       "accepted": true
+      }
+     },
+     {
+      "i": 1,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         },
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         },
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     }
+    ]
+   }
+  },
+  "net.extra.start_empty_file": {
+   "expected": {
+    "start": {
+     "exit": 0,
+     "logs": null,
+     "ok": true
+    },
+    "steps": [
+     {
+      "i": 0,
+      "op": "register",
+      "result": {
+       "accepted": true
+      }
+     },
+     {
+      "i": 1,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     }
+    ]
+   },
+   "got": {
+    "start": {
+     "exit": 1,
+     "logs": [
+      "fatal: Headscale ran into an error and had to shut down. | setting up extrarecord manager: reading extra records from path: unmarshalling records, content: \"\": unexpected end of JSON input"
+     ],
+     "ok": false
+    }
+   }
+  },
+  "net.live.to_dups": {
+   "expected": {
+    "start": {
+     "exit": 0,
+     "logs": null,
+     "ok": true
+    },
+    "steps": [
+     {
+      "i": 0,
+      "op": "register",
+      "result": {
+       "accepted": true
+      }
+     },
+     {
+      "i": 1,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     },
+     {
+      "i": 2,
+      "op": "write"
+     },
+     {
+      "i": 3,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         },
+         {
+          "Name": "b.ts.example",
+          "Type": "A",
+          "Value": "1.1.1.1"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     }
+    ]
+   },
+   "got": {
+    "start": {
+     "exit": 0,
+     "logs": null,
+     "ok": true
+    },
+    "steps": [
+     {
+      "i": 0,
+      "op": "register",
+      "result": {
+       "accepted": true
+      }
+     },
+     {
+      "i": 1,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     },
+     {
+      "i": 2,
+      "op": "write"
+     },
+     {
+      "i": 3,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         },
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         },
+         {
+          "Name": "b.ts.example",
+          "Type": "A",
+          "Value": "1.1.1.1"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     }
+    ]
+   }
+  },
+  "net.live.to_null": {
+   "expected": {
+    "start": {
+     "exit": 0,
+     "logs": null,
+     "ok": true
+    },
+    "steps": [
+     {
+      "i": 0,
+      "op": "register",
+      "result": {
+       "accepted": true
+      }
+     },
+     {
+      "i": 1,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     },
+     {
+      "i": 2,
+      "op": "write"
+     },
+     {
+      "i": 3,
+      "op": "sleep"
+     },
+     {
+      "i": 4,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     }
+    ]
+   },
+   "got": {
+    "start": {
+     "exit": 0,
+     "logs": null,
+     "ok": true
+    },
+    "steps": [
+     {
+      "i": 0,
+      "op": "register",
+      "result": {
+       "accepted": true
+      }
+     },
+     {
+      "i": 1,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "ExtraRecords": [
+         {
+          "Name": "a.ts.example",
+          "Type": "A",
+          "Value": "100.64.0.9"
+         }
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     },
+     {
+      "i": 2,
+      "op": "write"
+     },
+     {
+      "i": 3,
+      "op": "sleep"
+     },
+     {
+      "i": 4,
+      "map": {
+       "DNSConfig": {
+        "Domains": [
+         "ts.example"
+        ],
+        "Proxied": true,
+        "Resolvers": [
+         {
+          "Addr": "1.1.1.1"
+         }
+        ],
+        "ReverseZones": {
+         "count": 65,
+         "sha256_8": "f213f564"
+        }
+       },
+       "Domain": "127.0.0.1",
+       "Peers": null,
+       "SelfName": "laptop.ts.example."
+      },
+      "op": "map"
+     }
+    ]
+   }
+  }
+ },
+ "passed": 338,
+ "total": 348
+}

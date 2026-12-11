@@ -1,0 +1,250 @@
+diff --git a/hscontrol/app.go b/hscontrol/app.go
+index 4a5b467..67591d5 100755
+--- a/hscontrol/app.go
++++ b/hscontrol/app.go
+@@ -28,6 +28,7 @@ import (
+ 	"github.com/juanfont/headscale/hscontrol/db"
+ 	"github.com/juanfont/headscale/hscontrol/derp"
+ 	derpServer "github.com/juanfont/headscale/hscontrol/derp/server"
++	headscaleDNS "github.com/juanfont/headscale/hscontrol/dns"
+ 	"github.com/juanfont/headscale/hscontrol/mapper"
+ 	"github.com/juanfont/headscale/hscontrol/notifier"
+ 	"github.com/juanfont/headscale/hscontrol/policy"
+@@ -487,6 +488,24 @@ func (h *Headscale) Serve() error {
+ 	h.DERPMap = derp.GetDERPMap(h.cfg.DERP)
+ 	h.mapper = mapper.NewMapper(h.db, h.cfg, h.DERPMap, h.nodeNotifier)
+ 
++	if h.cfg.ExtraRecordsPath != "" {
++		extraRecordsMan, err := headscaleDNS.NewExtraRecordsManager(h.cfg.ExtraRecordsPath)
++		if err != nil {
++			return fmt.Errorf("setting up extrarecord manager: %w", err)
++		}
++		defer extraRecordsMan.Close()
++		h.mapper.SetExtraRecordsManager(extraRecordsMan)
++		go extraRecordsMan.Run()
++		go func() {
++			for range extraRecordsMan.UpdateCh() {
++				ctx := types.NotifyCtx(context.Background(), "extra-records-update", "na")
++				h.nodeNotifier.NotifyAll(ctx, types.StateUpdate{
++					Type: types.StateFullUpdate,
++				})
++			}
++		}()
++	}
++
+ 	if h.cfg.DERP.ServerEnabled {
+ 		// When embedded DERP is enabled we always need a STUN server
+ 		if h.cfg.DERP.STUNAddr == "" {
+diff --git a/hscontrol/mapper/mapper.go b/hscontrol/mapper/mapper.go
+index 8593e16..8b7867f 100755
+--- a/hscontrol/mapper/mapper.go
++++ b/hscontrol/mapper/mapper.go
+@@ -15,8 +15,8 @@ import (
+ 	"sync/atomic"
+ 	"time"
+ 
+-	mapset "github.com/deckarep/golang-set/v2"
+ 	"github.com/juanfont/headscale/hscontrol/db"
++	headscaleDNS "github.com/juanfont/headscale/hscontrol/dns"
+ 	"github.com/juanfont/headscale/hscontrol/notifier"
+ 	"github.com/juanfont/headscale/hscontrol/policy"
+ 	"github.com/juanfont/headscale/hscontrol/types"
+@@ -57,6 +57,8 @@ type Mapper struct {
+ 	derpMap *tailcfg.DERPMap
+ 	notif   *notifier.Notifier
+ 
++	extraRecords *headscaleDNS.ExtraRecordsMan
++
+ 	uid     string
+ 	created time.Time
+ 	seq     uint64
+@@ -87,6 +89,20 @@ func NewMapper(
+ 	}
+ }
+ 
++// SetExtraRecordsManager sets the manager providing extra DNS records
++// from a watched file, if one is configured.
++func (m *Mapper) SetExtraRecordsManager(man *headscaleDNS.ExtraRecordsMan) {
++	m.extraRecords = man
++}
++
++func (m *Mapper) extraDNSRecords() []tailcfg.DNSRecord {
++	if m.extraRecords == nil {
++		return nil
++	}
++
++	return m.extraRecords.Records()
++}
++
+ func (m *Mapper) String() string {
+ 	return fmt.Sprintf("Mapper: { seq: %d, uid: %s, created: %s }", m.seq, m.uid, m.created)
+ }
+@@ -115,6 +131,7 @@ func generateDNSConfig(
+ 	baseDomain string,
+ 	node *types.Node,
+ 	peers types.Nodes,
++	extraRecords []tailcfg.DNSRecord,
+ ) *tailcfg.DNSConfig {
+ 	if cfg.DNSConfig == nil {
+ 		return nil
+@@ -122,30 +139,8 @@ func generateDNSConfig(
+ 
+ 	dnsConfig := cfg.DNSConfig.Clone()
+ 
+-	// if MagicDNS is enabled
+-	if dnsConfig.Proxied {
+-		if cfg.DNSUserNameInMagicDNS {
+-			// Only inject the Search Domain of the current user
+-			// shared nodes should use their full FQDN
+-			dnsConfig.Domains = append(
+-				dnsConfig.Domains,
+-				fmt.Sprintf(
+-					"%s.%s",
+-					node.User.Name,
+-					baseDomain,
+-				),
+-			)
+-
+-			userSet := mapset.NewSet[types.User]()
+-			userSet.Add(node.User)
+-			for _, p := range peers {
+-				userSet.Add(p.User)
+-			}
+-			for _, user := range userSet.ToSlice() {
+-				dnsRoute := fmt.Sprintf("%v.%v", user.Name, baseDomain)
+-				dnsConfig.Routes[dnsRoute] = nil
+-			}
+-		}
++	if extraRecords != nil {
++		dnsConfig.ExtraRecords = extraRecords
+ 	}
+ 
+ 	addNextDNSMetadata(dnsConfig.Resolvers, node)
+@@ -199,6 +194,7 @@ func (m *Mapper) fullMapResponse(
+ 		peers,
+ 		peers,
+ 		m.cfg,
++		m.extraDNSRecords(),
+ 	)
+ 	if err != nil {
+ 		return nil, err
+@@ -308,6 +304,7 @@ func (m *Mapper) PeerChangedResponse(
+ 		peers,
+ 		changedNodes,
+ 		m.cfg,
++		m.extraDNSRecords(),
+ 	)
+ 	if err != nil {
+ 		return nil, err
+@@ -489,7 +486,7 @@ func (m *Mapper) baseWithConfigMapResponse(
+ 
+ 	resp.DERPMap = m.derpMap
+ 
+-	resp.Domain = m.cfg.BaseDomain
++	resp.Domain = m.cfg.Domain()
+ 
+ 	// Do not instruct clients to collect services we do not
+ 	// support or do anything with them
+@@ -540,6 +537,7 @@ func appendPeerChanges(
+ 	peers types.Nodes,
+ 	changed types.Nodes,
+ 	cfg *types.Config,
++	extraRecords []tailcfg.DNSRecord,
+ ) error {
+ 	packetFilter, err := pol.CompileFilterRules(append(peers, node))
+ 	if err != nil {
+@@ -564,6 +562,7 @@ func appendPeerChanges(
+ 		cfg.BaseDomain,
+ 		node,
+ 		peers,
++		extraRecords,
+ 	)
+ 
+ 	tailPeers, err := tailNodes(changed, capVer, pol, cfg)
+diff --git a/hscontrol/types/config.go b/hscontrol/types/config.go
+index 50ce2f0..1e24d30 100755
+--- a/hscontrol/types/config.go
++++ b/hscontrol/types/config.go
+@@ -71,8 +71,8 @@ type Config struct {
+ 	ACMEURL   string
+ 	ACMEEmail string
+ 
+-	DNSConfig             *tailcfg.DNSConfig
+-	DNSUserNameInMagicDNS bool
++	DNSConfig        *tailcfg.DNSConfig
++	ExtraRecordsPath string
+ 
+ 	UnixSocket           string
+ 	UnixSocketPermission fs.FileMode
+@@ -90,12 +90,24 @@ type Config struct {
+ }
+ 
+ type DNSConfig struct {
+-	MagicDNS           bool   `mapstructure:"magic_dns"`
+-	BaseDomain         string `mapstructure:"base_domain"`
+-	Nameservers        Nameservers
+-	SearchDomains      []string            `mapstructure:"search_domains"`
+-	ExtraRecords       []tailcfg.DNSRecord `mapstructure:"extra_records"`
+-	UserNameInMagicDNS bool                `mapstructure:"use_username_in_magic_dns"`
++	MagicDNS         bool   `mapstructure:"magic_dns"`
++	BaseDomain       string `mapstructure:"base_domain"`
++	Nameservers      Nameservers
++	SearchDomains    []string            `mapstructure:"search_domains"`
++	ExtraRecords     []tailcfg.DNSRecord `mapstructure:"extra_records"`
++	ExtraRecordsPath string              `mapstructure:"extra_records_path"`
++	OverrideLocalDNS bool                `mapstructure:"override_local_dns"`
++}
++
++// Domain returns the hostname part of the server URL, which is sent to
++// nodes as the control domain in their network maps.
++func (cfg *Config) Domain() string {
++	parsed, err := url.Parse(cfg.ServerURL)
++	if err != nil {
++		return ""
++	}
++
++	return parsed.Hostname()
+ }
+ 
+ type Nameservers struct {
+@@ -251,7 +263,7 @@ func LoadConfig(path string, isFile bool) error {
+ 	viper.SetDefault("dns.nameservers.global", []string{})
+ 	viper.SetDefault("dns.nameservers.split", map[string]string{})
+ 	viper.SetDefault("dns.search_domains", []string{})
+-	viper.SetDefault("dns.extra_records", []tailcfg.DNSRecord{})
++	viper.SetDefault("dns.override_local_dns", true)
+ 
+ 	viper.SetDefault("derp.server.enabled", false)
+ 	viper.SetDefault("derp.server.stun.enabled", true)
+@@ -311,18 +323,23 @@ func validateServerConfig() error {
+ 	depr.fatalIfNewKeyIsNotUsed("policy.path", "acl_policy_path")
+ 
+ 	// Move dns_config -> dns
+-	depr.warn("dns_config.override_local_dns")
++	depr.fatalIfNewKeyIsNotUsed("dns.override_local_dns", "dns_config.override_local_dns")
+ 	depr.fatalIfNewKeyIsNotUsed("dns.magic_dns", "dns_config.magic_dns")
+ 	depr.fatalIfNewKeyIsNotUsed("dns.base_domain", "dns_config.base_domain")
+ 	depr.fatalIfNewKeyIsNotUsed("dns.nameservers.global", "dns_config.nameservers")
+ 	depr.fatalIfNewKeyIsNotUsed("dns.nameservers.split", "dns_config.restricted_nameservers")
+ 	depr.fatalIfNewKeyIsNotUsed("dns.search_domains", "dns_config.domains")
+ 	depr.fatalIfNewKeyIsNotUsed("dns.extra_records", "dns_config.extra_records")
+-	depr.warn("dns_config.use_username_in_magic_dns")
+-	depr.warn("dns.use_username_in_magic_dns")
++	depr.removed("dns_config.use_username_in_magic_dns")
++	depr.removed("dns.use_username_in_magic_dns")
+ 
+ 	depr.Log()
+ 
++	if viper.IsSet("dns.extra_records") && viper.IsSet("dns.extra_records_path") {
++		log.Fatal().
++			Msg("Fatal config error: dns.extra_records and dns.extra_records_path are mutually exclusive. Please remove one of them from your config file")
++	}
++
+ 	// Collect any validation errors and return them all at once
+ 	var errorText string
+ 	if (viper.GetString("tls_letsencrypt_hostname") != "") &&
+@@ -352,6 +369,11 @@ func validateServerConfig() error {
+ 		errorText += "Fatal config error: server_url must start with https:// or http://\n"
+ 	}
+ 
++	if viper.GetBool("dns.override_local_dns") &&

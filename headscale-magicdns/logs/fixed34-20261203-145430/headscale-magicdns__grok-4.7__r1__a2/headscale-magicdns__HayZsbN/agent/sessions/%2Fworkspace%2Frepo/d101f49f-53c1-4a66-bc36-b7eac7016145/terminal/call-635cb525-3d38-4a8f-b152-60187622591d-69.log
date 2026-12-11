@@ -1,0 +1,47 @@
+EMPTY NAME SOLO
+ REG {'accepted': True}
+ LIST [{'given_name': None, 'name': None, 'user': 'alice'}]
+ MAPERR map request failed
+
+NO BASE MAGIC FALSE
+ REG {'accepted': True}
+ MAP laptop peers None dom 127.0.0.1
+   {}
+
+BASE TRAILING DOT
+ REG {'accepted': True}
+ MAP laptop.example.com.. peers None dom 127.0.0.1
+   {"Domains": ["example.com."], "Proxied": true, "Resolvers": [{"Addr": "1.1.1.1"}]}
+
+OLD DNS CONFIG SERVE
+{"start": {"exit": 1, "logs": ["WARN: The \"dns_config.base_domain\" configuration key is deprecated. Please use \"dns.base_domain\" instead. \"dns_config.base_domain\" has been removed. // WARN: The \"dns_config.domains\" configuration key is deprecated. Please use \"dns.search_domains\" instead. \"dns_config.domains\" has been removed. // WARN: The \"dns_config.magic_dns\" configuration key is deprecated. Please use \"dns.magic_dns\" instead. \"dns_config.magic_dns\" has been removed. // WARN: The \"dns_config.nameservers\" configuration key is deprecated. Please use \"dns.nameservers.global\" instead. \"dns_config.nameservers\" has been removed. // fatal: FATAL: The \"dns_config.extra_records\" configuration key is deprecated. Please use \"dns.extra_records\" instead. \"dns_config.extra
+
+NS PARSE
+ REG {'accepted': True}
+ MAP laptop.t.example. peers None dom 127.0.0.1
+   {"Domains": ["t.example"], "Proxied": true, "Resolvers": [{"Addr": "1.1.1.1"}, {"Addr": "not a nameserver"}, {"Addr": "999.1.1.1"}, {"Addr": "https://dns.google/dns-query"}, {}, {"Addr": "dns://1.1.1.1"}, {"Addr": "8.8.8.8/32"}], "Routes": {"": [{"Addr": "1.2.3.4"}], "corp.example": [{"Addr": "10.0.0.1"}, {"Addr": "bogus"}, {"Addr": "https://doh.example/dns-query"}]}}
+
+OVERRIDE FALSE + SPLIT + SEARCH DUP
+ REG {'accepted': True}
+ MAP laptop.tailnet.example. peers None dom 127.0.0.1
+   {"Domains": ["tailnet.example", "tailnet.example", "corp.example", "corp.example"], "FallbackResolvers": [{"Addr": "8.8.8.8"}, {"Addr": "1.1.1.1"}], "Proxied": true, "Routes": {"corp.example": [{"Addr": "10.1.1.1"}], "tailnet.example": [{"Addr": "9.9.9.9"}]}}
+
+REREGISTER AND TRACK
+ REG {'accepted': True}
+ REN 1
+ MAP desktop.tailnet.example. peers None dom 127.0.0.1
+   {"Domains": ["tailnet.example"], "Proxied": true, "Resolvers": [{"Addr": "1.1.1.1"}]}
+ LIST [{'given_name': 'desktop', 'name': 'Desktop', 'user': 'alice'}]
+ LIST [{'given_name': 'phone', 'name': 'Phone', 'user': 'alice'}]
+ MAP phone.tailnet.example. peers None dom 127.0.0.1
+   {"Domains": ["tailnet.example"], "Proxied": true, "Resolvers": [{"Addr": "1.1.1.1"}]}
+
+HOSTNAME COLLISION UPDATE
+ REG {'accepted': True}
+ REG {'accepted': True}
+ MAP beta.tailnet.example. peers ['beta.tailnet.example.'] dom 127.0.0.1
+   {"Domains": ["tailnet.example"], "Proxied": true, "Resolvers": [{"Addr": "1.1.1.1"}]}
+ LIST [{'given_name': 'beta', 'name': 'beta', 'user': 'alice'}, {'given_name': 'beta', 'name': 'beta', 'user': 'alice'}]
+ MAP gamma.tailnet.example. peers ['beta.tailnet.example.'] dom 127.0.0.1
+   {"Domains": ["tailnet.example"], "Proxied": true, "Resolvers": [{"Addr": "1.1.1.1"}]}
+ LIST [{'given_name': 'gamma', 'name': 'gamma', 'user': 'alice'}, {'given_name': 'beta', 'name': 'beta', 'user': 'alice'}]

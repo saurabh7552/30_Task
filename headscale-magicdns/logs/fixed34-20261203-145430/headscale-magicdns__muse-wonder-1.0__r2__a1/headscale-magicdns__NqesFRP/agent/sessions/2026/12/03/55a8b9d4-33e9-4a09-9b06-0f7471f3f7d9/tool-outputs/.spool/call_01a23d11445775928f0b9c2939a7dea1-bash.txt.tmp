@@ -1,0 +1,86 @@
+diff --git a/hscontrol/db/node.go b/hscontrol/db/node.go
+index c0f42de..69358df 100755
+--- a/hscontrol/db/node.go
++++ b/hscontrol/db/node.go
+@@ -621,9 +621,7 @@ func enableRoutes(tx *gorm.DB,
+ }
+ 
+ func generateGivenName(suppliedName string, randomSuffix bool) (string, error) {
+-	normalizedHostname, err := util.NormalizeToFQDNRulesConfigFromViper(
+-		suppliedName,
+-	)
++	normalizedHostname, err := util.NormalizeGivenName(suppliedName)
+ 	if err != nil {
+ 		return "", err
+ 	}
+diff --git a/hscontrol/db/users.go b/hscontrol/db/users.go
+index 1cf8e92..1101454 100755
+--- a/hscontrol/db/users.go
++++ b/hscontrol/db/users.go
+@@ -24,7 +24,7 @@ func (hsdb *HSDatabase) CreateUser(name string) (*types.User, error) {
+ // CreateUser creates a new User. Returns error if could not be created
+ // or another user already exists.
+ func CreateUser(tx *gorm.DB, name string) (*types.User, error) {
+-	err := util.CheckForFQDNRules(name)
++	err := util.ValidateUserName(name)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -94,7 +94,7 @@ func RenameUser(tx *gorm.DB, oldName, newName string) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	err = util.CheckForFQDNRules(newName)
++	err = util.ValidateUserName(newName)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -151,7 +151,7 @@ func ListUsers(tx *gorm.DB) ([]types.User, error) {
+ 
+ // ListNodesByUser gets all the nodes in a given user.
+ func ListNodesByUser(tx *gorm.DB, name string) (types.Nodes, error) {
+-	err := util.CheckForFQDNRules(name)
++	err := util.ValidateUserName(name)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -176,7 +176,7 @@ func (hsdb *HSDatabase) AssignNodeToUser(node *types.Node, username string) erro
+ 
+ // AssignNodeToUser assigns a Node to a user.
+ func AssignNodeToUser(tx *gorm.DB, node *types.Node, username string) error {
+-	err := util.CheckForFQDNRules(username)
++	err := util.ValidateUserName(username)
+ 	if err != nil {
+ 		return err
+ 	}
+diff --git a/hscontrol/types/node.go b/hscontrol/types/node.go
+index 04ca9f8..f22da19 100755
+--- a/hscontrol/types/node.go
++++ b/hscontrol/types/node.go
+@@ -402,25 +402,12 @@ func (node *Node) GetFQDN(cfg *Config, baseDomain string) (string, error) {
+ 
+ 	if baseDomain != "" {
+ 		hostname = fmt.Sprintf(
+-			"%s.%s",
++			"%s.%s.",
+ 			node.GivenName,
+ 			baseDomain,
+ 		)
+ 	}
+ 
+-	if cfg.DNSUserNameInMagicDNS {
+-		if node.User.Name == "" {
+-			return "", fmt.Errorf("failed to create valid FQDN: %w", ErrNodeUserHasNoName)
+-		}
+-
+-		hostname = fmt.Sprintf(
+-			"%s.%s.%s",
+-			node.GivenName,
+-			node.User.Name,
+-			baseDomain,
+-		)
+-	}
+-
+ 	if len(hostname) > MaxHostnameLength {
+ 		return "", fmt.Errorf(
+ 			"failed to create valid FQDN (%s): %w",
