@@ -1,0 +1,231 @@
+diff --git a/pkg/sql/ast/sql.go b/pkg/sql/ast/sql.go
+index 9569cfe..3d8e86a 100644
+--- a/pkg/sql/ast/sql.go
++++ b/pkg/sql/ast/sql.go
+@@ -167,9 +167,16 @@ func (b *BinaryExpression) SQL() string {
+ 
+ 	upperOp := strings.ToUpper(op)
+ 
+-	// Handle IS NULL / IS NOT NULL (right side is NULL literal)
+-	if upperOp == "IS NULL" || upperOp == "IS NOT NULL" {
+-		return fmt.Sprintf("%s %s", left, upperOp)
++	// Handle IS NULL / IS NOT NULL (right side is NULL literal).
++	// The parser records IS NOT NULL as Operator "IS NULL" with Not set.
++	if upperOp == "IS NULL" {
++		if b.Not {
++			return fmt.Sprintf("%s IS NOT NULL", left)
++		}
++		return fmt.Sprintf("%s IS NULL", left)
++	}
++	if upperOp == "IS NOT NULL" {
++		return fmt.Sprintf("%s IS NOT NULL", left)
+ 	}
+ 
+ 	// Handle special operators like LIKE, ILIKE, SIMILAR TO
+@@ -329,6 +336,15 @@ func (a *AllExpression) SQL() string {
+ 	return fmt.Sprintf("%s %s ALL (%s)", exprSQL(a.Expr), a.Operator, stmtSQL(a.Subquery))
+ }
+ 
++// SQL returns the parenthesized SQL representation "(expr)", preserving the
++// parentheses the user wrote.
++func (p *ParenthesizedExpression) SQL() string {
++	if p == nil {
++		return ""
++	}
++	return "(" + exprSQL(p.Expr) + ")"
++}
++
+ // SQL returns the SQL representation of this function call including arguments,
+ // optional DISTINCT modifier, ORDER BY clause (for aggregates like STRING_AGG),
+ // WITHIN GROUP (for ordered-set aggregates), FILTER (WHERE ...) clause, and
+@@ -340,6 +356,16 @@ func (f *FunctionCall) SQL() string {
+ 	sb := getBuilder()
+ 	defer putBuilder(sb)
+ 	sb.WriteString(f.Name)
++	// ClickHouse parametric aggregates: name(params)(args).
++	if len(f.Parameters) > 0 {
++		sb.WriteString("(")
++		params := make([]string, len(f.Parameters))
++		for i, param := range f.Parameters {
++			params[i] = exprSQL(param)
++		}
++		sb.WriteString(strings.Join(params, ", "))
++		sb.WriteString(")")
++	}
+ 	sb.WriteString("(")
+ 	if f.Distinct {
+ 		sb.WriteString("DISTINCT ")
+@@ -579,6 +605,11 @@ func (s *SelectStatement) SQL() string {
+ 		sb.WriteString(strings.Join(elems, ", "))
+ 	}
+ 
++	if s.Sample != nil {
++		sb.WriteString(" ")
++		sb.WriteString(sampleSQL(s.Sample))
++	}
++
+ 	if s.PrewhereClause != nil {
+ 		sb.WriteString(" PREWHERE ")
+ 		sb.WriteString(exprSQL(s.PrewhereClause))
+@@ -1311,11 +1342,45 @@ func orderBySQL(orders []OrderByExpression) string {
+ 				s += " NULLS LAST"
+ 			}
+ 		}
++		// ClickHouse ORDER BY ... WITH FILL [FROM x] [TO y] [STEP z].
++		if o.WithFill {
++			s += " WITH FILL"
++			if o.FillFrom != nil {
++				s += " FROM " + exprSQL(o.FillFrom)
++			}
++			if o.FillTo != nil {
++				s += " TO " + exprSQL(o.FillTo)
++			}
++			if o.FillStep != nil {
++				s += " STEP " + exprSQL(o.FillStep)
++			}
++		}
+ 		parts[i] = s
+ 	}
+ 	return strings.Join(parts, ", ")
+ }
+ 
++// sampleSQL renders a ClickHouse SAMPLE clause: SAMPLE x[/y] [OFFSET a[/b]].
++func sampleSQL(s *SampleClause) string {
++	sb := getBuilder()
++	defer putBuilder(sb)
++	sb.WriteString("SAMPLE ")
++	sb.WriteString(s.Value)
++	if s.Denominator != "" {
++		sb.WriteString("/")
++		sb.WriteString(s.Denominator)
++	}
++	if s.Offset != "" {
++		sb.WriteString(" OFFSET ")
++		sb.WriteString(s.Offset)
++		if s.OffsetDenominator != "" {
++			sb.WriteString("/")
++			sb.WriteString(s.OffsetDenominator)
++		}
++	}
++	return sb.String()
++}
++
+ func tableRefSQL(t *TableReference) string {
+ 	sb := getBuilder()
+ 	defer putBuilder(sb)
+diff --git a/pkg/sql/parser/expressions_literal.go b/pkg/sql/parser/expressions_literal.go
+index 0451610..fd4f2c8 100644
+--- a/pkg/sql/parser/expressions_literal.go
++++ b/pkg/sql/parser/expressions_literal.go
+@@ -204,6 +204,15 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
+ 					Pos:   identPos,
+ 				}
+ 				p.advance()
++			} else if p.isNumericLiteral() && p.dialect == string(keywords.DialectClickHouse) {
++				// ClickHouse tuple element access: t.1, t.1.2. The numeric
++				// token (int or float) after the dot is the element index.
++				ident = &ast.Identifier{
++					Table: ident.Name,
++					Name:  p.currentToken.Token.Value,
++					Pos:   identPos,
++				}
++				p.advance()
+ 			} else {
+ 				return nil, goerrors.InvalidSyntaxError(
+ 					"expected column name or * after table qualifier",
+@@ -327,11 +336,13 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
+ 
+ 		// Check for array subscript or slice on parenthesized expression
+ 		// This handles: (expr)[1], (SELECT arr)[2:3]
++		// Subscripts consume the parentheses (arr[1], not (arr)[1]).
+ 		if p.isType(models.TokenTypeLBracket) {
+ 			return p.parseArrayAccessExpression(expr)
+ 		}
+ 
+-		return expr, nil
++		// Preserve user-written parentheses for faithful round-trips.
++		return &ast.ParenthesizedExpression{Expr: expr, Pos: parenPos}, nil
+ 	}
+ 
+ 	if p.isType(models.TokenTypeExists) {
+diff --git a/pkg/sql/parser/select_clauses.go b/pkg/sql/parser/select_clauses.go
+index d1b1b2a..fabc0d6 100644
+--- a/pkg/sql/parser/select_clauses.go
++++ b/pkg/sql/parser/select_clauses.go
+@@ -563,13 +563,15 @@ func (p *Parser) parseOrderByClause() ([]ast.OrderByExpression, error) {
+ 
+ 		// ClickHouse WITH FILL per-entry tail:
+ 		//   ORDER BY expr [ASC|DESC] WITH FILL [FROM x] [TO y] [STEP z]
+-		// Consume permissively; the clause is not modeled on the AST yet.
+ 		if p.dialect == string(keywords.DialectClickHouse) &&
+ 			p.isType(models.TokenTypeWith) &&
+ 			strings.EqualFold(p.peekToken().Token.Value, "FILL") {
+ 			p.advance() // WITH
+ 			p.advance() // FILL
+-			p.skipClickHouseWithFillTail()
++			entry.WithFill = true
++			if err := p.parseClickHouseWithFillTail(&entry); err != nil {
++				return nil, err
++			}
+ 		}
+ 
+ 		orderByExprs = append(orderByExprs, entry)
+@@ -582,22 +584,29 @@ func (p *Parser) parseOrderByClause() ([]ast.OrderByExpression, error) {
+ 	return orderByExprs, nil
+ }
+ 
+-// skipClickHouseWithFillTail consumes the optional FROM / TO / STEP arguments
+-// of a ClickHouse "ORDER BY expr WITH FILL" modifier. Each argument is a
+-// single expression (possibly an INTERVAL). The tail ends at the next comma
+-// (more ORDER BY items), next clause keyword, ';', or EOF.
+-func (p *Parser) skipClickHouseWithFillTail() {
++// parseClickHouseWithFillTail parses the optional FROM / TO / STEP arguments
++// of a ClickHouse "ORDER BY expr WITH FILL" modifier into the entry. Each
++// argument is a single expression (possibly an INTERVAL). The tail ends at
++// the next comma (more ORDER BY items), next clause keyword, ';', or EOF.
++// A FROM / TO / STEP keyword without a following expression is a parse error.
++func (p *Parser) parseClickHouseWithFillTail(entry *ast.OrderByExpression) error {
+ 	for {
+ 		val := strings.ToUpper(p.currentToken.Token.Value)
+ 		if val != "FROM" && val != "TO" && val != "STEP" {
+-			return
++			return nil
+ 		}
+ 		p.advance() // FROM / TO / STEP
+-		// Consume one expression; ignore parse errors so unusual forms
+-		// (INTERVAL '1 day', expressions with function calls, etc.) don't
+-		// surface as parser errors for this permissive skip.
+-		if _, err := p.parseExpression(); err != nil {
+-			return
++		arg, err := p.parseExpression()
++		if err != nil {
++			return err
++		}
++		switch val {
++		case "FROM":
++			entry.FillFrom = arg
++		case "TO":
++			entry.FillTo = arg
++		case "STEP":
++			entry.FillStep = arg
+ 		}
+ 	}
+ }
+diff --git a/pkg/sql/tokenizer/tokenizer.go b/pkg/sql/tokenizer/tokenizer.go
+index f7a74e5..b2b65f7 100644
+--- a/pkg/sql/tokenizer/tokenizer.go
++++ b/pkg/sql/tokenizer/tokenizer.go
+@@ -1626,6 +1626,13 @@ func (t *Tokenizer) readPunctuation() (models.Token, error) {
+ 		return models.Token{Type: models.TokenTypeSharp, Value: "#"}, nil
+ 	case '?':
+ 		t.pos.AdvanceRune(r, size)
++		// MySQL, MariaDB, and SQLite use ? as a positional parameter
++		// placeholder; there it is never a JSON existence operator.
++		if t.dialect == keywords.DialectMySQL ||
++			t.dialect == keywords.DialectMariaDB ||
++			t.dialect == keywords.DialectSQLite {
++			return models.Token{Type: models.TokenTypePlaceholder, Value: "?"}, nil
++		}
+ 		// Check for PostgreSQL JSON operators
+ 		if t.pos.Index < len(t.input) {
+ 			nextR, nextSize := utf8.DecodeRune(t.input[t.pos.Index:])

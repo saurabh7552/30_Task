@@ -1,0 +1,50 @@
+pkg/sql/ast/ast_clauses.go:188:type OrderByExpression struct {
+pkg/sql/ast/ast_clauses.go-189-	Expression Expression // The expression to order by
+pkg/sql/ast/ast_clauses.go-190-	Ascending  bool       // true for ASC (default), false for DESC
+pkg/sql/ast/ast_clauses.go-191-	NullsFirst *bool      // nil = default behavior, true = NULLS FIRST, false = NULLS LAST
+pkg/sql/ast/ast_clauses.go-192-}
+pkg/sql/ast/ast_clauses.go-193-
+pkg/sql/ast/ast_clauses.go-194-func (*OrderByExpression) expressionNode()        {}
+pkg/sql/ast/ast_clauses.go-195-func (o *OrderByExpression) TokenLiteral() string { return "ORDER BY" }
+pkg/sql/ast/ast_clauses.go-196-func (o *OrderByExpression) Children() []Node {
+pkg/sql/ast/ast_clauses.go-197-	if o.Expression != nil {
+pkg/sql/ast/ast_clauses.go-198-		return []Node{o.Expression}
+pkg/sql/ast/ast_clauses.go-199-	}
+pkg/sql/ast/ast_clauses.go-200-	return nil
+pkg/sql/ast/ast_clauses.go-201-}
+pkg/sql/ast/ast_clauses.go-202-
+pkg/sql/ast/ast_clauses.go-203-// WindowSpec represents a window specification
+pkg/sql/ast/ast_clauses.go-204-type WindowSpec struct {
+pkg/sql/ast/ast_clauses.go-205-	Name        string
+pkg/sql/ast/ast_clauses.go-206-	PartitionBy []Expression
+pkg/sql/ast/ast_clauses.go-207-	OrderBy     []OrderByExpression
+pkg/sql/ast/ast_clauses.go-208-	FrameClause *WindowFrame
+pkg/sql/ast/ast_clauses.go-209-}
+pkg/sql/ast/ast_clauses.go-210-
+pkg/sql/ast/ast_clauses.go-211-func (w *WindowSpec) statementNode()      {}
+pkg/sql/ast/ast_clauses.go-212-func (w WindowSpec) TokenLiteral() string { return "WINDOW" }
+pkg/sql/ast/ast_clauses.go-213-func (w WindowSpec) Children() []Node {
+pkg/sql/ast/ast_clauses.go-214-	children := make([]Node, 0)
+pkg/sql/ast/ast_clauses.go-215-	children = append(children, nodifyExpressions(w.PartitionBy)...)
+pkg/sql/ast/ast_clauses.go-216-	for _, orderBy := range w.OrderBy {
+pkg/sql/ast/ast_clauses.go-217-		orderBy := orderBy // G601: Create local copy to avoid memory aliasing
+pkg/sql/ast/ast_clauses.go-218-		children = append(children, &orderBy)
+--
+pkg/sql/ast/ast_clauses.go:777:type SampleClause struct {
+pkg/sql/ast/ast_clauses.go-778-	// Value is the sampling size/ratio as a raw token string (e.g., "0.1", "1000", "1/10").
+pkg/sql/ast/ast_clauses.go-779-	Value string
+pkg/sql/ast/ast_clauses.go-780-	// Denominator is set when the fraction form "N/D" is used (denominator part).
+pkg/sql/ast/ast_clauses.go-781-	Denominator string
+pkg/sql/ast/ast_clauses.go-782-	// Offset is the optional OFFSET fraction (e.g., "2/10" in SAMPLE 1/10 OFFSET 2/10).
+pkg/sql/ast/ast_clauses.go-783-	Offset string
+pkg/sql/ast/ast_clauses.go-784-	// OffsetDenominator is set for fractional offsets.
+pkg/sql/ast/ast_clauses.go-785-	OffsetDenominator string
+pkg/sql/ast/ast_clauses.go-786-	Pos               models.Location
+pkg/sql/ast/ast_clauses.go-787-}
+pkg/sql/ast/ast_clauses.go-788-
+pkg/sql/ast/ast_clauses.go-789-func (s *SampleClause) expressionNode()     {}
+pkg/sql/ast/ast_clauses.go-790-func (s SampleClause) TokenLiteral() string { return "SAMPLE" }
+pkg/sql/ast/ast_clauses.go-791-func (s SampleClause) Children() []Node     { return nil }
+pkg/sql/parser/select_clauses.go:572:			p.skipClickHouseWithFillTail()
+pkg/sql/parser/select_clauses.go:585:// skipClickHouseWithFillTail consumes the optional FROM / TO / STEP arguments
+pkg/sql/parser/select_clauses.go:589:func (p *Parser) skipClickHouseWithFillTail() {

@@ -1,0 +1,121 @@
+//	SelectStatement{
+//	    Columns: []Expression{
+//	        &FunctionCall{
+//	            Name: "ROW_NUMBER",
+//	            Over: &WindowSpec{
+//	                OrderBy: []OrderByExpression{{Expression: &Identifier{Name: "salary"}, Ascending: false}},
+//	            },
+//	        },
+//	    },
+//	    From:  []TableReference{{Name: "employees"}},
+//	    Fetch: &FetchClause{FetchValue: ptrInt64(10), FetchType: "FIRST"},
+//	}
+//	// SQL: SELECT ROW_NUMBER() OVER (ORDER BY salary DESC) FROM employees FETCH FIRST 10 ROWS ONLY
+//
+// New in v1.6.0:
+//   - DistinctOnColumns for PostgreSQL DISTINCT ON
+//   - Fetch for SQL-99 FETCH FIRST/NEXT clause
+//   - Enhanced LATERAL JOIN support via TableReference.Lateral
+//   - FILTER clause support via FunctionCall.Filter
+type SelectStatement struct {
+	With              *WithClause
+	Distinct          bool
+	DistinctOnColumns []Expression // PostgreSQL DISTINCT ON (expr, ...) clause
+	Top               *TopClause   // SQL Server TOP N [PERCENT] clause
+	Columns           []Expression
+	From              []TableReference
+	TableName         string // Added for pool operations
+	Joins             []JoinClause
+	ArrayJoin         *ArrayJoinClause // ClickHouse ARRAY JOIN / LEFT ARRAY JOIN clause
+	PrewhereClause    Expression       // ClickHouse PREWHERE clause (applied before WHERE, before reading data)
+	Sample            *SampleClause    // ClickHouse SAMPLE clause (comes after FROM/FINAL, before PREWHERE)
+	Where             Expression
+	GroupBy           []Expression
+	Having            Expression
+	Qualify           Expression // Snowflake / BigQuery QUALIFY clause (filters after window functions)
+	// StartWith is the optional seed condition for CONNECT BY (MariaDB 10.2+).
+	// Example: START WITH parent_id IS NULL
+	StartWith Expression // MariaDB hierarchical query seed
+	// ConnectBy holds the hierarchy traversal condition (MariaDB 10.2+).
+	// Example: CONNECT BY PRIOR id = parent_id
+	ConnectBy *ConnectByClause // MariaDB hierarchical query
+	Windows   []WindowSpec
+	OrderBy   []OrderByExpression
+	Limit     *int
+	Offset    *int
+	Fetch     *FetchClause    // SQL-99 FETCH FIRST/NEXT clause (F861, F862)
+	For       *ForClause      // Row-level locking clause (SQL:2003, PostgreSQL, MySQL)
+	Pos       models.Location // Source position of the SELECT keyword (1-based line and column)
+}
+
+func (s *SelectStatement) statementNode()       {}
+func (s *SelectStatement) queryExpressionNode() {}
+func (s SelectStatement) TokenLiteral() string  { return "SELECT" }
+
+func (s SelectStatement) Children() []Node {
+	children := make([]Node, 0)
+	if s.With != nil {
+		children = append(children, s.With)
+	}
+	children = append(children, nodifyExpressions(s.DistinctOnColumns)...)
+	children = append(children, nodifyExpressions(s.Columns)...)
+	for _, from := range s.From {
+		from := from // G601: Create local copy to avoid memory aliasing
+		children = append(children, &from)
+	}
+	for _, join := range s.Joins {
+		join := join // G601: Create local copy to avoid memory aliasing
+		children = append(children, &join)
+	}
+	if s.Sample != nil {
+		children = append(children, s.Sample)
+	}
+	if s.PrewhereClause != nil {
+		children = append(children, s.PrewhereClause)
+	}
+	if s.Where != nil {
+		children = append(children, s.Where)
+	}
+	children = append(children, nodifyExpressions(s.GroupBy)...)
+	if s.Having != nil {
+		children = append(children, s.Having)
+	}
+	if s.Qualify != nil {
+		children = append(children, s.Qualify)
+	}
+	for _, window := range s.Windows {
+		window := window // G601: Create local copy to avoid memory aliasing
+		children = append(children, &window)
+	}
+	for _, orderBy := range s.OrderBy {
+		orderBy := orderBy // G601: Create local copy to avoid memory aliasing
+		children = append(children, &orderBy)
+	}
+	if s.Fetch != nil {
+		children = append(children, s.Fetch)
+	}
+	if s.For != nil {
+		children = append(children, s.For)
+	}
+	if s.StartWith != nil {
+		children = append(children, s.StartWith)
+	}
+	if s.ConnectBy != nil {
+		children = append(children, s.ConnectBy)
+	}
+	return children
+}
+
+// InsertStatement represents an INSERT SQL statement
+type InsertStatement struct {
+	With           *WithClause
+	TableName      string
+	Columns        []Expression
+	Output         []Expression    // SQL Server OUTPUT clause columns
+	Values         [][]Expression  // Multi-row support: each inner slice is one row of values
+	Query          QueryExpression // For INSERT ... SELECT (SelectStatement or SetOperation)
+	Returning      []Expression
+	OnConflict     *OnConflict
+	OnDuplicateKey *UpsertClause   // MySQL: ON DUPLICATE KEY UPDATE
+	Pos            models.Location // Source position of the INSERT keyword (1-based line and column)
+}

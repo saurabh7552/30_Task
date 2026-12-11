@@ -1,0 +1,1 @@
+SELECT uid FROM visits SAMPLE 1/10 OFFSET 1/2 WHERE uid > 0

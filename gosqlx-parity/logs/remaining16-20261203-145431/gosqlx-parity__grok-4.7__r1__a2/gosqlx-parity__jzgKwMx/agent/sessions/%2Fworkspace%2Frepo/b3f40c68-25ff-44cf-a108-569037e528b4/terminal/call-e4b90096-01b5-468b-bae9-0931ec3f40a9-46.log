@@ -1,0 +1,152 @@
+======================================================================
+pg is not null SELECT * FROM t WHERE a IS NOT NULL
+  REF exit=0 stdout=b'SELECT * FROM t WHERE a IS NOT NULL\n'
+  NEW exit=0 stdout=b'SELECT * FROM t WHERE a IS NULL\n'
+  *** DIFF ***
+======================================================================
+pg is null SELECT * FROM t WHERE a IS NULL
+  REF exit=0 stdout=b'SELECT * FROM t WHERE a IS NULL\n'
+  NEW exit=0 stdout=b'SELECT * FROM t WHERE a IS NULL\n'
+======================================================================
+pg parens SELECT (a + b) * c FROM t
+  REF exit=0 stdout=b'SELECT (a + b) * c FROM t\n'
+  NEW exit=0 stdout=b'SELECT a + b * c FROM t\n'
+  *** DIFF ***
+======================================================================
+pg parens2 SELECT ((a)) FROM t
+  REF exit=0 stdout=b'SELECT ((a)) FROM t\n'
+  NEW exit=0 stdout=b'SELECT a FROM t\n'
+  *** DIFF ***
+======================================================================
+pg parens or SELECT * FROM t WHERE (a = 1 OR b = 2) AND c = 3
+  REF exit=0 stdout=b'SELECT * FROM t WHERE (a = 1 OR b = 2) AND c = 3\n'
+  NEW exit=0 stdout=b'SELECT * FROM t WHERE a = 1 OR b = 2 AND c = 3\n'
+  *** DIFF ***
+======================================================================
+pg nested SELECT * FROM t WHERE NOT (a = 1)
+  REF exit=0 stdout=b'SELECT * FROM t WHERE NOT (a = 1)\n'
+  NEW exit=0 stdout=b'SELECT * FROM t WHERE NOT a = 1\n'
+  *** DIFF ***
+======================================================================
+ch quantile SELECT quantile(0.95)(x) FROM t
+  REF exit=0 stdout=b'SELECT quantile(0.95)(x) FROM t\n'
+  NEW exit=0 stdout=b'SELECT quantile(x) FROM t\n'
+  *** DIFF ***
+======================================================================
+ch quantile2 SELECT quantileTDigest(0.95)(value) FROM events
+  REF exit=0 stdout=b'SELECT quantileTDigest(0.95)(value) FROM events\n'
+  NEW exit=0 stdout=b'SELECT quantileTDigest(value) FROM events\n'
+  *** DIFF ***
+======================================================================
+ch quantiles SELECT quantiles(0.5, 0.9, 0.99)(latency_ms) FROM requests
+  REF exit=0 stdout=b'SELECT quantiles(0.5, 0.9, 0.99)(latency_ms) FROM requests\n'
+  NEW exit=0 stdout=b'SELECT quantiles(latency_ms) FROM requests\n'
+  *** DIFF ***
+======================================================================
+ch sample SELECT * FROM events SAMPLE 0.1
+  REF exit=0 stdout=b'SELECT * FROM events SAMPLE 0.1\n'
+  NEW exit=0 stdout=b'SELECT * FROM events SAMPLE 0.1\n'
+======================================================================
+ch sample2 SELECT * FROM events SAMPLE 1/10 OFFSET 2/10
+  REF exit=0 stdout=b'SELECT * FROM events SAMPLE 1/10 OFFSET 2/10\n'
+  NEW exit=0 stdout=b'SELECT * FROM events SAMPLE 1/10 OFFSET 2/10\n'
+======================================================================
+ch sample3 SELECT * FROM events SAMPLE 1000
+  REF exit=0 stdout=b'SELECT * FROM events SAMPLE 1000\n'
+  NEW exit=0 stdout=b'SELECT * FROM events SAMPLE 1000\n'
+======================================================================
+ch fill SELECT * FROM t ORDER BY x WITH FILL FROM 1 TO 10 STEP 1
+  REF exit=0 stdout=b'SELECT * FROM t ORDER BY x WITH FILL FROM 1 TO 10 STEP 1\n'
+  NEW exit=0 stdout=b'SELECT * FROM t ORDER BY x\n'
+  *** DIFF ***
+======================================================================
+ch fill2 SELECT * FROM t ORDER BY x ASC WITH FILL, y DESC
+  REF exit=0 stdout=b'SELECT * FROM t ORDER BY x WITH FILL, y DESC\n'
+  NEW exit=0 stdout=b'SELECT * FROM t ORDER BY x, y DESC\n'
+  *** DIFF ***
+======================================================================
+ch dot SELECT t.1, t.2 FROM t
+  REF exit=0 stdout=b'SELECT t.1, t.2 FROM t\n'
+  NEW exit=1 stdout=b''
+    stderr=b'gosqlx: syntax error: Error E2004 at line 1, column 10: invalid syntax: expected column name or * after table qualifier\n\n   1 | Use table.column or table.* syntax\n                ^\n\n\nHint: Review the SQL syntax documentation for this statement type\nH'
+  *** DIFF ***
+======================================================================
+ch dot2 SELECT arr.1 FROM t
+  REF exit=0 stdout=b'SELECT arr.1 FROM t\n'
+  NEW exit=1 stdout=b''
+    stderr=b'gosqlx: syntax error: Error E2004 at line 1, column 12: invalid syntax: expected column name or * after table qualifier\n\n   1 | Use table.column or table.* syntax\n                  ^\n\n\nHint: Review the SQL syntax documentation for this statement type'
+  *** DIFF ***
+======================================================================
+pg dot SELECT t.1 FROM t
+  REF exit=1 stdout=b''
+    stderr=b'gosqlx: syntax error: Error E2004 at line 1, column 10: invalid syntax: expected column name or * after table qualifier\n\n   1 | Use table.column or table.* syntax\n                ^\n\n\nHint: Review the SQL syntax documentation for this statement type\nH'
+  NEW exit=1 stdout=b''
+    stderr=b'gosqlx: syntax error: Error E2004 at line 1, column 10: invalid syntax: expected column name or * after table qualifier\n\n   1 | Use table.column or table.* syntax\n                ^\n\n\nHint: Review the SQL syntax documentation for this statement type\nH'
+======================================================================
+pg qmark SELECT * FROM t WHERE a = ?
+  REF exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+======================================================================
+my qmark SELECT * FROM t WHERE a = ? AND b = ?
+  REF exit=0 stdout=b'SELECT * FROM t WHERE a = ? AND b = ?\n'
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  *** DIFF ***
+======================================================================
+maria qmark SELECT * FROM t WHERE a = ?
+  REF exit=0 stdout=b'SELECT * FROM t WHERE a = ?\n'
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  *** DIFF ***
+======================================================================
+sqlite qmark SELECT * FROM t WHERE a = ?
+  REF exit=0 stdout=b'SELECT * FROM t WHERE a = ?\n'
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  *** DIFF ***
+======================================================================
+mssql qmark SELECT * FROM t WHERE a = ?
+  REF exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+======================================================================
+ora qmark SELECT * FROM t WHERE a = ?
+  REF exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+======================================================================
+sf qmark SELECT * FROM t WHERE a = ?
+  REF exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+======================================================================
+ch qmark SELECT * FROM t WHERE a = ?
+  REF exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+  NEW exit=1 stdout=b''
+    stderr=b"gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')\n\n\nHint: Check the SQL syntax at this position\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2001\n"
+======================================================================
+pg jsonq SELECT * FROM t WHERE data ? 'k'
+  REF exit=0 stdout=b"SELECT * FROM t WHERE data ? 'k'\n"
+  NEW exit=0 stdout=b"SELECT * FROM t WHERE data ? 'k'\n"
+======================================================================
+my jsonq SELECT * FROM t WHERE data ? 'k'
+  REF exit=1 stdout=b''
+    stderr=b'gosqlx: syntax error: Error E2002 at line 1, column 28: expected statement, got PLACEHOLDER\n\n\nHint: expected statement here\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2002\n'
+  NEW exit=0 stdout=b"SELECT * FROM t WHERE data ? 'k'\n"
+  *** DIFF ***
+======================================================================
+pg qpipe SELECT data ?| ARRAY['a'] FROM t
+  REF exit=0 stdout=b"SELECT data ?| ARRAY['a'] FROM t\n"
+  NEW exit=0 stdout=b"SELECT data ?| ARRAY['a'] FROM t\n"
+======================================================================
+my qpipe SELECT data ?| ARRAY['a'] FROM t
+  REF exit=1 stdout=b''
+    stderr=b'gosqlx: syntax error: Error E2002 at line 1, column 13: expected FROM, semicolon, or end of statement, got PLACEHOLDER\n\n\nHint: expected FROM, semicolon, or end of statement here\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.m'
+  NEW exit=0 stdout=b"SELECT data ?| ARRAY['a'] FROM t\n"
+  *** DIFF ***

@@ -1,0 +1,1 @@
+SELECT k, COUNT(*) FROM t GROUP BY k HAVING (COUNT(*) > 1)

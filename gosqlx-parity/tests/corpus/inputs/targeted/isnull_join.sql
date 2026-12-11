@@ -1,0 +1,1 @@
+SELECT * FROM a LEFT JOIN b ON a.id = b.id WHERE b.id IS NULL AND a.flag IS NOT NULL

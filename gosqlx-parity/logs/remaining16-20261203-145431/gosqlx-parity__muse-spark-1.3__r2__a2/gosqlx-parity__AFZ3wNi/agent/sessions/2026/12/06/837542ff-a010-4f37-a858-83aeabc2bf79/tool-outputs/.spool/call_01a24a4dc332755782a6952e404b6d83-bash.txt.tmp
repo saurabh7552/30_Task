@@ -1,0 +1,121 @@
+34:type CLIParserOptions struct {
+35-	ShowAST    bool
+36-	ShowTokens bool
+37-	TreeView   bool
+38-	Format     string
+39-	Verbose    bool
+40-}
+41-
+42-// Parser provides SQL parsing functionality with injectable output
+43-type Parser struct {
+44-	Out  io.Writer
+45-	Err  io.Writer
+46-	Opts CLIParserOptions
+47-}
+48-
+49-// ParserResult contains the result of parsing
+50-type ParserResult struct {
+51-	Tokens []models.TokenWithSpan
+52-	AST    *ast.AST
+53-	Error  error
+54-}
+55-
+56-// NewParser creates a new Parser with the given options
+57-func NewParser(out, err io.Writer, opts CLIParserOptions) *Parser {
+58-	return &Parser{
+59-		Out:  out,
+--
+366:// ParserFlags represents CLI flags for parser command
+367:type ParserFlags struct {
+368-	ShowAST    bool
+369-	ShowTokens bool
+370-	TreeView   bool
+371-	Format     string
+372-	Verbose    bool
+373-}
+374-
+375:// ParserOptionsFromConfig creates CLIParserOptions from config and CLI flags
+376:func ParserOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags ParserFlags) CLIParserOptions {
+377-	opts := CLIParserOptions{
+378-		Format:  cfg.Output.Format,
+379-		Verbose: cfg.Output.Verbose,
+380-	}
+381-
+382-	// Override with CLI flags if explicitly set
+383-	if flagsChanged["ast"] {
+384-		opts.ShowAST = flags.ShowAST
+385-	}
+386-	if flagsChanged["tokens"] {
+387-		opts.ShowTokens = flags.ShowTokens
+388-	}
+389-	if flagsChanged["tree"] {
+390-		opts.TreeView = flags.TreeView
+391-	}
+392-	if flagsChanged["format"] {
+393-		opts.Format = flags.Format
+394-	}
+395-	if flagsChanged["verbose"] {
+396-		opts.Verbose = flags.Verbose
+397-	}
+398-
+===ANALYZER===
+32:type CLIAnalyzerOptions struct {
+33-	Security    bool
+34-	Performance bool
+35-	Complexity  bool
+36-	All         bool
+37-	Format      string // Output format: json, yaml, table
+38-	Verbose     bool
+39-}
+40-
+41-// Analyzer provides SQL analysis functionality with injectable output
+42-type Analyzer struct {
+43-	Out  io.Writer
+44-	Err  io.Writer
+45-	Opts CLIAnalyzerOptions
+46-}
+47-
+48-// AnalyzerResult contains the result of analysis
+49-type AnalyzerResult struct {
+50-	Report *AnalysisReport
+51-	Error  error
+52-}
+53-
+54-// NewAnalyzer creates a new Analyzer with the given options
+55-func NewAnalyzer(out, err io.Writer, opts CLIAnalyzerOptions) *Analyzer {
+56-	return &Analyzer{
+57-		Out:  out,
+--
+227:// AnalyzerFlags represents CLI flags for analyzer command
+228:type AnalyzerFlags struct {
+229-	Security    bool
+230-	Performance bool
+231-	Complexity  bool
+232-	All         bool
+233-	Format      string
+234-	Verbose     bool
+235-}
+236-
+237:// AnalyzerOptionsFromConfig creates CLIAnalyzerOptions from config and CLI flags
+238:func AnalyzerOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags AnalyzerFlags) CLIAnalyzerOptions {
+239-	opts := CLIAnalyzerOptions{
+240-		Security:    cfg.Analyze.Security,
+241-		Performance: cfg.Analyze.Performance,
+242-		Complexity:  cfg.Analyze.Complexity,
+243-		All:         cfg.Analyze.All,
+244-		Format:      cfg.Output.Format,
+245-		Verbose:     cfg.Output.Verbose,
+246-	}
+247-
+248-	// Override with CLI flags if explicitly set
+249-	if flagsChanged["security"] {
+250-		opts.Security = flags.Security
+251-	}
+252-	if flagsChanged["performance"] {
+253-		opts.Performance = flags.Performance
+254-	}
+255-	if flagsChanged["complexity"] {
+256-		opts.Complexity = flags.Complexity
+257-	}
+258-	if flagsChanged["all"] {
+259-		opts.All = flags.All

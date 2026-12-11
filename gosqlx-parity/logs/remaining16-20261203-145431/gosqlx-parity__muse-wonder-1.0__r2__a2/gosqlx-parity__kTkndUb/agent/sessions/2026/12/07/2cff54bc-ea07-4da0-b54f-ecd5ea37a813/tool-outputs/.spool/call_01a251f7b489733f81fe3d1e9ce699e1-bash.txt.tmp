@@ -1,0 +1,200 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This file provides SQL metadata extraction functions for the gosqlx package.
+//
+// The extraction functions traverse the Abstract Syntax Tree (AST) to collect
+// metadata such as table names, column references, function calls, and qualified
+// identifiers. These functions are useful for query analysis, security scanning,
+// dependency tracking, and query optimization.
+//
+// # Extraction Functions Overview
+//
+// The gosqlx package provides six main extraction functions:
+//   - ExtractTables: Simple table names (e.g., "users", "orders")
+//   - ExtractTablesQualified: Qualified table names (e.g., "public.users")
+//   - ExtractColumns: Simple column names (e.g., "name", "email")
+//   - ExtractColumnsQualified: Qualified column names (e.g., "u.name")
+//   - ExtractFunctions: Function names (e.g., "COUNT", "SUM")
+//   - ExtractMetadata: All metadata in one call (convenience function)
+//
+// All extraction functions are thread-safe and can be called concurrently on
+// different AST instances. They return deduplicated results, so each identifier
+// appears only once in the output regardless of how many times it appears in the query.
+//
+// # Performance Characteristics
+//
+// Extraction functions are optimized for performance:
+//   - Single AST traversal per extraction call
+//   - O(N) time complexity where N is the number of AST nodes
+//   - HashMap-based deduplication for O(1) lookup
+//   - Minimal memory allocation (reuses visitor pattern)
+//
+// For large ASTs (1000+ nodes), expect extraction times <100μs on modern hardware.
+//
+// # Supported Expression Types
+//
+// The extraction functions correctly traverse all standard expression types
+// including: CASE (simple and searched), CAST, IN, BETWEEN, EXTRACT,
+// SUBSTRING, POSITION, subqueries, recursive CTEs with JOINs, window
+// functions, and all arithmetic/logical operators.
+//
+// If you encounter parsing issues with SQL queries that should be supported,
+// please report them at: https://github.com/ajitpratap0/GoSQLX/issues
+package gosqlx
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+)
+
+// QualifiedName represents a fully qualified table or column name with optional schema.
+//
+// This type supports various levels of qualification commonly found in SQL queries:
+//   - Single-part: "users" (just Name)
+//   - Two-part: "public.users" (Schema.Name) or "u.name" (Table.Name)
+//   - Three-part: "db.public.users" (Schema.Table.Name)
+//
+// The interpretation of fields depends on context:
+//   - For tables: Schema typically represents database/schema, Name represents table
+//   - For columns: Table represents table/alias, Name represents column
+//   - For three-part names: Schema.Table.Name covers all levels
+//
+// Thread Safety: QualifiedName is a simple struct and safe to use concurrently.
+// The String() and FullName() methods are read-only and safe for concurrent calls.
+//
+// Example - Table qualification:
+//
+//	// Simple table
+//	QualifiedName{Name: "users"}  // "users"
+//
+//	// Schema-qualified table
+//	QualifiedName{Schema: "public", Name: "users"}  // "public.users"
+//
+//	// Database-schema-table (PostgreSQL)
+//	QualifiedName{Schema: "mydb", Table: "public", Name: "users"}  // "mydb.public.users"
+//
+// Example - Column qualification:
+//
+//	// Simple column
+//	QualifiedName{Name: "email"}  // "email"
+//
+//	// Table-qualified column
+//	QualifiedName{Table: "u", Name: "email"}  // "u.email"
+//
+//	// Fully qualified column
+//	QualifiedName{Schema: "public", Table: "users", Name: "email"}  // "public.users.email"
+//
+// Use String() to get the full qualified name, or FullName() to get the name
+// without the schema component (useful for working with qualified identifiers
+// in a single database context).
+type QualifiedName struct {
+	// Schema is the optional schema or database name (first qualifier).
+	// Examples: "public", "mydb", "information_schema"
+	Schema string
+
+	// Table is the table name or middle qualifier.
+	// For tables: may be the schema when Schema and Name are both set
+	// For columns: typically the table name or alias
+	Table string
+
+	// Name is the primary identifier (final qualifier).
+	// For tables: the table name
+	// For columns: the column name
+	Name string
+}
+
+// String returns the qualified name as a string.
+func (q QualifiedName) String() string {
+	parts := make([]string, 0, 3)
+	if q.Schema != "" {
+		parts = append(parts, q.Schema)
+	}
+	if q.Table != "" {
+		parts = append(parts, q.Table)
+	}
+	if q.Name != "" {
+		parts = append(parts, q.Name)
+	}
+	return strings.Join(parts, ".")
+}
+
+// FullName returns the full name without schema qualifier.
+// This method strips the schema component and returns the meaningful identifier.
+//
+// Behavior:
+//   - For 3-part names (schema.table.column): Returns table.column (drops schema)
+//   - For 2-part names (table.column OR schema.table): Returns table.column
+//   - For single-part names: Returns the name
+//
+// Examples:
+//   - QualifiedName{Schema: "db", Table: "public", Name: "users"} → "public.users"
+//   - QualifiedName{Table: "users", Name: "id"} → "users.id"
+//   - QualifiedName{Name: "id"} → "id"
+//   - QualifiedName{Schema: "public", Name: "users"} → "users"
+//   - QualifiedName{Table: "users"} → "users"
+func (q QualifiedName) FullName() string {
+	// 3-part qualified name (schema.table.column): return table.column (drop schema)
+	if q.Schema != "" && q.Table != "" && q.Name != "" {
+		return q.Table + "." + q.Name
+	}
+	// 2-part qualified name: table.column OR schema.table
+	if q.Table != "" && q.Name != "" {
+		return q.Table + "." + q.Name
+	}
+	// Single part: just name (column or table)
+	if q.Name != "" {
+		return q.Name
+	}
+	// Fallback: just table name
+	return q.Table
+}
+
+// ExtractTables extracts all table names from an AST.
+//
+// This function traverses the AST and collects all table references from:
+//   - FROM clauses
+//   - JOIN clauses
+//   - Subqueries and CTEs
+//   - INSERT/UPDATE/DELETE statements
+//
+// Returns a deduplicated slice of table names.
+//
+// Example:
+//
+//	sql := "SELECT * FROM users u JOIN orders o ON u.id = o.user_id"
+//	ast, _ := gosqlx.Parse(sql)
+//	tables := gosqlx.ExtractTables(ast)
+//	// tables = ["users", "orders"]
+func ExtractTables(astNode *ast.AST) []string {
+	if astNode == nil {
+		return nil
+	}
+
+	collector := &tableCollector{
+		tables: make(map[string]bool),
+	}
+
+	for _, stmt := range astNode.Statements {
+		collector.collectFromNode(stmt)
+	}
+
+	return collector.toSlice()
+}
+
+// ExtractTablesQualified extracts all table names with their qualifiers (schema.table).
+//
+// This function is similar to ExtractTables but preserves schema information

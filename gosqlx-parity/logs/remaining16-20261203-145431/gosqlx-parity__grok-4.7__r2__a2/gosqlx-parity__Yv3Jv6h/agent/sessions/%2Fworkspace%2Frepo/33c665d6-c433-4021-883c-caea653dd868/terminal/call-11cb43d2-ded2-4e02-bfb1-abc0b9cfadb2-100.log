@@ -1,0 +1,321 @@
+exit=1 d=clickhouse SQL=SELECT t.1.y FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2004 at line 0, column 0: tokenization error: Error E1003 at line 1, column 12: invalid numeric literal: '1. (expected digit after decimal point)'
+
+   
+exit=1 d=clickhouse SQL=SELECT (t).1 FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 11: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT f(1).1 FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 12: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT arr[1].1 FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 14: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT t.1[2].3 FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 14: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT (a+b).1 FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 13: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=0 d=clickhouse SQL=SELECT t . 1 FROM t
+OUT:SELECT t.1 FROM t$
+
+exit=0 d=clickhouse SQL=SELECT t.01 FROM t
+OUT:SELECT t.01 FROM t$
+
+exit=1 d=clickhouse SQL=SELECT t.1. FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2004 at line 0, column 0: tokenization error: Error E1003 at line 1, column 12: invalid numeric literal: '1. (expected digit after decimal point)'
+
+   
+exit=1 d=clickhouse SQL=SELECT *.1 FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 9: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: ht
+exit=1 d=clickhouse SQL=SELECT a.b.c FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 11: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT db.sch.tbl FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 14: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT count().1 FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 15: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT (SELECT 1).1
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 18: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: h
+exit=1 d=clickhouse SQL=SELECT ? FROM t WHERE id = ?
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 8: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/bl
+exit=0 d=clickhouse SQL=SELECT * FROM t WHERE data ? 'a'
+OUT:SELECT * FROM t WHERE data ? 'a'$
+
+exit=0 d=clickhouse SQL=SELECT * FROM t WHERE data ?| ARRAY['a']
+OUT:SELECT * FROM t WHERE data ?| ARRAY['a']$
+
+exit=1 d=clickhouse SQL=SELECT * FROM t WHERE a = ? AND b = ?
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/b
+exit=1 d=clickhouse SQL=INSERT INTO t VALUES (?)
+OUT:
+ERR:gosqlx: syntax error: Error E2004 at line 1, column 23: invalid syntax: failed to parse value at position 1 in VALUES row 1: Error E2001 at line 1, column 23: unexpected token: QUE
+exit=1 d=clickhouse SQL=SELECT * FROM t LIMIT ?
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 23: expected integer for LIMIT, got QUESTION
+
+
+Hint: expected integer for LIMIT here
+Help: https://github.com/ajitpratap0/GoSQLX
+exit=1 d=clickhouse SQL=SELECT * FROM t WHERE a IN (?)
+OUT:
+ERR:gosqlx: syntax error: Error E2004 at line 1, column 29: invalid syntax: failed to parse IN value: Error E2001 at line 1, column 29: unexpected token: QUESTION ('?')
+
+
+Hint: Check t
+exit=0 d=clickhouse SQL=SELECT (a) FROM t
+OUT:SELECT (a) FROM t$
+
+exit=0 d=clickhouse SQL=SELECT (a+b)*(c+d) FROM t
+OUT:SELECT (a + b) * (c + d) FROM t$
+
+exit=0 d=clickhouse SQL=SELECT ((a+b)) FROM t
+OUT:SELECT ((a + b)) FROM t$
+
+exit=0 d=clickhouse SQL=SELECT NOT (a = 1) FROM t
+OUT:SELECT NOT (a = 1) FROM t$
+
+exit=0 d=clickhouse SQL=SELECT (NOT a) FROM t
+OUT:SELECT (NOT a) FROM t$
+
+exit=0 d=clickhouse SQL=SELECT f((a+b), (c)) FROM t
+OUT:SELECT f((a + b), (c)) FROM t$
+
+exit=0 d=clickhouse SQL=SELECT (SELECT a FROM t) FROM u
+OUT:SELECT (SELECT a FROM t) FROM u$
+
+exit=0 d=clickhouse SQL=SELECT * FROM t WHERE a IS NOT NULL
+OUT:SELECT * FROM t WHERE a IS NOT NULL$
+
+exit=0 d=clickhouse SQL=SELECT * FROM t WHERE a IS NOT NULL AND b IS NOT NULL
+OUT:SELECT * FROM t WHERE a IS NOT NULL AND b IS NOT NULL$
+
+exit=0 d=clickhouse SQL=SELECT * FROM t WHERE NOT a IS NULL
+OUT:SELECT * FROM t WHERE NOT a IS NULL$
+
+exit=1 d=clickhouse SQL=SELECT * FROM t WHERE a IS NOT DISTINCT FROM b
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 32: expected NULL, got DISTINCT
+
+
+Hint: expected NULL here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODE
+exit=0 d=clickhouse SQL=SELECT CAST((a+b) AS int) FROM t
+OUT:SELECT CAST((a + b) AS int) FROM t$
+
+exit=0 d=clickhouse SQL=SELECT (1)
+OUT:SELECT (1)$
+
+exit=1 d=clickhouse SQL=SELECT ()
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 9: unexpected token: RPAREN (')')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/blob
+exit=0 d=clickhouse SQL=SELECT (1,2)
+OUT:SELECT (1, 2)$
+
+exit=0 d=clickhouse SQL=SELECT ((1,2))
+OUT:SELECT ((1, 2))$
+
+exit=0 d=clickhouse SQL=SELECT (1+2, 3)
+OUT:SELECT (1 + 2, 3)$
+
+exit=1 d=clickhouse SQL=UPDATE t SET a = (1+2) WHERE (b = ?)
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 35: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/b
+exit=0 d=clickhouse SQL=DELETE FROM t WHERE (a = 1)
+OUT:DELETE FROM t WHERE (a = 1)$
+
+===== mysql q variants =====
+exit=0 d=mysql SQL=SELECT ? FROM t
+OUT:SELECT ? FROM t$
+
+exit=1 d=postgresql SQL=SELECT ? FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 8: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/bl
+exit=1 d=mysql SQL=SELECT * FROM t WHERE data ? 'a'
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 28: expected statement, got PLACEHOLDER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/do
+exit=0 d=postgresql SQL=SELECT * FROM t WHERE data ? 'a'
+OUT:SELECT * FROM t WHERE data ? 'a'$
+
+exit=1 d=mysql SQL=SELECT * FROM t WHERE data ?| ARRAY['a']
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 28: expected statement, got PLACEHOLDER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/do
+exit=0 d=postgresql SQL=SELECT * FROM t WHERE data ?| ARRAY['a']
+OUT:SELECT * FROM t WHERE data ?| ARRAY['a']$
+
+exit=1 d=mysql SQL=SELECT * FROM t WHERE a ? b
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 25: expected statement, got PLACEHOLDER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/do
+exit=0 d=postgresql SQL=SELECT * FROM t WHERE a ? b
+OUT:SELECT * FROM t WHERE a ? b$
+
+exit=1 d=mysql SQL=SELECT ?? FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 9: expected FROM, semicolon, or end of statement, got PLACEHOLDER
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Hel
+exit=1 d=postgresql SQL=SELECT ?? FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 8: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/bl
+exit=1 d=mysql SQL=SELECT * FROM t WHERE a = ?1
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 28: expected statement, got NUMBER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ER
+exit=1 d=postgresql SQL=SELECT * FROM t WHERE a = ?1
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/b
+===== pg json still =====
+exit=0 d=postgresql SQL=SELECT * FROM t WHERE data ? 'email'
+OUT:SELECT * FROM t WHERE data ? 'email'$
+
+exit=0 d=postgresql SQL=SELECT * FROM t WHERE profile ?| ARRAY['email']
+OUT:SELECT * FROM t WHERE profile ?| ARRAY['email']$
+
+exit=0 d=postgresql SQL=SELECT * FROM t WHERE profile ?& ARRAY['a']
+OUT:SELECT * FROM t WHERE profile ?& ARRAY['a']$
+
+===== fill edge =====
+exit=0 d=clickhouse SQL=SELECT a FROM t ORDER BY a ASC NULLS FIRST WITH FILL, b DESC
+OUT:SELECT a FROM t ORDER BY a NULLS FIRST WITH FILL, b DESC$
+
+exit=0 d=clickhouse SQL=SELECT a FROM t ORDER BY a WITH FILL FROM 1, b WITH FILL STEP 2
+OUT:SELECT a FROM t ORDER BY a WITH FILL FROM 1, b WITH FILL STEP 2$
+
+exit=1 d=clickhouse SQL=SELECT a FROM t ORDER BY a WITH FILL FROM 1 TO 5 STEP 1 INTERPOLATE (x AS 0)
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 57: expected statement, got IDENTIFIER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/doc
+exit=1 d=clickhouse SQL=SELECT a FROM t ORDER BY a WITH FILL STALENESS 2
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 38: expected statement, got IDENTIFIER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/doc
+===== sample edges =====
+exit=0 d=clickhouse SQL=SELECT * FROM t FINAL SAMPLE 1/2
+OUT:SELECT * FROM t SAMPLE 1/2$
+
+exit=0 d=clickhouse SQL=SELECT * FROM t SAMPLE 0.1 WHERE a = 1
+OUT:SELECT * FROM t SAMPLE 0.1 WHERE a = 1$
+
+exit=1 d=postgresql SQL=SELECT * FROM t SAMPLE 0.1
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 24: expected statement, got NUMBER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ER
+===== functions mode parens =====
+count
+sum
+exit:0
+count
+curexit:0
+===== normalize parens =====
+SELECT (a + ?) FROM t WHERE b = ?
+
+SELECT a + ? FROM t WHERE b = ?
+
+===== transpile parens =====
+SELECT (a + 1) FROM t
+exit:0
+SELECT a + 1 FROM t
+

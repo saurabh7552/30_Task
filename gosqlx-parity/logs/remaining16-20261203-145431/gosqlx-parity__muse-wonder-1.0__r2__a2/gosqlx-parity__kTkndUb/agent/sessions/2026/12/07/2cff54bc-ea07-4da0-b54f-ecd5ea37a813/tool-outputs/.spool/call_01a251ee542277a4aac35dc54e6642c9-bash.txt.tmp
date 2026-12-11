@@ -1,0 +1,80 @@
+//
+// The method performs best-effort tokenization and parsing. If tokenization fails,
+// only text-based rules execute. If parsing fails, token-based rules still run.
+// This allows partial linting of syntactically invalid SQL.
+//
+// Returns a FileResult containing violations. The Error field is only set if
+// a rule execution fails, not for tokenization/parsing failures.
+//
+// Example:
+//
+//	sql := "SELECT * FROM users WHERE status = 'active'"
+//	result := linter.LintString(sql, "<stdin>")
+//	fmt.Printf("Found %d violations\n", len(result.Violations))
+func (l *Linter) LintString(sql string, filename string) FileResult {
+	result := FileResult{
+		Filename:   filename,
+		Violations: []Violation{},
+	}
+
+	// Create linting context
+	ctx := NewContext(sql, filename)
+
+	// Attempt tokenization (best effort - some rules don't need it)
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+
+	tokens, tokenErr := tkz.Tokenize([]byte(sql))
+	if tokenErr == nil {
+		ctx.WithTokens(tokens)
+
+		// Attempt parsing with position tracking (best effort - some rules are token-only)
+		p := parser.NewParser()
+		defer p.Release()
+		astObj, parseErr := p.ParseFromModelTokens(tokens)
+		ctx.WithAST(astObj, parseErr)
+	}
+
+	// Run all rules
+	for _, rule := range l.rules {
+		violations, err := rule.Check(ctx)
+		if err != nil {
+			result.Error = fmt.Errorf("rule %s failed: %w", rule.ID(), err)
+			return result
+		}
+		result.Violations = append(result.Violations, violations...)
+	}
+
+	return result
+}
+
+// LintFiles lints multiple files in batch.
+//
+// Each file is linted independently. Errors reading or linting one file don't
+// prevent processing of other files. Individual file errors are captured in
+// each FileResult.Error field.
+//
+// Returns a Result with aggregated statistics and individual FileResults.
+//
+// Example:
+//
+//	files := []string{
+//	    "queries/search.sql",
+//	    "queries/reports.sql",
+//	    "schema/tables.sql",
+//	}
+//	result := linter.LintFiles(files)
+//	fmt.Printf("Processed %d files, found %d violations\n",
+//	    result.TotalFiles, result.TotalViolations)
+func (l *Linter) LintFiles(filenames []string) Result {
+	result := Result{
+		Files:      make([]FileResult, 0, len(filenames)),
+	rootCmd.AddCommand(lintCmd)
+
+	lintCmd.Flags().BoolVarP(&lintRecursive, "recursive", "r", false, "recursively process directories")
+	lintCmd.Flags().StringVarP(&lintPattern, "pattern", "p", "*.sql", "file pattern for recursive processing")
+	lintCmd.Flags().BoolVar(&lintAutoFix, "auto-fix", false, "automatically fix violations where possible")
+	lintCmd.Flags().IntVar(&lintMaxLength, "max-length", 100, "maximum line length (L005 rule)")
+	lintCmd.Flags().BoolVar(&lintFailOnWarn, "fail-on-warn", false, "exit with error code on warnings")
+	lintCmd.Flags().BoolVar(&lintSecurity, "security", false, "run security scanner (LIKE injection, tautology, UNION injection)")
+}

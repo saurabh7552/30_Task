@@ -1,0 +1,67 @@
+pkg/sql/tokenizer/pool.go:94:func GetTokenizer() *Tokenizer {
+pkg/sql/tokenizer/pool.go-95-	t := tokenizerPool.Get().(*Tokenizer)
+pkg/sql/tokenizer/pool.go-96-
+pkg/sql/tokenizer/pool.go-97-	// Record pool metrics
+pkg/sql/tokenizer/pool.go-98-	metrics.RecordPoolGet(true) // Assume from pool (New() creates if empty)
+pkg/sql/tokenizer/pool.go-99-	metrics.RecordNamedPoolGet("tokenizer")
+pkg/sql/tokenizer/pool.go-100-
+pkg/sql/tokenizer/pool.go-101-	return t
+pkg/sql/tokenizer/pool.go-102-}
+pkg/sql/tokenizer/pool.go-103-
+pkg/sql/tokenizer/pool.go-104-// PutTokenizer returns a Tokenizer instance to the pool for reuse.
+pkg/sql/tokenizer/pool.go-105-//
+pkg/sql/tokenizer/pool.go-106-// This must be called after you're done with a Tokenizer obtained from
+pkg/sql/tokenizer/pool.go-107-// GetTokenizer() to enable instance reuse and prevent memory leaks.
+pkg/sql/tokenizer/pool.go-108-//
+pkg/sql/tokenizer/pool.go-109-// The tokenizer is automatically reset before being returned to the pool,
+--
+pkg/sql/tokenizer/pool.go:129:func PutTokenizer(t *Tokenizer) {
+pkg/sql/tokenizer/pool.go-130-	if t != nil {
+pkg/sql/tokenizer/pool.go-131-		t.Reset()
+pkg/sql/tokenizer/pool.go-132-		tokenizerPool.Put(t)
+pkg/sql/tokenizer/pool.go-133-
+pkg/sql/tokenizer/pool.go-134-		// Record pool return
+pkg/sql/tokenizer/pool.go-135-		metrics.RecordPoolPut()
+pkg/sql/tokenizer/pool.go-136-		metrics.RecordNamedPoolPut("tokenizer")
+pkg/sql/tokenizer/pool.go-137-	}
+pkg/sql/tokenizer/pool.go-138-}
+pkg/sql/tokenizer/pool.go-139-
+pkg/sql/tokenizer/pool.go-140-// Reset clears a Tokenizer's state for reuse while preserving allocated memory.
+pkg/sql/tokenizer/pool.go-141-//
+pkg/sql/tokenizer/pool.go-142-// This method is called automatically by PutTokenizer() and generally should
+pkg/sql/tokenizer/pool.go-143-// not be called directly by users. It's exposed for advanced use cases where
+pkg/sql/tokenizer/pool.go-144-// you want to reuse a tokenizer instance without going through the pool.
+--
+pkg/sql/tokenizer/tokenizer.go:327:func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
+pkg/sql/tokenizer/tokenizer.go-328-	if dialect == "" || dialect == keywords.DialectUnknown {
+pkg/sql/tokenizer/tokenizer.go-329-		dialect = keywords.DialectPostgreSQL
+pkg/sql/tokenizer/tokenizer.go-330-	}
+pkg/sql/tokenizer/tokenizer.go-331-	t.dialect = dialect
+pkg/sql/tokenizer/tokenizer.go-332-	t.keywords = keywords.New(dialect, true)
+pkg/sql/tokenizer/tokenizer.go-333-}
+pkg/sql/tokenizer/tokenizer.go-334-
+pkg/sql/tokenizer/tokenizer.go-335-// NewWithKeywords initializes a Tokenizer with a custom keyword classifier.
+pkg/sql/tokenizer/tokenizer.go-336-// This allows you to customize keyword recognition for specific SQL dialects
+pkg/sql/tokenizer/tokenizer.go-337-// or to add custom keywords.
+pkg/sql/tokenizer/tokenizer.go-338-//
+pkg/sql/tokenizer/tokenizer.go-339-// The keywords parameter must not be nil.
+pkg/sql/tokenizer/tokenizer.go-340-//
+pkg/sql/tokenizer/tokenizer.go-341-// Returns an error if keywords is nil.
+pkg/sql/tokenizer/tokenizer.go-342-//
+--
+pkg/sql/parser/parser.go:213:func WithDialect(newDialect string) ParserOption {
+pkg/sql/parser/parser.go-214-	return func(p *Parser) {
+pkg/sql/parser/parser.go-215-		p.dialect = newDialect
+pkg/sql/parser/parser.go-216-		p.dialectTyped = dialect.Parse(newDialect)
+pkg/sql/parser/parser.go-217-		p.capabilitiesCache = p.dialectTyped.Capabilities()
+pkg/sql/parser/parser.go-218-	}
+pkg/sql/parser/parser.go-219-}
+pkg/sql/parser/parser.go-220-
+pkg/sql/parser/parser.go-221-// Dialect returns the SQL dialect configured for this parser.
+pkg/sql/parser/parser.go-222-// Returns "postgresql" if no dialect was explicitly set.
+pkg/sql/parser/parser.go-223-func (p *Parser) Dialect() string {
+pkg/sql/parser/parser.go-224-	if p.dialect == "" {
+pkg/sql/parser/parser.go-225-		return "postgresql"
+pkg/sql/parser/parser.go-226-	}
+pkg/sql/parser/parser.go-227-	return p.dialect
+pkg/sql/parser/parser.go-228-}

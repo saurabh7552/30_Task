@@ -1,0 +1,101 @@
+			elemStr := exprSQL(e.Expr)
+			if e.Alias != "" {
+				elemStr += " AS " + e.Alias
+			}
+			elems[i] = elemStr
+		}
+		sb.WriteString(strings.Join(elems, ", "))
+	}
+
+	if s.PrewhereClause != nil {
+		sb.WriteString(" PREWHERE ")
+		sb.WriteString(exprSQL(s.PrewhereClause))
+	}
+
+	if s.Where != nil {
+		sb.WriteString(" WHERE ")
+		sb.WriteString(exprSQL(s.Where))
+	}
+
+	if len(s.GroupBy) > 0 {
+		sb.WriteString(" GROUP BY ")
+		sb.WriteString(exprListSQL(s.GroupBy))
+	}
+
+	if s.Having != nil {
+		sb.WriteString(" HAVING ")
+		sb.WriteString(exprSQL(s.Having))
+	}
+
+	// MariaDB hierarchical query clauses (10.2+): START WITH ... CONNECT BY ...
+	// These must appear after HAVING and before ORDER BY per MariaDB grammar.
+	if s.StartWith != nil {
+		sb.WriteString(" START WITH ")
+		sb.WriteString(exprSQL(s.StartWith))
+	}
+	if s.ConnectBy != nil {
+		sb.WriteString(" ")
+		sb.WriteString(s.ConnectBy.ToSQL())
+	}
+
+	if len(s.Windows) > 0 {
+		sb.WriteString(" WINDOW ")
+		wins := make([]string, len(s.Windows))
+		for i := range s.Windows {
+			wins[i] = s.Windows[i].Name + " AS (" + windowSpecSQL(&s.Windows[i]) + ")"
+		}
+		sb.WriteString(strings.Join(wins, ", "))
+	}
+
+	if len(s.OrderBy) > 0 {
+		sb.WriteString(" ORDER BY ")
+		sb.WriteString(orderBySQL(s.OrderBy))
+	}
+
+	if s.Limit != nil {
+		fmt.Fprintf(sb, " LIMIT %d", *s.Limit)
+	}
+
+	if s.Offset != nil {
+		fmt.Fprintf(sb, " OFFSET %d", *s.Offset)
+	}
+
+	if s.Fetch != nil {
+		sb.WriteString(fetchSQL(s.Fetch))
+	}
+
+	if s.For != nil {
+		sb.WriteString(forSQL(s.For))
+	}
+
+	return sb.String()
+}
+
+// SQL returns the full SQL string for this INSERT statement, including the
+// optional WITH clause, column list, VALUES rows or SELECT subquery, ON CONFLICT
+// clause, and RETURNING clause.
+func (i *InsertStatement) SQL() string {
+	if i == nil {
+		return ""
+	}
+	sb := getBuilder()
+	defer putBuilder(sb)
+
+	if i.With != nil {
+		sb.WriteString(i.With.SQL())
+		sb.WriteString(" ")
+	}
+
+	sb.WriteString("INSERT INTO ")
+	sb.WriteString(i.TableName)
+
+	if len(i.Columns) > 0 {
+		sb.WriteString(" (")
+		sb.WriteString(exprListSQL(i.Columns))
+		sb.WriteString(")")
+	}
+
+	if i.Query != nil {
+		sb.WriteString(" ")
+		sb.WriteString(stmtSQL(i.Query))
+	} else if len(i.Values) > 0 {

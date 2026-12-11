@@ -1,0 +1,22 @@
+273:	keywords   *keywords.Keywords  // Keyword classifier for token type determination
+274:	dialect    keywords.SQLDialect // SQL dialect for dialect-specific keyword recognition
+295:	kw := keywords.NewKeywords()
+298:		dialect:    keywords.DialectPostgreSQL,
+307:func NewWithDialect(dialect keywords.SQLDialect) (*Tokenizer, error) {
+			if nextR == '|' {
+				t.pos.AdvanceRune(nextR, nextSize)
+				return models.Token{Type: models.TokenTypeQuestionPipe, Value: "?|"}, nil
+			}
+
+			// Check for ?& (all keys exist)
+			if nextR == '&' {
+				t.pos.AdvanceRune(nextR, nextSize)
+				return models.Token{Type: models.TokenTypeQuestionAnd, Value: "?&"}, nil
+			}
+		}
+		// Just a standalone ? symbol (used for single key existence check)
+		return models.Token{Type: models.TokenTypeQuestion, Value: "?"}, nil
+	case '$':
+		// Handle PostgreSQL positional parameters ($1, $2, etc.)
+		t.pos.AdvanceRune(r, size)
+		if t.pos.Index < len(t.input) {

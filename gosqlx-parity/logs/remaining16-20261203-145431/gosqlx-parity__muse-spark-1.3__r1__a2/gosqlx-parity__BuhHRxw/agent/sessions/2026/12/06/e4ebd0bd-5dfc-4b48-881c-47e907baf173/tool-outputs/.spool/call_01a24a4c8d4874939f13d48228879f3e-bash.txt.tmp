@@ -1,0 +1,54 @@
+pkg/sql/parser/validate.go:221:func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
+pkg/sql/parser/validate.go-222-	return ParseBytesWithDialect([]byte(sql), dialect)
+pkg/sql/parser/validate.go-223-}
+pkg/sql/parser/validate.go-224-
+pkg/sql/parser/validate.go-225-// ParseBytesWithDialect is like ParseWithDialect but accepts []byte.
+pkg/sql/parser/validate.go-226-func ParseBytesWithDialect(input []byte, dialect keywords.SQLDialect) (*ast.AST, error) {
+pkg/sql/parser/validate.go-227-	if !keywords.IsValidDialect(string(dialect)) {
+pkg/sql/parser/validate.go-228-		return nil, goerrors.InvalidSyntaxError(
+pkg/sql/parser/validate.go-229-			fmt.Sprintf("unknown SQL dialect %q; valid dialects: %s", dialect, validDialectList()),
+pkg/sql/parser/validate.go-230-			models.Location{},
+pkg/sql/parser/validate.go-231-			"",
+pkg/sql/parser/validate.go-232-		)
+pkg/sql/parser/validate.go-233-	}
+pkg/sql/parser/validate.go-234-
+pkg/sql/parser/validate.go-235-	tkz, err := tokenizer.NewWithDialect(dialect)
+pkg/sql/parser/validate.go-236-	if err != nil {
+pkg/sql/parser/validate.go-237-		return nil, goerrors.WrapError(
+pkg/sql/parser/validate.go-238-			goerrors.ErrCodeInvalidSyntax,
+pkg/sql/parser/validate.go-239-			fmt.Sprintf("tokenizer initialization: %v", err),
+pkg/sql/parser/validate.go-240-			models.Location{},
+pkg/sql/parser/validate.go-241-			"",
+pkg/sql/parser/validate.go-242-			err,
+pkg/sql/parser/validate.go-243-		)
+pkg/sql/parser/validate.go-244-	}
+pkg/sql/parser/validate.go-245-
+pkg/sql/parser/validate.go-246-	tokens, err := tkz.Tokenize(input)
+===
+pkg/sql/tokenizer/pool.go:94:func GetTokenizer() *Tokenizer {
+pkg/sql/tokenizer/pool.go-95-	t := tokenizerPool.Get().(*Tokenizer)
+pkg/sql/tokenizer/pool.go-96-
+pkg/sql/tokenizer/pool.go-97-	// Record pool metrics
+pkg/sql/tokenizer/pool.go-98-	metrics.RecordPoolGet(true) // Assume from pool (New() creates if empty)
+pkg/sql/tokenizer/pool.go-99-	metrics.RecordNamedPoolGet("tokenizer")
+pkg/sql/tokenizer/pool.go-100-
+pkg/sql/tokenizer/pool.go-101-	return t
+pkg/sql/tokenizer/pool.go-102-}
+pkg/sql/tokenizer/pool.go-103-
+pkg/sql/tokenizer/pool.go-104-// PutTokenizer returns a Tokenizer instance to the pool for reuse.
+pkg/sql/tokenizer/pool.go-105-//
+pkg/sql/tokenizer/pool.go-106-// This must be called after you're done with a Tokenizer obtained from
+--
+pkg/sql/tokenizer/pool.go:129:func PutTokenizer(t *Tokenizer) {
+pkg/sql/tokenizer/pool.go-130-	if t != nil {
+pkg/sql/tokenizer/pool.go-131-		t.Reset()
+pkg/sql/tokenizer/pool.go-132-		tokenizerPool.Put(t)
+pkg/sql/tokenizer/pool.go-133-
+pkg/sql/tokenizer/pool.go-134-		// Record pool return
+pkg/sql/tokenizer/pool.go-135-		metrics.RecordPoolPut()
+pkg/sql/tokenizer/pool.go-136-		metrics.RecordNamedPoolPut("tokenizer")
+pkg/sql/tokenizer/pool.go-137-	}
+pkg/sql/tokenizer/pool.go-138-}
+pkg/sql/tokenizer/pool.go-139-
+pkg/sql/tokenizer/pool.go-140-// Reset clears a Tokenizer's state for reuse while preserving allocated memory.
+pkg/sql/tokenizer/pool.go-141-//

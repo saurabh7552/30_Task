@@ -1,0 +1,66 @@
+pkg/sql/tokenizer/tokenizer.go:327:func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
+pkg/sql/parser/parser.go:213:func WithDialect(newDialect string) ParserOption {
+pkg/sql/parser/parser.go:861:func NewParser(opts ...ParserOption) *Parser {
+pkg/sql/parser/validate.go:164:func ValidateWithDialect(sql string, dialect keywords.SQLDialect) error {
+pkg/sql/parser/validate.go:221:func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
+			result.Error = fmt.Errorf("input processing failed: %w", err)
+		}
+		return result
+	}
+
+	data := inputResult.Content
+	result.Size = int64(len(data))
+
+	if len(data) == 0 {
+		result.Valid = true
+		return result // Empty inputs are considered valid
+	}
+
+	// Use pooled tokenizer for performance with dialect support
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+
+	// Configure dialect if specified
+	if v.Opts.Dialect != "" {
+		tkz.SetDialect(keywords.SQLDialect(v.Opts.Dialect))
+	}
+
+	// Tokenize
+	tokens, err := tkz.Tokenize(data)
+	if err != nil {
+		result.Error = fmt.Errorf("tokenization failed: %w", err)
+		return result
+	}
+
+	if len(tokens) == 0 {
+		result.Valid = true
+		return result
+	}
+
+	// Convert TokenWithSpan to Token using centralized converter
+
+	// Parse to validate syntax with proper error handling for memory management
+	p := parser.NewParser(parser.WithDialect(v.Opts.Dialect))
+	astObj, err := p.ParseFromModelTokens(tokens)
+	if err != nil {
+		result.Error = fmt.Errorf("parsing failed: %w", err)
+		return result
+	}
+
+	// CRITICAL: Always release AST
+	defer func() {
+		ast.ReleaseAST(astObj)
+	}()
+
+	result.Valid = true
+	return result
+}
+
+// expandFileArgs expands file arguments (glob patterns, directories) into a list of files
+func (v *Validator) expandFileArgs(args []string) ([]string, error) {
+	var files []string
+
+	for _, arg := range args {
+		// Check if it's a directory first
+		if v.Opts.Recursive && v.isDirectory(arg) {
+			// Recursive directory processing

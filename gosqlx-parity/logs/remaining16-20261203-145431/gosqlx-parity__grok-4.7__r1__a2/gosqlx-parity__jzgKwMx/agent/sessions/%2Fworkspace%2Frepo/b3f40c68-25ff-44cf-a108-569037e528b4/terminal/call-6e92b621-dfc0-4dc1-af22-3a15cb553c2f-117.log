@@ -1,0 +1,95 @@
+[postgresql] SELECT (a)[1]
+  exit=0 out='SELECT a[1]\n' err=[]
+[postgresql] SELECT (a+b)[1]
+  exit=0 out='SELECT a + b[1]\n' err=[]
+[postgresql] SELECT (a)[1:2]
+  exit=0 out='SELECT a[1:2]\n' err=[]
+[postgresql] SELECT ((a))[1]
+  exit=0 out='SELECT (a)[1]\n' err=[]
+[postgresql] SELECT (f(x))[1]
+  exit=0 out='SELECT f(x)[1]\n' err=[]
+[postgresql] SELECT arr[1]
+  exit=0 out='SELECT arr[1]\n' err=[]
+[postgresql] SELECT (SELECT a FROM t)[1]
+  exit=1 out='' err=['gosqlx: syntax error: Error E2002 at line 1, column 25: expected FROM, semicolon, or end of statement, got LBRACKET']
+[postgresql] SELECT * FROM t WHERE (a = 1)
+  exit=0 out='SELECT * FROM t WHERE (a = 1)\n' err=[]
+[postgresql] SELECT * FROM t GROUP BY (a)
+  exit=0 out='SELECT * FROM t GROUP BY (a)\n' err=[]
+[postgresql] SELECT * FROM t ORDER BY (a + b) DESC
+  exit=0 out='SELECT * FROM t ORDER BY (a + b) DESC\n' err=[]
+[postgresql] SELECT * FROM t HAVING (count(a) > 1)
+  exit=0 out='SELECT * FROM t HAVING (count(a) > 1)\n' err=[]
+[postgresql] SELECT DISTINCT (a) FROM t
+  exit=0 out='SELECT DISTINCT (a) FROM t\n' err=[]
+[postgresql] SELECT a AS (b)
+  exit=1 out='' err=['gosqlx: syntax error: Error E2002 at line 1, column 13: expected alias name after AS, got LPAREN']
+[postgresql] WITH (a) AS (SELECT 1) SELECT * FROM a
+  exit=1 out='' err=['gosqlx: syntax error: Error E2011 at line 1, column 6: invalid CTE syntax: error parsing CTE definition: Error E2002 at line 1, column 6: expected CTE name, got LPAREN']
+[postgresql] SELECT * FROM t JOIN u ON (t.id = u.id)
+  exit=0 out='SELECT * FROM t INNER JOIN u ON (t.id = u.id)\n' err=[]
+[postgresql] SELECT * FROM t WHERE EXISTS (SELECT 1)
+  exit=0 out='SELECT * FROM t WHERE EXISTS (SELECT 1)\n' err=[]
+[postgresql] SELECT * FROM t WHERE NOT EXISTS (SELECT 1)
+  exit=0 out='SELECT * FROM t WHERE NOT (EXISTS (SELECT 1) NOT )\n' err=[]
+[postgresql] SELECT (1)
+  exit=0 out='SELECT (1)\n' err=[]
+[postgresql] SELECT ('x')
+  exit=0 out="SELECT ('x')\n" err=[]
+[postgresql] SELECT (NULL)
+  exit=0 out='SELECT (NULL)\n' err=[]
+[postgresql] SELECT (TRUE)
+  exit=0 out='SELECT (TRUE)\n' err=[]
+[postgresql] SELECT ROW(1, 2)
+  exit=1 out='' err=["gosqlx: syntax error: Error E2001 at line 1, column 8: unexpected token: ROW ('ROW')"]
+[postgresql] SELECT (a).b
+  exit=1 out='' err=['gosqlx: syntax error: Error E2002 at line 1, column 11: expected FROM, semicolon, or end of statement, got PERIOD']
+[postgresql] SELECT (a).b.c
+  exit=1 out='' err=['gosqlx: syntax error: Error E2002 at line 1, column 11: expected FROM, semicolon, or end of statement, got PERIOD']
+[postgresql] SELECT (a + b).c
+  exit=1 out='' err=['gosqlx: syntax error: Error E2002 at line 1, column 15: expected FROM, semicolon, or end of statement, got PERIOD']
+--- ch dots more ---
+[clickhouse] SELECT t.1.2.3 FROM t
+  exit=1 out='' err=['gosqlx: syntax error: Error E2002 at line 1, column 13: expected FROM, semicolon, or end of statement, got PERIOD']
+[clickhouse] SELECT t.1e2 FROM t
+  exit=0 out='SELECT t.1e2 FROM t\n' err=[]
+[clickhouse] SELECT t.01 FROM t
+  exit=0 out='SELECT t.01 FROM t\n' err=[]
+[clickhouse] SELECT t.1. FROM t
+  exit=1 out='' err=["gosqlx: syntax error: Error E2004 at line 0, column 0: tokenization error: Error E1003 at line 1, column 12: invalid numeric literal: '1. (expected digit after decimal point)'"]
+[clickhouse] SELECT db.t.col FROM t
+  exit=1 out='' err=['gosqlx: syntax error: Error E2002 at line 1, column 12: expected FROM, semicolon, or end of statement, got PERIOD']
+[clickhouse] SELECT t.* FROM t
+  exit=0 out='SELECT t.* FROM t\n' err=[]
+[clickhouse] SELECT `t`.1 FROM t
+  exit=0 out='SELECT t.1 FROM t\n' err=[]
+[clickhouse] SELECT t.1 FROM t WHERE t.1 > 0
+  exit=0 out='SELECT t.1 FROM t WHERE t.1 > 0\n' err=[]
+[clickhouse] SELECT sum(t.1) FROM t
+  exit=0 out='SELECT sum(t.1) FROM t\n' err=[]
+[clickhouse] SELECT t.1.2 + t.3 FROM t
+  exit=0 out='SELECT t.1.2 + t.3 FROM t\n' err=[]
+--- duplicate fill ---
+[clickhouse] SELECT * FROM t ORDER BY x WITH FILL FROM 1 FROM 2
+  exit=0 out='SELECT * FROM t ORDER BY x WITH FILL FROM 2\n' err=[]
+[clickhouse] SELECT * FROM t ORDER BY x WITH FILL TO 1 TO 2
+  exit=0 out='SELECT * FROM t ORDER BY x WITH FILL TO 2\n' err=[]
+[clickhouse] SELECT * FROM t ORDER BY x WITH FILL STEP 1 STEP 2
+  exit=0 out='SELECT * FROM t ORDER BY x WITH FILL STEP 2\n' err=[]
+[clickhouse] SELECT * FROM t ORDER BY x WITH FILL FROM 1 STEP 2 TO 3
+  exit=0 out='SELECT * FROM t ORDER BY x WITH FILL FROM 1 TO 3 STEP 2\n' err=[]
+[clickhouse] SELECT * FROM t ORDER BY x WITH FILL FROM a.b
+  exit=0 out='SELECT * FROM t ORDER BY x WITH FILL FROM a.b\n' err=[]
+--- modes parens ---
+sql postgresql 0 SELECT (a + 1) * 2 FROM t WHERE (b IS NOT NULL) | 
+sql mysql 0 SELECT (a + 1) * 2 FROM t WHERE (b IS NOT NULL) | 
+format postgresql 0 SELECT (a + 1) * 2 | FROM t | WHERE (b IS NOT NULL) | 
+format mysql 0 SELECT (a + 1) * 2 | FROM t | WHERE (b IS NOT NULL) | 
+normalize postgresql 0 SELECT (a + ?) * ? FROM t WHERE (b IS NOT NULL) | 
+normalize mysql 0 SELECT (a + ?) * ? FROM t WHERE (b IS NOT NULL) | 
+fingerprint postgresql 0 ab449b57767931303affebd27e91985f1a9c7b4f8d95c4a093cc849786ef4c4d | 
+fingerprint mysql 0 ab449b57767931303affebd27e91985f1a9c7b4f8d95c4a093cc849786ef4c4d | 
+tables postgresql 0 t | 
+tables mysql 0 t | 
+functions postgresql 0 
+functions mysql 0 

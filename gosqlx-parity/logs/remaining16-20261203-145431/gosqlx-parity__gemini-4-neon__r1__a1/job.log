@@ -1,0 +1,70 @@
+Skipping image OS validation for hb__112577a7bc54d603ccbf1d74fb316f4d: docker inspect returned 1
+Running command: curl -fsSL https://antigravity.google/cli/install.sh | bash
+Command outputs captured
+Running command: $HOME/.local/bin/agy --version
+Command outputs captured
+Running command: printf "\nLOGIN_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/login-antigravity-oauth-token && chown 0:0 /installed-agent/login-antigravity-oauth-token && chmod 700 /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Running command: chown 0:0 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token && chmod 600 /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token
+Command outputs captured
+Running command: mkdir -p "$HOME"/.gemini/antigravity-cli && mv /installed-agent/login-antigravity-oauth-token/antigravity-oauth-token "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && chmod 600 "$HOME"/.gemini/antigravity-cli/antigravity-oauth-token && rmdir /installed-agent/login-antigravity-oauth-token
+Command outputs captured
+Agent 'antigravity-cli' exposes no native web search or fetch tools for Harbor to disable; continuing. Sandbox network policy still applies.
+antigravity-cli auth: Gemini API key mode
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json && mkdir -p ~/.gemini/config && printf %s '{
+  "mcpServers": {}
+}' > ~/.gemini/config/mcp_config.json
+Command outputs captured
+Running command: $HOME/.local/bin/agy models </dev/null
+Command outputs captured
+Running command: mkdir -p ~/.gemini/antigravity-cli && printf %s '{
+  "allowNonWorkspaceAccess": true,
+  "experimental": {
+    "skills": true
+  }
+}' > ~/.gemini/antigravity-cli/settings.json
+Command outputs captured
+Running command: touch /tmp/.antigravity-run-start
+Command outputs captured
+Running command: $HOME/.local/bin/agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json --add-dir "$PWD" --model gemini-4-neon --effort medium --prompt='Our query-review service runs a patched GoSQLX build that we deployed last week. The branch it was built from is gone. What we still have:
+
+- the deployed binaries, copied into this container: `/opt/reference/gosqlx` (the CLI) and `/opt/reference/sqlrt` (our round-trip tool; its source is `cmd/sqlrt/main.go` in the repo and did not change);
+- `/workspace/repo`: the GoSQLX checkout that branch started from. Build with `go build -o /tmp/gosqlx ./cmd/gosqlx` and `go build -o /tmp/sqlrt ./cmd/sqlrt`; the Go module cache is pre-filled and there is no network.
+
+We need `/workspace/repo` to become the source of the deployed build again: building `./cmd/gosqlx` and `./cmd/sqlrt` from the repo must give binaries that behave **exactly** like the two in `/opt/reference` on the command surface below, for any SQL, not just the queries you try.
+
+**Command surface** (SQL always on standard input; dialects are `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `clickhouse`):
+
+- `sqlrt` with `-dialect D`, `-mode` `sql` (default), `format`, `normalize`, `fingerprint`, `transpile` (with `-to D`), `tables` or `functions` (see `cmd/sqlrt/main.go`);
+- `gosqlx format`, optionally with `--dialect D` (any spelling, including invalid names);
+- `gosqlx validate`, `parse`, `lint` and `analyze`, optionally with `--dialect D`.
+
+**How parity is judged:** for `sqlrt` and `gosqlx format`, standard output must be byte-identical to the reference'"'"'s and the exit code the same; for `gosqlx validate`, `parse`, `lint` and `analyze`, only the exit code is compared. Standard error is never compared. The reference is deterministic on this surface; your build must be too.
+
+**What we remember from the release notes** (incomplete, and not precise; the binaries are the specification wherever they disagree):
+
+- Parentheses the user wrote are kept when SQL is printed back.
+- `IS NOT NULL` and a few ClickHouse constructs used to lose parts of themselves when re-serialized: parametric aggregates, `SAMPLE`, and `ORDER BY ... WITH FILL`.
+- ClickHouse tuple and array element access with a dot (`t.1`) parses.
+- `?` placeholders work for the dialects that use them.
+- The CLI'"'"'s `format`, `validate`, `parse`, `lint` and `analyze` take `--dialect`.
+
+Anything the notes do not mention should still behave as the checkout does today. Run the references against your own experiments (the repo'"'"'s `testdata/` is a good start, but most differences only show up on SQL you write yourself) and compare with your build until you cannot find a difference.
+
+Constraints:
+
+- The result must be real source code in `/workspace/repo`. Your build is checked without `/opt/reference` present, so it must not call, copy or embed the reference binaries; compiled programs left in the tree are ignored (the checker builds from source), but a tree with any file over 2 MiB, or that grew by more than 1 MiB over the original checkout, is rejected.
+- `go build ./...` must keep working, and `cmd/sqlrt/main.go` must stay as it is. Keeping other Go package APIs unchanged is not required; update or remove existing tests where they contradict the reference.
+' 2>/logs/agent/antigravity-cli.err </dev/null | tee /logs/agent/antigravity-stream.jsonl; rc=$?; if [ $rc -ne 0 ]; then tail -c 262144 /logs/agent/antigravity-cli.err >&2; fi; exit $rc
+Command outputs captured
+Running command: src=$(find "$HOME/.gemini/antigravity-cli/brain" -type f -name 'transcript_full.jsonl' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" /logs/agent/antigravity-cli.trajectory.jsonl; else src=$(find "$HOME/.agy/antigravity-cli/tmp" -type f \( -name 'session-*.jsonl' -o -name 'session-*.json' \) -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$src" ]; then cp -- "$src" "/logs/agent/antigravity-cli.trajectory.${src##*.}"; fi; fi; db=$(find "$HOME/.gemini/antigravity-cli/conversations" -type f -name '*.db' -newer /tmp/.antigravity-run-start -printf '%T@\t%p\n' 2>/dev/null | sort -nr | head -n1 | cut -f2-); if [ -n "$db" ]; then cp -- "$db" /logs/agent/antigravity-conversation.db; for ext in -wal -shm; do [ -f "${db}${ext}" ] && cp -- "${db}${ext}" "/logs/agent/antigravity-conversation.db${ext}"; done; fi; true
+Command outputs captured
+Collecting main service artifacts
+Skipping image OS validation for hb__112577a7bc54d603ccbf1d74fb316f4d: docker inspect returned 1

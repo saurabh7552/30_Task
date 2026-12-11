@@ -1,0 +1,259 @@
+cmd/gosqlx/cmd/analyze.go:95:	opts := AnalyzerOptionsFromConfig(cfg, flagsChanged, AnalyzerFlags{
+cmd/gosqlx/cmd/analyze.go:163:	opts := AnalyzerOptionsFromConfig(cfg, flagsChanged, AnalyzerFlags{
+cmd/gosqlx/cmd/analyzer.go:228:type AnalyzerFlags struct {
+cmd/gosqlx/cmd/analyzer.go:237:// AnalyzerOptionsFromConfig creates CLIAnalyzerOptions from config and CLI flags
+cmd/gosqlx/cmd/analyzer.go:238:func AnalyzerOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags AnalyzerFlags) CLIAnalyzerOptions {
+cmd/gosqlx/cmd/parse.go:88:	opts := ParserOptionsFromConfig(cfg, flagsChanged, ParserFlags{
+cmd/gosqlx/cmd/parse.go:145:	opts := ParserOptionsFromConfig(cfg, flagsChanged, ParserFlags{
+cmd/gosqlx/cmd/parser_cmd.go:367:type ParserFlags struct {
+cmd/gosqlx/cmd/parser_cmd.go:375:// ParserOptionsFromConfig creates CLIParserOptions from config and CLI flags
+cmd/gosqlx/cmd/parser_cmd.go:376:func ParserOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags ParserFlags) CLIParserOptions {
+	Details map[string]interface{} `json:"details,omitempty" yaml:"details,omitempty"`
+}
+
+// displayAST displays AST structure
+func (p *Parser) displayAST(result *ParserResult) error {
+	// Use the new JSON output format for consistency
+	if strings.ToLower(p.Opts.Format) == "json" {
+		return p.displayASTJSON(result)
+	}
+
+	type ASTDisplay struct {
+		Type       string                 `json:"type" yaml:"type"`
+		Statements []StatementDisplay     `json:"statements" yaml:"statements"`
+		TokenCount int                    `json:"token_count" yaml:"token_count"`
+		Metadata   map[string]interface{} `json:"metadata" yaml:"metadata"`
+	}
+
+	var statements []StatementDisplay
+	for _, stmt := range result.AST.Statements {
+		statements = append(statements, convertStatement(stmt))
+	}
+
+	display := ASTDisplay{
+		Type:       "AST",
+		Statements: statements,
+		TokenCount: len(result.Tokens),
+		Metadata: map[string]interface{}{
+			"parser_version": "2.0.0-alpha",
+			"sql_compliance": "~80-85% SQL-99",
+			"features":       []string{"CTEs", "Window Functions", "JOINs", "Set Operations"},
+		},
+	}
+
+	switch strings.ToLower(p.Opts.Format) {
+	case "yaml":
+		encoder := yaml.NewEncoder(p.Out)
+		defer func() {
+			if err := encoder.Close(); err != nil {
+				fmt.Fprintf(p.Err, "Warning: failed to close YAML encoder: %v\n", err)
+			}
+		}()
+		return encoder.Encode(display)
+	default:
+		fmt.Fprintf(p.Out, "AST Structure:\n")
+		fmt.Fprintf(p.Out, "  Type: %s\n", display.Type)
+		fmt.Fprintf(p.Out, "  Statements: %d\n", len(display.Statements))
+		fmt.Fprintf(p.Out, "  Token Count: %d\n", display.TokenCount)
+		fmt.Fprintf(p.Out, "  SQL Compliance: %s\n", display.Metadata["sql_compliance"])
+		fmt.Fprintf(p.Out, "\nStatements:\n")
+		for i, stmt := range display.Statements {
+			fmt.Fprintf(p.Out, "  [%d] %s\n", i+1, stmt.Type)
+			if stmt.Details != nil {
+				for key, value := range stmt.Details {
+					fmt.Fprintf(p.Out, "      %s: %v\n", key, value)
+				}
+			}
+		}
+		return nil
+	}
+}
+
+// displayASTJSON displays AST in JSON format using the standardized output format
+func (p *Parser) displayASTJSON(result *ParserResult) error {
+	// Use the standardized JSON output format
+	jsonData, err := output.FormatParseJSON(result.AST, "input", false, nil, len(result.Tokens))
+	if err != nil {
+		return fmt.Errorf("failed to format JSON output: %w", err)
+	}
+
+	fmt.Fprint(p.Out, string(jsonData))
+	return nil
+}
+
+// displayTree displays AST in tree format
+func (p *Parser) displayTree(astObj *ast.AST) error {
+	fmt.Fprintf(p.Out, "🌳 AST Tree Structure:\n")
+	fmt.Fprintf(p.Out, "├── AST Root\n")
+
+	for i, stmt := range astObj.Statements {
+		isLast := i == len(astObj.Statements)-1
+		prefix := "├──"
+		childPrefix := "│   "
+		if isLast {
+			prefix = "└──"
+			childPrefix = "    "
+		}
+
+		stmtType := fmt.Sprintf("%T", stmt)
+		if strings.Contains(stmtType, ".") {
+			parts := strings.Split(stmtType, ".")
+			stmtType = parts[len(parts)-1]
+		}
+
+		fmt.Fprintf(p.Out, "%s %s\n", prefix, stmtType)
+
+		// Add basic tree structure for SELECT statements
+		if s, ok := stmt.(*ast.SelectStatement); ok {
+			if len(s.Columns) > 0 {
+				fmt.Fprintf(p.Out, "%s├── Columns (%d items)\n", childPrefix, len(s.Columns))
+			}
+			if len(s.From) > 0 {
+				fmt.Fprintf(p.Out, "%s├── From (%d tables)\n", childPrefix, len(s.From))
+			}
+			if s.Where != nil {
+				fmt.Fprintf(p.Out, "%s├── Where\n", childPrefix)
+			}
+			if len(s.GroupBy) > 0 {
+				fmt.Fprintf(p.Out, "%s├── GroupBy\n", childPrefix)
+			}
+			if len(s.OrderBy) > 0 {
+				fmt.Fprintf(p.Out, "%s├── OrderBy\n", childPrefix)
+			}
+			if s.Limit != nil {
+				fmt.Fprintf(p.Out, "%s└── Limit\n", childPrefix)
+			}
+		}
+	}
+
+	return nil
+}
+
+// convertStatement converts an AST statement to a display format
+func convertStatement(stmt ast.Statement) StatementDisplay {
+	display := StatementDisplay{
+		Type: fmt.Sprintf("%T", stmt),
+	}
+
+	// Simplify type name
+	if strings.Contains(display.Type, ".") {
+		parts := strings.Split(display.Type, ".")
+		display.Type = parts[len(parts)-1]
+	}
+
+	// Add basic details based on statement type
+	details := make(map[string]interface{})
+
+	switch s := stmt.(type) {
+	case *ast.SelectStatement:
+		details["columns"] = len(s.Columns)
+		if len(s.From) > 0 {
+			details["has_from"] = true
+			if issue.Description != "" {
+				fmt.Fprintf(a.Out, "     %s\n", issue.Description)
+			}
+			if issue.Impact != "" {
+				fmt.Fprintf(a.Out, "     Impact: %s\n", issue.Impact)
+			}
+			if issue.Suggestion != "" {
+				fmt.Fprintf(a.Out, "     → %s\n", issue.Suggestion)
+			}
+		}
+	} else {
+		fmt.Fprintf(a.Out, "   ✅ No performance issues detected\n")
+	}
+	fmt.Fprintf(a.Out, "\n")
+
+	// Complexity
+	fmt.Fprintf(a.Out, "📈 Complexity Metrics:\n")
+	fmt.Fprintf(a.Out, "   Overall: %s (Score: %.1f)\n", analysis.ComplexityMetrics.OverallComplexity, analysis.ComplexityMetrics.ComplexityScore)
+	fmt.Fprintf(a.Out, "   JOINs: %d, Nesting: %d, Functions: %d\n",
+		analysis.ComplexityMetrics.JoinComplexity, analysis.ComplexityMetrics.NestingDepth, analysis.ComplexityMetrics.FunctionCount)
+	fmt.Fprintf(a.Out, "\n")
+
+	// Recommendations
+	if len(analysis.Recommendations) > 0 {
+		fmt.Fprintf(a.Out, "💡 Recommendations:\n")
+		for _, rec := range analysis.Recommendations {
+			fmt.Fprintf(a.Out, "   • %s\n", rec)
+		}
+		fmt.Fprintf(a.Out, "\n")
+	}
+
+	fmt.Fprintf(a.Out, "Generated at: %s\n", analysis.Timestamp.Format("2006-01-02 15:04:05"))
+
+	return nil
+}
+
+// filterIssuesByCategory filters issues by category for display
+func filterIssuesByCategory(issues []AnalysisIssue, category IssueCategory) []AnalysisIssue {
+	var filtered []AnalysisIssue
+	for _, issue := range issues {
+		if issue.Category == category {
+			filtered = append(filtered, issue)
+		}
+	}
+	return filtered
+}
+
+// AnalyzerFlags represents CLI flags for analyzer command
+type AnalyzerFlags struct {
+	Security    bool
+	Performance bool
+	Complexity  bool
+	All         bool
+	Format      string
+	Verbose     bool
+}
+
+// AnalyzerOptionsFromConfig creates CLIAnalyzerOptions from config and CLI flags
+func AnalyzerOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags AnalyzerFlags) CLIAnalyzerOptions {
+	opts := CLIAnalyzerOptions{
+		Security:    cfg.Analyze.Security,
+		Performance: cfg.Analyze.Performance,
+		Complexity:  cfg.Analyze.Complexity,
+		All:         cfg.Analyze.All,
+		Format:      cfg.Output.Format,
+		Verbose:     cfg.Output.Verbose,
+	}
+
+	// Override with CLI flags if explicitly set
+	if flagsChanged["security"] {
+		opts.Security = flags.Security
+	}
+	if flagsChanged["performance"] {
+		opts.Performance = flags.Performance
+	}
+	if flagsChanged["complexity"] {
+		opts.Complexity = flags.Complexity
+	}
+	if flagsChanged["all"] {
+		opts.All = flags.All
+	}
+cmd/gosqlx/cmd/parse.go:171:func init() {
+cmd/gosqlx/cmd/parse.go-172-	rootCmd.AddCommand(parseCmd)
+cmd/gosqlx/cmd/parse.go-173-
+cmd/gosqlx/cmd/parse.go-174-	parseCmd.Flags().BoolVar(&parseShowAST, "ast", false, "show detailed AST structure")
+cmd/gosqlx/cmd/parse.go-175-	parseCmd.Flags().BoolVar(&parseShowTokens, "tokens", false, "show tokenization output")
+cmd/gosqlx/cmd/parse.go-176-	parseCmd.Flags().BoolVar(&parseTreeView, "tree", false, "show tree visualization")
+cmd/gosqlx/cmd/parse.go-177-}
+--
+cmd/gosqlx/cmd/analyze.go:200:func init() {
+cmd/gosqlx/cmd/analyze.go-201-	rootCmd.AddCommand(analyzeCmd)
+cmd/gosqlx/cmd/analyze.go-202-
+cmd/gosqlx/cmd/analyze.go-203-	analyzeCmd.Flags().BoolVar(&analyzeSecurity, "security", false, "focus on security vulnerability analysis (config: analyze.security)")
+cmd/gosqlx/cmd/analyze.go-204-	analyzeCmd.Flags().BoolVar(&analyzePerformance, "performance", false, "focus on performance optimization analysis (config: analyze.performance)")
+cmd/gosqlx/cmd/analyze.go-205-	analyzeCmd.Flags().BoolVar(&analyzeComplexity, "complexity", false, "focus on complexity metrics (config: analyze.complexity)")
+cmd/gosqlx/cmd/analyze.go-206-	analyzeCmd.Flags().BoolVar(&analyzeAll, "all", false, "comprehensive analysis (config: analyze.all)")
+cmd/gosqlx/cmd/analyze.go-207-}
+--
+cmd/gosqlx/cmd/lint.go:419:func init() {
+cmd/gosqlx/cmd/lint.go-420-	rootCmd.AddCommand(lintCmd)
+cmd/gosqlx/cmd/lint.go-421-
+cmd/gosqlx/cmd/lint.go-422-	lintCmd.Flags().BoolVarP(&lintRecursive, "recursive", "r", false, "recursively process directories")
+cmd/gosqlx/cmd/lint.go-423-	lintCmd.Flags().StringVarP(&lintPattern, "pattern", "p", "*.sql", "file pattern for recursive processing")
+cmd/gosqlx/cmd/lint.go-424-	lintCmd.Flags().BoolVar(&lintAutoFix, "auto-fix", false, "automatically fix violations where possible")
+cmd/gosqlx/cmd/lint.go-425-	lintCmd.Flags().IntVar(&lintMaxLength, "max-length", 100, "maximum line length (L005 rule)")
+cmd/gosqlx/cmd/lint.go-426-	lintCmd.Flags().BoolVar(&lintFailOnWarn, "fail-on-warn", false, "exit with error code on warnings")
+cmd/gosqlx/cmd/lint.go-427-	lintCmd.Flags().BoolVar(&lintSecurity, "security", false, "run security scanner (LIKE injection, tautology, UNION injection)")
+cmd/gosqlx/cmd/lint.go-428-}

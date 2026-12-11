@@ -1,0 +1,562 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package cmd
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
+)
+
+// CLIFormatterOptions contains configuration for the SQL formatter CLI
+type CLIFormatterOptions struct {
+	InPlace    bool
+	IndentSize int
+	Uppercase  bool
+	Compact    bool
+	Check      bool
+	MaxLine    int
+	Verbose    bool
+	Output     string // Output file path
+}
+
+// Formatter provides SQL formatting functionality with injectable output
+type Formatter struct {
+	Out  io.Writer
+	Err  io.Writer
+	Opts CLIFormatterOptions
+}
+
+// FormatterResult contains the results of a formatting run
+type FormatterResult struct {
+	TotalFiles       int
+	FormattedFiles   int
+	AlreadyFormatted int
+	FailedFiles      int
+	NeedsFormatting  []string
+	Duration         time.Duration
+}
+
+// FileFormatterResult contains the result for a single file
+type FileFormatterResult struct {
+	Path      string
+	Formatted string
+	Changed   bool
+	Error     error
+}
+
+// NewFormatter creates a new Formatter with the given options
+func NewFormatter(out, err io.Writer, opts CLIFormatterOptions) *Formatter {
+	return &Formatter{
+		Out:  out,
+		Err:  err,
+		Opts: opts,
+	}
+}
+
+// Format formats the given SQL files or patterns
+func (f *Formatter) Format(args []string) (*FormatterResult, error) {
+	startTime := time.Now()
+
+	// Expand file arguments
+	files, err := expandFileArgs(args)
+	if err != nil {
+		return nil, fmt.Errorf("failed to expand file arguments: %w", err)
+	}
+
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no SQL files found matching the specified patterns")
+	}
+
+	result := &FormatterResult{
+		NeedsFormatting: make([]string, 0),
+	}
+
+	// Format each file
+	for _, file := range files {
+		fileResult := f.formatFile(file)
+		result.TotalFiles++
+
+		if fileResult.Error != nil {
+			fmt.Fprintf(f.Err, "❌ %s: %v\n", file, fileResult.Error)
+			result.FailedFiles++
+			continue
+		}
+
+		if f.Opts.Check {
+			if fileResult.Changed {
+				result.NeedsFormatting = append(result.NeedsFormatting, file)
+			}
+			continue
+		}
+
+		if f.Opts.InPlace {
+			if fileResult.Changed {
+				// G306: Use 0600 for better security (owner read/write only)
+				err = os.WriteFile(file, []byte(fileResult.Formatted), 0600)
+				if err != nil {
+					fmt.Fprintf(f.Err, "❌ Failed to write %s: %v\n", file, err)
+					result.FailedFiles++
+					continue
+				}
+				if f.Opts.Verbose {
+					fmt.Fprintf(f.Out, "✅ Formatted: %s\n", file)
+				}
+				result.FormattedFiles++
+			} else {
+				if f.Opts.Verbose {
+					fmt.Fprintf(f.Out, "✓ Already formatted: %s\n", file)
+				}
+				result.AlreadyFormatted++
+			}
+		} else if f.Opts.Output != "" {
+			// G306: Use 0600 for better security (owner read/write only)
+			err = os.WriteFile(f.Opts.Output, []byte(fileResult.Formatted), 0600)
+			if err != nil {
+				fmt.Fprintf(f.Err, "❌ Failed to write output file: %v\n", err)
+				result.FailedFiles++
+				continue
+			}
+			result.FormattedFiles++
+		} else {
+			output := fileResult.Formatted
+			if !strings.HasSuffix(output, "\n") {
+				output += "\n"
+			}
+			fmt.Fprint(f.Out, output)
+			result.FormattedFiles++
+		}
+	}
+
+	result.Duration = time.Since(startTime)
+
+	// Handle check mode results
+	if f.Opts.Check {
+		if len(result.NeedsFormatting) > 0 {
+			fmt.Fprintf(f.Err, "The following files need formatting:\n")
+			for _, file := range result.NeedsFormatting {
+				fmt.Fprintf(f.Err, "  %s\n", file)
+			}
+			return result, fmt.Errorf("%d files need formatting", len(result.NeedsFormatting))
+		}
+		fmt.Fprintf(f.Out, "All %d files are properly formatted (%v)\n", result.TotalFiles, result.Duration)
+	}
+
+	return result, nil
+}
+
+// formatFile formats a single SQL file
+func (f *Formatter) formatFile(filename string) FileFormatterResult {
+	result := FileFormatterResult{
+		Path: filename,
+	}
+
+	// Use security validation first
+	if err := ValidateFileAccess(filename); err != nil {
+		result.Error = fmt.Errorf("file access validation failed: %w", err)
+		return result
+	}
+
+	// G304: Path is validated by ValidateFileAccess above
+	data, err := os.ReadFile(filename) // #nosec G304
+===PARSERCMD===
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
+)
+
+// CLIParserOptions contains configuration for the SQL parser CLI
+type CLIParserOptions struct {
+	ShowAST    bool
+	ShowTokens bool
+	TreeView   bool
+	Format     string
+	Verbose    bool
+}
+
+// Parser provides SQL parsing functionality with injectable output
+type Parser struct {
+	Out  io.Writer
+	Err  io.Writer
+	Opts CLIParserOptions
+}
+
+// ParserResult contains the result of parsing
+type ParserResult struct {
+	Tokens []models.TokenWithSpan
+	AST    *ast.AST
+	Error  error
+}
+
+// NewParser creates a new Parser with the given options
+func NewParser(out, err io.Writer, opts CLIParserOptions) *Parser {
+	return &Parser{
+		Out:  out,
+		Err:  err,
+		Opts: opts,
+	}
+}
+
+// Parse parses the given SQL input (file or direct SQL)
+func (p *Parser) Parse(input string) (*ParserResult, error) {
+	result := &ParserResult{}
+
+	// Use robust input detection with security checks
+	inputResult, err := DetectAndReadInput(input)
+	if err != nil {
+		result.Error = fmt.Errorf("input processing failed: %w", err)
+		return result, result.Error
+	}
+
+	// Use pooled tokenizer
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+
+	// Tokenize
+	tokens, err := tkz.Tokenize(inputResult.Content)
+	if err != nil {
+		result.Error = fmt.Errorf("tokenization failed: %w", err)
+		return result, result.Error
+	}
+
+	result.Tokens = tokens
+
+	// If only tokens requested, return early
+	if p.Opts.ShowTokens {
+		return result, nil
+	}
+
+	// Parse to AST with proper error handling for memory management
+	pr := parser.NewParser()
+	defer pr.Release()
+	astObj, err := pr.ParseFromModelTokens(result.Tokens)
+	if err != nil {
+		// Parser failed, no AST to release
+		result.Error = fmt.Errorf("parsing failed: %w", err)
+		return result, result.Error
+	}
+
+	result.AST = astObj
+	return result, nil
+}
+
+// Display displays the parsing result based on configuration
+func (p *Parser) Display(result *ParserResult) error {
+	if p.Opts.ShowTokens {
+		return p.displayTokens(result.Tokens)
+	}
+
+	if p.Opts.TreeView {
+		return p.displayTree(result.AST)
+	}
+
+	return p.displayAST(result)
+}
+
+// displayTokens displays token information
+func (p *Parser) displayTokens(tokens []models.TokenWithSpan) error {
+	type TokenDisplay struct {
+		Type     string `json:"type" yaml:"type"`
+		Value    string `json:"value" yaml:"value"`
+		Line     int    `json:"line" yaml:"line"`
+		Column   int    `json:"column" yaml:"column"`
+		Position int    `json:"position" yaml:"position"`
+	}
+
+	var tokenList []TokenDisplay
+	for _, token := range tokens {
+		tokenList = append(tokenList, TokenDisplay{
+			Type:     token.Token.Type.String(),
+			Value:    token.Token.Value,
+			Line:     token.Start.Line,
+			Column:   token.Start.Column,
+			Position: token.Start.Line*1000 + token.Start.Column,
+		})
+	}
+
+	switch strings.ToLower(p.Opts.Format) {
+	case "json":
+		encoder := json.NewEncoder(p.Out)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(map[string]interface{}{
+			"tokens": tokenList,
+			"count":  len(tokenList),
+		})
+	case "yaml":
+		encoder := yaml.NewEncoder(p.Out)
+		defer func() {
+			if err := encoder.Close(); err != nil {
+				fmt.Fprintf(p.Err, "Warning: failed to close YAML encoder: %v\n", err)
+			}
+		}()
+		return encoder.Encode(map[string]interface{}{
+			"tokens": tokenList,
+			"count":  len(tokenList),
+		})
+	default:
+		fmt.Fprintf(p.Out, "Tokens (%d total):\n", len(tokenList))
+		fmt.Fprintf(p.Out, "%-20s %-15s %8s %8s %8s\n", "Type", "Value", "Line", "Column", "Pos")
+		fmt.Fprintf(p.Out, "%s\n", strings.Repeat("-", 70))
+		for _, token := range tokenList {
+			value := token.Value
+			if len(value) > 15 {
+				value = value[:12] + "..."
+			}
+			fmt.Fprintf(p.Out, "%-20s %-15s %8d %8d %8d\n",
+				token.Type, value, token.Line, token.Column, token.Position)
+		}
+		return nil
+	}
+}
+
+// StatementDisplay represents a simplified statement for display
+type StatementDisplay struct {
+	Type    string                 `json:"type" yaml:"type"`
+	Details map[string]interface{} `json:"details,omitempty" yaml:"details,omitempty"`
+}
+
+// displayAST displays AST structure
+func (p *Parser) displayAST(result *ParserResult) error {
+	// Use the new JSON output format for consistency
+	if strings.ToLower(p.Opts.Format) == "json" {
+		return p.displayASTJSON(result)
+	}
+
+	type ASTDisplay struct {
+		Type       string                 `json:"type" yaml:"type"`
+		Statements []StatementDisplay     `json:"statements" yaml:"statements"`
+		TokenCount int                    `json:"token_count" yaml:"token_count"`
+		Metadata   map[string]interface{} `json:"metadata" yaml:"metadata"`
+	}
+
+	var statements []StatementDisplay
+	for _, stmt := range result.AST.Statements {
+		statements = append(statements, convertStatement(stmt))
+	}
+===ANALYZER===
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
+)
+
+// CLIAnalyzerOptions contains configuration for the SQL analyzer CLI
+type CLIAnalyzerOptions struct {
+	Security    bool
+	Performance bool
+	Complexity  bool
+	All         bool
+	Format      string // Output format: json, yaml, table
+	Verbose     bool
+}
+
+// Analyzer provides SQL analysis functionality with injectable output
+type Analyzer struct {
+	Out  io.Writer
+	Err  io.Writer
+	Opts CLIAnalyzerOptions
+}
+
+// AnalyzerResult contains the result of analysis
+type AnalyzerResult struct {
+	Report *AnalysisReport
+	Error  error
+}
+
+// NewAnalyzer creates a new Analyzer with the given options
+func NewAnalyzer(out, err io.Writer, opts CLIAnalyzerOptions) *Analyzer {
+	return &Analyzer{
+		Out:  out,
+		Err:  err,
+		Opts: opts,
+	}
+}
+
+// Analyze analyzes the given SQL input (file or direct SQL)
+func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
+	result := &AnalyzerResult{}
+
+	// Use robust input detection with security checks
+	inputResult, err := DetectAndReadInput(input)
+	if err != nil {
+		result.Error = fmt.Errorf("input processing failed: %w", err)
+		return result, result.Error
+	}
+
+	// Use pooled tokenizer
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+
+	// Tokenize
+	tokens, err := tkz.Tokenize(inputResult.Content)
+	if err != nil {
+		result.Error = fmt.Errorf("tokenization failed: %w", err)
+		return result, result.Error
+	}
+
+	// Convert TokenWithSpan to Token using centralized converter
+
+	// Parse with proper error handling for memory management
+	p := parser.NewParser()
+	astObj, err := p.ParseFromModelTokens(tokens)
+	if err != nil {
+		// Parser failed, no AST to release
+		result.Error = fmt.Errorf("parsing failed: %w", err)
+		return result, result.Error
+	}
+
+	// CRITICAL: Always release AST, even on analysis errors
+	defer func() {
+		ast.ReleaseAST(astObj)
+	}()
+
+	// Use AST-based analyzer for deep analysis
+	analyzer := NewSQLAnalyzer()
+	report, err := analyzer.Analyze(astObj, string(inputResult.Content))
+	if err != nil {
+		// AST will be released by defer above
+		result.Error = fmt.Errorf("analysis failed: %w", err)
+		return result, result.Error
+	}
+
+	result.Report = report
+	return result, nil
+}
+
+// DisplayReport displays the analysis report in the configured format
+func (a *Analyzer) DisplayReport(report *AnalysisReport) error {
+	switch strings.ToLower(a.Opts.Format) {
+	case "json":
+		encoder := json.NewEncoder(a.Out)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(report)
+	case "yaml":
+		encoder := yaml.NewEncoder(a.Out)
+		defer func() {
+			if err := encoder.Close(); err != nil {
+				fmt.Fprintf(a.Err, "Warning: failed to close YAML encoder: %v\n", err)
+			}
+		}()
+		return encoder.Encode(report)
+	default:
+		// Table format
+		return a.displayTableFormat(report)
+	}
+}
+
+// displayTableFormat displays the analysis report in table format
+func (a *Analyzer) displayTableFormat(analysis *AnalysisReport) error {
+	fmt.Fprintf(a.Out, "🔍 SQL Analysis Report\n")
+	fmt.Fprintf(a.Out, "═══════════════════════\n\n")
+
+	// Summary
+	fmt.Fprintf(a.Out, "📊 Summary:\n")
+	fmt.Fprintf(a.Out, "   Overall Score: %d/100 (Grade: %s)\n", analysis.OverallScore, analysis.Grade)
+	fmt.Fprintf(a.Out, "   Issues: %d (Critical: %d, High: %d, Medium: %d, Low: %d)\n",
+		analysis.TotalIssues, analysis.CriticalIssues, analysis.HighIssues, analysis.MediumIssues, analysis.LowIssues)
+	fmt.Fprintf(a.Out, "   Query Size: %d characters, %d statements, %d lines\n",
+		analysis.Query.Size, analysis.Query.StatementCount, analysis.Query.Lines)
+	if len(analysis.Query.Features) > 0 {
+		fmt.Fprintf(a.Out, "   Features: %s\n", strings.Join(analysis.Query.Features, ", "))
+	}
+	fmt.Fprintf(a.Out, "\n")
+
+	// Security
+	securityIssues := filterIssuesByCategory(analysis.Issues, IssueCategorySecurity)
+	fmt.Fprintf(a.Out, "🔒 Security Analysis:\n")
+	fmt.Fprintf(a.Out, "   Score: %d/100\n", analysis.SecurityScore)
+	if len(securityIssues) > 0 {
+		fmt.Fprintf(a.Out, "   Issues found:\n")
+		for _, issue := range securityIssues {
+			fmt.Fprintf(a.Out, "   • [%s] %s\n", strings.ToUpper(string(issue.Severity)), issue.Title)
+			if issue.Description != "" {
+				fmt.Fprintf(a.Out, "     %s\n", issue.Description)
+			}
+			if issue.Suggestion != "" {
+				fmt.Fprintf(a.Out, "     → %s\n", issue.Suggestion)
+			}
+		}
+	} else {
+		fmt.Fprintf(a.Out, "   ✅ No security issues detected\n")
+	}
+	fmt.Fprintf(a.Out, "\n")
+
+	// Performance
+	performanceIssues := filterIssuesByCategory(analysis.Issues, IssueCategoryPerformance)
+	fmt.Fprintf(a.Out, "⚡ Performance Analysis:\n")
+	fmt.Fprintf(a.Out, "   Score: %d/100\n", analysis.PerformanceScore)
+	if len(performanceIssues) > 0 {
+		fmt.Fprintf(a.Out, "   Issues found:\n")
+		for _, issue := range performanceIssues {
+			fmt.Fprintf(a.Out, "   • [%s] %s\n", strings.ToUpper(string(issue.Severity)), issue.Title)
+			if issue.Description != "" {

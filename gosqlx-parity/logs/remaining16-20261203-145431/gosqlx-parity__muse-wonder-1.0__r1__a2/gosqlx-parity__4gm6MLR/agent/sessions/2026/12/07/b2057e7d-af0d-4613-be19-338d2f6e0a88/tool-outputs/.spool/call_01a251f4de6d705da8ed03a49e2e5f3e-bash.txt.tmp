@@ -1,0 +1,121 @@
+842:type functionCollector struct {
+843-	functions map[string]bool
+844-}
+845-
+846-func (fc *functionCollector) collectFromNode(node ast.Node) {
+847-	if node == nil {
+848-		return
+849-	}
+850-
+851-	switch n := node.(type) {
+852-	case *ast.SelectStatement:
+853-		for _, col := range n.Columns {
+854-			fc.collectFromExpression(col)
+855-		}
+856-		if n.Where != nil {
+857-			fc.collectFromExpression(n.Where)
+858-		}
+859-		for _, gb := range n.GroupBy {
+860-			fc.collectFromExpression(gb)
+861-		}
+862-		if n.Having != nil {
+863-			fc.collectFromExpression(n.Having)
+864-		}
+865-		for _, ob := range n.OrderBy {
+866-			if ob.Expression != nil {
+867-				fc.collectFromExpression(ob.Expression)
+868-			}
+869-		}
+870-		if n.With != nil {
+871-			fc.collectFromNode(n.With)
+872-		}
+873-	case *ast.InsertStatement:
+874-		for _, row := range n.Values {
+875-			for _, val := range row {
+876-				fc.collectFromExpression(val)
+877-			}
+878-		}
+879-		if n.Query != nil {
+880-			fc.collectFromNode(n.Query)
+881-		}
+882-		if n.With != nil {
+883-			fc.collectFromNode(n.With)
+884-		}
+885-	case *ast.UpdateStatement:
+886-		for _, assignment := range n.Assignments {
+887-			assignment := assignment // G601: Create local copy to avoid memory aliasing
+888-			fc.collectFromNode(&assignment)
+889-		}
+890-		if n.Where != nil {
+891-			fc.collectFromExpression(n.Where)
+892-		}
+893-		if n.With != nil {
+894-			fc.collectFromNode(n.With)
+895-		}
+896-	case *ast.DeleteStatement:
+897-		if n.Where != nil {
+898-			fc.collectFromExpression(n.Where)
+899-		}
+900-		if n.With != nil {
+901-			fc.collectFromNode(n.With)
+902-		}
+903-	case *ast.UpdateExpression:
+904-		fc.collectFromExpression(n.Value)
+905-	case *ast.WithClause:
+906-		for _, cte := range n.CTEs {
+907-			fc.collectFromNode(cte)
+908-		}
+909-	case *ast.CommonTableExpr:
+910-		fc.collectFromNode(n.Statement)
+911-	case *ast.SetOperation:
+912-		fc.collectFromNode(n.Left)
+913-		fc.collectFromNode(n.Right)
+914-	}
+915-
+916-	// Recursively collect from children
+917-	for _, child := range node.Children() {
+918-		fc.collectFromNode(child)
+919-	}
+920-}
+921-
+922-func (fc *functionCollector) collectFromExpression(expr ast.Expression) {
+923-	if expr == nil {
+924-		return
+925-	}
+926-
+927-	switch e := expr.(type) {
+928-	case *ast.FunctionCall:
+929-		if e.Name != "" {
+930-			fc.functions[e.Name] = true
+931-		}
+932-		for _, arg := range e.Arguments {
+933-			fc.collectFromExpression(arg)
+934-		}
+935-		if e.Filter != nil {
+936-			fc.collectFromExpression(e.Filter)
+937-		}
+938-	case *ast.BinaryExpression:
+939-		fc.collectFromExpression(e.Left)
+940-		fc.collectFromExpression(e.Right)
+941-	case *ast.UnaryExpression:
+942-		fc.collectFromExpression(e.Expr)
+943-	case *ast.InExpression:
+944-		fc.collectFromExpression(e.Expr)
+945-		for _, item := range e.List {
+946-			fc.collectFromExpression(item)
+947-		}
+948-	case *ast.BetweenExpression:
+949-		fc.collectFromExpression(e.Expr)
+950-		fc.collectFromExpression(e.Lower)
+951-		fc.collectFromExpression(e.Upper)
+952-	case *ast.CaseExpression:
+953-		if e.Value != nil {
+954-			fc.collectFromExpression(e.Value)
+955-		}
+956-		for _, when := range e.WhenClauses {
+957-			fc.collectFromExpression(when.Condition)
+958-			fc.collectFromExpression(when.Result)
+959-		}
+960-		if e.ElseClause != nil {
+961-			fc.collectFromExpression(e.ElseClause)
+962-		}

@@ -1,0 +1,1 @@
+SELECT CASE WHEN (x > 0) THEN (x * 2) ELSE (0 - x) END AS y FROM t

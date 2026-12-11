@@ -1,0 +1,224 @@
+			if fileResult.Error != nil {
+				continue
+			}
+			content, readErr := os.ReadFile(fileResult.Filename)
+			if readErr != nil {
+				continue
+			}
+			securityFindingCount += runSecurityScan(string(content), fileResult.Filename, outWriter)
+		}
+	}
+
+	// Return error if there were violations or file errors
+	errorCount := 0
+	warningCount := 0
+	infoCount := 0
+	fileErrorCount := 0
+	for _, fileResult := range result.Files {
+		if fileResult.Error != nil {
+			fileErrorCount++
+		}
+		for _, violation := range fileResult.Violations {
+			switch violation.Severity {
+			case linter.SeverityError:
+				errorCount++
+			case linter.SeverityWarning:
+				warningCount++
+			case linter.SeverityInfo:
+				infoCount++
+			}
+		}
+	}
+
+	if fileErrorCount > 0 {
+		return fmt.Errorf("linting failed: %d file(s) had errors", fileErrorCount)
+	}
+
+	totalViolations := errorCount + warningCount + infoCount
+	if totalViolations > 0 {
+		return fmt.Errorf("found %d violation(s): %d error(s), %d warning(s), %d info(s)",
+			totalViolations, errorCount, warningCount, infoCount)
+	}
+
+	if securityFindingCount > 0 {
+		return fmt.Errorf("%d security finding(s) detected", securityFindingCount)
+	}
+
+	return nil
+}
+
+// lintFromStdin handles linting from stdin input
+func lintFromStdin(cmd *cobra.Command) error {
+	// Read from stdin
+	content, err := ReadFromStdin()
+	if err != nil {
+		return fmt.Errorf("failed to read from stdin: %w", err)
+	}
+
+	// Validate stdin content
+	if err := ValidateStdinInput(content); err != nil {
+		return fmt.Errorf("stdin validation failed: %w", err)
+	}
+
+	// Create linter
+	l := createLinter()
+
+	// Lint the content
+	result := l.LintString(string(content), "stdin")
+
+	// Use a buffer to capture output when writing to file
+	var outputBuf bytes.Buffer
+	outWriter := io.Writer(cmd.OutOrStdout())
+	if outputFile != "" {
+		outWriter = &outputBuf
+	}
+
+	// Display results
+	fmt.Fprintf(outWriter, "Linting stdin input:\n\n")
+
+	if len(result.Violations) == 0 {
+		fmt.Fprintln(outWriter, "No violations found.")
+		// Write to file if specified
+		if outputFile != "" {
+			return WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout())
+		}
+		return nil
+	}
+
+	fmt.Fprintf(outWriter, "Found %d violation(s):\n\n", len(result.Violations))
+	for i, violation := range result.Violations {
+		fmt.Fprintf(outWriter, "%d. %s\n", i+1, linter.FormatViolation(violation))
+	}
+
+	// Apply auto-fix if requested
+	if lintAutoFix {
+		fmt.Fprintln(outWriter, "\nAuto-fixed output:")
+		fixed := string(content)
+		for _, rule := range l.Rules() {
+			if rule.CanAutoFix() {
+				fixedContent, err := rule.Fix(fixed, result.Violations)
+				if err == nil && fixedContent != fixed {
+					fixed = fixedContent
+				}
+			}
+		}
+		fmt.Fprintln(outWriter, fixed)
+	}
+
+	// Write to file if specified
+	if outputFile != "" {
+		if err := WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout()); err != nil {
+			return err
+		}
+	}
+
+	// Exit with error code if there were violations
+	errorCount := 0
+	warningCount := 0
+	for _, violation := range result.Violations {
+		switch violation.Severity {
+		case linter.SeverityError:
+			errorCount++
+		case linter.SeverityWarning:
+			warningCount++
+		}
+	}
+
+	if errorCount > 0 || (lintFailOnWarn && warningCount > 0) {
+		return fmt.Errorf("%d error(s) and %d warning(s) found", errorCount, warningCount)
+	}
+
+	return nil
+}
+
+// lintInlineSQL lints inline SQL passed as a command argument
+func lintInlineSQL(cmd *cobra.Command, sql string) error {
+	l := createLinter()
+	result := l.LintString(sql, "inline")
+
+	var outputBuf bytes.Buffer
+	outWriter := io.Writer(cmd.OutOrStdout())
+	if outputFile != "" {
+		outWriter = &outputBuf
+	}
+
+	if len(result.Violations) == 0 {
+		fmt.Fprintln(outWriter, "No violations found.")
+		if outputFile != "" {
+			return WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout())
+		}
+		return nil
+	}
+
+	fmt.Fprintf(outWriter, "Found %d violation(s):\n\n", len(result.Violations))
+	for i, violation := range result.Violations {
+		fmt.Fprintf(outWriter, "%d. %s\n", i+1, linter.FormatViolation(violation))
+	}
+
+	if outputFile != "" {
+		if err := WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout()); err != nil {
+			return err
+		}
+	}
+
+	errorCount := 0
+	warningCount := 0
+	for _, violation := range result.Violations {
+		switch violation.Severity {
+		case linter.SeverityError:
+			errorCount++
+		case linter.SeverityWarning:
+			warningCount++
+		}
+	}
+
+	if errorCount > 0 || (lintFailOnWarn && warningCount > 0) {
+		return fmt.Errorf("%d error(s) and %d warning(s) found", errorCount, warningCount)
+	}
+
+	return nil
+}
+
+// runSecurityScan runs the security scanner on the given SQL and prints findings.
+// Returns the number of security findings.
+func runSecurityScan(sql string, filename string, outWriter io.Writer) int {
+	tree, err := gosqlx.Parse(sql)
+	if err != nil {
+		fmt.Fprintf(outWriter, "  [WARN] %s: could not parse for security scan: %v\n", filename, err)
+		return 0
+	}
+	scanner := sqlsecurity.NewScanner()
+	result := scanner.Scan(tree)
+	for _, f := range result.Findings {
+		fmt.Fprintf(outWriter, "  [%s] %s:%d:%d - %s (%s)\n",
+			f.Severity, filename, f.Line, f.Column, f.Description, f.Pattern)
+	}
+	return result.TotalCount
+}
+
+// createLinter creates a new linter instance with configured rules
+func createLinter() *linter.Linter {
+	return linter.New(
+		// Whitespace rules (L001, L002, L003, L004, L005, L010)
+		whitespace.NewTrailingWhitespaceRule(),     // L001
+		whitespace.NewMixedIndentationRule(),       // L002
+		whitespace.NewConsecutiveBlankLinesRule(1), // L003
+		whitespace.NewIndentationDepthRule(4, 4),   // L004
+		whitespace.NewLongLinesRule(lintMaxLength), // L005
+		whitespace.NewRedundantWhitespaceRule(),    // L010
+
+		// Style rules (L006, L008, L009)
+		style.NewColumnAlignmentRule(),                   // L006
+		style.NewCommaPlacementRule(style.CommaTrailing), // L008
+		style.NewAliasingConsistencyRule(true),           // L009
+
+		// Keyword rules (L007)
+		keywords.NewKeywordCaseRule(keywords.CaseUpper), // L007
+	)
+}
+
+func init() {
+	rootCmd.AddCommand(lintCmd)
+grep: Unmatched ( or \(
+193:	tkz := tokenizer.GetTokenizer()
+201:		p := parser.NewParser()

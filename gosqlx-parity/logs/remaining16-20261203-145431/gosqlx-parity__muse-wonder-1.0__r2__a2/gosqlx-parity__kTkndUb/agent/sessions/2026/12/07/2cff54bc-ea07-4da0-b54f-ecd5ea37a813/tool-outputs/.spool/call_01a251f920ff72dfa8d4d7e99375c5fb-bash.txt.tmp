@@ -1,0 +1,61 @@
+		Issues:            a.Issues,
+		ComplexityMetrics: a.ComplexityMetrics,
+		SecurityScore:     securityScore,
+		PerformanceScore:  a.PerformanceScore,
+		OverallScore:      overallScore,
+		Grade:             CalculateGrade(overallScore),
+		TotalIssues:       len(a.Issues),
+		CriticalIssues:    critical,
+		HighIssues:        high,
+		MediumIssues:      medium,
+		LowIssues:         low,
+		Recommendations:   recommendations,
+	}, nil
+}
+
+// Visit implements ast.Visitor interface for AST traversal
+func (a *SQLAnalyzer) Visit(node ast.Node) (ast.Visitor, error) {
+	if node == nil {
+		// End of traversal for this branch
+		a.currentDepth--
+		return nil, nil
+	}
+
+	// Track nesting depth
+	a.currentDepth++
+	if a.currentDepth > a.maxDepth {
+		a.maxDepth = a.currentDepth
+	}
+
+	// Analyze specific node types
+	switch n := node.(type) {
+	case *ast.SelectStatement:
+		a.analyzeSelectStatement(n)
+	case *ast.InsertStatement:
+		a.analyzeInsertStatement(n)
+	case *ast.UpdateStatement:
+		a.analyzeUpdateStatement(n)
+	case *ast.DeleteStatement:
+		a.analyzeDeleteStatement(n)
+	case *ast.JoinClause:
+		a.analyzeJoinClause(n)
+	case *ast.BinaryExpression:
+		a.analyzeBinaryExpression(n)
+	case *ast.FunctionCall:
+		a.analyzeFunctionCall(n)
+	case *ast.Identifier:
+		a.analyzeIdentifier(n)
+	case *ast.LiteralValue:
+		a.analyzeLiteralValue(n)
+	}
+
+	// Continue traversal
+	return a, nil
+}
+
+// analyzeSelectStatement analyzes SELECT statements for issues
+func (a *SQLAnalyzer) analyzeSelectStatement(stmt *ast.SelectStatement) {
+	// Check for SELECT *
+	for _, col := range stmt.Columns {
+		if id, ok := col.(*ast.Identifier); ok && id.Name == "*" {
+			a.hasSelectStar = true

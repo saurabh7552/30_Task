@@ -1,0 +1,138 @@
+exit=0 :: SELECT a FROM t ORDER BY a WITH FILL STEP 1 FROM 0 TO 10
+OUT:SELECT a FROM t ORDER BY a WITH FILL FROM 0 TO 10 STEP 1$
+
+exit=0 :: SELECT a FROM t ORDER BY a WITH FILL TO 10 STEP 1 FROM 0
+OUT:SELECT a FROM t ORDER BY a WITH FILL FROM 0 TO 10 STEP 1$
+
+exit=0 :: SELECT a FROM t ORDER BY a WITH FILL STEP INTERVAL 1 DAY
+OUT:SELECT a FROM t ORDER BY a WITH FILL STEP INTERVAL '1 DAY'$
+
+exit=0 :: SELECT a FROM t ORDER BY a WITH FILL FROM toDate('2020-01-01') TO toDate('2020-01-10') STEP 1
+OUT:SELECT a FROM t ORDER BY a WITH FILL FROM toDate('2020-01-01') TO toDate('2020-01-10') STEP 1$
+
+exit=0 :: SELECT quantile(0.5, 0.9)(x, y) FROM t
+OUT:SELECT quantile(0.5, 0.9)(x, y) FROM t$
+
+exit=1 :: SELECT topK(3)(DISTINCT name) FROM t
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 16: unexpected token: DISTINCT ('DISTINCT')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://gith
+exit=0 :: SELECT quantile(0.9)(x) FILTER (WHERE a > 1) FROM t
+OUT:SELECT quantile(0.9)(x) FILTER (WHERE a > 1) FROM t$
+
+exit=1 :: SELECT * FROM t WHERE data ?| ARRAY['a']
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 28: expected statement, got PLACEHOLDER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0
+exit=1 :: SELECT * FROM t WHERE a = ? AND b = :name
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 37: unexpected token: COLON (':')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/aji
+exit=1 :: SELECT * FROM t WHERE data ? 'a'
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 28: expected statement, got PLACEHOLDER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0
+exit=1 :: SELECT * FROM t WHERE data ? 'a'
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 28: expected statement, got PLACEHOLDER
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0
+exit=1 :: SELECT * FROM t WHERE a <=> ?
+OUT:
+ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: GT ('>')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpr
+exit=0 :: SELECT * FROM `t` WHERE `a` = ?
+OUT:SELECT * FROM t WHERE a = ?$
+
+--- pg vs generic format differences via sqlrt (no dialect on format) ---
+SELECT data ->> 'a'$
+FROM t$
+
+--- tables with parens ---
+users
+
+--- functions params ---
+count
+quantile
+
+count
+quantile
+
+--- ilike not ---
+exit=1 :: SELECT * FROM t WHERE a NOT ILIKE '%x%' AND b NOT SIMILAR TO 'a'
+OUT:
+ERR:gosqlx: syntax error: Error E2002 at line 1, column 47: expected statement, got NOT
+
+
+Hint: expected statement here
+Help: https://github.com/ajitpratap0/GoSQLX/
+exit=0 :: SELECT * FROM t WHERE (a = 1 OR b = 2) AND c = 3
+OUT:SELECT * FROM t WHERE (a = 1 OR b = 2) AND c = 3$
+
+--- between parens ---
+exit=0 :: SELECT * FROM t WHERE a BETWEEN (1) AND (2)
+OUT:SELECT * FROM t WHERE a BETWEEN (1) AND (2)$
+
+exit=0 :: SELECT * FROM t WHERE a NOT BETWEEN 1 AND 2
+OUT:SELECT * FROM t WHERE a NOT BETWEEN 1 AND 2$
+
+--- in parens ---
+exit=0 :: SELECT * FROM t WHERE a IN ((1), (2))
+OUT:SELECT * FROM t WHERE a IN ((1), (2))$
+
+--- unary minus parens ---
+exit=0 :: SELECT -(a+b), (-a) FROM t
+OUT:SELECT -(a + b), (-a) FROM t$
+
+--- case parens ---
+exit=0 :: SELECT CASE WHEN (a = 1) THEN (b) ELSE (c) END FROM t
+OUT:SELECT CASE WHEN (a = 1) THEN (b) ELSE (c) END FROM t$
+
+--- comments ---
+exit=0 :: SELECT a -- c
+FROM t
+OUT:SELECT a FROM t$
+
+--- multi stmt ---
+exit=0 :: SELECT (1); SELECT (2)
+OUT:SELECT (1)$
+SELECT (2)$
+
+--- whitespace ---
+SELECT$
+  (1 + 2) * 3$
+FROM t$
+
+SELECT (1 + 2) * 3 FROM t$
+
+SELECT$
+  (1 + 2) * 3$
+FROM t$
+
+SELECT$
+  (a + b)$
+FROM t$
+WHERE a IS NOT NULL$
+
+SELECT$
+  (a + b)$
+FROM t$
+WHERE a IS NOT NULL$
+

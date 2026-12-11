@@ -1,0 +1,35 @@
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
+)
+
+// CLIFormatterOptions contains configuration for the SQL formatter CLI
+type CLIFormatterOptions struct {
+	InPlace    bool
+	IndentSize int
+	Uppercase  bool
+	Compact    bool
+270-}
+271-
+272-// FormatterOptionsFromConfig creates CLIFormatterOptions from config and CLI flags
+273:func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags FormatterFlags) CLIFormatterOptions {
+274-	opts := CLIFormatterOptions{
+275-		IndentSize: cfg.Format.Indent,
+276-		Uppercase:  cfg.Format.UppercaseKeywords,
+277-		Compact:    cfg.Format.Compact,
+278-		MaxLine:    cfg.Format.MaxLineLength,
+279-		Verbose:    cfg.Output.Verbose,
+280-	}
+281-
+282-	// Override with CLI flags if explicitly set
+283-	if flagsChanged["in-place"] {
+284-		opts.InPlace = flags.InPlace
+285-	}

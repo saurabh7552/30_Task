@@ -1,0 +1,250 @@
+diff --git a/cmd/gosqlx/cmd/analyze.go b/cmd/gosqlx/cmd/analyze.go
+index afa4b25..6719032 100644
+--- a/cmd/gosqlx/cmd/analyze.go
++++ b/cmd/gosqlx/cmd/analyze.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/spf13/pflag"
+ 
+ 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
++	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+ )
+ 
+ var (
+@@ -29,6 +30,7 @@ var (
+ 	analyzePerformance bool
+ 	analyzeComplexity  bool
+ 	analyzeAll         bool
++	analyzeDialect     string
+ )
+ 
+ // analyzeCmd represents the analyze command
+@@ -65,6 +67,11 @@ This is a basic implementation for CLI foundation.`,
+ }
+ 
+ func analyzeRun(cmd *cobra.Command, args []string) error {
++	// Reject unknown dialect names early before any parsing.
++	if analyzeDialect != "" && !keywords.IsValidDialect(analyzeDialect) {
++		return fmt.Errorf("unknown SQL dialect %q; valid dialects: postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift", analyzeDialect)
++	}
++
+ 	// Handle stdin input
+ 	if len(args) == 0 || (len(args) == 1 && args[0] == "-") {
+ 		if ShouldReadFromStdin(args) {
+@@ -97,6 +104,7 @@ func analyzeRun(cmd *cobra.Command, args []string) error {
+ 		Performance: analyzePerformance,
+ 		Complexity:  analyzeComplexity,
+ 		All:         analyzeAll,
++		Dialect:     analyzeDialect,
+ 		Format:      format,
+ 		Verbose:     verbose,
+ 	})
+@@ -165,6 +173,7 @@ func analyzeFromStdin(cmd *cobra.Command) error {
+ 		Performance: analyzePerformance,
+ 		Complexity:  analyzeComplexity,
+ 		All:         analyzeAll,
++		Dialect:     analyzeDialect,
+ 		Format:      format,
+ 		Verbose:     verbose,
+ 	})
+@@ -204,4 +213,5 @@ func init() {
+ 	analyzeCmd.Flags().BoolVar(&analyzePerformance, "performance", false, "focus on performance optimization analysis (config: analyze.performance)")
+ 	analyzeCmd.Flags().BoolVar(&analyzeComplexity, "complexity", false, "focus on complexity metrics (config: analyze.complexity)")
+ 	analyzeCmd.Flags().BoolVar(&analyzeAll, "all", false, "comprehensive analysis (config: analyze.all)")
++	analyzeCmd.Flags().StringVar(&analyzeDialect, "dialect", "", "SQL dialect: postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite (default: postgresql)")
+ }
+diff --git a/cmd/gosqlx/cmd/analyzer.go b/cmd/gosqlx/cmd/analyzer.go
+index f5f662a..48fef47 100644
+--- a/cmd/gosqlx/cmd/analyzer.go
++++ b/cmd/gosqlx/cmd/analyzer.go
+@@ -24,6 +24,7 @@ import (
+ 
+ 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
++	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
+ )
+@@ -34,6 +35,7 @@ type CLIAnalyzerOptions struct {
+ 	Performance bool
+ 	Complexity  bool
+ 	All         bool
++	Dialect     string
+ 	Format      string // Output format: json, yaml, table
+ 	Verbose     bool
+ }
+@@ -75,6 +77,11 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
+ 	tkz := tokenizer.GetTokenizer()
+ 	defer tokenizer.PutTokenizer(tkz)
+ 
++	// Configure dialect if specified
++	if a.Opts.Dialect != "" {
++		tkz.SetDialect(keywords.SQLDialect(a.Opts.Dialect))
++	}
++
+ 	// Tokenize
+ 	tokens, err := tkz.Tokenize(inputResult.Content)
+ 	if err != nil {
+@@ -85,7 +92,7 @@ func (a *Analyzer) Analyze(input string) (*AnalyzerResult, error) {
+ 	// Convert TokenWithSpan to Token using centralized converter
+ 
+ 	// Parse with proper error handling for memory management
+-	p := parser.NewParser()
++	p := parser.NewParser(parser.WithDialect(a.Opts.Dialect))
+ 	astObj, err := p.ParseFromModelTokens(tokens)
+ 	if err != nil {
+ 		// Parser failed, no AST to release
+@@ -230,6 +237,7 @@ type AnalyzerFlags struct {
+ 	Performance bool
+ 	Complexity  bool
+ 	All         bool
++	Dialect     string
+ 	Format      string
+ 	Verbose     bool
+ }
+@@ -258,6 +266,9 @@ func AnalyzerOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool,
+ 	if flagsChanged["all"] {
+ 		opts.All = flags.All
+ 	}
++	if flagsChanged["dialect"] {
++		opts.Dialect = flags.Dialect
++	}
+ 	if flagsChanged["format"] {
+ 		opts.Format = flags.Format
+ 	}
+diff --git a/cmd/gosqlx/cmd/format.go b/cmd/gosqlx/cmd/format.go
+index 92b9d27..c9078a9 100644
+--- a/cmd/gosqlx/cmd/format.go
++++ b/cmd/gosqlx/cmd/format.go
+@@ -22,6 +22,7 @@ import (
+ 	"github.com/spf13/cobra"
+ 
+ 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
++	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+ )
+ 
+ var (
+@@ -31,6 +32,7 @@ var (
+ 	formatCompact    bool
+ 	formatCheck      bool
+ 	formatMaxLine    int
++	formatDialect    string
+ )
+ 
+ // formatCmd represents the format command
+@@ -62,6 +64,11 @@ Performance: 100x faster than SQLFluff for equivalent operations`,
+ }
+ 
+ func formatRun(cmd *cobra.Command, args []string) error {
++	// Reject unknown dialect names early before any parsing.
++	if formatDialect != "" && !keywords.IsValidDialect(formatDialect) {
++		return fmt.Errorf("unknown SQL dialect %q; valid dialects: postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift", formatDialect)
++	}
++
+ 	// Handle stdin input
+ 	if ShouldReadFromStdin(args) {
+ 		return formatFromStdin(cmd)
+@@ -97,6 +104,7 @@ func formatRun(cmd *cobra.Command, args []string) error {
+ 		Compact:    formatCompact,
+ 		Check:      formatCheck,
+ 		MaxLine:    formatMaxLine,
++		Dialect:    formatDialect,
+ 		Verbose:    verbose,
+ 		Output:     outputFile,
+ 	})
+@@ -153,6 +161,7 @@ func formatFromStdin(cmd *cobra.Command) error {
+ 	// Create formatter options
+ 	opts := FormatterOptionsFromConfig(cfg, flagsChanged, FormatterFlags{
+ 		InPlace:    false, // always false for stdin
++		Dialect:    formatDialect,
+ 		IndentSize: formatIndentSize,
+ 		Uppercase:  formatUppercase,
+ 		Compact:    formatCompact,
+@@ -208,6 +217,7 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
+ 
+ 	opts := FormatterOptionsFromConfig(cfg, flagsChanged, FormatterFlags{
+ 		InPlace:    false,
++		Dialect:    formatDialect,
+ 		IndentSize: formatIndentSize,
+ 		Uppercase:  formatUppercase,
+ 		Compact:    formatCompact,
+@@ -240,6 +250,7 @@ func init() {
+ 	formatCmd.Flags().BoolVar(&formatCompact, "compact", false, "compact format (config: format.compact)")
+ 	formatCmd.Flags().BoolVar(&formatCheck, "check", false, "check if files need formatting (CI mode)")
+ 	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 80, "maximum line length (config: format.max_line_length)")
++	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", "SQL dialect: postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite (default: postgresql)")
+ 
+ 	// Add negation flags
+ 	formatCmd.Flags().BoolVar(&formatUppercase, "no-uppercase", false, "keep original keyword case")
+diff --git a/cmd/gosqlx/cmd/formatter.go b/cmd/gosqlx/cmd/formatter.go
+index 8f5a663..6cab9db 100644
+--- a/cmd/gosqlx/cmd/formatter.go
++++ b/cmd/gosqlx/cmd/formatter.go
+@@ -23,6 +23,7 @@ import (
+ 
+ 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
++	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
+ )
+@@ -35,6 +36,7 @@ type CLIFormatterOptions struct {
+ 	Compact    bool
+ 	Check      bool
+ 	MaxLine    int
++	Dialect    string // SQL dialect for parsing (postgresql, mysql, etc.)
+ 	Verbose    bool
+ 	Output     string // Output file path
+ }
+@@ -207,6 +209,11 @@ func (f *Formatter) formatSQL(sql string) (string, error) {
+ 	tkz := tokenizer.GetTokenizer()
+ 	defer tokenizer.PutTokenizer(tkz)
+ 
++	// Configure dialect if specified
++	if f.Opts.Dialect != "" {
++		tkz.SetDialect(keywords.SQLDialect(f.Opts.Dialect))
++	}
++
+ 	// Tokenize the SQL
+ 	tokens, err := tkz.Tokenize([]byte(sql))
+ 	if err != nil {
+@@ -220,7 +227,7 @@ func (f *Formatter) formatSQL(sql string) (string, error) {
+ 	// Convert tokens for parser using centralized converter
+ 
+ 	// Parse to AST with proper error handling for memory management
+-	p := parser.NewParser()
++	p := parser.NewParser(parser.WithDialect(f.Opts.Dialect))
+ 	parsedAST, err := p.ParseFromModelTokens(tokens)
+ 	if err != nil {
+ 		// Parser failed, no AST to release
+@@ -259,6 +266,7 @@ type FormatterFlags struct {
+ 	Compact    bool
+ 	Check      bool
+ 	MaxLine    int
++	Dialect    string
+ 	Verbose    bool
+ 	Output     string
+ }
+@@ -292,6 +300,9 @@ func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool
+ 	if flagsChanged["max-line"] {
+ 		opts.MaxLine = flags.MaxLine
+ 	}
++	if flagsChanged["dialect"] {
++		opts.Dialect = flags.Dialect
++	}
+ 	if flagsChanged["verbose"] {
+ 		opts.Verbose = flags.Verbose
+ 	}
+diff --git a/cmd/gosqlx/cmd/lint.go b/cmd/gosqlx/cmd/lint.go
+index bbdfc74..96df7a5 100644
+--- a/cmd/gosqlx/cmd/lint.go
++++ b/cmd/gosqlx/cmd/lint.go
+@@ -28,6 +28,8 @@ import (
+ 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/keywords"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/style"
+ 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/whitespace"
++	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
++	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+ 	sqlsecurity "github.com/ajitpratap0/GoSQLX/pkg/sql/security"
+ )
+ 
+@@ -38,6 +40,7 @@ var (

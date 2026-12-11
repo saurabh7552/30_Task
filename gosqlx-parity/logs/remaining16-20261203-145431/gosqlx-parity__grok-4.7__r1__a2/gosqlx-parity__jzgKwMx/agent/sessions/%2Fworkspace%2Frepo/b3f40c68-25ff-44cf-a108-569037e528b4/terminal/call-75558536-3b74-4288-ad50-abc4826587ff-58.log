@@ -1,0 +1,118 @@
+==== gosqlx format no dialect ====
+
+same select * from t where a is not null
+ REF 0 b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n'
+
+DIFF SELECT (a + b) * c FROM t
+ REF 0 b'SELECT\n  (a + b) * c\nFROM t\n'
+ NEW 0 b'SELECT\n  a + b * c\nFROM t\n'
+
+DIFF SELECT ((a)) FROM t
+ REF 0 b'SELECT\n  ((a))\nFROM t\n'
+ NEW 0 b'SELECT\n  a\nFROM t\n'
+
+DIFF SELECT * FROM t WHERE (a = 1 OR b = 2) AND c = 3
+ REF 0 b'SELECT\n  *\nFROM t\nWHERE (a = 1 OR b = 2) AND c = 3\n'
+ NEW 0 b'SELECT\n  *\nFROM t\nWHERE a = 1 OR b = 2 AND c = 3\n'
+
+DIFF SELECT * FROM t WHERE NOT (a = 1)
+ REF 0 b'SELECT\n  *\nFROM t\nWHERE NOT (a = 1)\n'
+ NEW 0 b'SELECT\n  *\nFROM t\nWHERE NOT a = 1\n'
+
+same SELECT quantile(0.95)(x) FROM t
+ REF 1 b''
+
+same SELECT * FROM events SAMPLE 0.1
+ REF 1 b''
+
+same SELECT * FROM t ORDER BY x WITH FILL FROM 1 TO 10 STEP 1
+ REF 1 b''
+
+same SELECT t.1 FROM t
+ REF 1 b''
+
+same SELECT * FROM t WHERE a = ?
+ REF 1 b''
+
+same SELECT TOP 5 * FROM t
+ REF 1 b''
+
+DIFF select a, b from t where x in (1, 2) and (y = 3)
+ REF 0 b'SELECT\n  a,\n  b\nFROM t\nWHERE x IN (1, 2) and (y = 3)\n'
+ NEW 0 b'SELECT\n  a,\n  b\nFROM t\nWHERE x IN (1, 2) and y = 3\n'
+
+DIFF SELECT * FROM t WHERE a IS NOT NULL AND (b IS NULL OR c > 1)
+ REF 0 b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL AND (b IS NULL OR c > 1)\n'
+ NEW 0 b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL AND b IS NULL OR c > 1\n'
+
+==== gosqlx format --dialect variants ====
+REF d=mysql exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=mysql exit=0 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'SELECT\n  (a + b) * c\nFROM t\nWHERE a = ?\n' err=b''
+REF d=mysql exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=mysql exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E4001 at line 1, column 8: unsup'
+REF d=mysql exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=clickhouse exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=clickhouse exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=clickhouse exit=0 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'SELECT\n  t.1,\n  quantile(x)\nFROM t\nORDER BY x\n' err=b''
+REF d=clickhouse exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E2002 at line 1, column 12: expe'
+REF d=clickhouse exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=postgresql exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=postgresql exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=postgresql exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=postgresql exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E4001 at line 1, column 8: unsup'
+REF d=postgresql exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=sqlserver exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=sqlserver exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=sqlserver exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=sqlserver exit=0 sql='SELECT TOP 10 * FROM t' out=b'SELECT\n  *\nFROM t\n' err=b''
+REF d=sqlserver exit=1 sql='SELECT * FROM t LIMIT 3' out=b'' err=b'Error: formatting failed: parsing failed: Error E4001 at line 1, column 17: unsu'
+REF d=oracle exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=oracle exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=oracle exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=oracle exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E4001 at line 1, column 8: unsup'
+REF d=oracle exit=1 sql='SELECT * FROM t LIMIT 3' out=b'' err=b'Error: formatting failed: parsing failed: Error E4001 at line 1, column 17: unsu'
+REF d=sqlite exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=sqlite exit=0 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'SELECT\n  (a + b) * c\nFROM t\nWHERE a = ?\n' err=b''
+REF d=sqlite exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=sqlite exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E4001 at line 1, column 8: unsup'
+REF d=sqlite exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=snowflake exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=snowflake exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=snowflake exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=snowflake exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E2002 at line 1, column 12: expe'
+REF d=snowflake exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=mariadb exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=mariadb exit=0 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'SELECT\n  (a + b) * c\nFROM t\nWHERE a = ?\n' err=b''
+REF d=mariadb exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=mariadb exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E2002 at line 1, column 12: expe'
+REF d=mariadb exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=generic exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=generic exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=generic exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=generic exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E2002 at line 1, column 12: expe'
+REF d=generic exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=bigquery exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=bigquery exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=bigquery exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=bigquery exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E2002 at line 1, column 12: expe'
+REF d=bigquery exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+REF d=redshift exit=0 sql='select * from t where a is not null' out=b'SELECT\n  *\nFROM t\nWHERE a IS NOT NULL\n' err=b''
+REF d=redshift exit=1 sql='SELECT (a+b)*c FROM t WHERE a = ?' out=b'' err=b'Error: formatting failed: parsing failed: Error E2001 at line 1, column 33: unex'
+REF d=redshift exit=1 sql='SELECT t.1, quantile(0.9)(x) FROM t ORDER BY x WIT' out=b'' err=b'Error: formatting failed: parsing failed: Error E2004 at line 1, column 10: inva'
+REF d=redshift exit=1 sql='SELECT TOP 10 * FROM t' out=b'' err=b'Error: formatting failed: parsing failed: Error E2002 at line 1, column 12: expe'
+REF d=redshift exit=0 sql='SELECT * FROM t LIMIT 3' out=b'SELECT\n  *\nFROM t\nLIMIT 3\n' err=b''
+
+==== sqlrt modes ====
+same mode=sql d=postgresql REF=1 b''
+DIFF mode=sql d=mysql REF=0 b'SELECT (a + b) * c FROM t WHERE x IS NOT NULL AND y = ?\n'
+   NEW=1 b'' errR=b'' errN=b"gosqlx: syntax error: Error E2001 at line 1, column 55: unexpected token: QUESTION ('?')\n\n\nHint: Che"
+same mode=sql d=clickhouse REF=1 b''
+same mode=format d=postgresql REF=1 b''
+same mode=format d=mysql REF=1 b''
+same mode=format d=clickhouse REF=1 b''
+same mode=normalize d=postgresql REF=1 b''
+same mode=normalize d=mysql REF=1 b''
+same mode=normalize d=clickhouse REF=1 b''
+same mode=fingerprint d=postgresql REF=1 b''
+same mode=fingerprint d=mysql REF=1 b''
+same mode=fingerprint d=clickhouse REF=1 b''

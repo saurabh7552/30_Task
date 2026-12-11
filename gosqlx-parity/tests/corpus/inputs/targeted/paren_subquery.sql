@@ -1,0 +1,1 @@
+SELECT * FROM t WHERE x > (SELECT AVG(x) FROM t) AND (y IN (SELECT y FROM s))

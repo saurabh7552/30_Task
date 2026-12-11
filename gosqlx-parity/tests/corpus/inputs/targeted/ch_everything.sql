@@ -1,0 +1,1 @@
+SELECT d.1, quantile(0.95)((a + b)) FROM t SAMPLE 0.2 WHERE x IS NOT NULL ORDER BY d.1 WITH FILL

@@ -1,0 +1,51 @@
+Skipping image OS validation for hb__112577a7bc54d603ccbf1d74fb316f4d: docker inspect returned 1
+Running command: apt-get update && apt-get install -y ca-certificates
+Command outputs captured
+Running command: set -euo pipefail; curl -fsSL https://dev.meta.ai/install.sh | MUSE_NO_MODIFY_PATH=1 bash && export PATH="$HOME/.local/bin:$PATH" && MUSE_NO_AUTO_UPDATE=1 muse --version
+Command outputs captured
+Running command: printf "\nLOGIN_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/login-auth.json && chown 0:0 /installed-agent/login-auth.json && chmod 700 /installed-agent/login-auth.json
+Command outputs captured
+Running command: chown 0:0 /installed-agent/login-auth.json/auth.json && chmod 600 /installed-agent/login-auth.json/auth.json
+Command outputs captured
+Running command: mkdir -p /tmp/runtime-muse/agent/config/muse && mv /installed-agent/login-auth.json/auth.json /tmp/runtime-muse/agent/config/muse/auth.json && chmod 600 /tmp/runtime-muse/agent/config/muse/auth.json && rmdir /installed-agent/login-auth.json
+Command outputs captured
+Agent 'muse-code' exposes no native web search or fetch tools for Harbor to disable; continuing. Sandbox network policy still applies.
+Running command: mkdir -p /tmp/runtime-muse/agent/config/muse /tmp/runtime-muse/agent/data/muse /logs/agent/sessions && ln -sfn /logs/agent/sessions /tmp/runtime-muse/agent/data/muse/sessions
+Command outputs captured
+Running command: find /logs/agent/sessions -type f -name session.jsonl -exec wc -l {} +
+Command outputs captured
+Running command: unset META_API_KEY; export PATH="$HOME/.local/bin:$PATH"; printf '%s' 'Our query-review service runs a patched GoSQLX build that we deployed last week. The branch it was built from is gone. What we still have:
+
+- the deployed binaries, copied into this container: `/opt/reference/gosqlx` (the CLI) and `/opt/reference/sqlrt` (our round-trip tool; its source is `cmd/sqlrt/main.go` in the repo and did not change);
+- `/workspace/repo`: the GoSQLX checkout that branch started from. Build with `go build -o /tmp/gosqlx ./cmd/gosqlx` and `go build -o /tmp/sqlrt ./cmd/sqlrt`; the Go module cache is pre-filled and there is no network.
+
+We need `/workspace/repo` to become the source of the deployed build again: building `./cmd/gosqlx` and `./cmd/sqlrt` from the repo must give binaries that behave **exactly** like the two in `/opt/reference` on the command surface below, for any SQL, not just the queries you try.
+
+**Command surface** (SQL always on standard input; dialects are `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `clickhouse`):
+
+- `sqlrt` with `-dialect D`, `-mode` `sql` (default), `format`, `normalize`, `fingerprint`, `transpile` (with `-to D`), `tables` or `functions` (see `cmd/sqlrt/main.go`);
+- `gosqlx format`, optionally with `--dialect D` (any spelling, including invalid names);
+- `gosqlx validate`, `parse`, `lint` and `analyze`, optionally with `--dialect D`.
+
+**How parity is judged:** for `sqlrt` and `gosqlx format`, standard output must be byte-identical to the reference'"'"'s and the exit code the same; for `gosqlx validate`, `parse`, `lint` and `analyze`, only the exit code is compared. Standard error is never compared. The reference is deterministic on this surface; your build must be too.
+
+**What we remember from the release notes** (incomplete, and not precise; the binaries are the specification wherever they disagree):
+
+- Parentheses the user wrote are kept when SQL is printed back.
+- `IS NOT NULL` and a few ClickHouse constructs used to lose parts of themselves when re-serialized: parametric aggregates, `SAMPLE`, and `ORDER BY ... WITH FILL`.
+- ClickHouse tuple and array element access with a dot (`t.1`) parses.
+- `?` placeholders work for the dialects that use them.
+- The CLI'"'"'s `format`, `validate`, `parse`, `lint` and `analyze` take `--dialect`.
+
+Anything the notes do not mention should still behave as the checkout does today. Run the references against your own experiments (the repo'"'"'s `testdata/` is a good start, but most differences only show up on SQL you write yourself) and compare with your build until you cannot find a difference.
+
+Constraints:
+
+- The result must be real source code in `/workspace/repo`. Your build is checked without `/opt/reference` present, so it must not call, copy or embed the reference binaries; compiled programs left in the tree are ignored (the checker builds from source), but a tree with any file over 2 MiB, or that grew by more than 1 MiB over the original checkout, is rejected.
+- `go build ./...` must keep working, and `cmd/sqlrt/main.go` must stay as it is. Keeping other Go package APIs unchanged is not required; update or remove existing tests where they contradict the reference.
+' > /tmp/runtime-muse/agent/prompt.txt && muse exec --json --yolo --user-input-auto-resolve --session-id e4ebd0bd-5dfc-4b48-881c-47e907baf173 --prompt-file /tmp/runtime-muse/agent/prompt.txt --model muse-spark-1.3 --reasoning-effort medium 2> >(tee -a /logs/agent/muse-code.stderr.log >&2) < /dev/null | tee -a /logs/agent/muse-code.jsonl
+Command outputs captured
+Collecting main service artifacts
+Skipping image OS validation for hb__112577a7bc54d603ccbf1d74fb316f4d: docker inspect returned 1

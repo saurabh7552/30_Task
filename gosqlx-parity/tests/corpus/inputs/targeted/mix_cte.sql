@@ -1,0 +1,1 @@
+WITH r AS (SELECT (a * 2) AS a2 FROM t WHERE b IS NOT NULL) SELECT (a2 + 1) FROM r

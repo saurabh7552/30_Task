@@ -1,0 +1,141 @@
+}
+
+// Format returns the formatted SQL for this BETWEEN expression.
+//
+// Deprecated: use pkg/formatter.FormatExpression() instead.
+func (b *BetweenExpression) Format(opts FormatOptions) string {
+	return callFormatExpr(b, opts)
+}
+
+// Format returns the formatted SQL for this IN expression.
+//
+// Deprecated: use pkg/formatter.FormatExpression() instead.
+func (i *InExpression) Format(opts FormatOptions) string {
+	return callFormatExpr(i, opts)
+}
+
+// Format returns the formatted SQL for this EXISTS expression.
+//
+// Deprecated: use pkg/formatter.FormatExpression() instead.
+func (e *ExistsExpression) Format(opts FormatOptions) string {
+	return callFormatExpr(e, opts)
+}
+
+// Format returns the formatted SQL for this subquery expression.
+//
+// Deprecated: use pkg/formatter.FormatExpression() instead.
+func (s *SubqueryExpression) Format(opts FormatOptions) string {
+	return callFormatExpr(s, opts)
+}
+84:func PutExpressionSlice(slice *[]Expression) {
+85-	if slice == nil {
+86-		return
+87-	}
+88-	for i := range *slice {
+89-		PutExpression((*slice)[i])
+90-		(*slice)[i] = nil
+91-	}
+92-	exprSlicePool.Put(slice)
+93-}
+94-
+95-// GetLiteralValue gets a LiteralValue from the pool
+96-func GetLiteralValue() *LiteralValue {
+97-	return literalValuePool.Get().(*LiteralValue)
+98-}
+99-
+100-// PutLiteralValue returns a LiteralValue to the pool
+101-func PutLiteralValue(lit *LiteralValue) {
+102-	if lit == nil {
+103-		return
+104-	}
+105-
+106-	// Reset fields (Value is interface{}, use nil as zero value)
+107-	lit.Value = nil
+108-	lit.Type = ""
+109-
+110-	// Return to pool
+111-	literalValuePool.Put(lit)
+112-}
+113-
+114-// PutExpression returns any Expression to the appropriate pool with iterative cleanup.
+115-//
+116-// PutExpression is the primary function for returning expression nodes to their
+117-// respective pools. It handles all expression types and uses iterative cleanup
+118-// to prevent stack overflow with deeply nested expression trees.
+119-//
+120-// Key Features:
+121-//   - Supports all expression types (30+ pooled types)
+122-//   - Iterative cleanup algorithm (no recursion limits)
+123-//   - Prevents stack overflow for deeply nested expressions
+124-//   - Work queue size limits (MaxWorkQueueSize = 1000)
+125-//   - Nil-safe (ignores nil expressions)
+126-//
+127-// Supported Expression Types:
+128-//   - Identifier, LiteralValue, AliasedExpression
+129-//   - BinaryExpression, UnaryExpression
+130-//   - FunctionCall, CaseExpression
+131-//   - BetweenExpression, InExpression
+132-//   - SubqueryExpression, ExistsExpression, AnyExpression, AllExpression
+133-//   - CastExpression, ExtractExpression, PositionExpression, SubstringExpression
+134-//   - ListExpression
+135-//
+136-// Iterative Cleanup Algorithm:
+137-//  1. Use work queue instead of recursion
+138-//  2. Process expressions breadth-first
+139-//  3. Collect child expressions and add to queue
+140-//  4. Clean and return to pool
+141-//  5. Limit queue size to prevent memory exhaustion
+142-//
+143-// Parameters:
+144-//   - expr: Expression to return to pool (nil-safe)
+145-//
+146-// Usage Pattern:
+147-//
+148-//	expr := ast.GetBinaryExpression()
+149-//	defer ast.PutExpression(expr)
+150-//
+151-//	// Build expression tree...
+152-//
+153-// Example - Cleaning up complex expression:
+154-//
+155-//	// Build: (age > 18 AND status = 'active') OR (role = 'admin')
+156-//	expr := &ast.BinaryExpression{
+157-//	    Left: &ast.BinaryExpression{
+158-//	        Left:     &ast.BinaryExpression{...},
+159-//	        Operator: "AND",
+160-//	        Right:    &ast.BinaryExpression{...},
+161-//	    },
+162-//	    Operator: "OR",
+163-//	    Right: &ast.BinaryExpression{...},
+164-//	}
+--
+186:func PutExpression(expr Expression) {
+187-	if expr == nil {
+188-		return
+189-	}
+190-	putExpressionImpl(expr, 0)
+191-}
+192-
+193-// putExpressionImpl is the internal driver for PutExpression. The depth
+194-// parameter tracks recursive re-entries from the work-queue overflow path
+195-// to prevent stack overflow on pathologically deep ASTs.
+196-//
+197-// The iterative work queue is drawn from putExpressionWorkQueuePool so that
+198-// hot-path PutExpression calls (10-100× per parse) do not repeatedly allocate
+199-// a fresh 32-cap []Expression. The slice is reset to zero-length and its
+200-// element slots nil'd before being returned to the pool (preventing the
+201-// pool from pinning Expression pointers we've already returned to their
+202-// own pools).
+203-func putExpressionImpl(expr Expression, depth int) {
+grep: rn: No such file or directory
+grep: func (.*Format(opts: No such file or directory
+pkg/sql/ast/alter.go://     http://www.apache.org/licenses/LICENSE-2.0
+pkg/sql/ast/alter.go:// String returns the SQL keyword phrase for this nulls-distinct option:
+pkg/sql/ast/alter.go:	// BypassRLS controls whether the role bypasses row-level security policies.
+pkg/sql/ast/alter.go:// Children implements Node and returns nil - AlterConnectorOperation has no child nodes.
+pkg/sql/ast/alter_test.go://     http://www.apache.org/licenses/LICENSE-2.0
+pkg/sql/ast/alter_test.go:				Value: "'2025-12-31'",
+pkg/sql/ast/alter_test.go:			wantString: "VALID UNTIL '2025-12-31'",
+pkg/sql/ast/ast.go://     http://www.apache.org/licenses/LICENSE-2.0
+pkg/sql/ast/ast.go://   - TokenLiteral(): Returns the literal token value that starts this node
+pkg/sql/ast/ast.go://   - Children(): Returns all child nodes for tree traversal

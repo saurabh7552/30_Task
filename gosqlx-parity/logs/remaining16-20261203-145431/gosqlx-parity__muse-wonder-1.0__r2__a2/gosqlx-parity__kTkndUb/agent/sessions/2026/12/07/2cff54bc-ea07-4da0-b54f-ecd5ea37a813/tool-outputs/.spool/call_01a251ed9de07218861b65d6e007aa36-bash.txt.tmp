@@ -1,0 +1,127 @@
+pkg/sql/ast/format_compat.go:196:func (s *SubqueryExpression) Format(opts FormatOptions) string {
+pkg/formatter/render.go:190:	case *ast.SubqueryExpression:
+pkg/formatter/render.go:1155:func renderSubquery(s *ast.SubqueryExpression, opts ast.FormatOptions) string {
+pkg/transform/tables.go:186:	case *ast.SubqueryExpression:
+pkg/transform/tables.go:220:	case *ast.TupleExpression:
+pkg/transform/tables.go:297:	case *ast.SubqueryExpression:
+cmd/gosqlx/cmd/sql_formatter.go:854:	case *ast.SubqueryExpression:
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ast
+
+import (
+	"sync/atomic"
+)
+
+// GetUpdateExpression gets an UpdateExpression from the pool
+func GetUpdateExpression() *UpdateExpression {
+	return updateExprPool.Get().(*UpdateExpression)
+}
+
+// PutUpdateExpression returns an UpdateExpression to the pool
+func PutUpdateExpression(expr *UpdateExpression) {
+	if expr == nil {
+		return
+	}
+
+	// Clean up expressions
+	PutExpression(expr.Column)
+	PutExpression(expr.Value)
+
+	// Reset fields
+	expr.Column = nil
+	expr.Value = nil
+
+	// Return to pool
+	updateExprPool.Put(expr)
+}
+
+// GetIdentifier gets an Identifier from the pool
+func GetIdentifier() *Identifier {
+	return identifierPool.Get().(*Identifier)
+}
+
+// PutIdentifier returns an Identifier to the pool
+func PutIdentifier(ident *Identifier) {
+	if ident == nil {
+		return
+	}
+	ident.Name = ""
+	identifierPool.Put(ident)
+}
+
+// GetBinaryExpression gets a BinaryExpression from the pool
+func GetBinaryExpression() *BinaryExpression {
+	return binaryExprPool.Get().(*BinaryExpression)
+}
+
+// PutBinaryExpression returns a BinaryExpression to the pool
+func PutBinaryExpression(expr *BinaryExpression) {
+	if expr == nil {
+		return
+	}
+	PutExpression(expr.Left)
+	PutExpression(expr.Right)
+	expr.Left = nil
+	expr.Right = nil
+	expr.Operator = ""
+	binaryExprPool.Put(expr)
+}
+
+// GetExpressionSlice gets a slice of Expression from the pool
+func GetExpressionSlice() *[]Expression {
+	slice := exprSlicePool.Get().(*[]Expression)
+	*slice = (*slice)[:0]
+	return slice
+}
+
+// PutExpressionSlice returns a slice of Expression to the pool
+func PutExpressionSlice(slice *[]Expression) {
+	if slice == nil {
+		return
+	}
+	for i := range *slice {
+		PutExpression((*slice)[i])
+		(*slice)[i] = nil
+	}
+	exprSlicePool.Put(slice)
+}
+
+// GetLiteralValue gets a LiteralValue from the pool
+func GetLiteralValue() *LiteralValue {
+	return literalValuePool.Get().(*LiteralValue)
+}
+
+// PutLiteralValue returns a LiteralValue to the pool
+func PutLiteralValue(lit *LiteralValue) {
+	if lit == nil {
+		return
+	}
+
+	// Reset fields (Value is interface{}, use nil as zero value)
+	lit.Value = nil
+	lit.Type = ""
+
+	// Return to pool
+	literalValuePool.Put(lit)
+}
+
+// PutExpression returns any Expression to the appropriate pool with iterative cleanup.
+//
+// PutExpression is the primary function for returning expression nodes to their
+// respective pools. It handles all expression types and uses iterative cleanup
+// to prevent stack overflow with deeply nested expression trees.
+//
+// Key Features:

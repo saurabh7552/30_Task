@@ -1,0 +1,203 @@
+BUILD_OK
+Format SQL queries with high-performance processing.
+
+Examples:
+  gosqlx format query.sql                    # Format to stdout
+  gosqlx format -i query.sql                 # Format in-place
+  gosqlx format --indent 4 query.sql         # Use 4-space indentation
+  gosqlx format --no-uppercase query.sql     # Keep original keyword case
+  gosqlx format --compact query.sql          # Compact format (minimal whitespace)
+  gosqlx format --check query.sql            # Check if formatting is needed (CI mode)
+  gosqlx format "*.sql"                      # Format all SQL files
+  gosqlx format -o formatted.sql query.sql   # Save to specific file
+
+Pipeline/Stdin Examples:
+  echo "SELECT * FROM users" | gosqlx format    # Format from stdin (auto-detect)
+  cat query.sql | gosqlx format                 # Pipe file contents
+  gosqlx format -                               # Explicit stdin marker
+  gosqlx format < query.sql                     # Input redirection
+  cat query.sql | gosqlx format > formatted.sql # Full pipeline
+
+Performance: 100x faster than SQLFluff for equivalent operations
+
+Usage:
+  gosqlx format [file...] [flags]
+
+Flags:
+      --check            check if files need formatting (CI mode)
+      --compact          compact format (config: format.compact)
+      --dialect string   SQL dialect: postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite (default: postgresql)
+  -h, --help             help for format
+  -i, --in-place         edit files in place
+      --indent int       indentation size in spaces (config: format.indent) (default 2)
+      --max-line int     maximum line length (config: format.max_line_length) (default 80)
+      --no-uppercase     keep original keyword case
+      --uppercase        uppercase SQL keywords (config: format.uppercase_keywords) (default true)
+
+Global Flags:
+  -f, --format string   output format: json, yaml, table, tree, auto (default "auto")
+  -o, --output string   output file (default: stdout)
+  -v, --verbose         enable verbose output
+---PARSE HELP---
+Parse SQL queries and display Abstract Syntax Tree (AST) structure.
+
+Examples:
+  gosqlx parse query.sql                          # Parse file and show AST
+  gosqlx parse --ast query.sql                    # Show detailed AST structure
+  gosqlx parse --tokens query.sql                 # Show tokenization output
+  gosqlx parse --tree query.sql                   # Show tree visualization
+  gosqlx parse -f json query.sql                  # JSON output format
+  gosqlx parse -f yaml query.sql                  # YAML output format
+  gosqlx parse "SELECT * FROM users WHERE id=1"   # Parse query directly
+
+Pipeline/Stdin Examples:
+  echo "SELECT * FROM users" | gosqlx parse       # Parse from stdin (auto-detect)
+  cat query.sql | gosqlx parse                    # Pipe file contents
+  gosqlx parse -                                  # Explicit stdin marker
+  gosqlx parse < query.sql                        # Input redirection
+
+Output formats: json, yaml, table, tree
+Performance: Direct AST inspection without intermediate representations
+
+Usage:
+  gosqlx parse [file|query] [flags]
+
+Flags:
+      --ast              show detailed AST structure
+      --dialect string   SQL dialect: postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite (default: postgresql)
+  -h, --help             help for parse
+      --tokens           show tokenization output
+      --tree             show tree visualization
+
+Global Flags:
+  -f, --format string   output format: json, yaml, table, tree, auto (default "auto")
+  -o, --output string   output file (default: stdout)
+  -v, --verbose         enable verbose output
+---LINT HELP---
+Lint SQL files to detect style and quality issues.
+
+The linter checks for common issues like:
+  • L001: Trailing whitespace at end of lines
+  • L002: Mixed tabs and spaces for indentation
+  • L003: Consecutive blank lines
+  • L004: Indentation depth (excessive nesting)
+  • L005: Lines exceeding maximum length
+  • L006: SELECT column alignment
+  • L007: Keyword case consistency (uppercase/lowercase)
+  • L008: Comma placement (trailing vs leading)
+  • L009: Aliasing consistency (table aliases)
+  • L010: Redundant whitespace (multiple spaces)
+
+Examples:
+  gosqlx lint query.sql                # Lint single file
+  gosqlx lint query1.sql query2.sql    # Lint multiple files
+  gosqlx lint "*.sql"                  # Lint all SQL files (with quotes)
+  gosqlx lint -r ./queries/            # Recursively lint directory
+  gosqlx lint --auto-fix query.sql     # Auto-fix violations where possible
+  gosqlx lint --max-length 120 query.sql  # Set maximum line length
+
+Pipeline/Stdin Examples:
+  echo "SELECT * FROM users" | gosqlx lint    # Lint from stdin
+  cat query.sql | gosqlx lint                 # Pipe file contents
+  gosqlx lint -                               # Explicit stdin marker
+  gosqlx lint < query.sql                     # Input redirection
+
+Exit Codes:
+  0 - No violations found
+  1 - Errors or warnings found (warnings only if --fail-on-warn is set)
+
+Usage:
+  gosqlx lint [file...] [flags]
+
+Flags:
+      --auto-fix         automatically fix violations where possible
+      --dialect string   SQL dialect: postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite (default: postgresql)
+      --fail-on-warn     exit with error code on warnings
+  -h, --help             help for lint
+---ANALYZE HELP---
+Analyze SQL queries for security vulnerabilities, performance issues, and complexity metrics.
+
+Examples:
+  gosqlx analyze query.sql                        # Basic analysis
+  gosqlx analyze --security query.sql             # Security vulnerability scan
+  gosqlx analyze --performance query.sql          # Performance optimization hints
+  gosqlx analyze --complexity query.sql           # Complexity scoring
+  gosqlx analyze --all query.sql                  # Comprehensive analysis
+  gosqlx analyze "SELECT * FROM users"            # Analyze query directly
+
+Pipeline/Stdin Examples:
+  echo "SELECT * FROM users" | gosqlx analyze     # Analyze from stdin (auto-detect)
+  cat query.sql | gosqlx analyze                  # Pipe file contents
+  gosqlx analyze -                                # Explicit stdin marker
+  gosqlx analyze < query.sql                      # Input redirection
+
+Analysis capabilities:
+• SQL injection pattern detection
+• Performance optimization suggestions
+• Query complexity scoring
+• Best practices validation
+• Multi-dialect compatibility checks
+
+Note: Advanced analysis features are implemented in Phase 4 of the roadmap.
+This is a basic implementation for CLI foundation.
+
+Usage:
+  gosqlx analyze [file|query] [flags]
+
+Flags:
+      --all              comprehensive analysis (config: analyze.all)
+      --complexity       focus on complexity metrics (config: analyze.complexity)
+      --dialect string   SQL dialect: postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite (default: postgresql)
+  -h, --help             help for analyze
+      --performance      focus on performance optimization analysis (config: analyze.performance)
+      --security         focus on security vulnerability analysis (config: analyze.security)
+
+Global Flags:
+  -f, --format string   output format: json, yaml, table, tree, auto (default "auto")
+  -o, --output string   output file (default: stdout)
+---VALIDATE HELP---
+Validate SQL queries with ultra-fast performance.
+
+Examples:
+  gosqlx validate query.sql              # Validate single file
+  gosqlx validate query1.sql query2.sql  # Validate multiple files
+  gosqlx validate "*.sql"                # Validate all SQL files (with quotes)
+  gosqlx validate -r ./queries/          # Recursively validate directory
+  gosqlx validate --quiet query.sql      # Quiet mode (exit code only)
+  gosqlx validate --stats ./queries/     # Show performance statistics
+  gosqlx validate --output-format sarif --output-file results.sarif queries/  # SARIF output for GitHub Code Scanning
+
+Pipeline/Stdin Examples:
+  echo "SELECT * FROM users" | gosqlx validate    # Validate from stdin (auto-detect)
+  cat query.sql | gosqlx validate                 # Pipe file contents
+  gosqlx validate -                               # Explicit stdin marker
+  gosqlx validate < query.sql                     # Input redirection
+
+Output Formats:
+  text  - Human-readable output (default)
+  json  - JSON format for programmatic consumption
+  sarif - SARIF 2.1.0 format for GitHub Code Scanning integration
+
+Performance Target: <10ms for typical queries (50-500 characters)
+Throughput: 100+ files/second in batch mode
+
+Usage:
+  gosqlx validate [file...] [flags]
+
+Flags:
+      --check                  check mode (alias for --quiet): exit code only, no output
+      --dialect string         SQL dialect: postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite (config: validate.dialect)
+  -h, --help                   help for validate
+      --list-dialects          print all valid SQL dialects and exit
+      --output-file string     output file path (default: stdout)
+      --output-format string   output format: text, json, sarif (default "text")
+  -p, --pattern string         file pattern for recursive processing (config: validate.pattern) (default "*.sql")
+  -q, --quiet                  quiet mode (exit code only)
+  -r, --recursive              recursively process directories (config: validate.recursive)
+  -s, --stats                  show performance statistics
+      --strict                 enable strict validation mode (config: validate.strict_mode)
+
+Global Flags:
+  -f, --format string   output format: json, yaml, table, tree, auto (default "auto")
+  -o, --output string   output file (default: stdout)
+  -v, --verbose         enable verbose output

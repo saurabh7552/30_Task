@@ -1,0 +1,140 @@
+===== parens =====
+SQL: SELECT (1+2)*3 FROM t WHERE (a = 1) AND (b = 2)
+-- dialect=postgresql --
+REF sql: exit:0
+  SELECT (1 + 2) * 3 FROM t WHERE (a = 1) AND (b = 2)
+  ERR:
+CUR sql: exit:0
+  SELECT 1 + 2 * 3 FROM t WHERE a = 1 AND b = 2
+  ERR:
+===== isnotnull =====
+SQL: SELECT * FROM t WHERE a IS NOT NULL AND b IS NULL
+-- dialect=postgresql --
+REF sql: exit:0
+  SELECT * FROM t WHERE a IS NOT NULL AND b IS NULL
+  ERR:
+CUR sql: exit:0
+  SELECT * FROM t WHERE a IS NULL AND b IS NULL
+  ERR:
+===== qmark mysql =====
+SQL: SELECT * FROM t WHERE a = ? AND b IN (?, ?)
+-- dialect=mysql --
+REF sql: exit:0
+  SELECT * FROM t WHERE a = ? AND b IN (?, ?)
+  ERR:
+CUR sql: exit:1
+  ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_
+===== qmark pg =====
+SQL: SELECT * FROM t WHERE a = ? AND b = $1
+-- dialect=postgresql --
+REF sql: exit:1
+  ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_
+CUR sql: exit:1
+  ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_
+===== qmark ch =====
+SQL: SELECT * FROM t WHERE a = ?
+-- dialect=clickhouse --
+REF sql: exit:1
+  ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_
+CUR sql: exit:1
+  ERR:gosqlx: syntax error: Error E2001 at line 1, column 27: unexpected token: QUESTION ('?')
+
+
+Hint: Check the SQL syntax at this position
+Help: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_
+===== ch tuple =====
+SQL: SELECT t.1, arr.2, x.y.1 FROM t
+-- dialect=clickhouse --
+REF sql: exit:1
+  ERR:gosqlx: syntax error: Error E2002 at line 1, column 23: expected FROM, semicolon, or end of statement, got PERIOD
+
+
+Hint: expected FROM, semicolon, or end of statement here
+Help: https://github.com/aj
+CUR sql: exit:1
+  ERR:gosqlx: syntax error: Error E2004 at line 1, column 10: invalid syntax: expected column name or * after table qualifier
+
+   1 | Use table.column or table.* syntax
+                ^
+
+
+Hint: Review the 
+===== ch sample =====
+SQL: SELECT * FROM t SAMPLE 0.1
+-- dialect=clickhouse --
+REF sql: exit:0
+  SELECT * FROM t SAMPLE 0.1
+  ERR:
+CUR sql: exit:0
+  SELECT * FROM t SAMPLE 0.1
+  ERR:
+===== ch sample frac =====
+SQL: SELECT * FROM t SAMPLE 1/10 OFFSET 2/10
+-- dialect=clickhouse --
+REF sql: exit:0
+  SELECT * FROM t SAMPLE 1/10 OFFSET 2/10
+  ERR:
+CUR sql: exit:0
+  SELECT * FROM t SAMPLE 1/10 OFFSET 2/10
+  ERR:
+===== ch fill =====
+SQL: SELECT id FROM t ORDER BY id WITH FILL STEP 1
+-- dialect=clickhouse --
+REF sql: exit:0
+  SELECT id FROM t ORDER BY id WITH FILL STEP 1
+  ERR:
+CUR sql: exit:0
+  SELECT id FROM t ORDER BY id
+  ERR:
+===== ch fill full =====
+SQL: SELECT day, count() FROM events GROUP BY day ORDER BY day WITH FILL FROM '2024-01-01' TO '2024-12-31' STEP INTERVAL 1 DAY
+-- dialect=clickhouse --
+REF sql: exit:0
+  SELECT day, count() FROM events GROUP BY day ORDER BY day WITH FILL FROM '2024-01-01' TO '2024-12-31' STEP INTERVAL '1 DAY'
+  ERR:
+CUR sql: exit:0
+  SELECT day, count() FROM events GROUP BY day ORDER BY day
+  ERR:
+===== ch quant =====
+SQL: SELECT quantileTDigest(0.95)(value), quantiles(0.5, 0.9)(latency) FROM events
+-- dialect=clickhouse --
+REF sql: exit:0
+  SELECT quantileTDigest(0.95)(value), quantiles(0.5, 0.9)(latency) FROM events
+  ERR:
+CUR sql: exit:0
+  SELECT quantileTDigest(value), quantiles(latency) FROM events
+  ERR:
+===== nested paren =====
+SQL: SELECT ((a)) FROM t WHERE ((a+b)+c)
+-- dialect=postgresql --
+REF sql: exit:0
+  SELECT ((a)) FROM t WHERE ((a + b) + c)
+  ERR:
+CUR sql: exit:0
+  SELECT a FROM t WHERE a + b + c
+  ERR:
+===== not like =====
+SQL: SELECT * FROM t WHERE a NOT LIKE 'x' AND NOT (b = 1)
+-- dialect=postgresql --
+REF sql: exit:0
+  SELECT * FROM t WHERE a NOT LIKE 'x' AND NOT (b = 1)
+  ERR:
+CUR sql: exit:0
+  SELECT * FROM t WHERE a NOT LIKE 'x' AND NOT b = 1
+  ERR:

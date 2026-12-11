@@ -1,0 +1,138 @@
+func putExpressionImpl(expr Expression, depth int) {
+	if expr == nil {
+		return
+	}
+
+	// Acquire a pooled work queue. We must write the (possibly grown)
+	// slice header back to the pointer before Put so that subsequent
+	// Get calls see the grown capacity.
+	qp := putExpressionWorkQueuePool.Get().(*[]Expression)
+	workQueue := (*qp)[:0]
+	defer func() {
+		// Nil out slice elements up to the underlying capacity we used so
+		// the pool cannot pin arbitrarily-aged Expression pointers. Using
+		// the full capacity is safe because we only wrote through
+		// append — anything beyond len was never assigned here, but prior
+		// use of this pooled slice may have written to those slots. Clear
+		// them all by reslicing to capacity and zeroing.
+		cleared := workQueue[:cap(workQueue)]
+		for i := range cleared {
+			cleared[i] = nil
+		}
+		*qp = workQueue[:0]
+		putExpressionWorkQueuePool.Put(qp)
+	}()
+	workQueue = append(workQueue, expr)
+
+	processed := 0
+	for len(workQueue) > 0 && processed < MaxWorkQueueSize {
+		// Pop from queue
+		current := workQueue[len(workQueue)-1]
+		workQueue = workQueue[:len(workQueue)-1]
+		processed++
+
+		if current == nil {
+			continue
+		}
+
+		// Process and collect child expressions
+		switch e := current.(type) {
+		case *Identifier:
+			e.Name = ""
+			identifierPool.Put(e)
+
+		case *BinaryExpression:
+			if e.Left != nil {
+				workQueue = append(workQueue, e.Left)
+			}
+			if e.Right != nil {
+				workQueue = append(workQueue, e.Right)
+			}
+			e.Left = nil
+			e.Right = nil
+			e.Operator = ""
+			binaryExprPool.Put(e)
+
+		case *LiteralValue:
+			e.Value = nil
+			e.Type = ""
+			literalValuePool.Put(e)
+
+		case *FunctionCall:
+			for i := range e.Arguments {
+				if e.Arguments[i] != nil {
+					workQueue = append(workQueue, e.Arguments[i])
+				}
+				e.Arguments[i] = nil
+			}
+			e.Arguments = e.Arguments[:0]
+			e.Name = ""
+			e.Over = nil
+			e.Distinct = false
+			e.Filter = nil
+			functionCallPool.Put(e)
+
+		case *CaseExpression:
+			if e.Value != nil {
+				workQueue = append(workQueue, e.Value)
+			}
+			for i := range e.WhenClauses {
+				if e.WhenClauses[i].Condition != nil {
+					workQueue = append(workQueue, e.WhenClauses[i].Condition)
+				}
+				if e.WhenClauses[i].Result != nil {
+					workQueue = append(workQueue, e.WhenClauses[i].Result)
+				}
+			}
+			if e.ElseClause != nil {
+				workQueue = append(workQueue, e.ElseClause)
+			}
+			e.Value = nil
+			e.WhenClauses = e.WhenClauses[:0]
+			e.ElseClause = nil
+			caseExprPool.Put(e)
+
+		case *BetweenExpression:
+			if e.Expr != nil {
+				workQueue = append(workQueue, e.Expr)
+			}
+			if e.Lower != nil {
+				workQueue = append(workQueue, e.Lower)
+			}
+			if e.Upper != nil {
+				workQueue = append(workQueue, e.Upper)
+			}
+			e.Expr = nil
+			e.Lower = nil
+			e.Upper = nil
+			e.Not = false
+			betweenExprPool.Put(e)
+
+		case *InExpression:
+			if e.Expr != nil {
+				workQueue = append(workQueue, e.Expr)
+			}
+			for i := range e.List {
+				if e.List[i] != nil {
+					workQueue = append(workQueue, e.List[i])
+				}
+				e.List[i] = nil
+			}
+			e.Expr = nil
+			e.List = e.List[:0]
+			// Subquery is a Statement (typically *SelectStatement); release
+			// it through the statement dispatcher so every nested pooled
+			// node is returned. Silently setting to nil was a leak.
+			if e.Subquery != nil {
+				releaseStatement(e.Subquery)
+				e.Subquery = nil
+			}
+			e.Not = false
+			inExprPool.Put(e)
+
+		case *SubqueryExpression:
+			if e.Subquery != nil {
+				releaseStatement(e.Subquery)
+				e.Subquery = nil
+			}
+			subqueryExprPool.Put(e)

@@ -1,0 +1,61 @@
+		cfg = config.DefaultConfig()
+	}
+
+	// Track which flags were explicitly set
+	flagsChanged := make(map[string]bool)
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		flagsChanged[f.Name] = true
+	})
+	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
+		cmd.Parent().PersistentFlags().Visit(func(f *pflag.Flag) {
+			flagsChanged[f.Name] = true
+		})
+	}
+
+	// Create parser options
+	opts := ParserOptionsFromConfig(cfg, flagsChanged, ParserFlags{
+		ShowAST:    parseShowAST,
+		ShowTokens: parseShowTokens,
+		TreeView:   parseTreeView,
+		Format:     format,
+		Verbose:    verbose,
+	})
+
+	// Create parser
+	parser := NewParser(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
+
+	// Parse the stdin content (Parse accepts string input directly)
+	result, err := parser.Parse(string(content))
+	if err != nil {
+		return err
+	}
+
+	// CRITICAL: Always release AST if it was created
+	if result.AST != nil {
+		defer ast.ReleaseAST(result.AST)
+	}
+
+	// Display the result
+	return parser.Display(result)
+}
+
+func init() {
+	rootCmd.AddCommand(parseCmd)
+
+	parseCmd.Flags().BoolVar(&parseShowAST, "ast", false, "show detailed AST structure")
+	parseCmd.Flags().BoolVar(&parseShowTokens, "tokens", false, "show tokenization output")
+	parseCmd.Flags().BoolVar(&parseTreeView, "tree", false, "show tree visualization")
+}
+		return WriteOutput(outputBuf.Bytes(), outputFile, cmd.OutOrStdout())
+	}
+	return nil
+}
+
+func init() {
+	rootCmd.AddCommand(analyzeCmd)
+
+	analyzeCmd.Flags().BoolVar(&analyzeSecurity, "security", false, "focus on security vulnerability analysis (config: analyze.security)")
+	analyzeCmd.Flags().BoolVar(&analyzePerformance, "performance", false, "focus on performance optimization analysis (config: analyze.performance)")
+	analyzeCmd.Flags().BoolVar(&analyzeComplexity, "complexity", false, "focus on complexity metrics (config: analyze.complexity)")
+	analyzeCmd.Flags().BoolVar(&analyzeAll, "all", false, "comprehensive analysis (config: analyze.all)")
+}

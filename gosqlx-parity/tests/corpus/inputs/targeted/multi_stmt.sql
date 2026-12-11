@@ -1,0 +1,1 @@
+SELECT (1 + 2) * 3; SELECT a FROM t WHERE a IS NOT NULL; UPDATE t SET b = (b) WHERE (c)

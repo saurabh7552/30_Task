@@ -1,0 +1,48 @@
+DIFF mode=sql d=postgresql sql=[SELECT (a + b) * c, (x) FROM t WHERE (a = 1) AND x IS NOT NULL] ref(0)=[SELECT (a + b) * c, (x) FROM t WHERE (a = 1) AND x IS NOT NULL] new(0)=[SELECT a + b * c, x FROM t WHERE a = 1 AND x IS NULL]
+DIFF mode=format d=postgresql sql=[SELECT (a + b) * c, (x) FROM t WHERE (a = 1) AND x IS NOT NULL] ref(0)=[SELECT (a + b) * c, (x)
+FROM t
+WHERE (a = 1) AND x IS NOT NULL] new(0)=[SELECT a + b * c, x
+FROM t
+WHERE a = 1 AND x IS NULL]
+DIFF mode=normalize d=postgresql sql=[SELECT (a + b) * c, (x) FROM t WHERE (a = 1) AND x IS NOT NULL] ref(0)=[SELECT (a + b) * c, (x) FROM t WHERE (a = ?) AND x IS NOT NULL] new(0)=[SELECT a + b * c, x FROM t WHERE a = ? AND x IS NULL]
+DIFF mode=fingerprint d=postgresql sql=[SELECT (a + b) * c, (x) FROM t WHERE (a = 1) AND x IS NOT NULL] ref(0)=[0e48e28410ec836f58a7cbb64db8d1fa196fef5a251d6a26d3cc822ac1468d0e] new(0)=[7af1f1961c455ee8d444b37e211cce02d4d9551b283d3a3f79879dec5d3ba264]
+DIFF mode=transpile d=postgresql sql=[SELECT (a + b) * c, (x) FROM t WHERE (a = 1) AND x IS NOT NULL] ref(0)=[SELECT (a + b) * c, (x) FROM t WHERE (a = 1) AND x IS NOT NULL] new(0)=[SELECT a + b * c, x FROM t WHERE a = 1 AND x IS NULL]
+DIFF mode=sql d=postgresql sql=[SELECT * FROM t WHERE (a = 1 OR b = 2)] ref(0)=[SELECT * FROM t WHERE (a = 1 OR b = 2)] new(0)=[SELECT * FROM t WHERE a = 1 OR b = 2]
+DIFF mode=format d=postgresql sql=[SELECT * FROM t WHERE (a = 1 OR b = 2)] ref(0)=[SELECT *
+FROM t
+WHERE (a = 1 OR b = 2)] new(0)=[SELECT *
+FROM t
+WHERE a = 1 OR b = 2]
+DIFF mode=normalize d=postgresql sql=[SELECT * FROM t WHERE (a = 1 OR b = 2)] ref(0)=[SELECT * FROM t WHERE (a = ? OR b = ?)] new(0)=[SELECT * FROM t WHERE a = ? OR b = ?]
+DIFF mode=fingerprint d=postgresql sql=[SELECT * FROM t WHERE (a = 1 OR b = 2)] ref(0)=[aa91fb0ae5a8e281a988b0f3a5489fb25242fc8a78d96ce108f887c3627bbafe] new(0)=[c9d88098f675fbee9841781579c58f37bd4201a8a599bfba2515ee30645576b0]
+DIFF mode=transpile d=postgresql sql=[SELECT * FROM t WHERE (a = 1 OR b = 2)] ref(0)=[SELECT * FROM t WHERE (a = 1 OR b = 2)] new(0)=[SELECT * FROM t WHERE a = 1 OR b = 2]
+DIFF mode=sql d=clickhouse sql=[SELECT quantile(0.5)(x) FROM t SAMPLE 0.1] ref(0)=[SELECT quantile(0.5)(x) FROM t SAMPLE 0.1] new(0)=[SELECT quantile(x) FROM t SAMPLE 0.1]
+DIFF mode=transpile d=clickhouse sql=[SELECT quantile(0.5)(x) FROM t SAMPLE 0.1] ref(0)=[SELECT quantile(0.5)(x) FROM t SAMPLE 0.1] new(0)=[SELECT quantile(x) FROM t SAMPLE 0.1]
+DIFF mode=sql d=clickhouse sql=[SELECT * FROM (SELECT * FROM t SAMPLE 0.1) s ORDER BY a WITH FILL FROM 1 TO 10 STEP 1] ref(0)=[SELECT * FROM (SELECT * FROM t SAMPLE 0.1) s ORDER BY a WITH FILL FROM 1 TO 10 STEP 1] new(0)=[SELECT * FROM (SELECT * FROM t) s ORDER BY a]
+DIFF mode=transpile d=clickhouse sql=[SELECT * FROM (SELECT * FROM t SAMPLE 0.1) s ORDER BY a WITH FILL FROM 1 TO 10 STEP 1] ref(0)=[SELECT * FROM (SELECT * FROM t SAMPLE 0.1) s ORDER BY a WITH FILL FROM 1 TO 10 STEP 1] new(0)=[SELECT * FROM (SELECT * FROM t) s ORDER BY a]
+DIFF mode=sql d=mysql sql=[SELECT * FROM t WHERE a = ? AND b = ?] ref(0)=[SELECT * FROM t WHERE a = ? AND b = ?] new(1)=[]
+DIFF mode=transpile d=mysql sql=[SELECT * FROM t WHERE a = ? AND b = ?] ref(0)=[SELECT * FROM t WHERE a = ? AND b = ?] new(1)=[]
+DIFF mode=tables d=mysql sql=[SELECT * FROM t WHERE a = ? AND b = ?] ref(0)=[t] new(1)=[]
+DIFF mode=functions d=mysql sql=[SELECT * FROM t WHERE a = ? AND b = ?] ref(0)=[] new(1)=[]
+---
+DIFF d=postgresql mode=sql to=postgresql sql=[SELECT (a) AS b FROM t]
+  ref(0): SELECT (a) AS b FROM t
+  new(0): SELECT a AS b FROM t
+  referr: 
+  newerr: 
+DIFF d=postgresql mode=sql to=postgresql sql=[SELECT (a+b) c FROM t]
+  ref(0): SELECT (a + b) AS c FROM t
+  new(0): SELECT a + b AS c FROM t
+  referr: 
+  newerr: 
+DIFF d=postgresql mode=sql to=postgresql sql=[SELECT (a) FROM t AS s]
+  ref(0): SELECT (a) FROM t s
+  new(0): SELECT a FROM t s
+  referr: 
+  newerr: 
+DIFF d=postgresql mode=sql to=postgresql sql=[SELECT * FROM t WHERE (a=1) ORDER BY (a) LIMIT 1]
+  ref(0): SELECT * FROM t WHERE (a = 1) ORDER BY (a) LIMIT 1
+  new(0): SELECT * FROM t WHERE a = 1 ORDER BY a LIMIT 1
+  referr: 
+  newerr: 
+done

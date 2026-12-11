@@ -1,0 +1,100 @@
+// FormatterFlags represents CLI flags for formatter command
+type FormatterFlags struct {
+	InPlace    bool
+	IndentSize int
+	Uppercase  bool
+	Compact    bool
+	Check      bool
+	MaxLine    int
+	Verbose    bool
+	Output     string
+}
+
+// FormatterOptionsFromConfig creates CLIFormatterOptions from config and CLI flags
+func FormatterOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags FormatterFlags) CLIFormatterOptions {
+	opts := CLIFormatterOptions{
+		IndentSize: cfg.Format.Indent,
+		Uppercase:  cfg.Format.UppercaseKeywords,
+		Compact:    cfg.Format.Compact,
+		MaxLine:    cfg.Format.MaxLineLength,
+		Verbose:    cfg.Output.Verbose,
+	}
+
+	// Override with CLI flags if explicitly set
+	if flagsChanged["in-place"] {
+		opts.InPlace = flags.InPlace
+	}
+	if flagsChanged["indent"] {
+		opts.IndentSize = flags.IndentSize
+	}
+	if flagsChanged["uppercase"] || flagsChanged["no-uppercase"] {
+		opts.Uppercase = flags.Uppercase
+	}
+	if flagsChanged["compact"] {
+		opts.Compact = flags.Compact
+	}
+	if flagsChanged["check"] {
+		opts.Check = flags.Check
+	}
+	if flagsChanged["max-line"] {
+		opts.MaxLine = flags.MaxLine
+	}
+	if flagsChanged["verbose"] {
+		opts.Verbose = flags.Verbose
+	}
+	if flagsChanged["output"] {
+		opts.Output = flags.Output
+	}
+
+	return opts
+}
+===PARSER===
+}
+
+// CLI flags structure
+type ValidatorFlags struct {
+	Recursive  bool
+	Pattern    string
+	Quiet      bool
+	ShowStats  bool
+	Dialect    string
+	StrictMode bool
+	Verbose    bool
+}
+
+// ValidatorOptionsFromConfig creates ValidatorOptions from config and CLI flags
+func ValidatorOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool, flags ValidatorFlags) ValidatorOptions {
+	opts := ValidatorOptions{
+		Recursive:  cfg.Validation.Recursive,
+		Pattern:    cfg.Validation.Pattern,
+		Dialect:    cfg.Validation.Dialect,
+		StrictMode: cfg.Validation.StrictMode,
+		Verbose:    cfg.Output.Verbose,
+	}
+
+	// Override with CLI flags if explicitly set
+	if flagsChanged["recursive"] {
+		opts.Recursive = flags.Recursive
+	}
+	if flagsChanged["pattern"] {
+		opts.Pattern = flags.Pattern
+	}
+	// Always use quiet flag value (may be set programmatically for SARIF output)
+	if flagsChanged["quiet"] || flags.Quiet {
+		opts.Quiet = flags.Quiet
+	}
+	if flagsChanged["stats"] {
+		opts.ShowStats = flags.ShowStats
+	}
+	if flagsChanged["dialect"] {
+		opts.Dialect = flags.Dialect
+	}
+	if flagsChanged["strict"] {
+		opts.StrictMode = flags.StrictMode
+	}
+	if flagsChanged["verbose"] {
+		opts.Verbose = flags.Verbose
+	}
+
+	return opts
+}

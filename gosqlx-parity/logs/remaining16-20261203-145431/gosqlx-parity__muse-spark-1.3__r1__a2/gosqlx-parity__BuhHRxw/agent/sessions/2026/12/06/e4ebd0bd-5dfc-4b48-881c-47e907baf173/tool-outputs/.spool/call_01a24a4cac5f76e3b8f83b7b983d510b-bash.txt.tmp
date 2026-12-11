@@ -1,0 +1,17 @@
+			if nextR == '-' {
+				t.pos.AdvanceRune(nextR, nextSize)
+				return models.Token{Type: models.TokenTypeHashMinus, Value: "#-"}, nil
+			}
+		}
+		// Just a standalone # symbol
+		return models.Token{Type: models.TokenTypeSharp, Value: "#"}, nil
+	case '?':
+		t.pos.AdvanceRune(r, size)
+		// Check for PostgreSQL JSON operators
+		if t.pos.Index < len(t.input) {
+			nextR, nextSize := utf8.DecodeRune(t.input[t.pos.Index:])
+
+			// Check for ?| (any key exists)
+			if nextR == '|' {
+				t.pos.AdvanceRune(nextR, nextSize)
+				return models.Token{Type: models.TokenTypeQuestionPipe, Value: "?|"}, nil

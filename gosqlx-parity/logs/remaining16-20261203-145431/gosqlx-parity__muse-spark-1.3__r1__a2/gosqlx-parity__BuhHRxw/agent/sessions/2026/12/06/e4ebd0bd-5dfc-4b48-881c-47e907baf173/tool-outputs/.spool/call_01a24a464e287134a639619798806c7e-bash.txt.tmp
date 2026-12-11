@@ -1,0 +1,38 @@
+43://	  dialect: postgresql
+84:// Controls validation behavior including dialect selection and security limits.
+87://   - Dialect: SQL dialect for validation (postgresql, mysql, mariadb, snowflake, sqlserver, oracle, sqlite, generic)
+93:	Dialect    string         `yaml:"dialect"`
+151://   - Validation: PostgreSQL dialect, non-strict mode, *.sql pattern
+173:			Dialect:    "",
+220://	fmt.Printf("Using dialect: %s\n", cfg.Validation.Dialect)
+346:	// Validate dialect (empty string means permissive/no dialect gates)
+347:	if c.Validation.Dialect != "" {
+348:		validDialects := []string{"postgresql", "mysql", "mariadb", "snowflake", "sqlserver", "oracle", "sqlite", "generic"}
+===
+60:	Format     FormatConfig     `yaml:"format"`
+120://   - Format: Output format (json, yaml, table, tree, auto) (default: auto)
+123:	Format  string `yaml:"format"` // json, yaml, table
+150://   - Format: 2-space indentation, uppercase keywords, 80-char line length
+162://	cfg.Format.Indent = 4  // Customize as needed
+166:		Format: FormatConfig{
+182:			Format:  "auto",
+339:	if c.Format.Indent < 0 || c.Format.Indent > 8 {
+340:		return fmt.Errorf("format.indent must be between 0 and 8, got %d", c.Format.Indent)
+342:	if c.Format.MaxLineLength < 0 || c.Format.MaxLineLength > 500 {
+===
+212:// ShouldReadFromStdin determines if we should read from stdin based on args.
+213-// Returns true only when stdin actually has piped data available.
+214-// When stdin is a TTY (interactive terminal), returns false to avoid blocking.
+215:func ShouldReadFromStdin(args []string) bool {
+216-	// Explicit stdin marker - only honor if stdin is actually piped
+217-	if len(args) > 0 && args[0] == "-" {
+218-		return IsStdinPipe()
+219-	}
+220-
+221-	// No args and stdin is piped
+222-	if len(args) == 0 && IsStdinPipe() {
+223-		return true
+224-	}
+225-
+226-	return false
+227-}
