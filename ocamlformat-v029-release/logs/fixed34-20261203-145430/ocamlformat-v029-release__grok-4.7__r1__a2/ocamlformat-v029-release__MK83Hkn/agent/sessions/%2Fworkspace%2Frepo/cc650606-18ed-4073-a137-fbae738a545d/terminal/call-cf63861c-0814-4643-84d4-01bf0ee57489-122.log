@@ -1,0 +1,250 @@
+##### SHORTCUT #####
+===== --profile=default /tmp/probes/sc.ml =====
+match x with
+| A ->
+    begin match B with A -> foo
+    end
+| A ->
+    begin match B with A -> foo | B -> foo
+    end
+| _ when c ->
+    begin if a then b
+    end
+--- ocf ---
+===== --profile=ocamlformat /tmp/probes/sc.ml =====
+match x with
+| A ->
+  begin match B with A -> foo
+  end
+| A ->
+  begin match B with A -> foo | B -> foo
+  end
+| _ when c ->
+    begin if a then b
+    end
+##### TRY #####
+===== --profile=default /tmp/probes/tr.ml =====
+match k with
+| Some key ->
+    begin try
+      match find_binding_in_table key table with
+      | First_kind value -> process_first_kind_of_value value
+      | Second_kind -> fallback_value_for_second_kind
+    with Not_found -> default_value
+    end
+| None -> default_value
+##### ATTR #####
+===== --profile=default /tmp/probes/at.ml =====
+ocamlformat: ignoring "/tmp/probes/at.ml" (syntax error)
+File "/tmp/probes/at.ml", line 5, characters 4-13:
+5 | let exception [@a] E in e
+        ^^^^^^^^^
+Error: Syntax error
+##### FUN #####
+===== --profile=default /tmp/probes/fn.ml =====
+let _ = function _ -> x (* cmt *)
+let _ = function _ -> x
+(* c1 *)
+(* c2 *)
+##### MOD #####
+===== --profile=default /tmp/probes/me.ml =====
+let g :
+    (* p *)
+    (module (* x *) Mod (* y *): (* z *) Sig) ->
+    (* w *)
+    (* r *)
+    t =
+  g
+
+let long :
+    (module (* x *) Long_module_name (* y *): (* z *) Long_signature_name) -> t
+    =
+  long
+--- js ---
+===== --profile=janestreet /tmp/probes/me.ml =====
+let g
+  :  (* p *)
+     (module (* x *) Mod (* y *): (* z *) Sig)
+  -> (* w *)
+     (* r *)
+     t
+  =
+  g
+;;
+
+let long : (module (* x *) Long_module_name (* y *): (* z *) Long_signature_name) -> t =
+  long
+;;
+--- ocf ---
+===== --profile=ocamlformat /tmp/probes/me.ml =====
+let g :
+       (* p *)
+       (module (* x *) Mod (* y *): (* z *) Sig)
+    -> (* w *)
+       (* r *)
+       t =
+  g
+
+let long :
+    (module (* x *) Long_module_name (* y *): (* z *) Long_signature_name) -> t
+    =
+  long
+##### EXT #####
+===== --profile=default /tmp/probes/t3.ml =====
+type t = external "name"
+type u = external "\003"
+type v = external "\\\\"
+##### LETMOD #####
+--- default ---
+===== --profile=default /tmp/probes/lm.ml =====
+let _ =
+  let module M = struct
+    type t = int
+  end in
+  ()
+
+let _ =
+  let module X = Map.Make (struct
+    type t = int
+
+    let compare = compare
+  end) in
+  ()
+
+let _ =
+  let module
+    (* comment *)
+    M =
+  struct end in
+  ()
+
+let _ =
+  let module X =
+    Functor
+      (struct
+        type t = int
+      end)
+      (struct
+        type u = int
+      end)
+  in
+  ()
+--- default sparse ---
+===== --profile=default --let-module=sparse /tmp/probes/lm.ml =====
+let _ =
+  let module M = struct
+    type t = int
+  end in
+  ()
+
+let _ =
+  let module X =
+    Map.Make (struct
+      type t = int
+
+      let compare = compare
+    end)
+  in
+  ()
+
+let _ =
+  let module
+    (* comment *)
+    M =
+  struct end in
+  ()
+
+let _ =
+  let module X =
+    Functor
+      (struct
+        type t = int
+      end)
+      (struct
+        type u = int
+      end)
+  in
+  ()
+--- js ---
+===== --profile=janestreet /tmp/probes/lm.ml =====
+let _ =
+  let module M = struct
+    type t = int
+  end
+  in
+  ()
+;;
+
+let _ =
+  let module X =
+    Map.Make (struct
+      type t = int
+
+      let compare = compare
+    end)
+  in
+  ()
+;;
+
+let _ =
+  let module
+    (* comment *)
+    M =
+  struct end
+  in
+  ()
+;;
+
+let _ =
+  let module X =
+    Functor
+      (struct
+        type t = int
+      end)
+      (struct
+        type u = int
+      end)
+  in
+  ()
+;;
+--- js compact ---
+===== --profile=janestreet --let-module=compact /tmp/probes/lm.ml =====
+let _ =
+  let module M = struct
+    type t = int
+  end
+  in
+  ()
+;;
+
+let _ =
+  let module X = Map.Make (struct
+      type t = int
+
+      let compare = compare
+    end)
+  in
+  ()
+;;
+
+let _ =
+  let module
+    (* comment *)
+    M =
+  struct end
+  in
+  ()
+;;
+
+let _ =
+  let module X =
+    Functor
+      (struct
+        type t = int
+      end)
+      (struct
+        type u = int
+      end)
+  in
+  ()
+;;

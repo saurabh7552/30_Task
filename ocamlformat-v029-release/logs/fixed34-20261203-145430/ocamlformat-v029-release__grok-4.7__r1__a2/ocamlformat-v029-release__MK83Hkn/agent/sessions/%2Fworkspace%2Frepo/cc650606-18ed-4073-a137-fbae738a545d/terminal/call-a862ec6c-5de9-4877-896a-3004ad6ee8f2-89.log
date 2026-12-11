@@ -1,0 +1,120 @@
+File "test/passing/refs.default/functor.ml.ref", line 1, characters 0-0:
+diff --git a/_build/default/test/passing/refs.default/functor.ml.ref b/_build/default/test/passing/refs.default/functor.ml.stdout
+old mode 100755
+new mode 100644
+index 61cc4ed..4f5fc3f
+--- a/_build/default/test/passing/refs.default/functor.ml.ref
++++ b/_build/default/test/passing/refs.default/functor.ml.stdout
+@@ -83,11 +83,11 @@ module type SETFUNCTOR = (Elt : ORDERED_TYPE) -> sig end
+ 
+ module WrongSet : (Elt : ORDERED_TYPE) -> SET = Set
+ module M : (A : S) (B : S) -> S = N
+-module M : (A : S) (B : S) -> S = N
++module M : (A : S) -> (B : S) -> S = N
+ module M : functor (A : S) -> (B : S) -> S = N
++module M : functor (A : S) -> functor (B : S) -> S = N
+ module M : functor (A : S) (B : S) -> S = N
+-module M : functor (A : S) (B : S) -> S = N
+-module M : functor (A : S) (B : S) -> S = N
++module M : functor (A : S) -> functor (B : S) -> S = N
+ module M : (A : S) -> functor (B : S) -> S = N
+ 
+ [@@@ocamlformat "break-struct=natural"]
+----- SOURCE.ML snippet -----
+File "test/passing/refs.default/source.ml.ref", line 1, characters 0-0:
+diff --git a/_build/default/test/passing/refs.default/source.ml.ref b/_build/default/test/passing/refs.default/source.ml.stdout
+old mode 100755
+new mode 100644
+index 46ac2f0..d5f2d78
+--- a/_build/default/test/passing/refs.default/source.ml.ref
++++ b/_build/default/test/passing/refs.default/source.ml.stdout
+@@ -82,9 +82,9 @@ let%foo _ = ()
+ let () =
+   let%foo[@foo] x = 3 and[@foo] y = 4 in
+   (let module%foo [@foo] M = M in
+-  ());
+-  (let open%foo[@foo] M in
+    ());
++  (let open%foo [@foo] M in
++    ());
+   (fun%foo[@foo] x -> ());
+   (function%foo[@foo] x -> ());
+   (try%foo[@foo] () with _ -> ());
+@@ -147,17 +147,15 @@ type t = [%foo: ((module M)[@foo])]
+ module M = (functor [@foo] (M : S) -> (val x) [@foo] (struct end [@foo]))
+ 
+ (* Module type expression *)
+-module type S = functor [@foo]
+-  (M : S)
+-  -> (_ : (module type of M) [@foo])
+-  -> sig end [@foo]
+-
+-module type S = (_ : S) (_ : S) -> S
+-module type S = (_ : (_ : S) -> S) -> S
+-module type S = functor (M : S) -> (_ : S) -> S
+-module type S = (_ : functor (M : S) -> S) -> S
+-module type S = (_ : functor [@foo] (_ : S) -> S) -> S
+-module type S = (_ : functor [@foo] (M : S) -> S) -> S
++module type S = functor [@foo] (M : S) -> (module type of M) [@foo] -> sig end
++[@foo]
++
++module type S = S -> S -> S
++module type S = (S -> S) -> S
++module type S = functor (M : S) -> S -> S
++module type S = (functor (M : S) -> S) -> S
++module type S = (S -> S) [@foo] -> S
++module type S = (functor (M : S) -> S) [@foo] -> S
+ 
+ module type S = sig
+   module rec A : (S with type t = t)
+@@ -1096,16 +1094,16 @@ let rec get_case : type a b e.
+     =
+  fun sel cases ->
+   match cases with
+-  | (name, TCnoarg sel') :: rem -> begin
+-      match eq_sel sel sel' with
+-      | None -> get_case sel rem
+-      | Some Eq -> (name, None)
+-    end
+-  | (name, TCarg (sel', ty)) :: rem -> begin
+-      match eq_sel sel sel' with
+-      | None -> get_case sel rem
+-      | Some Eq -> (name, Some ty)
+-    end
++  | (name, TCnoarg sel') :: rem ->
++        begin match eq_sel sel sel' with
++        | None -> get_case sel rem
++        | Some Eq -> (name, None)
++        end
++  | (name, TCarg (sel', ty)) :: rem ->
++        begin match eq_sel sel sel' with
++        | None -> get_case sel rem
++        | Some Eq -> (name, Some ty)
++        end
+   | [] -> raise Not_found
+ 
+ (* Untyped representation of values *)
+@@ -1149,14 +1147,14 @@ let rec devariantize : type t e. e ty_env -> (t, e) ty -> variant -> t =
+   | Var, _ -> ( match e with Econs (t, e') -> devariantize e' t v)
+   | Conv (s, proj, inj, t), VConv (s', v) when s = s' ->
+       inj (devariantize e t v)
+-  | Sum ops, VSum (tag, a) -> begin
+-      try
+-        match (List.assoc tag ops.sum_cases, a) with
+-        | TCarg (sel, t), Some a -> ops.sum_inj (sel, devariantize e t a)
+-        | TCnoarg sel, None -> ops.sum_inj (sel, Noarg)
+-        | _ -> raise VariantMismatch
+-      with Not_found -> raise VariantMismatch
+-    end
++  | Sum ops, VSum (tag, a) ->
++        begin try
++          match (List.assoc tag ops.sum_cases, a) with
++          | TCarg (sel, t), Some a -> ops.sum_inj (sel, devariantize e t a)
++          | TCnoarg sel, None -> ops.sum_inj (sel, Noarg)
++          | _ -> raise VariantMismatch
++        with Not_found -> raise VariantMismatch
++        end
+   | _ -> raise VariantMismatch
+ 
+ (* First attempt: represent 1-constructor variants using Conv *)
+@@ -1486,9 +1484,9 @@ let rec sam

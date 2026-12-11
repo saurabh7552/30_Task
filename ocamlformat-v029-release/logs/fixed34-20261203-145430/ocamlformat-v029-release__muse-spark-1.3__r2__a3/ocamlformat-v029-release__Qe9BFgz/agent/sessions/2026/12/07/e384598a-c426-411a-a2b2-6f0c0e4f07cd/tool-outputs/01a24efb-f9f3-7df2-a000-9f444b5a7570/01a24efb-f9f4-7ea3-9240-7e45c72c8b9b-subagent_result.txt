@@ -1,0 +1,24 @@
+Done. `dune build @install` is green, `git status` shows only the six owned files, and every pinned example in the spec reproduces byte-for-byte.
+
+## What changed and why
+
+**De-indentation lives in the parser** (`vendor/odoc-parser/lexer.mll`), because only the lexer knows the source column C of the opening `{`. The formatter prints at output column C via boxes, which coincides with source C for all pinned cases. `Ast` constructor shapes are unchanged except two additive tag constructors.
+
+- **`lexer.mll`**: replaced `trim_leading_whitespace`/`trim_leading_blank_lines` with `dedent_code_content ~brace_column` implementing spec rules 1–2 (drop blank opening line, else keep it raw; remove `m = min(C, min indent of non-blank later lines)` from later lines; blank lines untouched). `emit_code_block` and `emit_verbatim` both use it (after existing trailing-blank trimming; verbatim keeps its one syntactic leading-space strip and no-leading-whitespace warning). Brace column comes from `offset_to_location start_offset`.
+- **`token.ml` / `ast.ml` / `syntax.ml`**: new `@toc_status <word>` and `@order_category [<text>]` tags (`Token.tag`, `Ast.internal_tag` as `` `Toc_status of string `` / `` `Order_category of string option ``, lexer rules, `print`/`describe`, `tag_to_words`, top-level tag parsing with trimming, bare `@order_category` allowed with no empty-warning). Media refs needed no change — already lexed, parsed, and printed.
+- **`lib/Fmt_odoc.ml`**: `fmt_code_block` prints OCaml blocks at column C (`hvbox 0`, `~offset:0` instead of `~offset:2`, closing `break 1 0`), other-language/unparsable blocks line-by-line exactly as de-indented with trailing spaces stripped, always `{[`/content/`]}` on separate lines. Leading blank lines are stripped before `fmt_code` (so `#`-phrases still route to the repl parser via the untouched `is_repl_block` in off-limits `Parse_with_comments`) and re-added at print (first empty line prints as C spaces, later ones empty). Toplevel validity is enforced explicitly: non-candidate content (first non-blank de-indented line doesn't start with `#`) containing phrase-like lines is kept as-written, since `Use_file` would otherwise accept indented phrases as directives. `fmt_verbatim_block`: single-line content → `{v a v}`; else `{v`/lines/`v}`. `fmt_tag`: new tags printed as written, one per line.
+- **`lib/Docstring.ml`**: only the `odoc_tag` dump cases for the new constructors. Both `.mli` files are byte-identical (no signature changes).
+
+## Verification
+
+- `dune build --root . @install`: clean, no output.
+- Pinned examples (`--parse-toplevel-phrases`, default profile):
+  - `{@sh[ cd src` (`{` col 4): before `{@sh[`/`      cd src`/`      && make`/`        && make test`/`    ]}` → after `{@sh[`/`     cd src`/`       && make`/`         && make test`/`    ]}` (cols 5,7,9 ✓).
+  - Invalid toplevel (`{[` col 4, phrases col 6): before `{[`/`      # f 1;;`/`      # g 2;;`/`    ]}` (parsed as toplevel!) → after `{[`/`    ` (4sp)/`      # f 1;;`/(empty)/`      # g 2;;`/`    ]}` kept as-written ✓.
+  - `.mld`: `{[  let x = 1 ]}` → `let x = 1` at col 0; `{[  # let x = 1;; ]}` kept exactly; `{@sh[`/`{@ocaml[` blocks keep metadata (`kind=toplevel env=e1` on opening line) and indentation.
+  - Verbatim `{v single v}` stable; `{v`/(empty)/`  foo`/(empty)/`v}` (C=3) → `{v`/`   `/`   foo`/`   v}` ✓.
+- All 11 test outputs are fixpoints (reformat → identical); non-doc-comment formatting is byte-identical to the parent-repo binary; only intended C-space lines carry trailing whitespace.
+
+## Worktree state
+
+`git diff --stat`: `lib/Docstring.ml` +3, `lib/Fmt_odoc.ml` +88/−, `vendor/odoc-parser/{ast.ml +2, lexer.mll, syntax.ml +20, token.ml +6}`. `git status` shows only these six files. Test files were kept out of the worktree (in `/tmp/odoc30/`) to preserve that: `t_sh.ml`, `t_top.ml`, `t_verb.ml`, `t_meta.ml`, `t_tags.ml`, `t_media.ml`, `t_leadblank.ml`, `t_bad.ml`, `t_delim.ml`, `t_doc.mld`, `t_mldtop.mld`, `plain.ml` (+ `out1_*`/`out2_*` fixpoint artifacts). No `test/passing` promotion run.

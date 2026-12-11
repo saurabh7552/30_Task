@@ -1,0 +1,19 @@
+  | Pexp_letstructure (item, exp) ->
+      let in_sep =
+        match item.pstr_desc with
+        | Pstr_class _ | Pstr_class_type _ ->
+            (* [in] goes right after the closing [end]. *)
+            str " "
+        | _ -> break 1 (-2)
+      in
+      pro
+      $ hvbox 0
+          ( Params.parens_if (parens || has_attr) c.conf
+              ( hvbox 2 (fmt_letstructure_item c ctx item $ in_sep $ str "in")
+              $ force_break
+              $ fmt_expression c (sub_exp ~ctx exp) )
+          $ fmt_atrs )
+  | Pexp_letmodule (name, args, pmod, exp, {infix_ext; infix_attrs}, rec_flag)
+    ->
+      let let_attrs, trailing_attrs = split_let_attrs c pexp_attributes in
+      let has_attr = not (List.is_empty trailing_attrs) in

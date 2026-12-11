@@ -1,0 +1,115 @@
+=== function comments ===
+ocamlformat: Cannot process "fn.ml".
+  Please report this bug at https://github.com/ocaml-ppx/ocamlformat/issues.
+  BUG: comment changed.
+File "fn.ml", line 1, characters 25-33:
+Error: comment (*  c1  *) dropped.
+  BUG: comment changed.
+File "fn.ml", line 1, characters 34-42:
+Error: comment (*  c2  *) dropped.
+  BUG: comment changed.
+File "fn.ml", line 2, characters 27-36:
+Error: comment (*  cmt  *) dropped.
+EXIT:1
+=== if comment ===
+----- compact -----
+let () =
+  if true then (* a *)
+  begin
+    ()
+  end
+----- fit-or-vertical -----
+let () =
+  if true then (* a *)
+  begin
+    ()
+  end
+----- keyword-first -----
+let () =
+  if true
+  then (* a *)
+  begin
+    ()
+  end
+----- k-r -----
+let () =
+  if true then (* a *)
+  begin
+    ()
+  end
+----- vertical -----
+let () =
+  if true then (* a *)
+  begin
+    ()
+  end
+=== shortcut ===
+match x with
+| A ->
+    begin match B with A -> foo
+    end
+| A ->
+    begin match B with A -> foo | B -> foo
+    end
+| _ when c ->
+        begin if a then b
+        end
+=== compact begin ===
+begin match () with () -> begin f x end
+end
+=== letop ===
+-- preserve --
+let r =
+  let* (* 1 *) x (* 2 *) = (* 3 *) x (* 4 *)
+  and* (* 5 *) y
+    (* 6 *)
+  in
+  (x, y)
+
+let s =
+  let+ x = x in
+  x
+
+let%foo x = x
+-- always --
+let r =
+  let*
+      (* 1 *)
+      (* 3 *) x
+  (* 2 *)
+  (* 4 *)
+  and* (* 5 *) y
+    (* 6 *)
+  in
+  (x, y)
+
+let s =
+  let+ x in
+  x
+
+let%foo x
+-- never --
+let r =
+  let* (* 1 *) x (* 2 *) = (* 3 *) x (* 4 *)
+  and* (* 5 *) y =
+    y
+    (* 6 *)
+  in
+  (x, y)
+
+let s =
+  let+ x = x in
+  x
+
+let%foo x = x
+=== object ===
+let f x = f object end
+
+let g x = f object%js end
+
+let h =
+  object
+    method one = 1
+  end
+=== label ===
+let f y = f ~(y : int)

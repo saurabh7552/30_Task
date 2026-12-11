@@ -1,0 +1,34 @@
+All work is complete and verified. Final report:
+
+## Result
+
+Both vendored parsers (`vendor/parser-standard/`, `vendor/parser-extended/`) now accept all new 0.29.0 syntax. Only those 10 files changed; `git status --short` shows nothing else (temp harness deleted).
+
+## Changes
+
+**`parsetree.mli` (both):** added `Pexp_letstructure of structure_item * expression`; appended `rec_flag` LAST to `Pexp_letmodule` (std: `· * rec_flag`; ext: `· * infix_ext_attrs * rec_flag`); added `Ptyp_unpack of string option loc * package_type`; added `Ptype_external of string loc`. No constructor-name clashes (`Ptyp_unpack`/`Pexp_letstructure`/`Ptype_external` were absent; only `Ppat_unpack` existed).
+
+**`parser-standard/parser.mly`:**
+- `fun_expr_attrs`: `LET e0=ext attrs0=attributes MODULE rf=rec_flag …`, plus `attrs0` in the `OPEN`/`EXCEPTION` rules, returning `(ext, attrs0 @ attrs)`. `e0=ext` shares the value-let `LET ext attributes` prefix (required: plain `attributes` after `LET` causes a shift/reduce conflict against `ext→ε`; with sharing, disambiguation is purely by `MODULE`/`OPEN`/… lookahead). `e0=Some _` is rejected via `syntax_error()` (mirrors the existing `addlb` pun rejection; `let%foo` after `LET` stays unsupported per spec).
+- New non-inline `let_structure_item` wrapper (so `$sloc` = item span) + one `LET … item=let_structure_item IN` rule: reuses `type_declarations`, `str_type_extension`, `class_declarations`, `class_type_declarations`, `primitive_declaration`, `include_statement(module_expr)`, plus `floating_attribute` and `item_extension` alternatives (both — `[@@@]` needs the former; the latter covers the named nonterminal).
+- `nonempty_type_kind`: `EXTERNAL str=STRING` → `(Ptype_external (cooked string @ token loc), Public, None)` (shared by structs+signatures).
+- `delimited_type_supporting_local_open`: `LPAREN MODULE … name COLON pkg=package_type_ RPAREN` → `Ptyp_unpack (name, pkg)` (`package_type_` already returns the record).
+- `possibly_poly(core_type)` at 6 pattern-constraint sites (class-self, `let_pattern`, letop `simple_pattern`, `(pattern : …)`, `label_let_pattern`, both labeled-tuple pun copies). Value-constraint sites (`: … =` bindings) intentionally untouched.
+- Punning (`let* x in`, `let%ext x in`) and `map_lid` full-location traversal were already present — verified, unchanged.
+
+**`parser-extended/parser.mly`:** same, adapted: the three rules moved out of `%inline fun_expr_attrs` into `fun_expr` as expression-returning alternatives with `Exp.mk ~attrs:attrs0` (identical LR semantics — the rule was used only once, inlined); same `let_structure_item` wrapper with this file's builders (`Pstr_*` descs directly, `Attr.ext_attrs` flows through reused nonterminals); `mk_functor_typ` merge guard is now `when short = short' && not short`; poly sites mirrored (value-constraint sites left as-is, same rationale as standard); pattern `(module M : S)` rule untouched.
+
+**`ast_mapper.ml`/`ast_helper.ml` (both):** map/build the new nodes (`Pexp_letstructure` maps item+expr; `Pexp_letmodule` threads `rec_flag`; `Ptyp_unpack` maps name+package constraints; `Ptype_external` is a leaf). `Exp.letmodule` takes the new arg; added `Exp.letstructure`, `Typ.unpack`. Standard `varify` loop gained `Ptyp_unpack` (extended's copy is commented out — nothing to do).
+
+**`printast.ml` (both):** new cases for all four constructors (rec-flag printed). `pprintast.ml` is an 18-line stub with no constructor matches — nothing needed; still compiles.
+
+**`lexer.mll`:** untouched (no new keywords; `external` etc. all pre-existed).
+
+## Verification
+
+- `dune build --root . vendor/parser-standard vendor/parser-extended` (note: `--root .` needed — bare `dune build` escapes to `/workspace/repo`): clean.
+- Menhir conflicts, measured per instructions on scratch copies outside the repo with the dune flags minus `--strict` (`--lalr --table --strategy simplified --explain`): **0 before, 0 after** in both vendors (`.conflicts` files 0 bytes; only the 4 pre-existing unused-token warnings).
+- Temp exe `vendor/parse_test/` (stanza + `main.ml`, since deleted) parsed 69 cases with both parsers and dumped ASTs with `Printast`; full log kept at `/tmp/parse_test_out.txt`. All new constructs parse with the specified shapes, e.g.: `Pexp_letstructure` items with tight item locs; `Pexp_letmodule … Rec`; `let[@a] …` attributes on the expression; `Ptype_external "abc"` (struct+sig, escapes preserved: `"\003"` stays `"\003"`); `Ptyp_unpack "M"` with `with`-constraints; `Ppat_constraint`+`Ptyp_poly` params; `let* x in` ≡ `x=x` binding; `let%ext x in` pun (`is_pun=true` in extended); `(M : S) -> S`; and the mk_functor_typ split (`S -> S -> S` unmerged, `functor () ()` merged, generative `()`s unmerged).
+- Old syntax re-probed OK (`let module`, `(module S)`, `((module M) : (module S))`, `fun (module M)`, `fun (module M : S)`, variants, constrained lets/funs, `let open/exception`). Intentional rejections confirmed: plain `let x in x` (4th EXN) and `let%foo module|type` (rejected in action, both vendors); `let module%foo M` still wraps in `[%foo]` as before.
+- `Ast_mapper` location walk: parsing `W.X.Y.Z.t` and counting `location`-method visits gives **10 in both vendors** = type loc + whole + 4 nested record locs + 4 string locs (old non-recursive code would give 4) — every embedded `Longident.t` location is visited. Identity-mapper roundtrips over new nodes dump identically.
+- `git diff --stat`: 10 files, 175 insertions, 42 deletions.

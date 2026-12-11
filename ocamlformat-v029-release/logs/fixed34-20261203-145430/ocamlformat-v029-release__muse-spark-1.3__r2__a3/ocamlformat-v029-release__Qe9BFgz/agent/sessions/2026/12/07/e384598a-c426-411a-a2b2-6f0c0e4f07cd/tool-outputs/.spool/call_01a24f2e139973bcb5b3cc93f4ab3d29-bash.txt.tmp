@@ -1,0 +1,26 @@
+2747:                  (fmt_module c ctx keyword ~eqty:":" name args (Some xbody)
+4292:and fmt_module c ctx ?rec_ ?epi ?(can_sparse = false) keyword ?(eqty = "=")
+4435:    (fmt_module ~rec_:rec_flag c ctx keyword pmd_name pmd_args None ?eqty
+4451:    (fmt_module c ctx (str "module") ~eqty:":=" pms_name [] None (Some xmty) ~attrs
+4553:      $ fmt_module c ctx (str "module type") m1 [] None ~rec_flag:false m2
+4563:      $ fmt_module c ctx ~eqty:":=" (str "module type") m1 [] None
+5243:    (fmt_module ~rec_:rec_flag c ctx keyword ~rec_flag:(rec_flag && first)
+and fmt_module_binding c ~rec_flag ~first {ast= pmb; _} =
+  let {pmb_name; pmb_ext_attrs= attrs; _} = pmb in
+  protect c (Mb pmb)
+  @@ update_config_maybe_disabled_attrs c pmb.pmb_loc attrs
+  @@ fun c ->
+  let ctx = Mb pmb in
+  let keyword = str (if first then "module" else "and") in
+  let xbody = sub_mod ~ctx pmb.pmb_expr in
+  let xbody, xmty =
+    match xbody.ast with
+    | { pmod_desc= Pmod_constraint (body_me, body_mt)
+      ; pmod_loc
+      ; pmod_attributes= [] } ->
+        Cmts.relocate c.cmts ~src:pmod_loc ~before:body_me.pmod_loc
+          ~after:body_mt.pmty_loc ;
+        (sub_mod ~ctx body_me, Some (sub_mty ~ctx body_mt))
+    | _ -> (xbody, None)
+  in
+  Cmts.fmt c pmb.pmb_loc

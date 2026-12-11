@@ -1,0 +1,38 @@
+test/passing/tests/align_infix.ml.opts
+test/passing/tests/args_grouped.ml.opts
+test/passing/tests/assignment_operator-op_begin_line.ml.opts
+test/passing/tests/attributes.ml.opts
+test/passing/tests/break_before_in-auto.ml.opts
+dune
+dune.inc
+gen.ml
+(** Generates Dune rules for running the tests. The [tests/] directory contains
+    the source files for the tests. The output of the tests is promoted to the
+    corresponding [refs.*/] directory for each profiles. *)
+
+let input_dir = "../tests/"
+
+module StringMap = Map.Make (String)
+
+let spf = Printf.sprintf
+
+let dep fname = spf "%%{dep:%s}" fname
+
+type setup =
+  { mutable has_opts: bool
+  ; mutable base_file: string option
+  ; mutable should_fail: bool
+  ; mutable enabled_if: string option }
+
+let read_lines file =
+  let ic = Stdlib.open_in file in
+  let rec aux acc =
+    match Stdlib.input_line ic with
+    | exception End_of_file -> Stdlib.close_in ic ; List.rev acc
+    | line -> aux (line :: acc)
+  in
+  aux []
+
+let read_file file =
+  let ic = Stdlib.open_in file in
+  let buf = Buffer.create 32 in

@@ -1,0 +1,84 @@
+    Decl.flag ~default ~names:["margin-check"] ~doc ~kind
+      (fun conf elt -> update conf ~f:(fun f -> {f with margin_check= elt}))
+      (fun conf -> conf.opr_opts.margin_check)
+
+  let max_iters =
+    let docv = "N" in
+    let doc =
+      "Fail if output of formatting does not stabilize within $(docv) \
+       iterations. May be set in $(b,.ocamlformat)."
+    in
+    Decl.int ~names:["n"; "max-iters"] ~default ~doc ~docv ~kind
+      (fun conf elt -> update conf ~f:(fun f -> {f with max_iters= elt}))
+      (fun conf -> conf.opr_opts.max_iters)
+
+  let ocaml_version =
+    let doc = "Version of OCaml syntax of the output." in
+    Decl.ocaml_version ~names:["ocaml-version"] ~default ~doc ~kind
+      (fun conf elt -> update conf ~f:(fun f -> {f with ocaml_version= elt}))
+      (fun conf -> conf.opr_opts.ocaml_version)
+
+  let quiet =
+    let doc = "Quiet. May be set in $(b,.ocamlformat)." in
+    Decl.flag ~default ~names:["q"; "quiet"] ~doc ~kind
+      (fun conf elt -> update conf ~f:(fun f -> {f with quiet= elt}))
+      (fun conf -> conf.opr_opts.quiet)
+
+  let disable_conf_attrs =
+    let doc = "Disable configuration in attributes." in
+    Decl.flag ~default ~names:["disable-conf-attrs"] ~doc ~kind
+      (fun conf elt ->
+        update conf ~f:(fun f -> {f with disable_conf_attrs= elt}) )
+      (fun conf -> conf.opr_opts.disable_conf_attrs)
+
+  let version_check =
+    let doc =
+      "Check that the version matches the one specified in .ocamlformat."
+    in
+    Decl.flag ~default ~names:["version-check"] ~doc ~kind
+      (fun conf elt -> update conf ~f:(fun f -> {f with version_check= elt}))
+      (fun conf -> conf.opr_opts.version_check)
+
+  let options : Store.t =
+    Store.
+      [ elt comment_check
+      ; elt debug
+      ; elt disable
+      ; elt margin_check
+      ; elt max_iters
+      ; elt ocaml_version
+      ; elt quiet
+      ; elt disable_conf_attrs
+      ; elt version_check ]
+end
+
+let options = Operational.options @ Formatting.options @ options
+
+let parse_line config ?(version_check = config.opr_opts.version_check.v)
+    ?(disable_conf_attrs = config.opr_opts.disable_conf_attrs.v) ~from s =
+  let update ~config ~from ~name ~value =
+    let name = String.strip name in
+    let value = String.strip value in
+    match (name, from) with
+    | "version", `File _ ->
+        if String.equal Version.current value || not version_check then
+          Ok config
+        else
+          Error
+            (Error.Version_mismatch {read= value; installed= Version.current})
+    | name, `File x ->
+        Decl.update options ~config
+          ~from:(`Parsed (`File x))
+===
+266:      ; ocaml_version= elt Ocaml_version.Releases.v4_04_0
+===
+LICENSE
+README.md
+dune
+format_.ml
+format_.mli
+/home/opam/.opam/5.3/lib/ocaml-version/ocaml_version.cma
+/home/opam/.opam/5.3/lib/ocaml-version/ocaml_version.cmxa
+/home/opam/.opam/5.3/lib/ocaml-version/ocaml_version.a
+/home/opam/.opam/5.3/lib/ocaml-version/ocaml_version.mli
+/home/opam/.opam/5.3/lib/ocaml-version/ocaml_version.cmt
