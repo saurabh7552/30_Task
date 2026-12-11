@@ -1,0 +1,44 @@
+Skipping image OS validation for hb__2a4c46c9503070aac0d57211bf6d9980: docker inspect returned 1
+Running command: apt-get update && apt-get install -y curl ca-certificates
+Command outputs captured
+Running command: set -euo pipefail; curl -fsSL https://dev.meta.ai/install.sh | MUSE_NO_MODIFY_PATH=1 bash && export PATH="$HOME/.local/bin:$PATH" && MUSE_NO_AUTO_UPDATE=1 muse --version
+Command outputs captured
+Running command: printf "\nLOGIN_RUNTIME_ID %s %s\n" "$(id -u)" "$(id -g)"
+Command outputs captured
+Running command: mkdir -p /installed-agent/login-auth.json && chown 0:0 /installed-agent/login-auth.json && chmod 700 /installed-agent/login-auth.json
+Command outputs captured
+Running command: chown 0:0 /installed-agent/login-auth.json/auth.json && chmod 600 /installed-agent/login-auth.json/auth.json
+Command outputs captured
+Running command: mkdir -p /tmp/runtime-muse/agent/config/muse && mv /installed-agent/login-auth.json/auth.json /tmp/runtime-muse/agent/config/muse/auth.json && chmod 600 /tmp/runtime-muse/agent/config/muse/auth.json && rmdir /installed-agent/login-auth.json
+Command outputs captured
+Agent 'muse-code' exposes no native web search or fetch tools for Harbor to disable; continuing. Sandbox network policy still applies.
+Running command: mkdir -p /tmp/runtime-muse/agent/config/muse /tmp/runtime-muse/agent/data/muse /logs/agent/sessions && ln -sfn /logs/agent/sessions /tmp/runtime-muse/agent/data/muse/sessions
+Command outputs captured
+Running command: find /logs/agent/sessions -type f -name session.jsonl -exec wc -l {} +
+Command outputs captured
+Running command: unset META_API_KEY; export PATH="$HOME/.local/bin:$PATH"; printf '%s' '# cattrs: Annotated field overrides, typed enums, alias metadata and several fixes
+
+This repository is `cattrs` at version 25.3.0 (sources under `src/cattrs`). Deliver the changes below as the next release would. The existing test-suite must keep passing. Python 3.9 support may be dropped (3.10+ only), but nothing in the tests requires removing it.
+
+## Required changes
+
+1. **`Annotated[T, override(...)]` field customisation** — an `AttributeOverride` produced by `cattrs.gen.override(...)` may be placed in the `Annotated` metadata of a field'"'"'s type. The generated un/structure functions then behave as if that override had been passed for that field by keyword. This applies to:
+   - attrs classes and dataclasses via `make_dict_unstructure_fn` / `make_dict_structure_fn` (and therefore the default `Converter` hooks); supported override options include `rename`, `omit`, `omit_if_default`, `unstruct_hook` and `struct_hook`;
+   - TypedDicts via the generators in `cattrs.gen.typeddicts`, including fields written as `NotRequired[Annotated[int, override(rename="d")]]` (the `NotRequired` wrapper is looked through);
+   - NamedTuples handled as dicts through `cattrs.cols.namedtuple_dict_unstructure_factory` / `namedtuple_dict_structure_factory` (the field annotations must keep their `Annotated` metadata when read from the tuple class).
+   Examples: `a: Annotated[int, override(rename="b")]` unstructures as key `"b"` and structures from `"b"`; `override(omit=True)` drops the field from output (it must have a default to structure back); `override(omit_if_default=True)` omits the value when it equals the default (other fields keep the usual behaviour); `override(unstruct_hook=f, struct_hook=g)` uses those hooks for the field. Explicit keyword overrides passed to the `make_*_fn` functions take precedence over the annotation.
+   The generated functions (attrs/dataclass and TypedDict, both directions) expose the final per-field overrides as an `overrides` dict attribute mapping attribute name to its `AttributeOverride`, including overrides that came from `Annotated` and, for TypedDicts, keyed by the plain field name (e.g. `{"a": override(rename="b"), "c": override(omit=True)}`); an explicit keyword override replaces the annotated one in this dict.
+2. **Alias metadata** — when `_cattrs_use_alias=True` and an attrs field'"'"'s alias differs from its name, the `overrides` dict of the generated functions (structure and unstructure, required and defaulted fields) must contain an override for that field whose `rename` is the alias (e.g. field `a` with `alias="b"` gives `fn.overrides["a"].rename == "b"`), and the resulting dict keys use the alias.
+3. **`omit_if_default` with attrs converters** — when `omit_if_default` is on (converter-wide or per field) and the attrs field has a `converter`, the default is passed through that converter before it is compared with the instance'"'"'s value (otherwise a raw default like `"1"` with `converter=int` never equals the converted value `1`). This covers: plain defaults with a plain converter, `Factory` defaults (including `takes_self=True`), and `attrs.Converter` objects with `takes_self` and/or `takes_field` (the converter receives the instance and/or the `attrs.Attribute` as it would at construction). Instances equal to their defaults then unstructure to `{}` and round-trip.
+4. **Enums via hook factories and typed enums** — enum structuring/unstructuring is provided by hook factories, in new module `cattrs.enums` (`enum_structure_factory`, `enum_unstructure_factory`, both taking `(enum_type, converter)` and returning the hook). A plain enum unstructures to `.value` and structures with `EnumType(value)`. If the enum class body declares a `_value_` annotation (e.g. `_value_: str` or `_value_: tuple[SimpleEnum, OtherEnum]`), then unstructuring runs the converter'"'"'s own unstructuring on the member'"'"'s value (so an enum-valued tuple `(SimpleEnum.A, Other.E)` becomes `(0, "E")`), and structuring first structures the input with the converter'"'"'s hook for the annotated value type (so `(0, "D")` becomes the member whose value is `(SimpleEnum.A, Other.D)`), then constructs the enum. Preconf converters (json, orjson, msgpack, cbor2, bson, ujson, msgspec) that pass primitive enums through must keep doing so, so they must register their enum handling in a way that overrides these factories.
+5. **Nested generic classes with stringified annotations** — a `Converter` must structure/unstructure a parametrised generic attrs class such as `Container[Inner]` (`data: T`) when the module uses `from __future__ import annotations`: annotation resolution is applied to the generic'"'"'s origin class, so a round-trip `{"data": {"value": 42}}` works.
+6. **`include_subclasses` with diamond inheritance** — with `Base`, `Mid1(Base)`, `Mid2(Base)`, `Sub(Mid1, Mid2)`, `include_subclasses(Base, converter, union_strategy=configure_tagged_union)` must not fail on the duplicated subclass; each class appears once in the discovered tree (order of first discovery) and `{"_type": "Sub"}` etc. structure to the right classes.
+7. **`configure_tagged_union` with recursive type aliases** — `configure_tagged_union` accepts a PEP 695 alias to a union that is recursive through its members'"'"' (stringified) annotations, e.g. `type Expr = Add | Lit` where `Add` has fields `left: Expr`, `right: Expr`. The union'"'"'s structure and unstructure hooks must be registered before member hooks are looked up, so that recursion finds the union hook. `unstructure(Add(Lit(1.0), Lit(2.0)), Expr)` gives `{"_type": "Add", "left": {"_type": "Lit", "value": 1.0}, "right": {...}}` and structuring that gives back the value. Default tag name and behaviour for the `default` parameter and `forbid_extra_keys` stay as before.
+
+## Notes
+- Tests exercise these through `Converter` (and `BaseConverter` where noted); both `detailed_validation` settings must behave identically.
+- Other release items (tomllib preconf converter, tomlkit date handling, performance tracking, docs) are not covered here.
+' > /tmp/runtime-muse/agent/prompt.txt && muse exec --json --yolo --user-input-auto-resolve --session-id c39cacd5-95b2-4f07-adb2-7b1caa5a809c --prompt-file /tmp/runtime-muse/agent/prompt.txt --model muse-wonder-1.0 --reasoning-effort medium 2> >(tee -a /logs/agent/muse-code.stderr.log >&2) < /dev/null | tee -a /logs/agent/muse-code.jsonl
+Command outputs captured
+Collecting main service artifacts
+Skipping image OS validation for hb__2a4c46c9503070aac0d57211bf6d9980: docker inspect returned 1

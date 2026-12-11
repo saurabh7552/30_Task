@@ -1,0 +1,245 @@
+diff --git a/src/cattrs/gen/_shared.py b/src/cattrs/gen/_shared.py
+index 904c774..1f59da3 100644
+--- a/src/cattrs/gen/_shared.py
++++ b/src/cattrs/gen/_shared.py
+@@ -4,15 +4,100 @@ from typing import TYPE_CHECKING, Any
+ 
+ from attrs import NOTHING, Attribute, Factory
+ 
+-from .._compat import is_bare_final
++from .._compat import NotRequired, Required, get_args, get_origin, is_annotated, is_bare_final
+ from ..dispatch import StructureHook
+ from ..errors import StructureHandlerNotFoundError
+ from ..fns import raise_error
++from ._consts import AttributeOverride
+ 
+ if TYPE_CHECKING:
+     from ..converters import BaseConverter
+ 
+ 
++def get_annotated_override(type: Any) -> AttributeOverride | None:
++    """Extract an `AttributeOverride` from `Annotated` metadata, looking through wrappers."""
++    if type is None:
++        return None
++    if is_annotated(type):
++        args = get_args(type)
++        if not args:
++            return None
++        for meta in args[1:]:
++            if isinstance(meta, AttributeOverride):
++                return meta
++        return get_annotated_override(args[0])
++    # Look through NotRequired/Required (in either order relative to Annotated).
++    try:
++        origin = get_origin(type)
++    except Exception:
++        origin = None
++    if origin in (NotRequired, Required):
++        args = get_args(type)
++        if args:
++            return get_annotated_override(args[0])
++    return None
++
++
++def strip_override_wrappers(type: Any) -> Any:
++    """Strip `Annotated`/`NotRequired`/`Required` wrappers to the inner type."""
++    if is_annotated(type):
++        args = get_args(type)
++        return strip_override_wrappers(args[0]) if args else type
++    try:
++        origin = get_origin(type)
++    except Exception:
++        origin = None
++    if origin in (NotRequired, Required):
++        args = get_args(type)
++        return strip_override_wrappers(args[0]) if args else type
++    return type
++
++
++def merge_overrides(
++    attrs: Any, kwargs: dict[str, AttributeOverride], use_alias: bool = False
++) -> dict[str, AttributeOverride]:
++    """Combine annotated, alias-derived and explicit overrides; explicit wins."""
++    res: dict[str, AttributeOverride] = {}
++    for a in attrs:
++        ov = get_annotated_override(getattr(a, "type", None))
++        if ov is not None:
++            res[a.name] = ov
++    if use_alias:
++        for a in attrs:
++            alias = getattr(a, "alias", None)
++            if alias is None or alias == a.name:
++                continue
++            existing = res.get(a.name)
++            if existing is None:
++                if a.name not in kwargs:
++                    res[a.name] = AttributeOverride(rename=alias)
++            elif existing.rename is None and a.name not in kwargs:
++                res[a.name] = AttributeOverride(
++                    omit_if_default=existing.omit_if_default,
++                    rename=alias,
++                    omit=existing.omit,
++                    struct_hook=existing.struct_hook,
++                    unstruct_hook=existing.unstruct_hook,
++                )
++    res.update(kwargs)
++    # An explicit override still needs alias-derived rename if it leaves rename unset.
++    if use_alias:
++        for a in attrs:
++            alias = getattr(a, "alias", None)
++            if alias is None or alias == a.name:
++                continue
++            existing = res.get(a.name)
++            if existing is not None and existing.rename is None:
++                res[a.name] = AttributeOverride(
++                    omit_if_default=existing.omit_if_default,
++                    rename=alias,
++                    omit=existing.omit,
++                    struct_hook=existing.struct_hook,
++                    unstruct_hook=existing.unstruct_hook,
++                )
++    return res
++
++
+ def find_structure_handler(
+     a: Attribute, type: Any, c: BaseConverter, prefer_attrs_converters: bool = False
+ ) -> StructureHook | None:
+diff --git a/src/cattrs/strategies/_unions.py b/src/cattrs/strategies/_unions.py
+index 7cc06d8..95a5214 100644
+--- a/src/cattrs/strategies/_unions.py
++++ b/src/cattrs/strategies/_unions.py
+@@ -52,24 +52,63 @@ def configure_tagged_union(
+     if is_type_alias(union):
+         union = union.__value__
+     args = union.__args__
+-    tag_to_hook = {}
+-    exact_cl_unstruct_hooks = {}
++    tag_to_hook: dict = {}
++    exact_cl_unstruct_hooks: dict = {}
++    cl_to_tag: dict = {cl: tag_generator(cl) for cl in args}
++    default_handler = None
++
++    def unstructure_tagged_union(val) -> dict:
++        res = exact_cl_unstruct_hooks[val.__class__](val)
++        res[tag_name] = cl_to_tag[val.__class__]
++        return res
++
++    if default is NOTHING:
++        if getattr(converter, "forbid_extra_keys", False):
++
++            def structure_tagged_union(val: dict, _) -> Any:
++                val = val.copy()
++                return tag_to_hook[val.pop(tag_name)](val)
++
++        else:
++
++            def structure_tagged_union(val: dict, _) -> Any:
++                return tag_to_hook[val[tag_name]](val)
++
++    else:
++        if getattr(converter, "forbid_extra_keys", False):
++
++            def structure_tagged_union(val: dict, _) -> Any:
++                if tag_name in val:
++                    val = val.copy()
++                    return tag_to_hook[val.pop(tag_name)](val)
++                return default_handler(val, default)
++
++        else:
++
++            def structure_tagged_union(val: dict, _) -> Any:
++                if tag_name in val:
++                    return tag_to_hook[val[tag_name]](val)
++                return default_handler(val, default)
++
++    # Register the union hooks before looking up member hooks, so recursive
++    # references to the union (through member annotations) find them.
++    converter.register_unstructure_hook(union, unstructure_tagged_union)
++    converter.register_structure_hook(union, structure_tagged_union)
++
+     for cl in args:
+         tag = tag_generator(cl)
+         struct_handler = converter.get_structure_hook(cl)
+         unstruct_handler = converter.get_unstructure_hook(cl)
+ 
+-        def structure_union_member(val: dict, _cl=cl, _h=struct_handler) -> cl:
++        def structure_union_member(val: dict, _cl=cl, _h=struct_handler):
+             return _h(val, _cl)
+ 
+-        def unstructure_union_member(val: union, _h=unstruct_handler) -> dict:
++        def unstructure_union_member(val, _h=unstruct_handler) -> dict:
+             return _h(val)
+ 
+         tag_to_hook[tag] = structure_union_member
+         exact_cl_unstruct_hooks[cl] = unstructure_union_member
+ 
+-    cl_to_tag = {cl: tag_generator(cl) for cl in args}
+-
+     if default is not NOTHING:
+         default_handler = converter.get_structure_hook(default)
+ 
+@@ -79,64 +118,6 @@ def configure_tagged_union(
+         tag_to_hook = defaultdict(lambda: structure_default, tag_to_hook)
+         cl_to_tag = defaultdict(lambda: default, cl_to_tag)
+ 
+-    def unstructure_tagged_union(
+-        val: union,
+-        _exact_cl_unstruct_hooks=exact_cl_unstruct_hooks,
+-        _cl_to_tag=cl_to_tag,
+-        _tag_name=tag_name,
+-    ) -> dict:
+-        res = _exact_cl_unstruct_hooks[val.__class__](val)
+-        res[_tag_name] = _cl_to_tag[val.__class__]
+-        return res
+-
+-    if default is NOTHING:
+-        if getattr(converter, "forbid_extra_keys", False):
+-
+-            def structure_tagged_union(
+-                val: dict, _, _tag_to_cl=tag_to_hook, _tag_name=tag_name
+-            ) -> union:
+-                val = val.copy()
+-                return _tag_to_cl[val.pop(_tag_name)](val)
+-
+-        else:
+-
+-            def structure_tagged_union(
+-                val: dict, _, _tag_to_cl=tag_to_hook, _tag_name=tag_name
+-            ) -> union:
+-                return _tag_to_cl[val[_tag_name]](val)
+-
+-    else:
+-        if getattr(converter, "forbid_extra_keys", False):
+-
+-            def structure_tagged_union(
+-                val: dict,
+-                _,
+-                _tag_to_hook=tag_to_hook,
+-                _tag_name=tag_name,
+-                _dh=default_handler,
+-                _default=default,
+-            ) -> union:
+-                if _tag_name in val:
+-                    val = val.copy()
+-                    return _tag_to_hook[val.pop(_tag_name)](val)
+-                return _dh(val, _default)
+-
+-        else:
+-
+-            def structure_tagged_union(
+-                val: dict,
+-                _,
+-                _tag_to_hook=tag_to_hook,
+-                _tag_name=tag_name,
+-                _dh=default_handler,
+-                _default=default,
+-            ) -> union:
+-                if _tag_name in val:
+-                    return _tag_to_hook[val[_tag_name]](val)
+-                return _dh(val, _default)
+-
+-    converter.register_unstructure_hook(union, unstructure_tagged_union)
+-    converter.register_structure_hook(union, structure_tagged_union)
+ 
+ 
+ def configure_union_passthrough(

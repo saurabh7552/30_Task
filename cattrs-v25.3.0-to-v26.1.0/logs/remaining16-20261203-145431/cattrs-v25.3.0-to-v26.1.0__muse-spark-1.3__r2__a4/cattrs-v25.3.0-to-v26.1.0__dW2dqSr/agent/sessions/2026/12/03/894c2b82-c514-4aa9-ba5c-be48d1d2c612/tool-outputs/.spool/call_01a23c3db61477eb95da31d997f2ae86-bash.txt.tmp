@@ -1,0 +1,78 @@
+<class 'type'>
+src fail module, class, method, function, traceback, frame, or code object was expected, got member_descriptor
+['factory', 'takes_self']
+takes_self: True takes_field: MISSING
+    def dispatch_without_caching(self, typ: TargetType) -> Hook:
+        """Dispatch on the type but without caching the result."""
+        try:
+            dispatch = self._single_dispatch.dispatch(typ)
+            if dispatch is not _DispatchNotFound:
+                return dispatch
+        except Exception:  # noqa: S110
+            pass
+
+        direct_dispatch = self._direct_dispatch.get(typ)
+        if direct_dispatch is not None:
+            return direct_dispatch
+
+        res = self._function_dispatch.dispatch(typ)
+        return res if res is not None else self._fallback_factory(typ)
+
+    def register_cls_list(self, cls_and_handler, direct: bool = False) -> None:
+        """Register a class to direct or singledispatch."""
+        for cls, handler in cls_and_handler:
+            if direct:
+                self._direct_dispatch[cls] = handler
+            else:
+                self._single_dispatch.register(cls, handler)
+                self.clear_direct()
+        self.dispatch.cache_clear()
+
+    def register_func_list(
+        self,
+        pred_and_handler: list[
+            tuple[Predicate, Any]
+            | tuple[Predicate, Any, bool]
+            | tuple[Predicate, Callable[[Any, BaseConverter], Any], Literal["extended"]]
+        ],
+    ):
+        """
+        Register a predicate function to determine if the handler
+        should be used for the type.
+
+        :param pred_and_handler: The list of predicates and their associated
+            handlers. If a handler is registered in `extended` mode, it's a
+            factory that requires a converter.
+        """
+        for tup in pred_and_handler:
+            if len(tup) == 2:
+                func, handler = tup
+                self._function_dispatch.register(func, handler)
+            else:
+                func, handler, is_gen = tup
+                if is_gen == "extended":
+                    self._function_dispatch.register(
+                        func, handler, is_generator=is_gen, takes_converter=True
+                    )
+                else:
+                    self._function_dispatch.register(func, handler, is_generator=is_gen)
+        self.clear_direct()
+        self.dispatch.cache_clear()
+
+    def clear_direct(self) -> None:
+        """Clear the direct dispatch."""
+        self._direct_dispatch.clear()
+
+    def clear_cache(self) -> None:
+        """Clear all caches."""
+        self._direct_dispatch.clear()
+        self.dispatch.cache_clear()
+
+    def get_num_fns(self) -> int:
+        return self._function_dispatch.get_num_fns()
+
+    def copy_to(self, other: MultiStrategyDispatch, skip: int = 0) -> None:
+        self._function_dispatch.copy_to(other._function_dispatch, skip=skip)
+        for cls, fn in self._single_dispatch.registry.items():
+            other._single_dispatch.register(cls, fn)
+        other.clear_cache()

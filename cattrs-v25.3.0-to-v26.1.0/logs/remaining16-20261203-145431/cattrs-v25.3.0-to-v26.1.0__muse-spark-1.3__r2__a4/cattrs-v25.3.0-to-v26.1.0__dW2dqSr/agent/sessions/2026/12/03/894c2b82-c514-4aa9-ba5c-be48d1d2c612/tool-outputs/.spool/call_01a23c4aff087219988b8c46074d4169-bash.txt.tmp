@@ -1,0 +1,573 @@
+diff --git a/src/cattrs/_compat.py b/src/cattrs/_compat.py
+index fc7ae48..f84eb43 100644
+--- a/src/cattrs/_compat.py
++++ b/src/cattrs/_compat.py
+@@ -140,7 +140,8 @@ def adapted_fields(cl: type) -> list[Attribute]:
+         if any(isinstance(a.type, str) for a in attrs):
+             # Do this conditionally in case `get_type_hints` fails, so
+             # users can resolve on their own first.
+-            type_hints = get_type_hints(cl)
++            # `include_extras` is used to preserve `Annotated` metadata.
++            type_hints = get_type_hints(cl, include_extras=True)
+         else:
+             type_hints = {}
+         return [
+diff --git a/src/cattrs/cols.py b/src/cattrs/cols.py
+index bd083d3..41dce91 100644
+--- a/src/cattrs/cols.py
++++ b/src/cattrs/cols.py
+@@ -246,7 +246,8 @@ def _namedtuple_to_attrs(cl: type[tuple]) -> list[Attribute]:
+             type=a,
+             alias=name,
+         )
+-        for name, a in get_type_hints(cl).items()
++        # `include_extras` is used to preserve `Annotated` metadata.
++        for name, a in get_type_hints(cl, include_extras=True).items()
+     ]
+ 
+ 
+@@ -284,7 +285,7 @@ def namedtuple_dict_structure_factory(
+             cl,
+             converter,
+             _cattrs_forbid_extra_keys=forbid_extra_keys,
+-            _cattrs_use_detailed_validation=detailed_validation,
++            _cattrs_detailed_validation=detailed_validation,
+             _cattrs_use_linecache=use_linecache,
+             **kwargs,
+         )
+diff --git a/src/cattrs/converters.py b/src/cattrs/converters.py
+index 08d7fc5..269174a 100644
+--- a/src/cattrs/converters.py
++++ b/src/cattrs/converters.py
+@@ -76,6 +76,7 @@ from .dispatch import (
+     UnstructuredValue,
+     UnstructureHook,
+ )
++from .enums import enum_structure_factory, enum_unstructure_factory
+ from .errors import (
+     IterableValidationError,
+     IterableValidationNote,
+@@ -251,7 +252,7 @@ class BaseConverter:
+                 (is_sequence, self._unstructure_seq),
+                 (is_mutable_set, self._unstructure_seq),
+                 (is_frozenset, self._unstructure_seq),
+-                (lambda t: issubclass(t, Enum), self._unstructure_enum),
++                (lambda t: issubclass(t, Enum), enum_unstructure_factory, "extended"),
+                 (has, self._unstructure_attrs),
+                 (is_union_type, self._unstructure_union),
+                 (lambda t: t in ANIES, self.unstructure),
+@@ -299,6 +300,7 @@ class BaseConverter:
+                     True,
+                 ),
+                 (has, self._structure_attrs),
++                (lambda t: issubclass(t, Enum), enum_structure_factory, "extended"),
+             ]
+         )
+         # Strings are sequences.
+@@ -308,7 +310,6 @@ class BaseConverter:
+                 (bytes, self._structure_call),
+                 (int, self._structure_call),
+                 (float, self._structure_call),
+-                (Enum, self._structure_call),
+                 (Path, self._structure_call),
+             ]
+         )
+@@ -1303,10 +1304,11 @@ class Converter(BaseConverter):
+     def gen_structure_attrs_fromdict(
+         self, cl: type[T]
+     ) -> Callable[[Mapping[str, Any], Any], T]:
+-        attribs = fields(get_origin(cl) or cl if is_generic(cl) else cl)
+-        if attrs_has(cl) and any(isinstance(a.type, str) for a in attribs):
++        origin = get_origin(cl) or cl if is_generic(cl) else cl
++        attribs = fields(origin)
++        if attrs_has(origin) and any(isinstance(a.type, str) for a in attribs):
+             # PEP 563 annotations - need to be resolved.
+-            resolve_types(cl)
++            resolve_types(origin)
+         attrib_overrides = {
+             a.name: self.type_overrides[a.type]
+             for a in attribs
+diff --git a/src/cattrs/gen/__init__.py b/src/cattrs/gen/__init__.py
+index 62e3a37..2ab02cf 100644
+--- a/src/cattrs/gen/__init__.py
++++ b/src/cattrs/gen/__init__.py
+@@ -4,7 +4,7 @@ import re
+ from collections.abc import Callable, Iterable, Mapping
+ from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar
+ 
+-from attrs import NOTHING, Attribute, Factory
++from attrs import NOTHING, Attribute, Converter as AttrsConverter, Factory
+ from typing_extensions import NoDefault
+ 
+ from .._compat import (
+@@ -20,6 +20,7 @@ from .._compat import (
+ )
+ from .._generics import deep_copy_with
+ from ..dispatch import UnstructureHook
++
+ from ..errors import (
+     AttributeValidationNote,
+     ClassValidationError,
+@@ -33,7 +34,7 @@ from ..types import SimpleStructureHook
+ from ._consts import AttributeOverride, already_generating, neutral
+ from ._generics import generate_mapping
+ from ._lc import generate_unique_filename
+-from ._shared import find_structure_handler
++from ._shared import collect_overrides, find_structure_handler
+ 
+ if TYPE_CHECKING:
+     from ..converters import BaseConverter
+@@ -111,9 +112,11 @@ def make_dict_unstructure_fn_from_attrs(
+         # BaseConverter doesn't have it so we're careful.
+         _cattrs_use_alias = getattr(converter, "use_alias", False)
+ 
++    overrides = collect_overrides(attrs, kwargs, _cattrs_use_alias)
++
+     for a in attrs:
+         attr_name = a.name
+-        override = kwargs.get(attr_name, neutral)
++        override = overrides.get(attr_name, neutral)
+         if override.omit:
+             continue
+         if override.omit is None and not a.init and not _cattrs_include_init_false:
+@@ -178,15 +181,29 @@ def make_dict_unstructure_fn_from_attrs(
+                 globs[def_name] = d.factory
+                 internal_arg_parts[def_name] = d.factory
+                 if d.takes_self:
+-                    lines.append(f"  if instance.{attr_name} != {def_name}(instance):")
++                    default = f"{def_name}(instance)"
+                 else:
+-                    lines.append(f"  if instance.{attr_name} != {def_name}():")
+-                lines.append(f"    res['{kn}'] = {invoke}")
++                    default = f"{def_name}()"
+             else:
+                 globs[def_name] = d
+                 internal_arg_parts[def_name] = d
+-                lines.append(f"  if instance.{attr_name} != {def_name}:")
+-                lines.append(f"    res['{kn}'] = {invoke}")
++                default = def_name
++
++            if a.converter is not None:
++                # The default has to be run through the converter first,
++                # since the instance attribute is already converted.
++                default = _converter_call(
++                    a.converter,
++                    default,
++                    f"__c_conv_{attr_name}",
++                    f"__c_attr_{attr_name}",
++                    a,
++                    globs,
++                    internal_arg_parts,
++                )
++
++            lines.append(f"  if instance.{attr_name} != {default}:")
++            lines.append(f"    res['{kn}'] = {invoke}")
+ 
+         else:
+             # No default or no override.
+@@ -214,11 +231,51 @@ def make_dict_unstructure_fn_from_attrs(
+     eval(compile(script, fname, "exec"), globs)
+ 
+     res = globs[fn_name]
+-    res.overrides = kwargs
++    res.overrides = overrides
+ 
+     return res
+ 
+ 
++def _converter_call(
++    converter: Any,
++    val_expr: str,
++    conv_name: str,
++    attr_glob_name: str,
++    attr: Attribute,
++    globs: dict[str, Any],
++    internal_arg_parts: dict[str, Any],
++    inst_expr: str = "instance",
++) -> str:
++    """Wrap `val_expr` in calls to an attrs converter, as attrs would call it.
++
++    Registers any required globals and returns the resulting expression.
++    """
++    converters = (
++        list(converter) if isinstance(converter, (list, tuple)) else [converter]
++    )
++    for ix, c in enumerate(converters):
++        if isinstance(c, AttrsConverter):
++            inner, takes_self, takes_field = c.converter, c.takes_self, c.takes_field
++        else:
++            inner, takes_self, takes_field = c, False, False
++        name = f"{conv_name}_{ix}" if len(converters) > 1 else conv_name
++        globs[name] = inner
++        internal_arg_parts[name] = inner
++        if takes_self and takes_field:
++            globs[attr_glob_name] = attr
++            internal_arg_parts[attr_glob_name] = attr
++            val_expr = f"{name}({val_expr}, {inst_expr}, {attr_glob_name})"
++        elif takes_self:
++            val_expr = f"{name}({val_expr}, {inst_expr})"
++        elif takes_field:
++            globs[attr_glob_name] = attr
++            internal_arg_parts[attr_glob_name] = attr
++            val_expr = f"{name}({val_expr}, {attr_glob_name})"
++        else:
++            val_expr = f"{name}({val_expr})"
++    return val_expr
++
++
+ def make_dict_unstructure_fn(
+     cl: type[T],
+     converter: BaseConverter,
+@@ -374,6 +431,8 @@ def make_dict_structure_fn_from_attrs(
+     if _cattrs_prefer_attrib_converters == "from_converter":
+         _cattrs_prefer_attrib_converters = converter._prefer_attrib_converters
+ 
++    overrides = collect_overrides(attrs, kwargs, _cattrs_use_alias)
++
+     if _cattrs_forbid_extra_keys:
+         globs["__c_a"] = allowed_fields
+         globs["__c_feke"] = ForbiddenExtraKeysError
+@@ -386,7 +445,7 @@ def make_dict_structure_fn_from_attrs(
+         internal_arg_parts["__c_avn"] = AttributeValidationNote
+         for a in attrs:
+             an = a.name
+-            override = kwargs.get(an, neutral)
++            override = overrides.get(an, neutral)
+             if override.omit:
+                 continue
+             if override.omit is None and not a.init and not _cattrs_include_init_false:
+@@ -515,7 +574,7 @@ def make_dict_structure_fn_from_attrs(
+         # The first loop deals with required args.
+         for a in attrs:
+             an = a.name
+-            override = kwargs.get(an, neutral)
++            override = overrides.get(an, neutral)
+             if override.omit:
+                 continue
+             if override.omit is None and not a.init and not _cattrs_include_init_false:
+@@ -588,7 +647,7 @@ def make_dict_structure_fn_from_attrs(
+ 
+             for a in non_required:
+                 an = a.name
+-                override = kwargs.get(an, neutral)
++                override = overrides.get(an, neutral)
+                 t = a.type
+                 if isinstance(t, TypeVar):
+                     t = typevar_map.get(t.__name__, t)
+@@ -687,7 +746,7 @@ def make_dict_structure_fn_from_attrs(
+     eval(compile(script, fname, "exec"), globs)
+ 
+     res = globs[fn_name]
+-    res.overrides = kwargs
++    res.overrides = overrides
+ 
+     return res
+ 
+diff --git a/src/cattrs/gen/_shared.py b/src/cattrs/gen/_shared.py
+index 904c774..cb25195 100644
+--- a/src/cattrs/gen/_shared.py
++++ b/src/cattrs/gen/_shared.py
+@@ -2,12 +2,14 @@ from __future__ import annotations
+ 
+ from typing import TYPE_CHECKING, Any
+ 
+-from attrs import NOTHING, Attribute, Factory
++from attrs import NOTHING, Attribute, Factory, evolve
+ 
++from .._compat import get_args, get_notrequired_base, is_annotated
+ from .._compat import is_bare_final
+ from ..dispatch import StructureHook
+ from ..errors import StructureHandlerNotFoundError
+ from ..fns import raise_error
++from ._consts import AttributeOverride, neutral
+ 
+ if TYPE_CHECKING:
+     from ..converters import BaseConverter
+@@ -62,3 +64,56 @@ def find_structure_handler(
+     except RecursionError:
+         # This means we're dealing with a reference cycle, so use late binding.
+         return c.structure
++
++
++def extract_annotated_override(type: Any) -> AttributeOverride | None:
++    """Extract an `AttributeOverride` from `Annotated` metadata, if present.
++
++    `NotRequired` and `Required` wrappers are looked through.
++    """
++    while type is not None:
++        if is_annotated(type):
++            args = get_args(type)
++            for m in args[1:]:
++                if isinstance(m, AttributeOverride):
++                    return m
++            type = args[0]
++        else:
++            inner = get_notrequired_base(type)
++            if inner is NOTHING:
++                return None
++            type = inner
++    return None
++
++
++def collect_overrides(
++    attrs: list[Attribute], kwargs: dict[str, AttributeOverride], use_alias: bool
++) -> dict[str, AttributeOverride]:
++    """Merge explicit, `Annotated` and alias-derived overrides.
++
++    Explicit keyword overrides take precedence over `Annotated` metadata.
++    When `use_alias` is enabled and a field's alias differs from its name,
++    the resulting override carries the alias as its `rename` unless a rename
++    was explicitly provided.
++    """
++    res: dict[str, AttributeOverride] = {}
++    for a in attrs:
++        name = a.name
++        if name in kwargs:
++            o = kwargs[name]
++        else:
++            o = (
++                extract_annotated_override(a.type) if a.type is not None else None
++            )
++            if o is not None and o == neutral:
++                o = None
++        alias = getattr(a, "alias", None)
++        if (
++            use_alias
++            and alias not in (None, name)
++            and (o is None or o.rename is None)
++        ):
++            o = evolve(o if o is not None else neutral, rename=alias)
++        if o is not None:
++            res[name] = o
++    return res
+diff --git a/src/cattrs/gen/typeddicts.py b/src/cattrs/gen/typeddicts.py
+index bca38a5..c4e045f 100644
+--- a/src/cattrs/gen/typeddicts.py
++++ b/src/cattrs/gen/typeddicts.py
+@@ -40,7 +40,7 @@ from . import AttributeOverride
+ from ._consts import already_generating, neutral
+ from ._generics import generate_mapping
+ from ._lc import generate_unique_filename
+-from ._shared import find_structure_handler
++from ._shared import collect_overrides, find_structure_handler
+ 
+ if TYPE_CHECKING:
+     from ..converters import BaseConverter
+@@ -101,6 +101,8 @@ def make_dict_unstructure_fn(
+         raise RecursionError()
+     working_set.add(cl)
+ 
++    overrides = collect_overrides(attrs, kwargs, False)
++
+     try:
+         # We want to short-circuit in certain cases and return the identity
+         # function.
+@@ -109,7 +111,7 @@ def make_dict_unstructure_fn(
+         # * all attributes resolve to `converter._unstructure_identity`
+         for a in attrs:
+             attr_name = a.name
+-            override = kwargs.get(attr_name, neutral)
++            override = overrides.get(attr_name, neutral)
+             if override != neutral:
+                 break
+             handler = None
+@@ -142,7 +144,7 @@ def make_dict_unstructure_fn(
+ 
+         for ix, a in enumerate(attrs):
+             attr_name = a.name
+-            override = kwargs.get(attr_name, neutral)
++            override = overrides.get(attr_name, neutral)
+             if override.omit:
+                 lines.append(f"  res.pop('{attr_name}', None)")
+                 continue
+@@ -220,6 +222,8 @@ def make_dict_unstructure_fn(
+         )
+ 
+         eval(compile(script, fname, "exec"), globs)
++
++        globs[fn_name].overrides = overrides
+     finally:
+         working_set.remove(cl)
+         if not working_set:
+@@ -296,6 +300,8 @@ def make_dict_structure_fn(
+     attrs = _adapted_fields(cl)
+     req_keys = _required_keys(cl)
+ 
++    overrides = collect_overrides(attrs, kwargs, False)
++
+     allowed_fields = set()
+     if _cattrs_forbid_extra_keys == "from_converter":
+         # BaseConverter doesn't have it so we're careful.
+@@ -326,7 +332,7 @@ def make_dict_structure_fn(
+         for ix, a in enumerate(attrs):
+             an = a.name
+             attr_required = an in req_keys
+-            override = kwargs.get(an, neutral)
++            override = overrides.get(an, neutral)
+             if override.omit:
+                 continue
+             t = a.type
+@@ -399,7 +405,7 @@ def make_dict_structure_fn(
+         for ix, a in enumerate(attrs):
+             an = a.name
+             attr_required = an in req_keys
+-            override = kwargs.get(an, neutral)
++            override = overrides.get(an, neutral)
+             if override.omit:
+                 continue
+             if not attr_required:
+@@ -448,7 +454,7 @@ def make_dict_structure_fn(
+         if non_required:
+             for ix, a in non_required:
+                 an = a.name
+-                override = kwargs.get(an, neutral)
++                override = overrides.get(an, neutral)
+                 t = a.type
+ 
+                 nrb = get_notrequired_base(t)
+@@ -514,6 +520,8 @@ def make_dict_structure_fn(
+     )
+ 
+     eval(compile(script, fname, "exec"), globs)
++
++    globs[fn_name].overrides = overrides
+     return globs[fn_name]
+ 
+ 
+diff --git a/src/cattrs/strategies/_subclasses.py b/src/cattrs/strategies/_subclasses.py
+index 41f812a..57051cc 100644
+--- a/src/cattrs/strategies/_subclasses.py
++++ b/src/cattrs/strategies/_subclasses.py
+@@ -15,9 +15,12 @@ from ..subclasses import subclasses
+ def _make_subclasses_tree(cl: type) -> list[type]:
+     # get class origin for accessing subclasses (see #648 for more info)
+     cls_origin = typing.get_origin(cl) or cl
+-    return [cl] + [
+-        sscl for scl in subclasses(cls_origin) for sscl in _make_subclasses_tree(scl)
+-    ]
++    tree = [cl]
++    for scl in subclasses(cls_origin):
++        for sscl in _make_subclasses_tree(scl):
++            if sscl not in tree:
++                tree.append(sscl)
++    return tree
+ 
+ 
+ def _has_subclasses(cl: type, given_subclasses: tuple[type, ...]) -> bool:
+diff --git a/src/cattrs/strategies/_unions.py b/src/cattrs/strategies/_unions.py
+index 7cc06d8..f63a60a 100644
+--- a/src/cattrs/strategies/_unions.py
++++ b/src/cattrs/strategies/_unions.py
+@@ -1,4 +1,3 @@
+-from collections import defaultdict
+ from typing import Any, Callable, Union
+ 
+ from attrs import NOTHING, NothingType
+@@ -52,32 +51,18 @@ def configure_tagged_union(
+     if is_type_alias(union):
+         union = union.__value__
+     args = union.__args__
+-    tag_to_hook = {}
+-    exact_cl_unstruct_hooks = {}
+-    for cl in args:
+-        tag = tag_generator(cl)
+-        struct_handler = converter.get_structure_hook(cl)
+-        unstruct_handler = converter.get_unstructure_hook(cl)
+-
+-        def structure_union_member(val: dict, _cl=cl, _h=struct_handler) -> cl:
+-            return _h(val, _cl)
+-
+-        def unstructure_union_member(val: union, _h=unstruct_handler) -> dict:
+-            return _h(val)
+-
+-        tag_to_hook[tag] = structure_union_member
+-        exact_cl_unstruct_hooks[cl] = unstructure_union_member
+-
+-    cl_to_tag = {cl: tag_generator(cl) for cl in args}
++    # The hooks for the union itself are registered before the member hooks
++    # are looked up below, so that members referencing the union (directly,
++    # or through a type alias of it) resolve to the union hooks.
++    tag_to_hook: dict[str, Callable] = {}
++    exact_cl_unstruct_hooks: dict[type, Callable] = {}
++    cl_to_tag: dict[type, str] = {cl: tag_generator(cl) for cl in args}
++    default_hook_holder: dict[str, Callable] = {}
+ 
+     if default is not NOTHING:
+-        default_handler = converter.get_structure_hook(default)
+-
+-        def structure_default(val: dict, _cl=default, _h=default_handler):
+-            return _h(val, _cl)
+ 
+-        tag_to_hook = defaultdict(lambda: structure_default, tag_to_hook)
+-        cl_to_tag = defaultdict(lambda: default, cl_to_tag)
++        def structure_default(val: dict, _default=default):
++            return default_hook_holder["hook"](val, _default)
+ 
+     def unstructure_tagged_union(
+         val: union,
+@@ -86,7 +71,10 @@ def configure_tagged_union(
+         _tag_name=tag_name,
+     ) -> dict:
+         res = _exact_cl_unstruct_hooks[val.__class__](val)
+-        res[_tag_name] = _cl_to_tag[val.__class__]
++        if default is NOTHING:
++            res[_tag_name] = _cl_to_tag[val.__class__]
++        else:
++            res[_tag_name] = _cl_to_tag.get(val.__class__, default)
+         return res
+ 
+     if default is NOTHING:
+@@ -113,13 +101,14 @@ def configure_tagged_union(
+                 _,
+                 _tag_to_hook=tag_to_hook,
+                 _tag_name=tag_name,
+-                _dh=default_handler,
+                 _default=default,
+             ) -> union:
+                 if _tag_name in val:
+                     val = val.copy()
+-                    return _tag_to_hook[val.pop(_tag_name)](val)
+-                return _dh(val, _default)
++                    return _tag_to_hook.get(val.pop(_tag_name), structure_default)(
++                        val
++                    )
++                return default_hook_holder["hook"](val, _default)
+ 
+         else:
+ 
+@@ -128,16 +117,32 @@ def configure_tagged_union(
+                 _,
+                 _tag_to_hook=tag_to_hook,
+                 _tag_name=tag_name,
+-                _dh=default_handler,
+                 _default=default,
+             ) -> union:
+                 if _tag_name in val:
+-                    return _tag_to_hook[val[_tag_name]](val)
+-                return _dh(val, _default)
++                    return _tag_to_hook.get(val[_tag_name], structure_default)(val)
++                return default_hook_holder["hook"](val, _default)
+ 
+     converter.register_unstructure_hook(union, unstructure_tagged_union)
+     converter.register_structure_hook(union, structure_tagged_union)
+ 
++    for cl in args:
++        tag = cl_to_tag[cl]
++        struct_handler = converter.get_structure_hook(cl)
++        unstruct_handler = converter.get_unstructure_hook(cl)
++
++        def structure_union_member(val: dict, _cl=cl, _h=struct_handler) -> cl:
++            return _h(val, _cl)
++
++        def unstructure_union_member(val: union, _h=unstruct_handler) -> dict:
++            return _h(val)
++
++        tag_to_hook[tag] = structure_union_member
++        exact_cl_unstruct_hooks[cl] = unstructure_union_member
++
++    if default is not NOTHING:
++        default_hook_holder["hook"] = converter.get_structure_hook(default)
++
+ 
+ def configure_union_passthrough(
+     union: Any, converter: BaseConverter, accept_ints_as_floats: bool = True

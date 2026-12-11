@@ -1,0 +1,238 @@
+diff --git a/src/cattrs/gen/typeddicts.py b/src/cattrs/gen/typeddicts.py
+index bca38a5..5a09c75 100644
+--- a/src/cattrs/gen/typeddicts.py
++++ b/src/cattrs/gen/typeddicts.py
+@@ -40,7 +40,7 @@ from . import AttributeOverride
+ from ._consts import already_generating, neutral
+ from ._generics import generate_mapping
+ from ._lc import generate_unique_filename
+-from ._shared import find_structure_handler
++from ._shared import extract_annotated_override, find_structure_handler, resolve_field_overrides
+ 
+ if TYPE_CHECKING:
+     from ..converters import BaseConverter
+@@ -69,6 +69,7 @@ def make_dict_unstructure_fn(
+     origin = get_origin(cl)
+     attrs = _adapted_fields(origin or cl)  # type: ignore
+     req_keys = _required_keys(origin or cl)
++    kwargs = resolve_field_overrides(attrs, kwargs, False)
+ 
+     mapping = {}
+     if is_generic(cl):
+@@ -114,6 +115,9 @@ def make_dict_unstructure_fn(
+                 break
+             handler = None
+             t = a.type
++            _clean, _ann = extract_annotated_override(t) if t is not None else (t, None)
++            if _ann is not None:
++                t = _clean
+ 
+             if isinstance(t, TypeVar):
+                 if t.__name__ in mapping:
+@@ -161,6 +165,9 @@ def make_dict_unstructure_fn(
+                 handler = override.unstruct_hook
+             else:
+                 t = a.type
++                _clean, _ann = extract_annotated_override(t) if t is not None else (t, None)
++                if _ann is not None:
++                    t = _clean
+ 
+                 if isinstance(t, TypeVar):
+                     if t.__name__ in mapping:
+@@ -225,7 +232,9 @@ def make_dict_unstructure_fn(
+         if not working_set:
+             del already_generating.working_set
+ 
+-    return globs[fn_name]
++    res = globs[fn_name]
++    res.overrides = kwargs
++    return res
+ 
+ 
+ def make_dict_structure_fn(
+@@ -295,6 +304,7 @@ def make_dict_structure_fn(
+ 
+     attrs = _adapted_fields(cl)
+     req_keys = _required_keys(cl)
++    kwargs = resolve_field_overrides(attrs, kwargs, False)
+ 
+     allowed_fields = set()
+     if _cattrs_forbid_extra_keys == "from_converter":
+@@ -330,6 +340,9 @@ def make_dict_structure_fn(
+             if override.omit:
+                 continue
+             t = a.type
++            _clean, _ann = extract_annotated_override(t) if t is not None else (t, None)
++            if _ann is not None:
++                t = _clean
+ 
+             if isinstance(t, TypeVar):
+                 t = mapping.get(t.__name__, t)
+@@ -407,6 +420,9 @@ def make_dict_structure_fn(
+                 continue
+ 
+             t = a.type
++            _clean, _ann = extract_annotated_override(t) if t is not None else (t, None)
++            if _ann is not None:
++                t = _clean
+ 
+             if isinstance(t, TypeVar):
+                 t = mapping.get(t.__name__, t)
+@@ -450,6 +466,9 @@ def make_dict_structure_fn(
+                 an = a.name
+                 override = kwargs.get(an, neutral)
+                 t = a.type
++                _clean, _ann = extract_annotated_override(t) if t is not None else (t, None)
++                if _ann is not None:
++                    t = _clean
+ 
+                 nrb = get_notrequired_base(t)
+                 if nrb is not NOTHING:
+@@ -514,7 +533,9 @@ def make_dict_structure_fn(
+     )
+ 
+     eval(compile(script, fname, "exec"), globs)
+-    return globs[fn_name]
++    res = globs[fn_name]
++    res.overrides = kwargs
++    return res
+ 
+ 
+ def _adapted_fields(cls: Any) -> list[Attribute]:
+diff --git a/src/cattrs/strategies/_unions.py b/src/cattrs/strategies/_unions.py
+index 7cc06d8..51773e6 100644
+--- a/src/cattrs/strategies/_unions.py
++++ b/src/cattrs/strategies/_unions.py
+@@ -49,11 +49,49 @@ def configure_tagged_union(
+     ..  versionchanged:: 25.1
+         Type aliases of unions are now also supported.
+     """
++    original_union = union
+     if is_type_alias(union):
+         union = union.__value__
+     args = union.__args__
+-    tag_to_hook = {}
+-    exact_cl_unstruct_hooks = {}
++    tag_to_hook: dict[str, Any] = {}
++    exact_cl_unstruct_hooks: dict[type, Any] = {}
++    cl_to_tag = {cl: tag_generator(cl) for cl in args}
++    _default_handler: dict[str, Any] = {}
++    _forbid = getattr(converter, "forbid_extra_keys", False)
++
++    def _structure_default(val: dict) -> Any:
++        return _default_handler["handler"](val, default)
++
++    def unstructure_tagged_union(val: Any) -> dict:
++        res = exact_cl_unstruct_hooks[val.__class__](val)
++        res[tag_name] = cl_to_tag[val.__class__]
++        return res
++
++    def structure_tagged_union(val: dict, _: Any) -> Any:
++        if tag_name in val:
++            tag = val[tag_name]
++            handler = tag_to_hook.get(tag)
++            if handler is None:
++                if default is NOTHING:
++                    raise KeyError(tag)
++                handler = _structure_default
++            if _forbid:
++                val = val.copy()
++                val.pop(tag_name, None)
++            return handler(val)
++        if default is NOTHING:
++            raise KeyError(tag_name)
++        return _structure_default(val)
++
++    # Register the union hooks before looking up member hooks, so that
++    # recursive references to the union (for example through a type alias)
++    # resolve to these hooks.
++    converter.register_unstructure_hook(original_union, unstructure_tagged_union)
++    converter.register_structure_hook(original_union, structure_tagged_union)
++    if original_union is not union:
++        converter.register_unstructure_hook(union, unstructure_tagged_union)
++        converter.register_structure_hook(union, structure_tagged_union)
++
+     for cl in args:
+         tag = tag_generator(cl)
+         struct_handler = converter.get_structure_hook(cl)
+@@ -62,78 +100,14 @@ def configure_tagged_union(
+         def structure_union_member(val: dict, _cl=cl, _h=struct_handler) -> cl:
+             return _h(val, _cl)
+ 
+-        def unstructure_union_member(val: union, _h=unstruct_handler) -> dict:
++        def unstructure_union_member(val: Any, _h=unstruct_handler) -> dict:
+             return _h(val)
+ 
+         tag_to_hook[tag] = structure_union_member
+         exact_cl_unstruct_hooks[cl] = unstructure_union_member
+ 
+-    cl_to_tag = {cl: tag_generator(cl) for cl in args}
+-
+     if default is not NOTHING:
+-        default_handler = converter.get_structure_hook(default)
+-
+-        def structure_default(val: dict, _cl=default, _h=default_handler):
+-            return _h(val, _cl)
+-
+-        tag_to_hook = defaultdict(lambda: structure_default, tag_to_hook)
+-        cl_to_tag = defaultdict(lambda: default, cl_to_tag)
+-
+-    def unstructure_tagged_union(
+-        val: union,
+-        _exact_cl_unstruct_hooks=exact_cl_unstruct_hooks,
+-        _cl_to_tag=cl_to_tag,
+-        _tag_name=tag_name,
+-    ) -> dict:
+-        res = _exact_cl_unstruct_hooks[val.__class__](val)
+-        res[_tag_name] = _cl_to_tag[val.__class__]
+-        return res
+-
+-    if default is NOTHING:
+-        if getattr(converter, "forbid_extra_keys", False):
+-
+-            def structure_tagged_union(
+-                val: dict, _, _tag_to_cl=tag_to_hook, _tag_name=tag_name
+-            ) -> union:
+-                val = val.copy()
+-                return _tag_to_cl[val.pop(_tag_name)](val)
+-
+-        else:
+-
+-            def structure_tagged_union(
+-                val: dict, _, _tag_to_cl=tag_to_hook, _tag_name=tag_name
+-            ) -> union:
+-                return _tag_to_cl[val[_tag_name]](val)
+-
+-    else:
+-        if getattr(converter, "forbid_extra_keys", False):
+-
+-            def structure_tagged_union(
+-                val: dict,
+-                _,
+-                _tag_to_hook=tag_to_hook,
+-                _tag_name=tag_name,
+-                _dh=default_handler,
+-                _default=default,
+-            ) -> union:
+-                if _tag_name in val:
+-                    val = val.copy()
+-                    return _tag_to_hook[val.pop(_tag_name)](val)
+-                return _dh(val, _default)
+-
+-        else:
+-
+-            def structure_tagged_union(
+-                val: dict,
+-                _,
+-                _tag_to_hook=tag_to_hook,
+-                _tag_name=tag_name,
+-                _dh=default_handler,
+-                _default=default,
+-            ) -> union:
+-                if _tag_name in val:
+-                    return _tag_to_hook[val[_tag_name]](val)
+-                return _dh(val, _default)
++        _default_handler["handler"] = converter.get_structure_hook(default)
+ 
+     converter.register_unstructure_hook(union, unstructure_tagged_union)
+     converter.register_structure_hook(union, structure_tagged_union)

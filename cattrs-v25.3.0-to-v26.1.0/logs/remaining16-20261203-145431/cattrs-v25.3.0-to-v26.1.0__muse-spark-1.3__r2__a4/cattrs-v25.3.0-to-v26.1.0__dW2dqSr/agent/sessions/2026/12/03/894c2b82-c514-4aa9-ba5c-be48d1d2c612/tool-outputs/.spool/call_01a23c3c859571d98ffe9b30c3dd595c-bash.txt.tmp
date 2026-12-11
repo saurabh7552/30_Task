@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from attrs import NOTHING, Attribute, Factory
+
+from .._compat import is_bare_final
+from ..dispatch import StructureHook
+from ..errors import StructureHandlerNotFoundError
+from ..fns import raise_error
+
+if TYPE_CHECKING:
+    from ..converters import BaseConverter
+
+
+def find_structure_handler(
+    a: Attribute, type: Any, c: BaseConverter, prefer_attrs_converters: bool = False
+) -> StructureHook | None:
+    """Find the appropriate structure handler to use.
+
+    Return `None` if no handler should be used.
+    """
+    try:
+        if a.converter is not None and prefer_attrs_converters:
+            # If the user as requested to use attrib converters, use nothing
+            # so it falls back to that.
+            handler = None
+        elif (
+            a.converter is not None and not prefer_attrs_converters and type is not None
+        ):
+            try:
+                handler = c.get_structure_hook(type, cache_result=False)
+            except StructureHandlerNotFoundError:
+                handler = None
+            else:
+                # The legacy way, should still work.
+                if handler == raise_error:
+                    handler = None
+        elif type is not None:
+            if (
+                is_bare_final(type)
+                and a.default is not NOTHING
+                and not isinstance(a.default, Factory)
+            ):
+                # This is a special case where we can use the
+                # type of the default to dispatch on.
+                type = a.default.__class__
+                handler = c.get_structure_hook(type, cache_result=False)
+                if handler == c._structure_call:
+                    # Finals can't really be used with _structure_call, so
+                    # we wrap it so the rest of the toolchain doesn't get
+                    # confused.
+
+                    def handler(v, _, _h=handler):
+                        return _h(v, type)
+
+            else:
+                handler = c.get_structure_hook(type, cache_result=False)
+        else:
+            handler = c.structure
+        return handler
+    except RecursionError:
+        # This means we're dealing with a reference cycle, so use late binding.
+        return c.structure
+====
+from typing import Final
+
+from .converters import BaseConverter, Converter, GenConverter, UnstructureStrategy
+from .errors import (
+    AttributeValidationNote,
+    BaseValidationError,
+    ClassValidationError,
+    ForbiddenExtraKeysError,
+    IterableValidationError,
+    IterableValidationNote,
+    StructureHandlerNotFoundError,
+)
+from .gen import override
+from .types import SimpleStructureHook
+from .v import transform_error
+
+__all__ = [
+    "AttributeValidationNote",
+    "BaseConverter",
+    "BaseValidationError",
+    "ClassValidationError",
+    "Converter",
+    "ForbiddenExtraKeysError",
+    "GenConverter",
+    "IterableValidationError",
+    "IterableValidationNote",
+    "SimpleStructureHook",
+    "StructureHandlerNotFoundError",
+    "UnstructureStrategy",
+    "get_structure_hook",
+    "get_unstructure_hook",
+    "global_converter",
+    "override",
+    "register_structure_hook",
+    "register_structure_hook_func",
+    "register_unstructure_hook",
+    "register_unstructure_hook_func",
+    "structure",
+    "structure_attrs_fromdict",
+    "structure_attrs_fromtuple",
+    "transform_error",
+    "unstructure",
+]
+
+#: The global converter. Prefer creating your own if customizations are required.
+global_converter: Final = Converter()
+
+unstructure = global_converter.unstructure
+structure = global_converter.structure
+structure_attrs_fromtuple = global_converter.structure_attrs_fromtuple
+structure_attrs_fromdict = global_converter.structure_attrs_fromdict
+register_structure_hook = global_converter.register_structure_hook
+register_structure_hook_func = global_converter.register_structure_hook_func
+register_unstructure_hook = global_converter.register_unstructure_hook
+register_unstructure_hook_func = global_converter.register_unstructure_hook_func
+get_structure_hook: Final = global_converter.get_structure_hook
+get_unstructure_hook: Final = global_converter.get_unstructure_hook
+====
+src/cattrs/_compat.py:34:    get_type_hints,
+src/cattrs/_compat.py:141:            # Do this conditionally in case `get_type_hints` fails, so
+src/cattrs/_compat.py:143:            type_hints = get_type_hints(cl)
+src/cattrs/_compat.py:448:def get_full_type_hints(obj, globalns=None, localns=None):
+src/cattrs/_compat.py:449:    return get_type_hints(obj, globalns, localns, include_extras=True)
+src/cattrs/cols.py:15:    get_type_hints,
+src/cattrs/cols.py:249:        for name, a in get_type_hints(cl).items()
+src/cattrs/gen/typeddicts.py:24:    get_full_type_hints,
+src/cattrs/gen/typeddicts.py:522:    hints = get_full_type_hints(cls)
+====
+/workspace/repo/src/cattrs/__init__.py
+Name: cattrs
+Version: 25.3.0
+Summary: Composable complex class support for attrs and dataclasses.
+Home-page: https://catt.rs
+Author: 
+Author-email: Tin Tvrtkovic <tinchester@gmail.com>
+License: MIT
+Location: /usr/local/lib/python3.12/site-packages
+Editable project location: /workspace/repo
+Requires: attrs, typing-extensions

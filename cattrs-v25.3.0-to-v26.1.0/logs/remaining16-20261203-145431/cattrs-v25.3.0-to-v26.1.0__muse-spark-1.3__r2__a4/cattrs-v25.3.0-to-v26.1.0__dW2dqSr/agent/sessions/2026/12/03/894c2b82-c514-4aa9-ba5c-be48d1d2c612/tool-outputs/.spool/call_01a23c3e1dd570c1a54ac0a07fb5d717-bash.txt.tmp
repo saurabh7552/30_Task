@@ -1,0 +1,69 @@
+2231:                    names_for_globals[converter._get_global_name(a.name)] = (
+2252:                names_for_globals[converter._get_global_name(a.name)] = (
+2277:                names_for_globals[converter._get_global_name(a.name)] = (
+2310:                names_for_globals[converter._get_global_name(a.name)] = (
+2340:                names_for_globals[converter._get_global_name(a.name)] = (
+3143:    def _get_global_name(attr_name: str) -> str:
+3148:        return f"__attr_converter_{attr_name}"
+3157:            return f"{self._get_global_name(attr_name)}({value_var})"
+3160:            return f"{self._get_global_name(attr_name)}({value_var}, self, attr_dict['{attr_name}'])"
+3163:            return f"{self._get_global_name(attr_name)}({value_var}, self)"
+3165:        return f"{self._get_global_name(attr_name)}({value_var}, attr_dict['{attr_name}'])"
+def _setattr_with_converter(
+    attr_name: str, value_var: str, has_on_setattr: bool, converter: Converter
+) -> str:
+    """
+    Use the cached object.setattr to set *attr_name* to *value_var*, but run
+    its converter first.
+    """
+    return f"_setattr('{attr_name}', {converter._fmt_converter_call(attr_name, value_var)})"
+
+
+def _assign(attr_name: str, value: str, has_on_setattr: bool) -> str:
+    """
+    Unless *attr_name* has an on_setattr hook, use normal assignment. Otherwise
+    relegate to _setattr.
+    """
+    if has_on_setattr:
+        return _setattr(attr_name, value, True)
+
+    return f"self.{attr_name} = {value}"
+
+
+def _assign_with_converter(
+    attr_name: str, value_var: str, has_on_setattr: bool, converter: Converter
+) -> str:
+    """
+    Unless *attr_name* has an on_setattr hook, use normal assignment after
+    conversion. Otherwise relegate to _setattr_with_converter.
+    """
+    if has_on_setattr:
+        return _setattr_with_converter(attr_name, value_var, True, converter)
+
+    return f"self.{attr_name} = {converter._fmt_converter_call(attr_name, value_var)}"
+
+
+def _determine_setters(
+    frozen: bool, slots: bool, base_attr_map: dict[str, type]
+):
+    """
+    Determine the correct setter functions based on whether a class is frozen
+    and/or slotted.
+    """
+    if frozen is True:
+        if slots is True:
+            return (), _setattr, _setattr_with_converter
+
+        # Dict frozen classes assign directly to __dict__.
+        # But only if the attribute doesn't come from an ancestor slot
+        # class.
+        # Note _inst_dict will be used again below if cache_hash is True
+
+        def fmt_setter(
+            attr_name: str, value_var: str, has_on_setattr: bool
+        ) -> str:
+            if _is_slot_attr(attr_name, base_attr_map):
+                return _setattr(attr_name, value_var, has_on_setattr)
+
+            return f"_inst_dict['{attr_name}'] = {value_var}"
+

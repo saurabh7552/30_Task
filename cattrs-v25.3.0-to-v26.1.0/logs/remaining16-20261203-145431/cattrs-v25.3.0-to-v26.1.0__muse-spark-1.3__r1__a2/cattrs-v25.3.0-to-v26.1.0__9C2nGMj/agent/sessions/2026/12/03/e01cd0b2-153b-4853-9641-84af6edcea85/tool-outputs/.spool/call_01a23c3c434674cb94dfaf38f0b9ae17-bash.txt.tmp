@@ -1,0 +1,129 @@
+import sys
+from datetime import datetime
+from enum import Enum
+from typing import Any, Callable, TypeVar, get_args
+
+from .._compat import is_subclass
+from ..converters import Converter, UnstructureHook
+from ..fns import identity
+
+if sys.version_info[:2] < (3, 10):
+    from typing_extensions import ParamSpec
+else:
+    from typing import ParamSpec
+
+
+def validate_datetime(v, _):
+    if not isinstance(v, datetime):
+        raise Exception(f"Expected datetime, got {v}")
+    return v
+
+
+T = TypeVar("T")
+P = ParamSpec("P")
+
+
+def wrap(_: Callable[P, Any]) -> Callable[[Callable[..., T]], Callable[P, T]]:
+    """Wrap a `Converter` `__init__` in a type-safe way."""
+
+    def impl(x: Callable[..., T]) -> Callable[P, T]:
+        return x
+
+    return impl
+
+
+def is_primitive_enum(type: Any, include_bare_enums: bool = False) -> bool:
+    """Is this a string or int enum that can be passed through?"""
+    return is_subclass(type, Enum) and (
+        is_subclass(type, (str, int))
+        or (include_bare_enums and type.mro()[1:] == Enum.mro())
+    )
+
+
+def literals_with_enums_unstructure_factory(
+    typ: Any, converter: Converter
+) -> UnstructureHook:
+    """An unstructure hook factory for literals containing enums.
+
+    If all contained enums can be passed through (their unstructure hook is `identity`),
+    the entire literal can also be passed through.
+    """
+    if all(
+        converter.get_unstructure_hook(type(arg)) == identity for arg in get_args(typ)
+    ):
+        return identity
+    return converter.unstructure
+===
+from collections.abc import Mapping
+from typing import Any, get_args
+
+from attrs import NOTHING
+from typing_extensions import Self
+
+from ._compat import copy_with, is_annotated, is_generic
+
+
+def deep_copy_with(t, mapping: Mapping[str, Any], self_is=NOTHING):
+    args = get_args(t)
+    rest = ()
+    if is_annotated(t) and args:
+        # If we're dealing with `Annotated`, we only map the first type parameter
+        rest = tuple(args[1:])
+        args = (args[0],)
+    new_args = (
+        tuple(
+            (
+                self_is
+                if a is Self and self_is is not NOTHING
+                else (
+                    mapping[a.__name__]
+                    if hasattr(a, "__name__") and a.__name__ in mapping
+                    else (deep_copy_with(a, mapping, self_is) if is_generic(a) else a)
+                )
+            )
+            for a in args
+        )
+        + rest
+    )
+    return copy_with(t, new_args) if new_args != args else t
+===
+src/cattrs/literals.py:1:from enum import Enum
+src/cattrs/literals.py:6:__all__ = ["is_literal", "is_literal_containing_enums"]
+src/cattrs/literals.py:9:def is_literal_containing_enums(type: Any) -> bool:
+src/cattrs/disambiguators.py:71:        #  - it must always be enumerated
+src/cattrs/converters.py:8:from enum import Enum
+src/cattrs/converters.py:96:from .literals import is_literal_containing_enums
+src/cattrs/converters.py:249:                (is_literal_containing_enums, self.unstructure),
+src/cattrs/converters.py:254:                (lambda t: issubclass(t, Enum), self._unstructure_enum),
+src/cattrs/converters.py:280:                (is_literal_containing_enums, self._structure_enum_literal),
+src/cattrs/converters.py:633:    def _unstructure_enum(self, obj: Enum) -> Any:
+src/cattrs/converters.py:634:        """Convert an enum to its value."""
+src/cattrs/converters.py:705:        we know we can skip the ``if`` s. Use for ``str``, ``bytes``, ``enum``,
+src/cattrs/converters.py:717:    def _structure_enum_literal(val, type):
+src/cattrs/converters.py:793:                ix = 0  # Avoid `enumerate` for performance.
+src/cattrs/converters.py:944:            for ix, (t, e) in enumerate(zip(tup_params, obj)):
+src/cattrs/preconf/cbor2.py:11:from ..literals import is_literal_containing_enums
+src/cattrs/preconf/cbor2.py:13:from . import is_primitive_enum, literals_with_enums_unstructure_factory, wrap
+src/cattrs/preconf/cbor2.py:32:    * string and int enums are passed through when unstructuring
+src/cattrs/preconf/cbor2.py:40:    converter.register_unstructure_hook_func(is_primitive_enum, identity)
+src/cattrs/preconf/cbor2.py:42:        is_literal_containing_enums, literals_with_enums_unstructure_factory
+src/cattrs/preconf/orjson.py:6:from enum import Enum
+src/cattrs/preconf/orjson.py:16:from ..literals import is_literal_containing_enums
+src/cattrs/preconf/orjson.py:18:from . import is_primitive_enum, literals_with_enums_unstructure_factory, wrap
+src/cattrs/preconf/orjson.py:41:    * string enum mapping keys have special handling
+src/cattrs/preconf/orjson.py:43:    * bare, string and int enums are passed through when unstructuring
+src/cattrs/preconf/orjson.py:91:        partial(is_primitive_enum, include_bare_enums=True), identity
+src/cattrs/preconf/orjson.py:94:        is_literal_containing_enums, literals_with_enums_unstructure_factory
+src/cattrs/preconf/json.py:12:from ..literals import is_literal_containing_enums
+src/cattrs/preconf/json.py:14:from . import is_primitive_enum, literals_with_enums_unstructure_factory, wrap
+src/cattrs/preconf/json.py:37:    * string and int enums are passed through when unstructuring
+src/cattrs/preconf/json.py:53:        is_literal_containing_enums, literals_with_enums_unstructure_factory
+src/cattrs/preconf/json.py:55:    converter.register_unstructure_hook_func(is_primitive_enum, identity)
+src/cattrs/preconf/tomlkit.py:6:from enum import Enum
+src/cattrs/preconf/tomlkit.py:21:_enum_value_getter = attrgetter("_value_")
+src/cattrs/preconf/tomlkit.py:54:                key_handler = _enum_value_getter if is_subclass(args[0], Enum) else None
+src/cattrs/preconf/__init__.py:3:from enum import Enum
+src/cattrs/preconf/__init__.py:35:def is_primitive_enum(type: Any, include_bare_enums: bool = False) -> bool:
+src/cattrs/preconf/__init__.py:36:    """Is this a string or int enum that can be passed through?"""
+src/cattrs/preconf/__init__.py:39:        or (include_bare_enums and type.mro()[1:] == Enum.mro())
+src/cattrs/preconf/__init__.py:43:def literals_with_enums_unstructure_factory(
