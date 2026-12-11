@@ -1,0 +1,80 @@
+554:pub fn toss(r: *Reader, n: usize) void {
+555-    r.seek += n;
+556-    assert(r.seek <= r.end);
+557-}
+558-
+559-/// Equivalent to `toss(r.bufferedLen())`.
+560:pub fn tossBuffered(r: *Reader) void {
+561-    r.seek = r.end;
+562-}
+563-
+564-/// Equivalent to `peek` followed by `toss`.
+565-///
+566-/// The data returned is invalidated by the next call to `take`, `peek`,
+567-/// `fill`, and functions with those prefixes.
+568-pub fn take(r: *Reader, n: usize) Error![]u8 {
+569-    const result = try r.peek(n);
+570-    r.toss(n);
+571-    return result;
+572-}
+--
+616:pub fn discardAll(r: *Reader, n: usize) Error!void {
+617-    if ((try r.discardShort(n)) != n) return error.EndOfStream;
+618-}
+619-
+620:pub fn discardAll64(r: *Reader, n: u64) Error!void {
+621-    var remaining: u64 = n;
+622-    while (remaining > 0) {
+623-        const limited_remaining = std.math.cast(usize, remaining) orelse std.math.maxInt(usize);
+624-        try discardAll(r, limited_remaining);
+625-        remaining -= limited_remaining;
+626-    }
+627-}
+628-
+629-/// Skips the next `n` bytes from the stream, advancing the seek position.
+630-///
+631-/// Unlike `toss` which is infallible, in this function `n` can be any amount.
+632-///
+--
+1179:pub fn takeByte(r: *Reader) Error!u8 {
+1180-    const result = try peekByte(r);
+1181-    r.seek += 1;
+1182-    return result;
+1183-}
+1184-
+1185-/// Same as `takeByte` except the returned byte is signed.
+1186:pub fn takeByteSigned(r: *Reader) Error!i8 {
+1187-    return @bitCast(try r.takeByte());
+1188-}
+1189-
+1190-/// Asserts the buffer was initialized with a capacity at least `@bitSizeOf(T) / 8`.
+1191-pub inline fn takeInt(r: *Reader, comptime T: type, endian: std.builtin.Endian) Error!T {
+1192-    const n = @divExact(@typeInfo(T).int.bits, 8);
+1193-    return std.mem.readInt(T, try r.takeArray(n), endian);
+1194-}
+1195-
+1196-/// Asserts the buffer was initialized with a capacity at least `@bitSizeOf(T) / 8`.
+1197-pub inline fn peekInt(r: *Reader, comptime T: type, endian: std.builtin.Endian) Error!T {
+1198-    const n = @divExact(@typeInfo(T).int.bits, 8);
+--
+1291:pub fn takeEnum(r: *Reader, comptime Enum: type, endian: std.builtin.Endian) TakeEnumError!Enum {
+1292-    const Tag = @typeInfo(Enum).@"enum".tag_type;
+1293-    const int = try r.takeInt(Tag, endian);
+1294-    return std.enums.fromInt(Enum, int) orelse return error.InvalidEnumTag;
+1295-}
+1296-
+1297-/// Reads an integer with the same size as the given nonexhaustive enum's tag type.
+1298-///
+1299-/// Asserts the buffer was initialized with a capacity at least `@sizeOf(Enum)`.
+1300:pub fn takeEnumNonexhaustive(r: *Reader, comptime Enum: type, endian: std.builtin.Endian) Error!Enum {
+1301-    const info = @typeInfo(Enum).@"enum";
+1302-    comptime assert(info.mode != .exhaustive);
+1303-    comptime assert(@bitSizeOf(info.tag_type) == @sizeOf(info.tag_type) * 8);
+1304-    return takeEnum(r, Enum, endian) catch |err| switch (err) {
+1305-        error.InvalidEnumTag => unreachable,
+1306-        else => |e| return e,
+1307-    };
+1308-}
+1309-
+1310-pub const TakeLeb128Error = Error || error{Overflow};
+1311-

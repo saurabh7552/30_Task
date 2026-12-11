@@ -1,0 +1,260 @@
+diff --git a/src/color.zig b/src/color.zig
+index 29424b7..e744b70 100644
+--- a/src/color.zig
++++ b/src/color.zig
+@@ -608,6 +608,32 @@ pub const SegaBgr333 = packed struct {
+     pad3: u4 = 0,
+ };
+ 
++// Sega Bgr222 (as used for color on the Sega Master System)
++// 2 bits per channel, stored in a single byte
++pub const SegaBgr222 = packed struct {
++    pub const from = FromMethods(@This());
++
++    to: ToMethods(@This(), u2, u2, u2, void) = .{},
++
++    r: u2 = 0,
++    g: u2 = 0,
++    b: u2 = 0,
++    pad: u2 = 0,
++};
++
++// Sega Bgr444 (as used for color on the Sega Game Gear)
++// 4 bits per channel, stored in two bytes
++pub const SegaBgr444 = packed struct {
++    pub const from = FromMethods(@This());
++
++    to: ToMethods(@This(), u4, u4, u4, void) = .{},
++
++    r: u4 = 0,
++    g: u4 = 0,
++    b: u4 = 0,
++    pad: u4 = 0,
++};
++
+ fn RgbaColor(comptime T: type) type {
+     return extern struct {
+         pub const from = FromMethods(@This());
+@@ -742,30 +768,50 @@ pub const IndexedStorage4 = IndexedStorage(u4);
+ pub const IndexedStorage8 = IndexedStorage(u8);
+ pub const IndexedStorage16 = IndexedStorage(u16);
+ 
+-pub fn Grayscale(comptime T: type) type {
++/// Methods for converting a grayscale (single value, optionally with
++/// alpha) color to various types, exposed as the `to` field.
++fn GrayscaleToMethods(comptime Parent: type) type {
+     const toF32 = ScaleValue(f32);
+ 
+-    return struct {
+-        value: T,
++    return packed struct(u0) {
++        const To = @This();
+ 
+-        const Self = @This();
++        comptime {
++            std.debug.assert(@FieldType(Parent, "to") == To);
++        }
+ 
+-        pub fn toColorf32(self: Self) Colorf32 {
++        fn getSelf(to: *const To) *align(1) const Parent {
++            return @fieldParentPtr("to", to);
++        }
++
++        /// Assumes the target color type has `FromMethods` for it.
++        pub fn color(to: *const To, ColorT: type) ColorT {
++            return ColorT.from.grayscale(to.getSelf().*);
++        }
++
++        pub fn float4(to: *const To) math.float4 {
++            const self = to.getSelf();
+             const gray = toF32(self.value);
+-            return Colorf32{
+-                .r = gray,
+-                .g = gray,
+-                .b = gray,
+-                .a = 1.0,
+-            };
++            if (comptime @hasField(Parent, "alpha")) {
++                return .{ gray, gray, gray, toF32(self.alpha) };
++            }
++            return .{ gray, gray, gray, 1.0 };
+         }
+     };
+ }
+ 
+-pub fn GrayscaleAlpha(comptime T: type) type {
+-    const toF32 = ScaleValue(f32);
++pub fn Grayscale(comptime T: type) type {
++    return struct {
++        to: GrayscaleToMethods(@This()) = .{},
++        value: T,
++
++        const Self = @This();
++    };
++}
+ 
++pub fn GrayscaleAlpha(comptime T: type) type {
+     return struct {
++        to: GrayscaleToMethods(@This()) = .{},
+         value: T,
+         alpha: T =
+             if (@typeInfo(T) == .int)
+@@ -774,16 +820,6 @@ pub fn GrayscaleAlpha(comptime T: type) type {
+                 1.0,
+ 
+         const Self = @This();
+-
+-        pub fn toColorf32(self: Self) Colorf32 {
+-            const gray = toF32(self.value);
+-            return Colorf32{
+-                .r = gray,
+-                .g = gray,
+-                .b = gray,
+-                .a = toF32(self.alpha),
+-            };
+-        }
+     };
+ }
+ 
+@@ -815,6 +851,8 @@ pub const PixelStorage = union(PixelFormat) {
+     rgb332: []Rgb332,
+     sega_grb333: []SegaGrb333,
+     sega_bgr333: []SegaBgr333,
++    sega_bgr222: []SegaBgr222,
++    sega_bgr444: []SegaBgr444,
+     rgb555: []Rgb555,
+     rgb565: []Rgb565,
+     rgb24: []Rgb24,
+@@ -830,7 +868,7 @@ pub const PixelStorage = union(PixelFormat) {
+         return switch (format) {
+             .invalid => {
+                 return .{
+-                    .invalid = void{},
++                    .invalid = {},
+                 };
+             },
+             .indexed1 => {
+@@ -913,6 +951,16 @@ pub const PixelStorage = union(PixelFormat) {
+                     .sega_grb333 = try allocator.alloc(SegaGrb333, pixel_count),
+                 };
+             },
++            .sega_bgr222 => {
++                return .{
++                    .sega_bgr222 = try allocator.alloc(SegaBgr222, pixel_count),
++                };
++            },
++            .sega_bgr444 => {
++                return .{
++                    .sega_bgr444 = try allocator.alloc(SegaBgr444, pixel_count),
++                };
++            },
+             .sega_bgr333 => {
+                 return .{
+                     .sega_bgr333 = try allocator.alloc(SegaBgr333, pixel_count),
+@@ -988,6 +1036,11 @@ pub const PixelStorage = union(PixelFormat) {
+                     .grayscale8Alpha = @constCast(std.mem.bytesAsSlice(Grayscale8Alpha, pixels)),
+                 };
+             },
++            .grayscale16 => {
++                return .{
++                    .grayscale16 = @alignCast(@constCast(std.mem.bytesAsSlice(Grayscale16, pixels))),
++                };
++            },
+             .grayscale16Alpha => {
+                 return .{
+                     .grayscale16Alpha = @alignCast(@constCast(std.mem.bytesAsSlice(Grayscale16Alpha, pixels))),
+@@ -1003,6 +1056,16 @@ pub const PixelStorage = union(PixelFormat) {
+                     .sega_grb333 = @alignCast(@constCast(std.mem.bytesAsSlice(SegaGrb333, pixels))),
+                 };
+             },
++            .sega_bgr222 => {
++                return .{
++                    .sega_bgr222 = @alignCast(@constCast(std.mem.bytesAsSlice(SegaBgr222, pixels))),
++                };
++            },
++            .sega_bgr444 => {
++                return .{
++                    .sega_bgr444 = @alignCast(@constCast(std.mem.bytesAsSlice(SegaBgr444, pixels))),
++                };
++            },
+             .sega_bgr333 => {
+                 return .{
+                     .sega_bgr333 = @alignCast(@constCast(std.mem.bytesAsSlice(SegaBgr333, pixels))),
+@@ -1082,6 +1145,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| allocator.free(data),
+             .sega_grb333 => |data| allocator.free(data),
+             .sega_bgr333 => |data| allocator.free(data),
++            .sega_bgr222 => |data| allocator.free(data),
++            .sega_bgr444 => |data| allocator.free(data),
+             .rgb565 => |data| allocator.free(data),
+             .rgb555 => |data| allocator.free(data),
+             .bgr555 => |data| allocator.free(data),
+@@ -1093,6 +1158,27 @@ pub const PixelStorage = union(PixelFormat) {
+         }
+     }
+ 
++    /// Return an independent deep copy of the pixel storage with
++    /// newly allocated pixel data holding equal contents.
++    pub fn dupe(self: *const PixelStorage, allocator: Allocator) Allocator.Error!PixelStorage {
++        var result = try PixelStorage.init(allocator, @as(PixelFormat, self.*), self.len());
++        errdefer result.deinit(allocator);
++
++        switch (self.*) {
++            inline .indexed1, .indexed2, .indexed4, .indexed8, .indexed16 => |data, tag| {
++                const dest = &@field(result, @tagName(tag));
++                @memcpy(dest.indices, data.indices);
++                @memcpy(dest.palette[0..data.palette.len], data.palette);
++                dest.palette.len = data.palette.len;
++            },
++            else => {
++                @memcpy(result.asBytes(), self.asBytes());
++            },
++        }
++
++        return result;
++    }
++
+     pub fn len(self: PixelStorage) usize {
+         return switch (self) {
+             .invalid => 0,
+@@ -1113,6 +1199,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| data.len,
+             .sega_grb333 => |data| data.len,
+             .sega_bgr333 => |data| data.len,
++            .sega_bgr222 => |data| data.len,
++            .sega_bgr444 => |data| data.len,
+             .rgb565 => |data| data.len,
+             .rgb555 => |data| data.len,
+             .bgr555 => |data| data.len,
+@@ -1200,6 +1288,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| std.mem.sliceAsBytes(data),
+             .sega_grb333 => |data| std.mem.sliceAsBytes(data),
+             .sega_bgr333 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr222 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr444 => |data| std.mem.sliceAsBytes(data),
+             .rgb565 => |data| std.mem.sliceAsBytes(data),
+             .rgb555 => |data| std.mem.sliceAsBytes(data),
+             .bgr555 => |data| std.mem.sliceAsBytes(data),
+@@ -1232,6 +1322,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| std.mem.sliceAsBytes(data),
+             .sega_grb333 => |data| std.mem.sliceAsBytes(data),
+             .sega_bgr333 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr222 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr444 => |data| std.mem.sliceAsBytes(data),
+             .rgb565 => |data| std.mem.sliceAsBytes(data),
+             .rgb555 => |data| std.mem.sliceAsBytes(data),
+             .bgr555 => |data| std.mem.sliceAsBytes(data),
+@@ -1264,6 +1356,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| .{ .rgb332 = data[begin..end] },
+             .sega_grb333 => |data| .{ .sega_grb333 = data[begin..end] },
+             .sega_bgr333 => |data| .{ .sega_bgr333 = data[begin..end] },
++            .sega_bgr222 => |data| .{ .sega_bgr222 = data[begin..end] },
++            .sega_bgr444 => |data| .{ .sega_bgr444 = data[begin..end] },
+             .rgb565 => |data| .{ .rgb565 = data[begin..end] },
+             .rgb555 => |data| .{ .rgb555 = data[begin..end] },
+             .bgr555 => |data| .{ .bgr555 = data[begin..end] },
+@@ -1302,18 +1396,20 @@ pub const PixelStorageIterator = struct {
+             .indexed4 => |data| data.palette[data.indices[self.current_index]].to.color(Colorf32),
+             .indexed8 => |data| data.palette[data.indices[self.current_index]].to.color(Colorf32),
+             .indexed16 => |data| data.palette[data.indices[self.current_index]].to.color(Colorf32),
+-            .grayscale1 => |data| data[self.current_index].toColorf32(),

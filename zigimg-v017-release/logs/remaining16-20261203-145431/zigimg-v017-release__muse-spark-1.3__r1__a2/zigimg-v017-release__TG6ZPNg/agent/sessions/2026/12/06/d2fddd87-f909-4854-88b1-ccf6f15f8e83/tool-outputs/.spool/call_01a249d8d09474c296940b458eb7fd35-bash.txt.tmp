@@ -1,0 +1,159 @@
+diff --git a/src/formats/jpeg.zig b/src/formats/jpeg.zig
+index 4696a82..9653dbf 100644
+--- a/src/formats/jpeg.zig
++++ b/src/formats/jpeg.zig
+@@ -171,6 +171,7 @@ pub const JPEG = struct {
+                     continue;
+                 },
+                 else => {
++                    std.debug.print("BAD marker: 0x{X}\n", .{marker});
+                     return Image.ReadError.InvalidData;
+                 },
+             }
+diff --git a/src/formats/jpeg/Scan.zig b/src/formats/jpeg/Scan.zig
+index 28e0380..afa1663 100644
+--- a/src/formats/jpeg/Scan.zig
++++ b/src/formats/jpeg/Scan.zig
+@@ -36,6 +36,7 @@ pub fn init(frame: *const Frame, read_stream: *io.ReadStream) Image.ReadError!Sc
+ 
+     const component_count = try reader.takeByte();
+     if (component_count < 1 or component_count > 4) {
++        std.debug.print("BAD comp count {}\n", .{component_count});
+         return Image.ReadError.InvalidData;
+     }
+ 
+@@ -63,6 +64,7 @@ pub fn init(frame: *const Frame, read_stream: *io.ReadStream) Image.ReadError!Sc
+         }
+ 
+         if (!valid_component) {
++            std.debug.print("BAD comp id {}\n", .{components[i].?.component_id});
+             return Image.ReadError.InvalidData;
+         }
+     }
+@@ -92,7 +94,7 @@ pub fn init(frame: *const Frame, read_stream: *io.ReadStream) Image.ReadError!Sc
+         }
+     }
+ 
+-    if (JPEG_VERY_DEBUG) std.debug.print("  Spectral selection: {}-{}\n", .{ start_of_spectral_selection, end_of_spectral_selection });
++    std.debug.print("SOS comps={} ss={} se={}\n", .{ component_count, start_of_spectral_selection, end_of_spectral_selection });
+ 
+     const approximation_bits = try reader.takeByte();
+     const approximation_high: u4 = @intCast(approximation_bits >> 4);
+@@ -122,18 +124,30 @@ pub fn performScan(frame: *const Frame, restart_interval: u16, read_stream: *io.
+ 
+     var skips: u32 = 0;
+ 
+-    const noninterleaved = self.component_count == 1 and self.components[0].?.component_id == 1;
++    const noninterleaved = self.component_count == 1;
+ 
+-    const y_step = if (noninterleaved) 1 else frame.vertical_sampling_factor_max;
+-    const x_step = if (noninterleaved) 1 else frame.horizontal_sampling_factor_max;
++    var y_step = frame.vertical_sampling_factor_max;
++    var x_step = frame.horizontal_sampling_factor_max;
++
++    if (noninterleaved) {
++        // A single-component scan holds that component's own data units,
++        // so step through the component's grid rather than full MCUs.
++        for (frame.frame_header.components) |frame_component| {
++            if (frame_component.id == self.components[0].?.component_id) {
++                y_step = frame.vertical_sampling_factor_max / frame_component.vertical_sampling_factor;
++                x_step = frame.horizontal_sampling_factor_max / frame_component.horizontal_sampling_factor;
++                break;
++            }
++        }
++    }
++
++    var mcu_count: usize = 0;
+ 
+     var y: usize = 0;
+     while (y < self.frame.block_height) : (y += y_step) {
+         var x: usize = 0;
+         while (x < self.frame.block_width) : (x += x_step) {
+-            const mcu_id = y * self.frame.block_width_actual + x;
+-
+-            if (restart_interval != 0 and mcu_id % (restart_interval * y_step * x_step) == 0) {
++            if (restart_interval != 0 and mcu_count % restart_interval == 0) {
+                 self.reader.flushBits();
+                 self.prediction_values = @splat(0);
+                 skips = 0;
+@@ -168,6 +182,8 @@ pub fn performScan(frame: *const Frame, restart_interval: u16, read_stream: *io.
+                     }
+                 }
+             }
++
++            mcu_count += 1;
+         }
+     }
+ }
+@@ -179,9 +195,17 @@ fn decodeBlockProgressive(self: *Scan, component: *const ScanComponentSpec, bloc
+             const maybe_magnitude = try self.reader.readCode();
+             if (maybe_magnitude > 11) return Image.ReadError.InvalidData;
+             const diff = try self.reader.readMagnitudeCoded(@intCast(maybe_magnitude));
+-            const dc_coefficient = diff + self.prediction_values[component_index];
++            const dc_sum = @addWithOverflow(diff, self.prediction_values[component_index]);
++            if (dc_sum[1] != 0) {
++                return Image.Error.Unsupported;
++            }
++            const dc_coefficient = dc_sum[0];
+             self.prediction_values[component_index] = dc_coefficient;
+-            block[0] = dc_coefficient << self.approximation_low;
++            const shifted: i64 = @as(i64, dc_coefficient) << self.approximation_low;
++            if (shifted > std.math.maxInt(i32) or shifted < std.math.minInt(i32)) {
++                return Image.Error.Unsupported;
++            }
++            block[0] = @intCast(shifted);
+         } else if (self.approximation_high != 0) {
+             const bit: u32 = try self.reader.readBits(1);
+             block[0] += @bitCast(bit << self.approximation_low);
+@@ -205,7 +229,7 @@ fn decodeBlockProgressive(self: *Scan, component: *const ScanComponentSpec, bloc
+                             break; // process skips
+                         } // no special case for zrl == 15
+                     } else if (maybe_magnitude != 0) {
+-                        if (maybe_magnitude > 10) return Image.ReadError.InvalidData;
++                        if (maybe_magnitude > 10) { std.debug.print("AC mag {} ss={} se={}\n", .{maybe_magnitude, self.start_of_spectral_selection, self.end_of_spectral_selection}); return Image.ReadError.InvalidData; }
+                         coeff = try self.reader.readMagnitudeCoded(@intCast(maybe_magnitude));
+                     }
+ 
+@@ -289,7 +313,11 @@ fn decodeBlockBaseline(self: *Scan, component: *const ScanComponentSpec, block:
+     var maybe_magnitude = try self.reader.readCode();
+     if (maybe_magnitude > 11) return Image.ReadError.InvalidData;
+     const diff: i32 = try self.reader.readMagnitudeCoded(@intCast(maybe_magnitude));
+-    const dc_coefficient = diff + self.prediction_values[component_destination];
++    const dc_sum = @addWithOverflow(diff, self.prediction_values[component_destination]);
++    if (dc_sum[1] != 0) {
++        return Image.Error.Unsupported;
++    }
++    const dc_coefficient = dc_sum[0];
+     self.prediction_values[component_destination] = dc_coefficient;
+ 
+     block[0] = dc_coefficient;
+@@ -309,7 +337,7 @@ fn decodeBlockBaseline(self: *Scan, component: *const ScanComponentSpec, block:
+ 
+         const zero_run_length = zero_run_length_and_magnitude >> 4;
+         maybe_magnitude = zero_run_length_and_magnitude & 0xF;
+-        if (maybe_magnitude > 10) return Image.ReadError.InvalidData;
++        if (maybe_magnitude > 10) { std.debug.print("AC mag {} ss={} se={}\n", .{maybe_magnitude, self.start_of_spectral_selection, self.end_of_spectral_selection}); return Image.ReadError.InvalidData; }
+ 
+         const ac_coefficient: i11 = @intCast(try self.reader.readMagnitudeCoded(@intCast(maybe_magnitude)));
+ 
+diff --git a/src/formats/jpeg/huffman.zig b/src/formats/jpeg/huffman.zig
+index 7f7f45a..520af61 100644
+--- a/src/formats/jpeg/huffman.zig
++++ b/src/formats/jpeg/huffman.zig
+@@ -142,6 +142,7 @@ pub const Reader = struct {
+                 } else if (byte_next >= 0xD0 and byte_next <= 0xD7) {
+                     byte_curr = try self.reader.takeByte();
+                 } else {
++                    std.debug.print("scan overrun at marker {X:0>2}{X:0>2}\n", .{ byte_curr, byte_next });
+                     try self.stream.seekBy(-2);
+                     return Image.ReadError.InvalidData;
+                 }
+@@ -203,7 +204,7 @@ pub const Reader = struct {
+             }
+         }
+ 
+-        if (JPEG_DEBUG) std.debug.print("found unknown code: {x}\n", .{code});
++        std.debug.print("found unknown code: {x}\n", .{code});
+         return Image.ReadError.InvalidData;
+     }
+ 

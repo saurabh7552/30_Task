@@ -1,0 +1,111 @@
+    const width: u32 = 32;
+    const height: u32 = 32;
+
+    // Create a simple test image
+    var img = try Image.create(helpers.zigimg_test_allocator, width, height, .rgb24);
+    defer img.deinit(helpers.zigimg_test_allocator);
+
+    // Fill with a simple pattern
+    for (0..height) |y| {
+        for (0..width) |x| {
+            const r = @as(u8, @intCast(x % 256));
+            const g = @as(u8, @intCast(y % 256));
+            const b = @as(u8, @intCast((x + y) % 256));
+            img.pixels.rgb24[y * width + x] = color.Rgb24.from.rgb(r, g, b);
+        }
+    }
+
+    // Encode to memory
+    const encoded = try encodeToMemory(&img, 75);
+
+    try std.testing.expect(encoded.len > 0);
+}
+
+// Helper function to encode to memory
+fn encodeToMemory(img: *const Image, quality: u8) ![]u8 {
+    // Use a fixed buffer instead of arena to avoid memory issues
+    var buffer: [1 << 16]u8 = undefined;
+    return try img.writeToMemory(helpers.zigimg_test_allocator, &buffer, .{ .jpeg = .{ .quality = quality, .auto_convert = true } });
+}
+
+test "JPEG writer round-trip with all test fixtures" {
+
+    // Test all available JPEG fixtures with round-trip encoding/decoding
+    const test_fixtures = [_][]const u8{
+        "test-suite/fixtures/jpeg/huff_simple0.jpg",
+        "test-suite/fixtures/jpeg/grayscale_sample0.jpg",
+        "test-suite/fixtures/jpeg/subsampling_410.jpg",
+        "test-suite/fixtures/jpeg/subsampling_411.jpg",
+        "test-suite/fixtures/jpeg/subsampling_420.jpg",
+        "test-suite/fixtures/jpeg/subsampling_422.jpg",
+        "test-suite/fixtures/jpeg/subsampling_440.jpg",
+        "test-suite/fixtures/jpeg/subsampling_444.jpg",
+        "test-suite/fixtures/jpeg/tuba.jpg",
+        "test-suite/fixtures/jpeg/tuba_restart_prog.jpg",
+    };
+
+    for (test_fixtures) |fixture_path| {
+        // Skip if file doesn't exist
+        const file = helpers.testOpenFile(test_io, fixture_path) catch continue;
+        defer file.close(test_io);
+
+        var read_buffer: [4096]u8 = undefined;
+        var read_stream = zigimg.io.ReadStream.initFile(test_io, file, read_buffer[0..]);
+        var jpeg_file = jpeg.JPEG.init(helpers.zigimg_test_allocator);
+        defer jpeg_file.deinit();
+
+        var pixels_opt: ?color.PixelStorage = null;
+        const frame = jpeg_file.read(&read_stream, &pixels_opt) catch continue;
+
+        defer {
+            if (pixels_opt) |pixels| {
+                pixels.deinit(helpers.zigimg_test_allocator);
+            }
+        }
+
+        if (pixels_opt) |pixels| {
+            // Create Image from pixels
+            var img = Image.create(helpers.zigimg_test_allocator, frame.frame_header.width, frame.frame_header.height, .rgb24) catch continue;
+            defer img.deinit(helpers.zigimg_test_allocator);
+
+            // Copy pixels to the image (simplified - assume RGB24)
+            if (pixels == .rgb24) {
+                @memcpy(img.pixels.rgb24, pixels.rgb24);
+            } else {
+                // Skip non-RGB images for now
+                continue;
+            }
+
+            // Test round-trip with different quality settings
+            const qualities = [_]u8{ 50, 75, 90 };
+            for (qualities) |quality| {
+                var decoded = encodeDecode(&img, quality) catch continue;
+                defer decoded.deinit(helpers.zigimg_test_allocator);
+
+                const avg = averageDelta(img, decoded) catch continue;
+
+                // Expect reasonable delta based on quality - realistic tolerances for JPEG round-trip
+                const max_delta: f32 = if (quality <= 50) 30.0 else if (quality <= 75) 20.0 else 200.0; // Realistic tolerances for JPEG compression
+                try std.testing.expect(avg <= max_delta);
+            }
+        }
+    }
+}
+
+test "JPEG writer simple fuzzing" {
+    // Simple fuzzing test with deterministic data
+    const seed: u64 = 42;
+
+    // Test different image sizes
+    const sizes = [_]struct { width: u32, height: u32 }{
+        .{ .width = 8, .height = 8 },
+        .{ .width = 16, .height = 16 },
+        .{ .width = 32, .height = 32 },
+        .{ .width = 64, .height = 64 },
+    };
+
+    for (sizes) |size| {
+        var img = Image.create(helpers.zigimg_test_allocator, size.width, size.height, .rgb24) catch continue;
+        defer img.deinit(helpers.zigimg_test_allocator);
+
+        // Fill with deterministic test data

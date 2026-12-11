@@ -1,0 +1,211 @@
+ README.md                                    |   2 +-
+ build.zig.zon                                |   2 +-
+ src/Image.zig                                |  50 ++++++++-
+ src/Image/Managed.zig                        |   2 +-
+ src/PixelFormatConverter.zig                 |  58 +++++++++-
+ src/color.zig                                | 160 ++++++++++++++++++++-------
+ src/compressions/deflate/Lookup.zig          |   4 +-
+ src/compressions/deflate/huffman_encoder.zig |   2 +-
+ src/compressions/lzw.zig                     |  20 ++--
+ src/formats/gif.zig                          |  59 ++++++++--
+ src/formats/jpeg/Frame.zig                   |  11 +-
+ src/formats/jpeg/Scan.zig                    |  65 +++++++++--
+ src/formats/jpeg/writer.zig                  |   4 +-
+ src/formats/pam.zig                          |   4 +-
+ src/formats/sgi.zig                          |   2 +-
+ src/formats/tga.zig                          |  16 ++-
+ src/io.zig                                   |  10 +-
+ src/pixel_format.zig                         |   4 +
+ tests/color_test.zig                         |   8 +-
+ tests/image_test.zig                         |  27 +++++
+ tests/pixel_format_converter_test.zig        |  47 ++++++++
+ 21 files changed, 457 insertions(+), 100 deletions(-)
+diff --git a/src/compressions/deflate/Lookup.zig b/src/compressions/deflate/Lookup.zig
+index 90d0341..4c20b2a 100644
+--- a/src/compressions/deflate/Lookup.zig
++++ b/src/compressions/deflate/Lookup.zig
+@@ -13,9 +13,9 @@ const prime4 = 0x9E3779B1; // 4 bytes prime number 2654435761
+ const chain_len = 2 * consts.history.len;
+ 
+ // Maps hash => first position
+-head: [consts.lookup.len]u16 = [_]u16{0} ** consts.lookup.len,
++head: [consts.lookup.len]u16 = @splat(0),
+ // Maps position => previous positions for the same hash value
+-chain: [chain_len]u16 = [_]u16{0} ** (chain_len),
++chain: [chain_len]u16 = @splat(0),
+ 
+ // Calculates hash of the 4 bytes from data.
+ // Inserts `pos` position of that hash in the lookup tables.
+diff --git a/src/compressions/deflate/huffman_encoder.zig b/src/compressions/deflate/huffman_encoder.zig
+index b30bde7..d18ce83 100644
+--- a/src/compressions/deflate/huffman_encoder.zig
++++ b/src/compressions/deflate/huffman_encoder.zig
+@@ -338,7 +338,7 @@ pub fn fixedDistanceEncoder() DistanceEncoder {
+ }
+ 
+ pub fn huffmanDistanceEncoder() DistanceEncoder {
+-    var distance_freq = [1]u16{0} ** consts.distance_code_count;
++    var distance_freq: [consts.distance_code_count]u16 = @splat(0);
+     distance_freq[0] = 1;
+     // huff_distance is a static distance encoder used for huffman only encoding.
+     // It can be reused since we will not be encoding distance values.
+diff --git a/src/compressions/lzw.zig b/src/compressions/lzw.zig
+index f8e925e..8789abf 100644
+--- a/src/compressions/lzw.zig
++++ b/src/compressions/lzw.zig
+@@ -81,12 +81,14 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+ 
+                     if (self.previous_code) |previous_code| {
+                         if (self.dictionary.get(previous_code)) |previous_value| {
+-                            var new_value = try allocator.alloc(u8, previous_value.len + 1);
+-                            std.mem.copyForwards(u8, new_value, previous_value);
+-                            new_value[previous_value.len] = value[0];
+-                            try self.dictionary.put(allocator, self.next_code, new_value);
++                            if (self.next_code < (@as(u13, 1) << MaxCodeSize)) {
++                                var new_value = try allocator.alloc(u8, previous_value.len + 1);
++                                std.mem.copyForwards(u8, new_value, previous_value);
++                                new_value[previous_value.len] = value[0];
++                                try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+-                            self.next_code += 1;
++                                self.next_code += 1;
++                            }
+ 
+                             const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
+                             if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
+@@ -108,11 +110,13 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+                                 var new_value = try allocator.alloc(u8, previous_value.len + 1);
+                                 std.mem.copyForwards(u8, new_value, previous_value);
+                                 new_value[previous_value.len] = previous_value[0];
+-                                try self.dictionary.put(allocator, self.next_code, new_value);
++                                if (self.next_code < (@as(u13, 1) << MaxCodeSize)) {
++                                    try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+-                                _ = try writer.write(new_value);
++                                    self.next_code += 1;
++                                }
+ 
+-                                self.next_code += 1;
++                                _ = try writer.write(new_value);
+ 
+                                 const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
+                                 if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
+diff --git a/src/formats/jpeg/writer.zig b/src/formats/jpeg/writer.zig
+index bc85677..56ec0f4 100644
+--- a/src/formats/jpeg/writer.zig
++++ b/src/formats/jpeg/writer.zig
+@@ -20,7 +20,7 @@ const QuantIndex = enum(u8) {
+     luminance,
+     chrominance,
+ };
+-const quant_index_size = @typeInfo(QuantIndex).@"enum".fields.len;
++const quant_index_size = @typeInfo(QuantIndex).@"enum".field_names.len;
+ 
+ const n_huff_index = 4;
+ const HuffmanIndex = enum(usize) {
+@@ -156,7 +156,7 @@ const unzig = [block_size]u8{
+ 
+ // Initialize Huffman LUT from Huffman specification
+ fn initHuffmanLUT(spec: HuffmanSpec) [256]u32 {
+-    var lut: [256]u32 = [_]u32{0} ** 256;
++    var lut: [256]u32 = @splat(0);
+ 
+     var code: u32 = 0;
+     var value_index: usize = 0;
+diff --git a/src/formats/tga.zig b/src/formats/tga.zig
+index d5da94b..53dff59 100644
+--- a/src/formats/tga.zig
++++ b/src/formats/tga.zig
+@@ -374,7 +374,7 @@ fn RunLengthSIMDEncoder(
+         const VectorType = @Vector(VectorLength, IntType);
+         const BytesPerPixels = (@typeInfo(IntType).int.bits + 7) / 8;
+         const IndexStep = VectorLength * BytesPerPixels;
+-        const MaskType = std.meta.Int(.unsigned, VectorLength);
++        const MaskType = @Int(.unsigned, VectorLength);
+ 
+         comptime {
+             if (!std.math.isPowerOfTwo(@typeInfo(IntType).int.bits)) {
+@@ -455,6 +455,14 @@ fn RLEStreamEncoder(comptime ColorType: type) type {
+             else => @compileError("Not supported color format"),
+         };
+ 
++        fn colorToInt(value: ColorType) IntType {
++            return switch (ColorType) {
++                color.Bgr24 => @as(IntType, value.b) | (@as(IntType, value.g) << 8) | (@as(IntType, value.r) << 16),
++                color.Bgra32 => @as(IntType, value.b) | (@as(IntType, value.g) << 8) | (@as(IntType, value.r) << 16) | (@as(IntType, value.a) << 24),
++                else => unreachable,
++            };
++        }
++
+         pub fn encode(self: *@This(), writer: *std.Io.Writer, value: ColorType) !void {
+             if (self.rle_value == null) {
+                 self.rle_value = value;
+@@ -466,7 +474,7 @@ fn RLEStreamEncoder(comptime ColorType: type) type {
+                 if (std.mem.eql(u8, std.mem.asBytes(&rle_value), std.mem.asBytes(&value))) {
+                     self.length += 1;
+                 } else {
+-                    try RunLengthEncoderCommon.flush(IntType, writer, @as(IntType, @bitCast(rle_value)), self.length);
++                    try RunLengthEncoderCommon.flush(IntType, writer, colorToInt(rle_value), self.length);
+ 
+                     self.length = 1;
+                     self.rle_value = value;
+@@ -480,7 +488,7 @@ fn RLEStreamEncoder(comptime ColorType: type) type {
+             }
+ 
+             if (self.rle_value) |rle_value| {
+-                try RunLengthEncoderCommon.flush(IntType, writer, @as(IntType, @bitCast(rle_value)), self.length);
++                try RunLengthEncoderCommon.flush(IntType, writer, colorToInt(rle_value), self.length);
+             }
+         }
+     };
+@@ -1242,7 +1250,7 @@ pub const TGA = struct {
+         if (self.header.image_type.run_length) {
+             // The TGA spec recommend that the RLE compression should be done on scanline per scanline basis
+             inline for (1..(4 + 1)) |bpp| {
+-                const IntType = std.meta.Int(.unsigned, bpp * 8);
++                const IntType = @Int(.unsigned, bpp * 8);
+ 
+                 if (bytes_per_pixel == bpp) {
+                     if (comptime std.math.isPowerOfTwo(bpp)) {
+diff --git a/src/io.zig b/src/io.zig
+index 203cf6c..0e6d486 100644
+--- a/src/io.zig
++++ b/src/io.zig
+@@ -193,7 +193,7 @@ pub fn BitReader(comptime endian: std.builtin.Endian) type {
+         }
+ 
+         fn initBits(comptime T: type, out: anytype, num: u16) Bits(T) {
+-            const UT = std.meta.Int(.unsigned, @bitSizeOf(T));
++            const UT = @Int(.unsigned, @bitSizeOf(T));
+             return .{
+                 @bitCast(@as(UT, @intCast(out))),
+                 num,
+@@ -222,7 +222,7 @@ pub fn BitReader(comptime endian: std.builtin.Endian) type {
+         ///  containing them in the least significant end, and the number of bits successfully
+         ///  read. Reaching the end of the stream is not an error.
+         pub fn readBitsTuple(self: *@This(), comptime T: type, num: u16) !Bits(T) {
+-            const UT = std.meta.Int(.unsigned, @bitSizeOf(T));
++            const UT = @Int(.unsigned, @bitSizeOf(T));
+             const U = if (@bitSizeOf(T) < 8) u8 else UT; //it is a pain to work with <u8
+ 
+             //dump any bits in our buffer first
+@@ -412,7 +412,7 @@ pub fn BitWriter(comptime endian: std.builtin.Endian) type {
+         ///  are enough to fill a byte.
+         pub fn writeBits(self: *@This(), value: anytype, num: u16) !void {
+             const T = @TypeOf(value);
+-            const UT = std.meta.Int(.unsigned, @bitSizeOf(T));
++            const UT = @Int(.unsigned, @bitSizeOf(T));
+             const U = if (@bitSizeOf(T) < 8) u8 else UT; //<u8 is a pain to work with
+ 
+             var in: U = @as(UT, @bitCast(value));
+@@ -495,8 +495,8 @@ pub fn BitWriter(comptime endian: std.builtin.Endian) type {
+ }
+ 
+ test "BitWriter: api coverage" {
+-    var mem_be = [_]u8{0} ** 2;
+-    var mem_le = [_]u8{0} ** 2;
++    var mem_be: [2]u8 = @splat(0);
++    var mem_le: [2]u8 = @splat(0);
+ 
+     var mem_out_be = std.Io.Writer.fixed(mem_be[0..]);
+     var bit_stream_be: BitWriter(.big) = .{

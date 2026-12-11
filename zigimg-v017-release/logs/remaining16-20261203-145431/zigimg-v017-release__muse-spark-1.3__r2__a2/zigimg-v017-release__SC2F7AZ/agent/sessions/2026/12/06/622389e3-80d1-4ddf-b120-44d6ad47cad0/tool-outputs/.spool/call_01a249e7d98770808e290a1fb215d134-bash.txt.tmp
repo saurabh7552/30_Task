@@ -1,0 +1,120 @@
+diff --git a/src/Image/Managed.zig b/src/Image/Managed.zig
+index 242b33f..3f0619d 100644
+--- a/src/Image/Managed.zig
++++ b/src/Image/Managed.zig
+@@ -18,7 +18,7 @@ pub const Editor = Image.Editor;
+ // This layout must match the one in Image
+ width: usize = 0,
+ height: usize = 0,
+-pixels: color.PixelStorage = .{ .invalid = void{} },
++pixels: color.PixelStorage = .{ .invalid = {} },
+ animation: Animation = .{},
+ allocator: std.mem.Allocator = undefined, // Allocator needs to be last in order to be able to ptrCast to Image
+ 
+diff --git a/src/compressions/deflate/Lookup.zig b/src/compressions/deflate/Lookup.zig
+index 90d0341..4c20b2a 100644
+--- a/src/compressions/deflate/Lookup.zig
++++ b/src/compressions/deflate/Lookup.zig
+@@ -13,9 +13,9 @@ const prime4 = 0x9E3779B1; // 4 bytes prime number 2654435761
+ const chain_len = 2 * consts.history.len;
+ 
+ // Maps hash => first position
+-head: [consts.lookup.len]u16 = [_]u16{0} ** consts.lookup.len,
++head: [consts.lookup.len]u16 = @splat(0),
+ // Maps position => previous positions for the same hash value
+-chain: [chain_len]u16 = [_]u16{0} ** (chain_len),
++chain: [chain_len]u16 = @splat(0),
+ 
+ // Calculates hash of the 4 bytes from data.
+ // Inserts `pos` position of that hash in the lookup tables.
+diff --git a/src/compressions/deflate/huffman_encoder.zig b/src/compressions/deflate/huffman_encoder.zig
+index b30bde7..d18ce83 100644
+--- a/src/compressions/deflate/huffman_encoder.zig
++++ b/src/compressions/deflate/huffman_encoder.zig
+@@ -338,7 +338,7 @@ pub fn fixedDistanceEncoder() DistanceEncoder {
+ }
+ 
+ pub fn huffmanDistanceEncoder() DistanceEncoder {
+-    var distance_freq = [1]u16{0} ** consts.distance_code_count;
++    var distance_freq: [consts.distance_code_count]u16 = @splat(0);
+     distance_freq[0] = 1;
+     // huff_distance is a static distance encoder used for huffman only encoding.
+     // It can be reused since we will not be encoding distance values.
+diff --git a/src/compressions/lzw.zig b/src/compressions/lzw.zig
+index f8e925e..bdf2b1e 100644
+--- a/src/compressions/lzw.zig
++++ b/src/compressions/lzw.zig
+@@ -20,6 +20,7 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+         early_change: u8 = 0,
+ 
+         const MaxCodeSize = 12;
++        const max_code_value: u13 = (1 << MaxCodeSize) - 1;
+ 
+         const Self = @This();
+ 
+@@ -84,14 +85,19 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+                             var new_value = try allocator.alloc(u8, previous_value.len + 1);
+                             std.mem.copyForwards(u8, new_value, previous_value);
+                             new_value[previous_value.len] = value[0];
+-                            try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+-                            self.next_code += 1;
++                            // The dictionary cannot hold more than 12-bit codes,
++                            // stop adding entries once it is full.
++                            if (self.next_code <= max_code_value) {
++                                try self.dictionary.put(allocator, self.next_code, new_value);
++
++                                self.next_code += 1;
+ 
+-                            const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
+-                            if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
+-                                self.code_size += 1;
+-                                bits_to_read += 1;
++                                const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
++                                if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
++                                    self.code_size += 1;
++                                    bits_to_read += 1;
++                                }
+                             }
+                         }
+                     }
+@@ -108,17 +114,22 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+                                 var new_value = try allocator.alloc(u8, previous_value.len + 1);
+                                 std.mem.copyForwards(u8, new_value, previous_value);
+                                 new_value[previous_value.len] = previous_value[0];
+-                                try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+-                                _ = try writer.write(new_value);
++                                // The dictionary cannot hold more than 12-bit codes,
++                                // stop adding entries once it is full.
++                                if (self.next_code <= max_code_value) {
++                                    try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+-                                self.next_code += 1;
++                                    self.next_code += 1;
+ 
+-                                const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
+-                                if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
+-                                    self.code_size += 1;
+-                                    bits_to_read += 1;
++                                    const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
++                                    if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
++                                        self.code_size += 1;
++                                        bits_to_read += 1;
++                                    }
+                                 }
++
++                                _ = try writer.write(new_value);
+                             }
+                         }
+                     }
+diff --git a/src/io.zig b/src/io.zig
+index 203cf6c..0e6d486 100644
+--- a/src/io.zig
++++ b/src/io.zig
+@@ -193,7 +193,7 @@ pub fn BitReader(comptime endian: std.builtin.Endian) type {
+         }
+ 
+         fn initBits(comptime T: type, out: anytype, num: u16) Bits(T) {
+-            const UT = std.meta.Int(.unsigned, @bitSizeOf(T));
++            const UT = @Int(.unsigned, @bitSizeOf(T));

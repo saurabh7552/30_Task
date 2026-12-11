@@ -1,0 +1,61 @@
+376/501 tests.image_test.test.Should import raw pixels and take ownership of the pixel data...OK
+377/501 tests.image_test.test.Should import raw pixels and create a copy of pixel data...OK
+378/501 tests.image_test.test.Image to Managed...OK
+379/501 tests.image_test.test.Managed to Image...OK
+380/501 tests.image_test.test.Image dupe creates independent copy...OK
+381/501 tests.image_test.test.Image from raw 16-bit grayscale pixels...thread 2038 panic: free of [addr: 777305716010, len: 4 (0x4) align: 2] mismatches allocation of [addr: 777305716010, len: 4 (0x4) align: 1]
+alloc: 
+/opt/zig-0.17.0/lib/std/mem/Allocator.zig:481:40: 0x116244c in dupe__func_109 (zigimgtest)
+    const new_buf = try allocator.alloc(T, m.len);
+                                       ^
+src/Image.zig:249:74: 0x14e0b14 in fromRawPixels (zigimgtest)
+        .pixels = try color.PixelStorage.initRawPixels(try allocator.dupe(u8, pixels), pixel_format),
+                                                                         ^
+tests/image_test.zig:776:38: 0x14e0e1c in test.Image from raw 16-bit grayscale pixels (zigimgtest)
+    var img = try Image.fromRawPixels(helpers.zigimg_test_allocator, 2, 1, &raw, .grayscale16);
+                                     ^
+/opt/zig-0.17.0/lib/compiler/test_runner.zig:295:25: 0x1270fe0 in mainTerminal (zigimgtest)
+        if (test_fn.func()) |_| {
+                        ^
+/opt/zig-0.17.0/lib/compiler/test_runner.zig:74:28: 0x1270ac8 in main (zigimgtest)
+        return mainTerminal(init);
+                           ^
+/opt/zig-0.17.0/lib/std/start.zig:789:88: 0x126e4eb in callMain (zigimgtest)
+    if (fn_info.param_types[0].? == std.process.Init.Minimal) return wrapMain(root.main(.{
+                                                                                       ^
+/opt/zig-0.17.0/lib/std/start.zig:248:5: 0x126dfaf in _start (zigimgtest)
+    asm volatile (switch (native_arch) {
+    ^
+(additional stack frames may have been skipped...)
+
+free:
+/opt/zig-0.17.0/lib/std/heap/SafeAllocator.zig:566:18: 0x128e8db in startModify (zigimgtest)
+            panic(
+                 ^
+/opt/zig-0.17.0/lib/std/heap/SafeAllocator.zig:1121:18: 0x1292fa1 in free (zigimgtest)
+    f.startModify(.freeing, s, .{ .memory = memory, .alignment = alignment });
+                 ^
+/opt/zig-0.17.0/lib/std/mem/Allocator.zig:165:25: 0x1342c45 in rawFree (zigimgtest)
+    return a.vtable.free(a.ptr, memory, alignment, ret_addr);
+--
+            .grayscale16 => |data| allocator.free(data),
+                                                 ^
+src/Image.zig:186:23: 0x13cfd9e in deinit (zigimgtest)
+    self.pixels.deinit(allocator);
+                      ^
+tests/image_test.zig:777:21: 0x14e1214 in test.Image from raw 16-bit grayscale pixels (zigimgtest)
+    defer img.deinit(helpers.zigimg_test_allocator);
+                    ^
+/opt/zig-0.17.0/lib/compiler/test_runner.zig:295:25: 0x1270fe0 in mainTerminal (zigimgtest)
+        if (test_fn.func()) |_| {
+                        ^
+/opt/zig-0.17.0/lib/compiler/test_runner.zig:74:28: 0x1270ac8 in main (zigimgtest)
+        return mainTerminal(init);
+                           ^
+/opt/zig-0.17.0/lib/std/start.zig:789:88: 0x126e4eb in callMain (zigimgtest)
+    if (fn_info.param_types[0].? == std.process.Init.Minimal) return wrapMain(root.main(.{
+                                                                                       ^
+/opt/zig-0.17.0/lib/std/start.zig:248:5: 0x126dfaf in _start (zigimgtest)
+    asm volatile (switch (native_arch) {
+    ^
+Aborted (core dumped)

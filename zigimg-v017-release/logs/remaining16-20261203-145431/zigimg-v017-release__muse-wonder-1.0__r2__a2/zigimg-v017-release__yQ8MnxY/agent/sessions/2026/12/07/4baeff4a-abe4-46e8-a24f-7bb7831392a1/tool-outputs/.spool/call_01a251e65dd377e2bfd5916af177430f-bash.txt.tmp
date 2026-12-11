@@ -1,0 +1,50 @@
+181:pub fn discard(r: *Reader, limit: Limit) Error!usize {
+274:pub fn discardRemaining(r: *Reader) ShortError!usize {
+554:pub fn toss(r: *Reader, n: usize) void {
+560:pub fn tossBuffered(r: *Reader) void {
+616:pub fn discardAll(r: *Reader, n: usize) Error!void {
+620:pub fn discardAll64(r: *Reader, n: u64) Error!void {
+640:pub fn discardShort(r: *Reader, n: usize) ShortError!usize {
+1059:pub fn discardDelimiterInclusive(r: *Reader, delimiter: u8) Error!usize {
+1081:pub fn discardDelimiterExclusive(r: *Reader, delimiter: u8) ShortError!usize {
+1101:pub fn discardDelimiterLimit(r: *Reader, delimiter: u8, limit: Limit) DiscardDelimiterLimitError!usize {
+pub fn toss(r: *Reader, n: usize) void {
+    r.seek += n;
+    assert(r.seek <= r.end);
+}
+
+/// Equivalent to `toss(r.bufferedLen())`.
+pub fn tossBuffered(r: *Reader) void {
+    r.seek = r.end;
+}
+
+/// Equivalent to `peek` followed by `toss`.
+///
+/// The data returned is invalidated by the next call to `take`, `peek`,
+/// `fill`, and functions with those prefixes.
+pub fn take(r: *Reader, n: usize) Error![]u8 {
+    const result = try r.peek(n);
+    r.toss(n);
+    return result;
+}
+
+/// Returns the next `n` bytes from the stream as an array, filling the buffer
+/// as necessary and advancing the seek position `n` bytes.
+///
+/// Asserts that the `Reader` was initialized with a buffer capacity at
+/// least as big as `n`.
+///
+/// If there are fewer than `n` bytes left in the stream, `error.EndOfStream`
+/// is returned instead.
+///
+/// See also:
+/// * `take`
+pub fn takeArray(r: *Reader, comptime n: usize) Error!*[n]u8 {
+    return (try r.take(n))[0..n];
+}
+
+/// Returns the next `n` bytes from the stream as an array, filling the buffer
+/// as necessary, without advancing the seek position.
+///
+/// Asserts that the `Reader` was initialized with a buffer capacity at
+/// least as big as `n`.

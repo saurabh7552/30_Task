@@ -1,0 +1,126 @@
+/// This should implement section E.2.3 of t-81 1992.
+pub fn performScan(frame: *const Frame, restart_interval: u16, read_stream: *io.ReadStream) Image.ReadError!void {
+    var self = try Scan.init(frame, read_stream);
+
+    var skips: u32 = 0;
+
+    // A scan with a single component is never interleaved,
+    // regardless of the component id.
+    const noninterleaved = self.component_count == 1;
+
+    const y_step = if (noninterleaved) 1 else frame.vertical_sampling_factor_max;
+    const x_step = if (noninterleaved) 1 else frame.horizontal_sampling_factor_max;
+
+    var mcu_count: usize = 0;
+
+    var y: usize = 0;
+    while (y < self.frame.block_height) : (y += y_step) {
+        var x: usize = 0;
+        while (x < self.frame.block_width) : (x += x_step) {
+            if (restart_interval != 0 and mcu_count % @as(usize, restart_interval) == 0) {
+                self.reader.flushBits();
+                self.prediction_values = @splat(0);
+                skips = 0;
+            }
+            for (0..self.component_count) |index| {
+                const component: ScanComponentSpec = self.components[index].?;
+
+                var component_index: usize = undefined;
+                var v_max: usize = undefined;
+                var h_max: usize = undefined;
+
+                for (self.frame.frame_header.components, 0..) |frame_component, i| {
+                    if (frame_component.id == component.component_id) {
+                        component_index = i;
+                        v_max = if (noninterleaved) 1 else frame_component.vertical_sampling_factor;
+                        h_max = if (noninterleaved) 1 else frame_component.horizontal_sampling_factor;
+                        break;
+                    }
+                }
+
+                for (0..v_max) |v| {
+                    for (0..h_max) |h| {
+                        const block_id = (y + v) * self.frame.block_width_actual + (x + h);
+                        const block = &self.frame.block_storage[block_id][component_index];
+
+                        self.reader.fillBits(24) catch {};
+                        if (self.frame.frame_type == Markers.sof0) {
+                            self.decodeBlockBaseline(&component, block, component_index) catch |err| {
+                                if (err == error.EndOfStream) {
+                                    // The scan data ends here (for example the encoder
+                                    // omitted the final EOB run); the remaining
+                                    // coefficients stay zero.
+                                    return;
+                                }
+                                return err;
+                            };
+                        } else if (self.frame.frame_type == Markers.sof2) {
+                            self.decodeBlockProgressive(&component, block, component_index, &skips) catch |err| {
+                                if (err == error.EndOfStream) {
+                                    // The scan data ends here (for example the encoder
+                                    // omitted the final EOB run); the remaining
+======
+diff --git a/src/formats/jpeg.zig b/src/formats/jpeg.zig
+index 4696a82..e0658aa 100644
+--- a/src/formats/jpeg.zig
++++ b/src/formats/jpeg.zig
+@@ -178,7 +178,7 @@ pub const JPEG = struct {
+ 
+         if (self.frame) |*frame| {
+             try frame.dequantizeBlocks();
+-            frame.idctBlocks();
++            try frame.idctBlocks();
+             try frame.renderToPixels(&pixels_opt.*.?);
+ 
+             return frame.*;
+diff --git a/src/formats/pam.zig b/src/formats/pam.zig
+index c88d52d..fedd6fb 100644
+--- a/src/formats/pam.zig
++++ b/src/formats/pam.zig
+@@ -227,6 +227,8 @@ const Header = struct {
+             .rgb565,
+             .sega_grb333,
+             .sega_bgr333,
++            .sega_bgr222,
++            .sega_bgr444,
+             => return error.Unsupported, // unsupported pixel format
+ 
+             .grayscale1 => {
+@@ -382,7 +384,7 @@ pub const PAM = struct {
+ 
+         if (src_maxval == dst_maxval) return val;
+ 
+-        const W = std.meta.Int(.unsigned, @bitSizeOf(T) * 2);
++        const W = @Int(.unsigned, @bitSizeOf(T) * 2);
+         return @intCast(@min(std.math.maxInt(T), @as(W, dst_maxval) * @as(W, val) / @as(W, src_maxval)));
+     }
+ 
+diff --git a/src/formats/png/reader.zig b/src/formats/png/reader.zig
+index 74a5bb4..8b6fa21 100644
+--- a/src/formats/png/reader.zig
++++ b/src/formats/png/reader.zig
+@@ -804,9 +804,9 @@ pub const TrnsProcessor = struct {
+                         while (pixel_pos + 1 < destination.len) : (pixel_pos += pixel_stride) {
+                             // work around broken saturating arithmetic on wasm https://github.com/llvm/llvm-project/issues/58557
+                             if (!isWasm) {
+-                                destination[pixel_pos + 1] = (data.dest_row[pixel_pos] ^ gray_alpha) *| 65535;
++                                destination[pixel_pos + 1] = (destination[pixel_pos] ^ gray_alpha) *| 65535;
+                             } else {
+-                                destination[pixel_pos + 1] = (data.dest_row[pixel_pos] ^ gray_alpha) * 65535;
++                                destination[pixel_pos + 1] = (destination[pixel_pos] ^ gray_alpha) * 65535;
+                             }
+                         }
+                         return .grayscale16Alpha;
+diff --git a/src/formats/sgi.zig b/src/formats/sgi.zig
+index 937a544..4637274 100644
+--- a/src/formats/sgi.zig
++++ b/src/formats/sgi.zig
+@@ -275,7 +275,7 @@ pub const SGI = struct {
+                 for (0..image_height) |y| {
+                     for (0..image_width) |x| {
+                         const offset = (image_height - y - 1) * image_width + x;
+-                        storage[y * image_width + x] = color.Rgba64{ .r = std.mem.bigToNative(u16, u16_buffer[offset]), .g = std.mem.bigToNative(u16, u16_buffer[offset + channel_size]), .b = std.mem.bigToNative(u16, u16_buffer[offset + channel_size * 2]), .a = std.mem.bigToNative(u16, buffer[offset + channel_size * 3]) };
++                        storage[y * image_width + x] = color.Rgba64{ .r = std.mem.bigToNative(u16, u16_buffer[offset]), .g = std.mem.bigToNative(u16, u16_buffer[offset + channel_size]), .b = std.mem.bigToNative(u16, u16_buffer[offset + channel_size * 2]), .a = std.mem.bigToNative(u16, u16_buffer[offset + channel_size * 3]) };
+                     }
+                 }
+             },

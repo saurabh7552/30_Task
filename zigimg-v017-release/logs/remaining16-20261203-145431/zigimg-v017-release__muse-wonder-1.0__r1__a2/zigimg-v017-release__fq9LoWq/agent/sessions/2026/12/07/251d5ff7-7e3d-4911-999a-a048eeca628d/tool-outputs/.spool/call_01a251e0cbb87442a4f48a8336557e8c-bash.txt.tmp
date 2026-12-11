@@ -1,0 +1,691 @@
+    }
+
+    return "";
+}
+
+// ========================
+// Single color conversions
+// ========================
+fn rgbToRgb(comptime T: type, rgb: anytype) T {
+    return T.from.color(rgb);
+}
+
+fn rgbToRgba(comptime T: type, rgb: anytype) T {
+    return T.from.color(rgb);
+}
+
+fn rgbaToRgb(comptime T: type, rgba: anytype) T {
+    return T.from.color(rgba.to.premultipliedAlpha());
+}
+
+fn rgbaToRgba(comptime T: type, rgba: anytype) T {
+    return T.from.color(rgba);
+}
+
+fn grayscaleToGrayscale(comptime T: type, gray: anytype) T {
+    const scaleValue = color.ScaleValue(std.meta.fieldInfo(T, .value).type);
+    return .{ .value = scaleValue(gray.value) };
+}
+
+fn grayscaleAlphaToGrayscale(comptime T: type, gray: anytype) T {
+    const toF32 = color.ScaleValue(f32);
+    const scaleValue = color.ScaleValue(std.meta.fieldInfo(T, .value).type);
+    return .{ .value = scaleValue(toF32(gray.value) * toF32(gray.alpha)) };
+}
+
+fn grayscaleAlphaToGrayscaleAlpha(comptime T: type, gray: anytype) T {
+    const scaleValue = color.ScaleValue(std.meta.fieldInfo(T, .value).type);
+    const scaleAlpha = color.ScaleValue(std.meta.fieldInfo(T, .alpha).type);
+    return .{
+        .value = scaleValue(gray.value),
+        .alpha = scaleAlpha(gray.alpha),
+    };
+}
+
+fn grayscaleToRgb(comptime T: type, gray: anytype) T {
+    return T.from.grayscale(gray);
+}
+
+fn grayscaleToRgba(comptime T: type, gray: anytype) T {
+    return T.from.grayscale(gray);
+}
+
+fn grayscaleAlphaToRgb(comptime T: type, gray: anytype) T {
+    return T.from.grayscale(grayscaleAlphaToGrayscale(color.Grayscalef32, gray));
+}
+
+fn grayscaleAlphaToRgba(comptime T: type, gray: anytype) T {
+    return T.from.grayscale(gray);
+}
+
+// ===================
+// Indexed conversions
+// ===================
+fn IndexedSmallToLarge(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_indexed = @field(destination, getFieldNameFromPixelFormat(destination_format));
+
+            for (0..source_indexed.palette.len) |index| {
+                destination_indexed.palette[index] = source_indexed.palette[index];
+            }
+
+            for (0..source_indexed.indices.len) |index| {
+                destination_indexed.indices[index] = source_indexed.indices[index];
+            }
+        }
+    };
+}
+
+fn IndexedLargeToSmall(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_indexed = @field(destination, getFieldNameFromPixelFormat(destination_format));
+
+            var quantizer = OctTreeQuantizer.init(allocator);
+            defer quantizer.deinit();
+
+            // First pass: read all color in the palette and fill in the quantizer
+            for (source_indexed.palette) |entry| {
+                quantizer.addColor(entry) catch |err| {
+                    return switch (err) {
+                        std.mem.Allocator.Error.OutOfMemory => std.mem.Allocator.Error.OutOfMemory,
+                        else => Image.ConvertError.QuantizeError,
+                    };
+                };
+            }
+
+            // Make the palette
+            const color_count: u32 = @as(u32, 1) << @as(u5, @truncate(destination_format.bitsPerChannel()));
+            destination_indexed.palette = quantizer.makePalette(color_count, destination_indexed.palette);
+
+            // Second pass: assign indices
+            for (0..source_indexed.indices.len) |index| {
+                destination_indexed.indices[index] = @truncate(quantizer.getPaletteIndex(source_indexed.palette[source_indexed.indices[index]]) catch return Image.ConvertError.QuantizeError);
+            }
+        }
+    };
+}
+
+fn IndexedToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_indexed.indices.len) |index| {
+                destination_pixels[index] = rgbaToRgb(destination_type, source_indexed.palette[source_indexed.indices[index]]);
+            }
+        }
+    };
+}
+
+fn IndexedToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_indexed.indices.len) |index| {
+                destination_pixels[index] = rgbaToRgba(destination_type, source_indexed.palette[source_indexed.indices[index]]);
+            }
+        }
+    };
+}
+
+fn indexedToRgba32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+
+    for (0..source_indexed.indices.len) |index| {
+        destination.rgba32[index] = source_indexed.palette[source_indexed.indices[index]];
+    }
+}
+
+fn indexedToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+
+    for (0..source_indexed.indices.len) |index| {
+        destination.float32[index] = source_indexed.palette[source_indexed.indices[index]].to.color(color.Colorf32);
+    }
+}
+
+// =====================
+// Grayscale convertions
+// =====================
+fn GrayscaleToGrayscale(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_grayscale.len) |index| {
+                destination_pixels[index] = grayscaleToGrayscale(destination_type, source_grayscale[index]);
+            }
+        }
+    };
+}
+
+fn GrayscaleAlphaToGrayscale(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_grayscale.len) |index| {
+                destination_pixels[index] = grayscaleAlphaToGrayscale(destination_type, source_grayscale[index]);
+            }
+        }
+    };
+}
+
+fn GrayscaleAlphaToGrayscaleAlpha(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_grayscale.len) |index| {
+                destination_pixels[index] = grayscaleAlphaToGrayscaleAlpha(destination_type, source_grayscale[index]);
+            }
+        }
+    };
+}
+
+fn GrayscaleToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_grayscale.len) |index| {
+                destination_pixels[index] = grayscaleToRgb(destination_type, source_grayscale[index]);
+            }
+        }
+    };
+}
+
+fn GrayscaleToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_grayscale.len) |index| {
+                destination_pixels[index] = grayscaleToRgba(destination_type, source_grayscale[index]);
+            }
+        }
+    };
+}
+
+fn GrayscaleAlphaToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_grayscale.len) |index| {
+                destination_pixels[index] = grayscaleAlphaToRgb(destination_type, source_grayscale[index]);
+            }
+        }
+    };
+}
+
+fn GrayscaleAlphaToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_grayscale.len) |index| {
+                destination_pixels[index] = grayscaleAlphaToRgba(destination_type, source_grayscale[index]);
+            }
+        }
+    };
+}
+
+fn grayscaleToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+
+    for (0..source_grayscale.len) |index| {
+        destination.float32[index] = source_grayscale[index].toColorf32();
+    }
+}
+
+fn GrayscaleToIndexed(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+
+            var quantizer = OctTreeQuantizer.init(allocator);
+            defer quantizer.deinit();
+
+            // First pass: read all pixels and fill in the quantizer
+            for (source_grayscale) |pixel| {
+                const rgba_pixel = grayscaleToRgb(color.Rgb24, pixel);
+
+                quantizer.addColor(rgba_pixel) catch |err| {
+                    return switch (err) {
+                        std.mem.Allocator.Error.OutOfMemory => std.mem.Allocator.Error.OutOfMemory,
+                        else => Image.ConvertError.QuantizeError,
+                    };
+                };
+            }
+
+            // Make the palette
+            const color_count: u32 = @as(u32, 1) << @as(u5, @truncate(destination_format.bitsPerChannel()));
+            destination_pixels.palette = quantizer.makePalette(color_count, destination_pixels.palette);
+
+            // Second pass: assign indices
+            for (0..source_grayscale.len) |index| {
+                const rgba_pixel = grayscaleToRgb(color.Rgb24, source_grayscale[index]);
+
+                destination_pixels.indices[index] = @truncate(quantizer.getPaletteIndex(rgba_pixel) catch return Image.ConvertError.QuantizeError);
+            }
+        }
+    };
+}
+
+fn GrayscaleAlphaToIndexed(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+
+            var quantizer = OctTreeQuantizer.init(allocator);
+            defer quantizer.deinit();
+
+            // First pass: read all pixels and fill in the quantizer
+            for (source_grayscale) |pixel| {
+                const rgba_pixel = grayscaleAlphaToRgba(color.Rgba32, pixel);
+
+                quantizer.addColor(rgba_pixel) catch |err| {
+                    return switch (err) {
+                        std.mem.Allocator.Error.OutOfMemory => std.mem.Allocator.Error.OutOfMemory,
+                        else => Image.ConvertError.QuantizeError,
+                    };
+                };
+            }
+
+            // Make the palette
+            const color_count: u32 = @as(u32, 1) << @as(u5, @truncate(destination_format.bitsPerChannel()));
+            destination_pixels.palette = quantizer.makePalette(color_count, destination_pixels.palette);
+
+            // Second pass: assign indices
+            for (0..source_grayscale.len) |index| {
+                const rgba_pixel = grayscaleAlphaToRgba(color.Rgba32, source_grayscale[index]);
+
+                destination_pixels.indices[index] = @truncate(quantizer.getPaletteIndex(rgba_pixel) catch return Image.ConvertError.QuantizeError);
+            }
+        }
+    };
+}
+
+// =====================
+// RGB color conversions
+// =====================
+fn RgbColorToGrayscale(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const DestinationType = @TypeOf(destination_pixels[0]);
+
+            const scaleValue = color.ScaleValue(std.meta.fieldInfo(DestinationType, .value).type);
+
+            for (0..source_rgb.len) |index| {
+                const source_float4 = source_rgb[index].to.float4();
+
+                const converted_float4 = GrayscaleFactors * source_float4;
+
+                const grayscale = scaleValue(
+                    (converted_float4[0] + converted_float4[1] + converted_float4[2]) * converted_float4[3],
+                );
+
+                destination_pixels[index] = .{ .value = grayscale };
+            }
+        }
+    };
+}
+
+fn RgbColorToGrayscaleAlpha(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const DestinationType = @TypeOf(destination_pixels[0]);
+
+            const scaleValue = color.ScaleValue(std.meta.fieldInfo(DestinationType, .value).type);
+            const scaleAlpha = color.ScaleValue(std.meta.fieldInfo(DestinationType, .alpha).type);
+
+            for (0..source_rgb.len) |index| {
+                const source_float4 = source_rgb[index].to.float4();
+
+                const converted_float4 = GrayscaleFactors * source_float4;
+
+                const grayscale = scaleValue(converted_float4[0] + converted_float4[1] + converted_float4[2]);
+
+                destination_pixels[index] = DestinationType{
+                    .value = grayscale,
+                    .alpha = scaleAlpha(converted_float4[3]),
+                };
+            }
+        }
+    };
+}
+
+fn RgbColorToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_rgb.len) |index| {
+                destination_pixels[index] = rgbToRgb(destination_type, source_rgb[index]);
+            }
+        }
+    };
+}
+
+fn RgbColorToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_rgb.len) |index| {
+                destination_pixels[index] = rgbToRgba(destination_type, source_rgb[index]);
+            }
+        }
+    };
+}
+
+fn RgbaColorToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_rgb.len) |index| {
+                destination_pixels[index] = rgbaToRgb(destination_type, source_rgb[index]);
+            }
+        }
+    };
+}
+
+fn RgbaColorToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            for (0..source_rgb.len) |index| {
+                destination_pixels[index] = rgbaToRgba(destination_type, source_rgb[index]);
+            }
+        }
+    };
+}
+
+fn rgbColorToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+
+    for (0..source_rgb.len) |index| {
+        destination.float32[index] = source_rgb[index].to.color(color.Colorf32);
+    }
+}
+
+fn FastRgba32Shuffle(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+            const source_pixels = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+            const destination_type = @TypeOf(destination_pixels[0]);
+
+            const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+            const color_count = vector_length / 4;
+            const VectorType = @Vector(vector_length, u8);
+
+            var index: usize = 0;
+
+            const shuffle_mask: @Vector(vector_length, i32) = comptime blk: {
+                var result: @Vector(vector_length, i32) = @splat(0);
+
+                for (0..color_count) |i| {
+                    const stride = i * 4;
+                    result[stride + 0] = stride + 2;
+                    result[stride + 1] = stride + 1;
+                    result[stride + 2] = stride + 0;
+                    result[stride + 3] = stride + 3;
+                }
+
+                break :blk result;
+            };
+
+            // Process with SIMD as much as possible
+            while (index < source_pixels.len and ((index + color_count) <= source_pixels.len)) {
+                const vector_source = simd.load(u8, std.mem.sliceAsBytes(source_pixels[index..]), VectorType, vector_length);
+
+                const shuffled = @shuffle(u8, vector_source, undefined, shuffle_mask);
+
+                simd.store(u8, std.mem.sliceAsBytes(destination_pixels[index..]), shuffled, vector_length);
+
+                index += color_count;
+            }
+
+            // Process the rest sequentially
+            while (index < source_pixels.len) : (index += 1) {
+                destination_pixels[index] = rgbaToRgba(destination_type, source_pixels[index]);
+            }
+        }
+    };
+}
+
+fn rgba32ToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_pixels = @field(source, getFieldNameFromPixelFormat(source_format));
+    var destination_pixels = destination.float32;
+    var destination_f32: [*]f32 = @ptrCast(@alignCast(destination_pixels.ptr));
+
+    const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+    const color_count = vector_length / 4;
+    const ByteVectorType = @Vector(vector_length, u8);
+    const FloatVectorType = @Vector(vector_length, f32);
+
+    var index: usize = 0;
+    // Process with SIMD as much as possible
+    while (index < source_pixels.len and ((index + color_count) <= source_pixels.len)) {
+        const source_vector = simd.load(u8, std.mem.sliceAsBytes(source_pixels[index..]), ByteVectorType, vector_length);
+
+        const float_vector = simd.intToFloat(f32, source_vector, vector_length);
+        const conversion_vector: FloatVectorType = @splat(255.0);
+
+        const destination_vector = float_vector / conversion_vector;
+
+        simd.store(f32, destination_f32[(index * 4)..(index * 4 + color_count * 4)], destination_vector, vector_length);
+
+        index += color_count;
+    }
+
+    // Process the rest sequentially
+    while (index < source_pixels.len) : (index += 1) {
+        destination_pixels[index] = source_pixels[index].to.color(color.Colorf32);
+    }
+}
+
+fn bgra32ToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_pixels = @field(source, getFieldNameFromPixelFormat(source_format));
+    var destination_pixels = destination.float32;
+    var destination_f32: [*]f32 = @ptrCast(@alignCast(destination_pixels.ptr));
+
+    const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+    const color_count = vector_length / 4;
+    const ByteVectorType = @Vector(vector_length, u8);
+    const FloatVectorType = @Vector(vector_length, f32);
+
+    const shuffle_mask: @Vector(vector_length, i32) = comptime blk: {
+        var result: @Vector(vector_length, i32) = @splat(0);
+
+        for (0..color_count) |i| {
+            const stride = i * 4;
+            result[stride + 0] = stride + 2;
+            result[stride + 1] = stride + 1;
+            result[stride + 2] = stride + 0;
+            result[stride + 3] = stride + 3;
+        }
+
+        break :blk result;
+    };
+
+    var index: usize = 0;
+    // Process with SIMD as much as possible
+    while (index < source_pixels.len and ((index + color_count) <= source_pixels.len)) {
+        const source_vector = simd.load(u8, std.mem.sliceAsBytes(source_pixels[index..]), ByteVectorType, vector_length);
+
+        const shuffled = @shuffle(u8, source_vector, undefined, shuffle_mask);
+
+        const float_vector = simd.intToFloat(f32, shuffled, vector_length);
+        const conversion_vector: FloatVectorType = @splat(255.0);
+
+        const destination_vector = float_vector / conversion_vector;
+
+        simd.store(f32, destination_f32[(index * 4)..(index * 4 + color_count * 4)], destination_vector, vector_length);
+
+        index += color_count;
+    }
+
+    // Process the rest sequentially
+    while (index < source_pixels.len) : (index += 1) {
+        destination_pixels[index] = source_pixels[index].to.color(color.Colorf32);
+    }
+}
+
+fn RgbColorToIndexed(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+    return struct {
+        pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+
+            var quantizer = OctTreeQuantizer.init(allocator);
+            defer quantizer.deinit();
+
+            // First pass: read all pixels and fill in the quantizer
+            for (source_rgb) |pixel| {
+                quantizer.addColor(pixel) catch |err| {
+                    return switch (err) {
+                        std.mem.Allocator.Error.OutOfMemory => std.mem.Allocator.Error.OutOfMemory,
+                        else => Image.ConvertError.QuantizeError,
+                    };
+                };
+            }
+
+            // Make the palette
+            const color_count: u32 = @as(u32, 1) << @as(u5, @truncate(destination_format.bitsPerChannel()));
+            destination_pixels.palette = quantizer.makePalette(color_count, destination_pixels.palette);
+
+            // Second pass: assign indices
+            for (0..source_rgb.len) |index| {
+                destination_pixels.indices[index] = @truncate(quantizer.getPaletteIndex(source_rgb[index]) catch return Image.ConvertError.QuantizeError);
+            }
+        }
+    };
+}
+
+// ====================================
+// Colorf32 (float32) color conversions
+// ====================================
+fn colorf32ToRgb(comptime T: type, source: color.Colorf32) T {
+    return T.from.color(source);
+}
+
+fn colorf32ToRgba(comptime T: type, source: color.Colorf32) T {
+    return T.from.color(source);
+}
+
+fn colorf32ToRgbColor(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_pixels = source.float32;
+
+    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+    const destination_type = @TypeOf(destination_pixels[0]);
+
+    for (0..source_pixels.len) |index| {
+        destination_pixels[index] = colorf32ToRgb(destination_type, source_pixels[index]);
+    }
+}
+
+fn colorf32ToRgbaColor(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_pixels = source.float32;
+
+    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+    const destination_type = @TypeOf(destination_pixels[0]);
+
+    for (0..source_pixels.len) |index| {
+        destination_pixels[index] = colorf32ToRgba(destination_type, source_pixels[index]);
+    }
+}
+
+fn colorf32ToRgba32(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_pixels = source.float32;
+    var source_f32: [*]f32 = @ptrCast(@alignCast(source_pixels.ptr));
+
+    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+    const destination_type = @TypeOf(destination_pixels[0]);
+
+    const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+    const color_count = vector_length / 4;
+    const FloatVectorType = @Vector(vector_length, f32);
+
+    var index: usize = 0;
+    // Process with SIMD as much as possible
+    while (index < source_pixels.len and ((index + color_count) <= source_pixels.len)) {
+        const source_vector = simd.load(f32, source_f32[(index * 4)..(index * 4 + color_count * 4)], FloatVectorType, vector_length);
+
+        const conversion_vector: FloatVectorType = @splat(255.0);
+        const converted_vector = source_vector * conversion_vector;
+
+        const destination_vector = simd.floatToInt(u8, converted_vector, vector_length);
+
+        simd.store(u8, std.mem.sliceAsBytes(destination_pixels[index..]), destination_vector, vector_length);
+
+        index += color_count;
+    }
+
+    // Process the rest sequentially
+    while (index < source_pixels.len) : (index += 1) {
+        destination_pixels[index] = colorf32ToRgba(destination_type, source_pixels[index]);
+    }
+}
+
+fn colorf32ToBgra32(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+    const source_pixels = source.float32;
+    var source_f32: [*]f32 = @ptrCast(@alignCast(source_pixels.ptr));
+
+    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
+    const destination_type = @TypeOf(destination_pixels[0]);
+
+    const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+    const color_count = vector_length / 4;
+    const FloatVectorType = @Vector(vector_length, f32);
+
+    const shuffle_mask: @Vector(vector_length, i32) = comptime blk: {
+        var result: @Vector(vector_length, i32) = @splat(0);
+
+        for (0..color_count) |i| {
+            const stride = i * 4;
+            result[stride + 0] = stride + 2;
+            result[stride + 1] = stride + 1;
+            result[stride + 2] = stride + 0;
+            result[stride + 3] = stride + 3;

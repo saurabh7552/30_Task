@@ -1,0 +1,45 @@
+const std = @import("std");
+const zigimg = @import("zigimg");
+const helpers = @import("helpers.zig");
+test "probe fixtures" {
+    const alloc = helpers.zigimg_test_allocator;
+    const paths = [_][]const u8{
+        "../test-suite/fixtures/gif/gce-then-netscape.gif",
+        "../test-suite/fixtures/gif/nul-before-trailer.gif",
+        "../test-suite/fixtures/gif/truncated-after-frame.gif",
+        "../test-suite/fixtures/gif/truncated-mid-frame.gif",
+        "../test-suite/fixtures/gif/toss-boundary.gif",
+        "../test-suite/fixtures/jpeg/restart_420.jpg",
+        "../test-suite/fixtures/jpeg/progressive_420_id0.jpg",
+        "../test-suite/fixtures/jpeg/grayscale_sample0.jpg",
+        "../test-suite/fixtures/jpeg/huff_simple0.jpg",
+        "../test-suite/fixtures/sgi/sample-rgba.sgi",
+        "../test-suite/fixtures/sgi/sample-rgb48be.sgi",
+        "../test-suite/fixtures/sgi/sample-rgb48be-rle.sgi",
+    };
+    for (paths) |p| {
+        var buf: [8192]u8 = undefined;
+        var img = zigimg.Image.fromFilePath(alloc, std.testing.io, p, &buf) catch |err| {
+            std.debug.print("PROBE {s} ERR {}\n", .{p, err});
+            continue;
+        };
+        std.debug.print("PROBE {s} OK {}x{} fmt={} frames={} bytes={}\n", .{p, img.width, img.height, img.pixelFormat(), img.animation.frames.items.len, img.pixels.asConstBytes().len});
+        // print first few bytes for sgi/jpg check later
+        img.deinit(alloc);
+    }
+}
+
+3/4 tests.probe_test.test.probe fixtures...PROBE ../test-suite/fixtures/gif/gce-then-netscape.gif ERR error.InvalidData
+PROBE ../test-suite/fixtures/gif/nul-before-trailer.gif ERR error.InvalidData
+PROBE ../test-suite/fixtures/gif/truncated-after-frame.gif ERR error.InvalidData
+PROBE ../test-suite/fixtures/gif/truncated-mid-frame.gif ERR error.EndOfStream
+PROBE ../test-suite/fixtures/gif/toss-boundary.gif OK 2x2 fmt=.indexed2 frames=2 bytes=4
+PROBE ../test-suite/fixtures/jpeg/restart_420.jpg ERR error.InvalidData
+PROBE ../test-suite/fixtures/jpeg/progressive_420_id0.jpg ERR error.InvalidData
+IDCTMAX 1431655766 blocks=16
+PROBE ../test-suite/fixtures/jpeg/grayscale_sample0.jpg OK 32x32 fmt=.grayscale8 frames=0 bytes=1024
+IDCTMAX 1024 blocks=2
+PROBE ../test-suite/fixtures/jpeg/huff_simple0.jpg OK 16x8 fmt=.rgb24 frames=0 bytes=384
+PROBE ../test-suite/fixtures/sgi/sample-rgba.sgi OK 240x160 fmt=.rgba32 frames=0 bytes=153600
+PROBE ../test-suite/fixtures/sgi/sample-rgb48be.sgi OK 240x160 fmt=.rgb48 frames=0 bytes=230400
+PROBE ../test-suite/fixtures/sgi/sample-rgb48be-rle.sgi OK 240x160 fmt=.rgb48 frames=0 bytes=230400

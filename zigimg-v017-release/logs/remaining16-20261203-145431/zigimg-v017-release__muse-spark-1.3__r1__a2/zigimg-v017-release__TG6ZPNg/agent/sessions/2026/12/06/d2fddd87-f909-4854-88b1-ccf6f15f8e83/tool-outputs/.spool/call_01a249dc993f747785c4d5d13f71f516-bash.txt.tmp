@@ -1,0 +1,250 @@
+diff --git a/build.zig.zon b/build.zig.zon
+index a6a0e9a..8cae1c1 100644
+--- a/build.zig.zon
++++ b/build.zig.zon
+@@ -1,7 +1,7 @@
+ .{
+     .name = .zigimg,
+     .fingerprint = 0x6d2b443cdaa8f7f3,
+-    .minimum_zig_version = "0.16.0",
++    .minimum_zig_version = "0.17.0",
+     .version = "0.1.0",
+     .paths = .{
+         "build.zig",
+diff --git a/src/Image.zig b/src/Image.zig
+index 746bc22..564a106 100644
+--- a/src/Image.zig
++++ b/src/Image.zig
+@@ -9,7 +9,7 @@ const utils = @import("utils.zig");
+ 
+ width: usize = 0,
+ height: usize = 0,
+-pixels: color.PixelStorage = .{ .invalid = void{} },
++pixels: color.PixelStorage = .{ .invalid = {} },
+ animation: Animation = .{},
+ 
+ const Image = @This();
+@@ -124,20 +124,11 @@ const all_interface_funcs = blk: {
+     const all_formats_delcs = std.meta.declarations(SupportedFormats);
+     var result: []const FormatInteraceFnType = &[0]FormatInteraceFnType{};
+     for (all_formats_delcs) |decl| {
+-        const decl_value = @field(SupportedFormats, decl.name);
+-        const entry_type = @TypeOf(decl_value);
+-        if (entry_type == type) {
+-            const entry_type_info = @typeInfo(decl_value);
+-            if (entry_type_info == .@"struct") {
+-                for (entry_type_info.@"struct".decls) |struct_entry| {
+-                    if (std.mem.eql(u8, struct_entry.name, "formatInterface")) {
+-                        result = result ++ [_]FormatInteraceFnType{
+-                            @field(decl_value, struct_entry.name),
+-                        };
+-                        break;
+-                    }
+-                }
+-            }
++        const decl_value = @field(SupportedFormats, decl);
++        if (@TypeOf(decl_value) == type and @hasDecl(decl_value, "formatInterface")) {
++            result = result ++ [_]FormatInteraceFnType{
++                @field(decl_value, "formatInterface"),
++            };
+         }
+     }
+     break :blk result[0..];
+@@ -228,6 +219,61 @@ pub fn pixelFormat(self: Image) PixelFormat {
+     return std.meta.activeTag(self.pixels);
+ }
+ 
++/// Return an independent deep copy of the image: same size and pixel
++/// format, newly allocated pixel storage with equal contents, and a
++/// copy of the animation (loop count and every frame with its own pixel
++/// storage; a frame that shares the image's pixel storage in the
++/// original gets the copy's pixel storage).
++pub fn dupe(self: Image, allocator: std.mem.Allocator) std.mem.Allocator.Error!Image {
++    var result = Image{
++        .width = self.width,
++        .height = self.height,
++        .pixels = try self.pixels.dupe(allocator),
++        .animation = .{
++            .loop_count = self.animation.loop_count,
++        },
++    };
++    errdefer result.deinit(allocator);
++
++    for (self.animation.frames.items) |frame| {
++        const shared = pixelStorageShares(&frame.pixels, &self.pixels);
++
++        var new_frame = AnimationFrame{
++            .pixels = if (shared) result.pixels else try frame.pixels.dupe(allocator),
++            .duration = frame.duration,
++            .disposal = frame.disposal,
++            .left = frame.left,
++            .top = frame.top,
++            .frame_width = frame.frame_width,
++            .frame_height = frame.frame_height,
++            .transparent_index = frame.transparent_index,
++        };
++        errdefer if (!shared) new_frame.pixels.deinit(allocator);
++
++        try result.animation.frames.append(allocator, new_frame);
++    }
++
++    return result;
++}
++
++fn pixelStorageShares(a: *const color.PixelStorage, b: *const color.PixelStorage) bool {
++    if (@as(PixelFormat, a.*) != @as(PixelFormat, b.*)) {
++        return false;
++    }
++
++    switch (a.*) {
++        inline .indexed1, .indexed2, .indexed4, .indexed8, .indexed16 => |data, tag| {
++            const other = @field(b.*, @tagName(tag));
++            return data.indices.ptr == other.indices.ptr and data.palette.ptr == other.palette.ptr;
++        },
++        else => {
++            const a_bytes = a.asBytes();
++            const b_bytes = b.asBytes();
++            return a_bytes.ptr == b_bytes.ptr and a_bytes.len == b_bytes.len;
++        },
++    }
++}
++
+ /// Return the pixel data as a const byte slice. In case of an animation, it return the pixel data of the first frame.
+ pub fn rawBytes(self: Image) []const u8 {
+     return self.pixels.asBytes();
+diff --git a/src/Image/Managed.zig b/src/Image/Managed.zig
+index 242b33f..3f0619d 100644
+--- a/src/Image/Managed.zig
++++ b/src/Image/Managed.zig
+@@ -18,7 +18,7 @@ pub const Editor = Image.Editor;
+ // This layout must match the one in Image
+ width: usize = 0,
+ height: usize = 0,
+-pixels: color.PixelStorage = .{ .invalid = void{} },
++pixels: color.PixelStorage = .{ .invalid = {} },
+ animation: Animation = .{},
+ allocator: std.mem.Allocator = undefined, // Allocator needs to be last in order to be able to ptrCast to Image
+ 
+diff --git a/src/PixelFormatConverter.zig b/src/PixelFormatConverter.zig
+index 136e130..0db90c3 100644
+--- a/src/PixelFormatConverter.zig
++++ b/src/PixelFormatConverter.zig
+@@ -70,6 +70,12 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.indexed8, .sega_grb333) => IndexedToRgbColor(.indexed8, .sega_grb333).convert(source, &destination),
+         conversionId(.indexed16, .sega_grb333) => IndexedToRgbColor(.indexed16, .sega_grb333).convert(source, &destination),
+ 
++        // Indexed -> Sega BGR222
++        conversionId(.indexed2, .sega_bgr222) => IndexedToRgbColor(.indexed2, .sega_bgr222).convert(source, &destination),
++
++        // Indexed -> Sega BGR444
++        conversionId(.indexed2, .sega_bgr444) => IndexedToRgbColor(.indexed2, .sega_bgr444).convert(source, &destination),
++
+         // Indexed -> Sega BGR333
+         conversionId(.indexed1, .sega_bgr333) => IndexedToRgbColor(.indexed1, .sega_bgr333).convert(source, &destination),
+         conversionId(.indexed2, .sega_bgr333) => IndexedToRgbColor(.indexed2, .sega_bgr333).convert(source, &destination),
+@@ -264,6 +270,12 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.grayscale8Alpha, .sega_grb333) => GrayscaleAlphaToRgbColor(.grayscale8Alpha, .sega_grb333).convert(source, &destination),
+         conversionId(.grayscale16Alpha, .sega_grb333) => GrayscaleAlphaToRgbColor(.grayscale16Alpha, .sega_grb333).convert(source, &destination),
+ 
++        // Grayscale -> Sega BGR222
++        conversionId(.grayscale2, .sega_bgr222) => GrayscaleToRgbColor(.grayscale2, .sega_bgr222).convert(source, &destination),
++
++        // Grayscale -> Sega BGR444
++        conversionId(.grayscale2, .sega_bgr444) => GrayscaleToRgbColor(.grayscale2, .sega_bgr444).convert(source, &destination),
++
+         // Grayscale -> Sega BGR333
+         conversionId(.grayscale1, .sega_bgr333) => GrayscaleToRgbColor(.grayscale1, .sega_bgr333).convert(source, &destination),
+         conversionId(.grayscale2, .sega_bgr333) => GrayscaleToRgbColor(.grayscale2, .sega_bgr333).convert(source, &destination),
+@@ -752,14 +764,7 @@ fn conversionId(source_format: PixelFormat, destination_format: PixelFormat) u64
+ }
+ 
+ fn getFieldNameFromPixelFormat(comptime source_format: PixelFormat) []const u8 {
+-    const enum_fields = std.meta.fields(PixelFormat);
+-    inline for (enum_fields) |field| {
+-        if (field.value == @intFromEnum(source_format)) {
+-            return field.name;
+-        }
+-    }
+-
+-    return "";
++    return @tagName(source_format);
+ }
+ 
+ // ========================
+@@ -1017,7 +1022,7 @@ fn grayscaleToColorf32(comptime source_format: PixelFormat, source: *const color
+     const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+ 
+     for (0..source_grayscale.len) |index| {
+-        destination.float32[index] = source_grayscale[index].toColorf32();
++        destination.float32[index] = source_grayscale[index].to.color(color.Colorf32);
+     }
+ }
+ 
+diff --git a/src/compressions/lzw.zig b/src/compressions/lzw.zig
+index f8e925e..bbfd776 100644
+--- a/src/compressions/lzw.zig
++++ b/src/compressions/lzw.zig
+@@ -81,17 +81,22 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+ 
+                     if (self.previous_code) |previous_code| {
+                         if (self.dictionary.get(previous_code)) |previous_value| {
+-                            var new_value = try allocator.alloc(u8, previous_value.len + 1);
+-                            std.mem.copyForwards(u8, new_value, previous_value);
+-                            new_value[previous_value.len] = value[0];
+-                            try self.dictionary.put(allocator, self.next_code, new_value);
++                            // Guard against crafted streams that never emit a
++                            // clear code: the table cannot hold more than
++                            // 2^MaxCodeSize entries.
++                            if (self.next_code < (@as(u13, 1) << MaxCodeSize)) {
++                                var new_value = try allocator.alloc(u8, previous_value.len + 1);
++                                std.mem.copyForwards(u8, new_value, previous_value);
++                                new_value[previous_value.len] = value[0];
++                                try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+-                            self.next_code += 1;
++                                self.next_code += 1;
+ 
+-                            const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
+-                            if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
+-                                self.code_size += 1;
+-                                bits_to_read += 1;
++                                const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
++                                if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
++                                    self.code_size += 1;
++                                    bits_to_read += 1;
++                                }
+                             }
+                         }
+                     }
+@@ -105,19 +110,24 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+                     } else {
+                         if (self.previous_code) |previous_code| {
+                             if (self.dictionary.get(previous_code)) |previous_value| {
+-                                var new_value = try allocator.alloc(u8, previous_value.len + 1);
+-                                std.mem.copyForwards(u8, new_value, previous_value);
+-                                new_value[previous_value.len] = previous_value[0];
+-                                try self.dictionary.put(allocator, self.next_code, new_value);
+-
+-                                _ = try writer.write(new_value);
+-
+-                                self.next_code += 1;
+-
+-                                const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
+-                                if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
+-                                    self.code_size += 1;
+-                                    bits_to_read += 1;
++                                // Guard against crafted streams that never emit a
++                                // clear code: the table cannot hold more than
++                                // 2^MaxCodeSize entries.
++                                if (self.next_code < (@as(u13, 1) << MaxCodeSize)) {
++                                    var new_value = try allocator.alloc(u8, previous_value.len + 1);
++                                    std.mem.copyForwards(u8, new_value, previous_value);
++                                    new_value[previous_value.len] = previous_value[0];
++                                    try self.dictionary.put(allocator, self.next_code, new_value);
++
++                                    _ = try writer.write(new_value);
++
++                                    self.next_code += 1;
++
++                                    const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
++                                    if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {

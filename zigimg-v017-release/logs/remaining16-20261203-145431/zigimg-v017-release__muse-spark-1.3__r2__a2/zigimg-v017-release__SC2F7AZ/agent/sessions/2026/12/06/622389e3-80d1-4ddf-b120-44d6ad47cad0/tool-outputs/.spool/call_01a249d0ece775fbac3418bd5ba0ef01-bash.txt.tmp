@@ -1,0 +1,48 @@
+916:pub fn testWithDir(directory: []const u8, test_md5_signature: bool) !void {
+922:        if (test_md5_signature) {
+930:            if (test_md5_signature) {
+942:                if (test_md5_signature) {
+953:                if (test_md5_signature) {
+962:            if (!test_md5_signature) {
+997:            if (test_md5_signature) {
+    try helpers.expectEq(read_image.width, SOURCE_WIDTH);
+    try helpers.expectEq(read_image.height, SOURCE_HEIGHT);
+
+    for (0..(SOURCE_WIDTH * SOURCE_HEIGHT)) |index| {
+        try helpers.expectEq(read_image.pixels.rgba64[index].r, @as(u16, @truncate(index % 65535)));
+        try helpers.expectEq(read_image.pixels.rgba64[index].g, @as(u16, @truncate(index % 32767)));
+        try helpers.expectEq(read_image.pixels.rgba64[index].b, @as(u16, @truncate(index % 21845)));
+        try helpers.expectEq(read_image.pixels.rgba64[index].a, @as(u16, @truncate(index % 65535)));
+    }
+}
+
+test "png: Official Test Suite" {
+    try testWithDir(helpers.fixtures_path ++ "png/", true);
+}
+
+// Useful to quickly test everything on full dir of images
+pub fn testWithDir(directory: []const u8, test_md5_signature: bool) !void {
+    var test_dir_opt = std.Io.Dir.cwd().openDir(test_io, directory, .{ .access_sub_paths = false, .follow_symlinks = false, .iterate = true }) catch null;
+    if (test_dir_opt) |*test_dir| {
+        defer test_dir.close(test_io);
+
+        var it = test_dir.iterate();
+        if (test_md5_signature) {
+            std.debug.print("\n", .{});
+        }
+        while (try it.next(test_io)) |entry| {
+            if (entry.kind != .file or !std.mem.eql(u8, std.fs.path.extension(entry.name), ".png")) {
+                continue;
+            }
+
+            if (test_md5_signature) {
+                std.debug.print("Testing file {s} ... ", .{entry.name});
+            }
+
+            var test_file = try test_dir.openFile(test_io, entry.name, .{ .mode = .read_only });
+            defer test_file.close(test_io);
+
+            var read_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+            var read_stream = zigimg.io.ReadStream.initFile(test_io, test_file, read_buffer[0..]);
+
+            if (entry.name[0] == 'x' and entry.name[2] != 't' and entry.name[2] != 's') {

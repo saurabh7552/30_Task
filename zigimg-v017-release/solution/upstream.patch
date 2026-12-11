@@ -1,0 +1,2429 @@
+diff --git a/build.zig.zon b/build.zig.zon
+index a6a0e9a..8cae1c1 100644
+--- a/build.zig.zon
++++ b/build.zig.zon
+@@ -1,7 +1,7 @@
+ .{
+     .name = .zigimg,
+     .fingerprint = 0x6d2b443cdaa8f7f3,
+-    .minimum_zig_version = "0.16.0",
++    .minimum_zig_version = "0.17.0",
+     .version = "0.1.0",
+     .paths = .{
+         "build.zig",
+diff --git a/src/Image.zig b/src/Image.zig
+index 746bc22..a5197de 100644
+--- a/src/Image.zig
++++ b/src/Image.zig
+@@ -9,7 +9,7 @@ const utils = @import("utils.zig");
+ 
+ width: usize = 0,
+ height: usize = 0,
+-pixels: color.PixelStorage = .{ .invalid = void{} },
++pixels: color.PixelStorage = .{ .invalid = {} },
+ animation: Animation = .{},
+ 
+ const Image = @This();
+@@ -123,16 +123,16 @@ const FormatInteraceFnType = *const fn () FormatInterface;
+ const all_interface_funcs = blk: {
+     const all_formats_delcs = std.meta.declarations(SupportedFormats);
+     var result: []const FormatInteraceFnType = &[0]FormatInteraceFnType{};
+-    for (all_formats_delcs) |decl| {
+-        const decl_value = @field(SupportedFormats, decl.name);
++    for (all_formats_delcs) |decl_name| {
++        const decl_value = @field(SupportedFormats, decl_name);
+         const entry_type = @TypeOf(decl_value);
+         if (entry_type == type) {
+             const entry_type_info = @typeInfo(decl_value);
+             if (entry_type_info == .@"struct") {
+-                for (entry_type_info.@"struct".decls) |struct_entry| {
+-                    if (std.mem.eql(u8, struct_entry.name, "formatInterface")) {
++                for (entry_type_info.@"struct".decl_names) |struct_entry_name| {
++                    if (std.mem.eql(u8, struct_entry_name, "formatInterface")) {
+                         result = result ++ [_]FormatInteraceFnType{
+-                            @field(decl_value, struct_entry.name),
++                            @field(decl_value, struct_entry_name),
+                         };
+                         break;
+                     }
+@@ -223,6 +223,34 @@ pub fn create(allocator: std.mem.Allocator, width: usize, height: usize, pixel_f
+     return result;
+ }
+ 
++/// Return a duplicate copy of the current image
++pub fn dupe(self: Image, allocator: std.mem.Allocator) !Image {
++    var result: Image = .{
++        .width = self.width,
++        .height = self.height,
++        .pixels = try color.PixelStorage.init(allocator, std.meta.activeTag(self.pixels), self.width * self.height),
++    };
++
++    @memcpy(result.pixels.asBytes(), self.pixels.asConstBytes());
++
++    result.animation.frames = try .initCapacity(allocator, self.animation.frames.items.len);
++    result.animation.loop_count = self.animation.loop_count;
++
++    for (self.animation.frames.items, 0..) |self_frame, index| {
++        var dupe_frame = self_frame;
++        if (index == 0) {
++            dupe_frame.pixels = result.pixels;
++        } else {
++            dupe_frame.pixels = try color.PixelStorage.init(allocator, std.meta.activeTag(self_frame.pixels), result.pixels.len());
++            @memcpy(dupe_frame.pixels.asBytes(), self_frame.pixels.asConstBytes());
++        }
++
++        try result.animation.frames.append(allocator, dupe_frame);
++    }
++
++    return result;
++}
++
+ /// Return the pixel format of the image
+ pub fn pixelFormat(self: Image) PixelFormat {
+     return std.meta.activeTag(self.pixels);
+@@ -340,7 +368,7 @@ fn internalDetectFormat(read_stream: *io.ReadStream) !Format {
+ 
+         const found = try formatInterface.formatDetect(read_stream);
+         if (found) {
+-            return @enumFromInt(format_index);
++            return @fromBackingInt(@intCast(format_index));
+         }
+     }
+ 
+@@ -375,5 +403,5 @@ fn findImageInterfaceFromStream(read_stream: *io.ReadStream) !FormatInterface {
+ }
+ 
+ fn findImageInterfaceFromImageFormat(image_format: Format) !FormatInterface {
+-    return all_interface_funcs[@intFromEnum(image_format)]();
++    return all_interface_funcs[@backingInt(image_format)]();
+ }
+diff --git a/src/Image/Managed.zig b/src/Image/Managed.zig
+index 242b33f..fdec504 100644
+--- a/src/Image/Managed.zig
++++ b/src/Image/Managed.zig
+@@ -18,7 +18,7 @@ pub const Editor = Image.Editor;
+ // This layout must match the one in Image
+ width: usize = 0,
+ height: usize = 0,
+-pixels: color.PixelStorage = .{ .invalid = void{} },
++pixels: color.PixelStorage = .{ .invalid = {} },
+ animation: Animation = .{},
+ allocator: std.mem.Allocator = undefined, // Allocator needs to be last in order to be able to ptrCast to Image
+ 
+@@ -89,6 +89,18 @@ pub fn create(allocator: std.mem.Allocator, width: usize, height: usize, pixel_f
+     return result;
+ }
+ 
++pub fn dupe(self: Managed) !Managed {
++    const unmanaged_image = try self.toUnmanaged().dupe(self.allocator);
++
++    return .{
++        .animation = unmanaged_image.animation,
++        .allocator = self.allocator,
++        .height = unmanaged_image.height,
++        .pixels = unmanaged_image.pixels,
++        .width = unmanaged_image.width,
++    };
++}
++
+ /// Return the pixel format of the image
+ pub fn pixelFormat(self: Managed) PixelFormat {
+     return std.meta.activeTag(self.pixels);
+diff --git a/src/PixelFormatConverter.zig b/src/PixelFormatConverter.zig
+index 136e130..47a5f50 100644
+--- a/src/PixelFormatConverter.zig
++++ b/src/PixelFormatConverter.zig
+@@ -77,6 +77,20 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.indexed8, .sega_bgr333) => IndexedToRgbColor(.indexed8, .sega_bgr333).convert(source, &destination),
+         conversionId(.indexed16, .sega_bgr333) => IndexedToRgbColor(.indexed16, .sega_bgr333).convert(source, &destination),
+ 
++        // Indexed -> Sega BGR222
++        conversionId(.indexed1, .sega_bgr222) => IndexedToRgbColor(.indexed1, .sega_bgr222).convert(source, &destination),
++        conversionId(.indexed2, .sega_bgr222) => IndexedToRgbColor(.indexed2, .sega_bgr222).convert(source, &destination),
++        conversionId(.indexed4, .sega_bgr222) => IndexedToRgbColor(.indexed4, .sega_bgr222).convert(source, &destination),
++        conversionId(.indexed8, .sega_bgr222) => IndexedToRgbColor(.indexed8, .sega_bgr222).convert(source, &destination),
++        conversionId(.indexed16, .sega_bgr222) => IndexedToRgbColor(.indexed16, .sega_bgr222).convert(source, &destination),
++
++        // Indexed -> Sega BGR444
++        conversionId(.indexed1, .sega_bgr444) => IndexedToRgbColor(.indexed1, .sega_bgr444).convert(source, &destination),
++        conversionId(.indexed2, .sega_bgr444) => IndexedToRgbColor(.indexed2, .sega_bgr444).convert(source, &destination),
++        conversionId(.indexed4, .sega_bgr444) => IndexedToRgbColor(.indexed4, .sega_bgr444).convert(source, &destination),
++        conversionId(.indexed8, .sega_bgr444) => IndexedToRgbColor(.indexed8, .sega_bgr444).convert(source, &destination),
++        conversionId(.indexed16, .sega_bgr444) => IndexedToRgbColor(.indexed16, .sega_bgr444).convert(source, &destination),
++
+         // Indexed -> RGB555
+         conversionId(.indexed1, .rgb555) => IndexedToRgbColor(.indexed1, .rgb555).convert(source, &destination),
+         conversionId(.indexed2, .rgb555) => IndexedToRgbColor(.indexed2, .rgb555).convert(source, &destination),
+@@ -273,6 +287,24 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.grayscale8Alpha, .sega_bgr333) => GrayscaleAlphaToRgbColor(.grayscale8Alpha, .sega_bgr333).convert(source, &destination),
+         conversionId(.grayscale16Alpha, .sega_bgr333) => GrayscaleAlphaToRgbColor(.grayscale16Alpha, .sega_bgr333).convert(source, &destination),
+ 
++        // Grayscale -> Sega BGR222
++        conversionId(.grayscale1, .sega_bgr222) => GrayscaleToRgbColor(.grayscale1, .sega_bgr222).convert(source, &destination),
++        conversionId(.grayscale2, .sega_bgr222) => GrayscaleToRgbColor(.grayscale2, .sega_bgr222).convert(source, &destination),
++        conversionId(.grayscale4, .sega_bgr222) => GrayscaleToRgbColor(.grayscale4, .sega_bgr222).convert(source, &destination),
++        conversionId(.grayscale8, .sega_bgr222) => GrayscaleToRgbColor(.grayscale8, .sega_bgr222).convert(source, &destination),
++        conversionId(.grayscale16, .sega_bgr222) => GrayscaleToRgbColor(.grayscale16, .sega_bgr222).convert(source, &destination),
++        conversionId(.grayscale8Alpha, .sega_bgr222) => GrayscaleAlphaToRgbColor(.grayscale8Alpha, .sega_bgr222).convert(source, &destination),
++        conversionId(.grayscale16Alpha, .sega_bgr222) => GrayscaleAlphaToRgbColor(.grayscale16Alpha, .sega_bgr222).convert(source, &destination),
++
++        // Grayscale -> Sega BGR444
++        conversionId(.grayscale1, .sega_bgr444) => GrayscaleToRgbColor(.grayscale1, .sega_bgr444).convert(source, &destination),
++        conversionId(.grayscale2, .sega_bgr444) => GrayscaleToRgbColor(.grayscale2, .sega_bgr444).convert(source, &destination),
++        conversionId(.grayscale4, .sega_bgr444) => GrayscaleToRgbColor(.grayscale4, .sega_bgr444).convert(source, &destination),
++        conversionId(.grayscale8, .sega_bgr444) => GrayscaleToRgbColor(.grayscale8, .sega_bgr444).convert(source, &destination),
++        conversionId(.grayscale16, .sega_bgr444) => GrayscaleToRgbColor(.grayscale16, .sega_bgr444).convert(source, &destination),
++        conversionId(.grayscale8Alpha, .sega_bgr444) => GrayscaleAlphaToRgbColor(.grayscale8Alpha, .sega_bgr444).convert(source, &destination),
++        conversionId(.grayscale16Alpha, .sega_bgr444) => GrayscaleAlphaToRgbColor(.grayscale16Alpha, .sega_bgr444).convert(source, &destination),
++
+         // Grayscale -> RGB555
+         conversionId(.grayscale1, .rgb555) => GrayscaleToRgbColor(.grayscale1, .rgb555).convert(source, &destination),
+         conversionId(.grayscale2, .rgb555) => GrayscaleToRgbColor(.grayscale2, .rgb555).convert(source, &destination),
+@@ -381,6 +413,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         // rgb332 -> RGB + Colorf32
+         conversionId(.rgb332, .sega_grb333) => RgbColorToRgbColor(.rgb332, .sega_grb333).convert(source, &destination),
+         conversionId(.rgb332, .sega_bgr333) => RgbColorToRgbColor(.rgb332, .sega_bgr333).convert(source, &destination),
++        conversionId(.rgb332, .sega_bgr222) => RgbColorToRgbColor(.rgb332, .sega_bgr222).convert(source, &destination),
++        conversionId(.rgb332, .sega_bgr444) => RgbColorToRgbColor(.rgb332, .sega_bgr444).convert(source, &destination),
+         conversionId(.rgb332, .rgb555) => RgbColorToRgbColor(.rgb332, .rgb555).convert(source, &destination),
+         conversionId(.rgb332, .rgb565) => RgbColorToRgbColor(.rgb332, .rgb565).convert(source, &destination),
+         conversionId(.rgb332, .rgb24) => RgbColorToRgbColor(.rgb332, .rgb24).convert(source, &destination),
+@@ -410,6 +444,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         // sega_grb333 -> RGB + Colorf32
+         conversionId(.sega_grb333, .rgb332) => RgbColorToRgbColor(.sega_grb333, .rgb332).convert(source, &destination),
+         conversionId(.sega_grb333, .sega_bgr333) => RgbColorToRgbColor(.sega_grb333, .sega_bgr333).convert(source, &destination),
++        conversionId(.sega_grb333, .sega_bgr222) => RgbColorToRgbColor(.sega_grb333, .sega_bgr222).convert(source, &destination),
++        conversionId(.sega_grb333, .sega_bgr444) => RgbColorToRgbColor(.sega_grb333, .sega_bgr444).convert(source, &destination),
+         conversionId(.sega_grb333, .rgb555) => RgbColorToRgbColor(.sega_grb333, .rgb555).convert(source, &destination),
+         conversionId(.sega_grb333, .rgb565) => RgbColorToRgbColor(.sega_grb333, .rgb565).convert(source, &destination),
+         conversionId(.sega_grb333, .rgb24) => RgbColorToRgbColor(.sega_grb333, .rgb24).convert(source, &destination),
+@@ -439,6 +475,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         // sega_bgr333 -> RGB + Colorf32
+         conversionId(.sega_bgr333, .rgb332) => RgbColorToRgbColor(.sega_bgr333, .rgb332).convert(source, &destination),
+         conversionId(.sega_bgr333, .sega_grb333) => RgbColorToRgbColor(.sega_bgr333, .sega_grb333).convert(source, &destination),
++        conversionId(.sega_bgr333, .sega_bgr222) => RgbColorToRgbColor(.sega_bgr333, .sega_bgr222).convert(source, &destination),
++        conversionId(.sega_bgr333, .sega_bgr444) => RgbColorToRgbColor(.sega_bgr333, .sega_bgr444).convert(source, &destination),
+         conversionId(.sega_bgr333, .rgb555) => RgbColorToRgbColor(.sega_bgr333, .rgb555).convert(source, &destination),
+         conversionId(.sega_bgr333, .rgb565) => RgbColorToRgbColor(.sega_bgr333, .rgb565).convert(source, &destination),
+         conversionId(.sega_bgr333, .rgb24) => RgbColorToRgbColor(.sega_bgr333, .rgb24).convert(source, &destination),
+@@ -450,6 +488,68 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.sega_bgr333, .rgba64) => RgbColorToRgbaColor(.sega_bgr333, .rgba64).convert(source, &destination),
+         conversionId(.sega_bgr333, .float32) => rgbColorToColorf32(.sega_bgr333, source, &destination),
+ 
++        // sega_bgr222 -> Indexed
++        conversionId(.sega_bgr222, .indexed1) => try RgbColorToIndexed(.sega_bgr222, .indexed1).convert(allocator, source, &destination),
++        conversionId(.sega_bgr222, .indexed2) => try RgbColorToIndexed(.sega_bgr222, .indexed2).convert(allocator, source, &destination),
++        conversionId(.sega_bgr222, .indexed4) => try RgbColorToIndexed(.sega_bgr222, .indexed4).convert(allocator, source, &destination),
++        conversionId(.sega_bgr222, .indexed8) => try RgbColorToIndexed(.sega_bgr222, .indexed8).convert(allocator, source, &destination),
++        conversionId(.sega_bgr222, .indexed16) => try RgbColorToIndexed(.sega_bgr222, .indexed16).convert(allocator, source, &destination),
++
++        // sega_bgr222 -> Grayscale
++        conversionId(.sega_bgr222, .grayscale1) => RgbColorToGrayscale(.sega_bgr222, .grayscale1).convert(source, &destination),
++        conversionId(.sega_bgr222, .grayscale2) => RgbColorToGrayscale(.sega_bgr222, .grayscale2).convert(source, &destination),
++        conversionId(.sega_bgr222, .grayscale4) => RgbColorToGrayscale(.sega_bgr222, .grayscale4).convert(source, &destination),
++        conversionId(.sega_bgr222, .grayscale8) => RgbColorToGrayscale(.sega_bgr222, .grayscale8).convert(source, &destination),
++        conversionId(.sega_bgr222, .grayscale8Alpha) => RgbColorToGrayscaleAlpha(.sega_bgr222, .grayscale8Alpha).convert(source, &destination),
++        conversionId(.sega_bgr222, .grayscale16Alpha) => RgbColorToGrayscaleAlpha(.sega_bgr222, .grayscale16Alpha).convert(source, &destination),
++
++        // sega_bgr222 -> RGB + Colorf32
++        conversionId(.sega_bgr222, .rgb332) => RgbColorToRgbColor(.sega_bgr222, .rgb332).convert(source, &destination),
++        conversionId(.sega_bgr222, .sega_grb333) => RgbColorToRgbColor(.sega_bgr222, .sega_grb333).convert(source, &destination),
++        conversionId(.sega_bgr222, .sega_bgr333) => RgbColorToRgbColor(.sega_bgr222, .sega_bgr333).convert(source, &destination),
++        conversionId(.sega_bgr222, .sega_bgr444) => RgbColorToRgbColor(.sega_bgr222, .sega_bgr444).convert(source, &destination),
++        conversionId(.sega_bgr222, .rgb555) => RgbColorToRgbColor(.sega_bgr222, .rgb555).convert(source, &destination),
++        conversionId(.sega_bgr222, .rgb565) => RgbColorToRgbColor(.sega_bgr222, .rgb565).convert(source, &destination),
++        conversionId(.sega_bgr222, .rgb24) => RgbColorToRgbColor(.sega_bgr222, .rgb24).convert(source, &destination),
++        conversionId(.sega_bgr222, .rgba32) => RgbColorToRgbaColor(.sega_bgr222, .rgba32).convert(source, &destination),
++        conversionId(.sega_bgr222, .bgr555) => RgbColorToRgbColor(.sega_bgr222, .bgr555).convert(source, &destination),
++        conversionId(.sega_bgr222, .bgr24) => RgbColorToRgbColor(.sega_bgr222, .bgr24).convert(source, &destination),
++        conversionId(.sega_bgr222, .bgra32) => RgbColorToRgbaColor(.sega_bgr222, .bgra32).convert(source, &destination),
++        conversionId(.sega_bgr222, .rgb48) => RgbColorToRgbColor(.sega_bgr222, .rgb48).convert(source, &destination),
++        conversionId(.sega_bgr222, .rgba64) => RgbColorToRgbaColor(.sega_bgr222, .rgba64).convert(source, &destination),
++        conversionId(.sega_bgr222, .float32) => rgbColorToColorf32(.sega_bgr222, source, &destination),
++
++        // sega_bgr444 -> Indexed
++        conversionId(.sega_bgr444, .indexed1) => try RgbColorToIndexed(.sega_bgr444, .indexed1).convert(allocator, source, &destination),
++        conversionId(.sega_bgr444, .indexed2) => try RgbColorToIndexed(.sega_bgr444, .indexed2).convert(allocator, source, &destination),
++        conversionId(.sega_bgr444, .indexed4) => try RgbColorToIndexed(.sega_bgr444, .indexed4).convert(allocator, source, &destination),
++        conversionId(.sega_bgr444, .indexed8) => try RgbColorToIndexed(.sega_bgr444, .indexed8).convert(allocator, source, &destination),
++        conversionId(.sega_bgr444, .indexed16) => try RgbColorToIndexed(.sega_bgr444, .indexed16).convert(allocator, source, &destination),
++
++        // sega_bgr444 -> Grayscale
++        conversionId(.sega_bgr444, .grayscale1) => RgbColorToGrayscale(.sega_bgr444, .grayscale1).convert(source, &destination),
++        conversionId(.sega_bgr444, .grayscale2) => RgbColorToGrayscale(.sega_bgr444, .grayscale2).convert(source, &destination),
++        conversionId(.sega_bgr444, .grayscale4) => RgbColorToGrayscale(.sega_bgr444, .grayscale4).convert(source, &destination),
++        conversionId(.sega_bgr444, .grayscale8) => RgbColorToGrayscale(.sega_bgr444, .grayscale8).convert(source, &destination),
++        conversionId(.sega_bgr444, .grayscale8Alpha) => RgbColorToGrayscaleAlpha(.sega_bgr444, .grayscale8Alpha).convert(source, &destination),
++        conversionId(.sega_bgr444, .grayscale16Alpha) => RgbColorToGrayscaleAlpha(.sega_bgr444, .grayscale16Alpha).convert(source, &destination),
++
++        // sega_bgr222 -> RGB + Colorf32
++        conversionId(.sega_bgr444, .rgb332) => RgbColorToRgbColor(.sega_bgr222, .rgb332).convert(source, &destination),
++        conversionId(.sega_bgr444, .sega_grb333) => RgbColorToRgbColor(.sega_bgr222, .sega_grb333).convert(source, &destination),
++        conversionId(.sega_bgr444, .sega_bgr333) => RgbColorToRgbColor(.sega_bgr222, .sega_bgr333).convert(source, &destination),
++        conversionId(.sega_bgr444, .sega_bgr222) => RgbColorToRgbColor(.sega_bgr444, .sega_bgr222).convert(source, &destination),
++        conversionId(.sega_bgr444, .rgb555) => RgbColorToRgbColor(.sega_bgr222, .rgb555).convert(source, &destination),
++        conversionId(.sega_bgr444, .rgb565) => RgbColorToRgbColor(.sega_bgr222, .rgb565).convert(source, &destination),
++        conversionId(.sega_bgr444, .rgb24) => RgbColorToRgbColor(.sega_bgr222, .rgb24).convert(source, &destination),
++        conversionId(.sega_bgr444, .rgba32) => RgbColorToRgbaColor(.sega_bgr222, .rgba32).convert(source, &destination),
++        conversionId(.sega_bgr444, .bgr555) => RgbColorToRgbColor(.sega_bgr222, .bgr555).convert(source, &destination),
++        conversionId(.sega_bgr444, .bgr24) => RgbColorToRgbColor(.sega_bgr222, .bgr24).convert(source, &destination),
++        conversionId(.sega_bgr444, .bgra32) => RgbColorToRgbaColor(.sega_bgr222, .bgra32).convert(source, &destination),
++        conversionId(.sega_bgr444, .rgb48) => RgbColorToRgbColor(.sega_bgr222, .rgb48).convert(source, &destination),
++        conversionId(.sega_bgr444, .rgba64) => RgbColorToRgbaColor(.sega_bgr222, .rgba64).convert(source, &destination),
++        conversionId(.sega_bgr444, .float32) => rgbColorToColorf32(.sega_bgr222, source, &destination),
++
+         // rgb555 -> Indexed
+         conversionId(.rgb555, .indexed1) => try RgbColorToIndexed(.rgb555, .indexed1).convert(allocator, source, &destination),
+         conversionId(.rgb555, .indexed2) => try RgbColorToIndexed(.rgb555, .indexed2).convert(allocator, source, &destination),
+@@ -469,6 +569,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.rgb555, .rgb332) => RgbColorToRgbColor(.rgb555, .rgb332).convert(source, &destination),
+         conversionId(.rgb555, .sega_grb333) => RgbColorToRgbColor(.rgb555, .sega_grb333).convert(source, &destination),
+         conversionId(.rgb555, .sega_bgr333) => RgbColorToRgbColor(.rgb555, .sega_bgr333).convert(source, &destination),
++        conversionId(.rgb555, .sega_bgr222) => RgbColorToRgbColor(.rgb555, .sega_bgr222).convert(source, &destination),
++        conversionId(.rgb555, .sega_bgr444) => RgbColorToRgbColor(.rgb555, .sega_bgr444).convert(source, &destination),
+         conversionId(.rgb555, .rgb565) => RgbColorToRgbColor(.rgb555, .rgb565).convert(source, &destination),
+         conversionId(.rgb555, .rgb24) => RgbColorToRgbColor(.rgb555, .rgb24).convert(source, &destination),
+         conversionId(.rgb555, .rgba32) => RgbColorToRgbaColor(.rgb555, .rgba32).convert(source, &destination),
+@@ -498,6 +600,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.rgb565, .rgb332) => RgbColorToRgbColor(.rgb565, .rgb332).convert(source, &destination),
+         conversionId(.rgb565, .sega_grb333) => RgbColorToRgbColor(.rgb565, .sega_grb333).convert(source, &destination),
+         conversionId(.rgb565, .sega_bgr333) => RgbColorToRgbColor(.rgb565, .sega_bgr333).convert(source, &destination),
++        conversionId(.rgb565, .sega_bgr222) => RgbColorToRgbColor(.rgb565, .sega_bgr222).convert(source, &destination),
++        conversionId(.rgb565, .sega_bgr444) => RgbColorToRgbColor(.rgb565, .sega_bgr444).convert(source, &destination),
+         conversionId(.rgb565, .rgb555) => RgbColorToRgbColor(.rgb565, .rgb555).convert(source, &destination),
+         conversionId(.rgb565, .rgb24) => RgbColorToRgbColor(.rgb565, .rgb24).convert(source, &destination),
+         conversionId(.rgb565, .rgba32) => RgbColorToRgbaColor(.rgb565, .rgba32).convert(source, &destination),
+@@ -527,6 +631,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.rgb24, .rgb332) => RgbColorToRgbColor(.rgb24, .rgb332).convert(source, &destination),
+         conversionId(.rgb24, .sega_grb333) => RgbColorToRgbColor(.rgb24, .sega_grb333).convert(source, &destination),
+         conversionId(.rgb24, .sega_bgr333) => RgbColorToRgbColor(.rgb24, .sega_bgr333).convert(source, &destination),
++        conversionId(.rgb24, .sega_bgr222) => RgbColorToRgbColor(.rgb24, .sega_bgr222).convert(source, &destination),
++        conversionId(.rgb24, .sega_bgr444) => RgbColorToRgbColor(.rgb24, .sega_bgr444).convert(source, &destination),
+         conversionId(.rgb24, .rgb555) => RgbColorToRgbColor(.rgb24, .rgb555).convert(source, &destination),
+         conversionId(.rgb24, .rgb565) => RgbColorToRgbColor(.rgb24, .rgb565).convert(source, &destination),
+         conversionId(.rgb24, .rgba32) => RgbColorToRgbaColor(.rgb24, .rgba32).convert(source, &destination),
+@@ -556,6 +662,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.rgba32, .rgb332) => RgbColorToRgbColor(.rgba32, .rgb332).convert(source, &destination),
+         conversionId(.rgba32, .sega_grb333) => RgbaColorToRgbColor(.rgba32, .sega_grb333).convert(source, &destination),
+         conversionId(.rgba32, .sega_bgr333) => RgbaColorToRgbColor(.rgba32, .sega_bgr333).convert(source, &destination),
++        conversionId(.rgba32, .sega_bgr222) => RgbaColorToRgbColor(.rgba32, .sega_bgr222).convert(source, &destination),
++        conversionId(.rgba32, .sega_bgr444) => RgbaColorToRgbColor(.rgba32, .sega_bgr444).convert(source, &destination),
+         conversionId(.rgba32, .rgb555) => RgbaColorToRgbColor(.rgba32, .rgb555).convert(source, &destination),
+         conversionId(.rgba32, .rgb565) => RgbaColorToRgbColor(.rgba32, .rgb565).convert(source, &destination),
+         conversionId(.rgba32, .rgb24) => RgbaColorToRgbColor(.rgba32, .rgb24).convert(source, &destination),
+@@ -615,6 +723,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.bgr24, .rgb332) => RgbColorToRgbColor(.bgr24, .rgb332).convert(source, &destination),
+         conversionId(.bgr24, .sega_grb333) => RgbColorToRgbColor(.bgr24, .sega_grb333).convert(source, &destination),
+         conversionId(.bgr24, .sega_bgr333) => RgbColorToRgbColor(.bgr24, .sega_bgr333).convert(source, &destination),
++        conversionId(.bgr24, .sega_bgr222) => RgbColorToRgbColor(.bgr24, .sega_bgr222).convert(source, &destination),
++        conversionId(.bgr24, .sega_bgr444) => RgbColorToRgbColor(.bgr24, .sega_bgr444).convert(source, &destination),
+         conversionId(.bgr24, .rgb555) => RgbColorToRgbColor(.bgr24, .rgb555).convert(source, &destination),
+         conversionId(.bgr24, .rgb565) => RgbColorToRgbColor(.bgr24, .rgb565).convert(source, &destination),
+         conversionId(.bgr24, .rgb24) => RgbColorToRgbColor(.bgr24, .rgb24).convert(source, &destination),
+@@ -644,6 +754,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.bgra32, .rgb332) => RgbColorToRgbColor(.bgra32, .rgb332).convert(source, &destination),
+         conversionId(.bgra32, .sega_grb333) => RgbaColorToRgbColor(.bgra32, .sega_grb333).convert(source, &destination),
+         conversionId(.bgra32, .sega_bgr333) => RgbaColorToRgbColor(.bgra32, .sega_bgr333).convert(source, &destination),
++        conversionId(.bgra32, .sega_bgr222) => RgbaColorToRgbColor(.bgra32, .sega_bgr222).convert(source, &destination),
++        conversionId(.bgra32, .sega_bgr444) => RgbaColorToRgbColor(.bgra32, .sega_bgr444).convert(source, &destination),
+         conversionId(.bgra32, .rgb555) => RgbaColorToRgbColor(.bgra32, .rgb555).convert(source, &destination),
+         conversionId(.bgra32, .rgb565) => RgbaColorToRgbColor(.bgra32, .rgb565).convert(source, &destination),
+         conversionId(.bgra32, .rgb24) => RgbaColorToRgbColor(.bgra32, .rgb24).convert(source, &destination),
+@@ -673,6 +785,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.rgb48, .rgb332) => RgbColorToRgbColor(.rgb48, .rgb332).convert(source, &destination),
+         conversionId(.rgb48, .sega_grb333) => RgbColorToRgbColor(.rgb48, .sega_grb333).convert(source, &destination),
+         conversionId(.rgb48, .sega_bgr333) => RgbColorToRgbColor(.rgb48, .sega_bgr333).convert(source, &destination),
++        conversionId(.rgb48, .sega_bgr222) => RgbColorToRgbColor(.rgb48, .sega_bgr222).convert(source, &destination),
++        conversionId(.rgb48, .sega_bgr444) => RgbColorToRgbColor(.rgb48, .sega_bgr444).convert(source, &destination),
+         conversionId(.rgb48, .rgb555) => RgbColorToRgbColor(.rgb48, .rgb555).convert(source, &destination),
+         conversionId(.rgb48, .rgb565) => RgbColorToRgbColor(.rgb48, .rgb565).convert(source, &destination),
+         conversionId(.rgb48, .rgb24) => RgbColorToRgbColor(.rgb48, .rgb24).convert(source, &destination),
+@@ -702,6 +816,8 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+         conversionId(.rgba64, .rgb332) => RgbColorToRgbColor(.rgba64, .rgb332).convert(source, &destination),
+         conversionId(.rgba64, .sega_grb333) => RgbaColorToRgbColor(.rgba64, .sega_grb333).convert(source, &destination),
+         conversionId(.rgba64, .sega_bgr333) => RgbaColorToRgbColor(.rgba64, .sega_bgr333).convert(source, &destination),
++        conversionId(.rgba64, .sega_bgr222) => RgbaColorToRgbColor(.rgba64, .sega_bgr222).convert(source, &destination),
++        conversionId(.rgba64, .sega_bgr444) => RgbaColorToRgbColor(.rgba64, .sega_bgr444).convert(source, &destination),
+         conversionId(.rgba64, .rgb555) => RgbaColorToRgbColor(.rgba64, .rgb555).convert(source, &destination),
+         conversionId(.rgba64, .rgb565) => RgbaColorToRgbColor(.rgba64, .rgb565).convert(source, &destination),
+         conversionId(.rgba64, .rgb24) => RgbaColorToRgbColor(.rgba64, .rgb24).convert(source, &destination),
+@@ -729,8 +845,10 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+ 
+         // Colorf32(float32) -> RGB
+         conversionId(.float32, .rgb332) => colorf32ToRgbColor(.rgb332, source, &destination),
+-        conversionId(.float32, .sega_grb333) => colorf32ToRgbColor(.rgb555, source, &destination),
+-        conversionId(.float32, .sega_bgr333) => colorf32ToRgbColor(.rgb555, source, &destination),
++        conversionId(.float32, .sega_grb333) => colorf32ToRgbColor(.sega_grb333, source, &destination),
++        conversionId(.float32, .sega_bgr333) => colorf32ToRgbColor(.sega_bgr333, source, &destination),
++        conversionId(.float32, .sega_bgr222) => colorf32ToRgbColor(.sega_bgr222, source, &destination),
++        conversionId(.float32, .sega_bgr444) => colorf32ToRgbColor(.sega_bgr444, source, &destination),
+         conversionId(.float32, .rgb555) => colorf32ToRgbColor(.rgb555, source, &destination),
+         conversionId(.float32, .rgb565) => colorf32ToRgbColor(.rgb565, source, &destination),
+         conversionId(.float32, .rgb24) => colorf32ToRgbColor(.rgb24, source, &destination),
+@@ -748,18 +866,7 @@ pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage,
+ }
+ 
+ fn conversionId(source_format: PixelFormat, destination_format: PixelFormat) u64 {
+-    return @as(u64, @intFromEnum(source_format)) | @as(u64, @intFromEnum(destination_format)) << 32;
+-}
+-
+-fn getFieldNameFromPixelFormat(comptime source_format: PixelFormat) []const u8 {
+-    const enum_fields = std.meta.fields(PixelFormat);
+-    inline for (enum_fields) |field| {
+-        if (field.value == @intFromEnum(source_format)) {
+-            return field.name;
+-        }
+-    }
+-
+-    return "";
++    return @as(u64, @backingInt(source_format)) | @as(u64, @backingInt(destination_format)) << 32;
+ }
+ 
+ // ========================
+@@ -823,8 +930,8 @@ fn grayscaleAlphaToRgba(comptime T: type, gray: anytype) T {
+ fn IndexedSmallToLarge(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_indexed = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_indexed = @field(source, @tagName(source_format));
++            var destination_indexed = @field(destination, @tagName(destination_format));
+ 
+             for (0..source_indexed.palette.len) |index| {
+                 destination_indexed.palette[index] = source_indexed.palette[index];
+@@ -840,8 +947,8 @@ fn IndexedSmallToLarge(comptime source_format: PixelFormat, comptime destination
+ fn IndexedLargeToSmall(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+-            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_indexed = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_indexed = @field(source, @tagName(source_format));
++            var destination_indexed = @field(destination, @tagName(destination_format));
+ 
+             var quantizer = OctTreeQuantizer.init(allocator);
+             defer quantizer.deinit();
+@@ -871,8 +978,8 @@ fn IndexedLargeToSmall(comptime source_format: PixelFormat, comptime destination
+ fn IndexedToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_indexed = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_indexed.indices.len) |index| {
+@@ -885,8 +992,8 @@ fn IndexedToRgbColor(comptime source_format: PixelFormat, comptime destination_f
+ fn IndexedToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_indexed = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_indexed.indices.len) |index| {
+@@ -897,7 +1004,7 @@ fn IndexedToRgbaColor(comptime source_format: PixelFormat, comptime destination_
+ }
+ 
+ fn indexedToRgba32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-    const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
++    const source_indexed = @field(source, @tagName(source_format));
+ 
+     for (0..source_indexed.indices.len) |index| {
+         destination.rgba32[index] = source_indexed.palette[source_indexed.indices[index]];
+@@ -905,7 +1012,7 @@ fn indexedToRgba32(comptime source_format: PixelFormat, source: *const color.Pix
+ }
+ 
+ fn indexedToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-    const source_indexed = @field(source, getFieldNameFromPixelFormat(source_format));
++    const source_indexed = @field(source, @tagName(source_format));
+ 
+     for (0..source_indexed.indices.len) |index| {
+         destination.float32[index] = source_indexed.palette[source_indexed.indices[index]].to.color(color.Colorf32);
+@@ -918,8 +1025,8 @@ fn indexedToColorf32(comptime source_format: PixelFormat, source: *const color.P
+ fn GrayscaleToGrayscale(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_grayscale.len) |index| {
+@@ -932,8 +1039,8 @@ fn GrayscaleToGrayscale(comptime source_format: PixelFormat, comptime destinatio
+ fn GrayscaleAlphaToGrayscale(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_grayscale.len) |index| {
+@@ -946,8 +1053,8 @@ fn GrayscaleAlphaToGrayscale(comptime source_format: PixelFormat, comptime desti
+ fn GrayscaleAlphaToGrayscaleAlpha(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_grayscale.len) |index| {
+@@ -960,8 +1067,8 @@ fn GrayscaleAlphaToGrayscaleAlpha(comptime source_format: PixelFormat, comptime
+ fn GrayscaleToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_grayscale.len) |index| {
+@@ -974,8 +1081,8 @@ fn GrayscaleToRgbColor(comptime source_format: PixelFormat, comptime destination
+ fn GrayscaleToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_grayscale.len) |index| {
+@@ -988,8 +1095,8 @@ fn GrayscaleToRgbaColor(comptime source_format: PixelFormat, comptime destinatio
+ fn GrayscaleAlphaToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_grayscale.len) |index| {
+@@ -1002,8 +1109,8 @@ fn GrayscaleAlphaToRgbColor(comptime source_format: PixelFormat, comptime destin
+ fn GrayscaleAlphaToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_grayscale.len) |index| {
+@@ -1014,18 +1121,18 @@ fn GrayscaleAlphaToRgbaColor(comptime source_format: PixelFormat, comptime desti
+ }
+ 
+ fn grayscaleToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-    const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
++    const source_grayscale = @field(source, @tagName(source_format));
+ 
+     for (0..source_grayscale.len) |index| {
+-        destination.float32[index] = source_grayscale[index].toColorf32();
++        destination.float32[index] = source_grayscale[index].to.color(color.Colorf32);
+     }
+ }
+ 
+ fn GrayscaleToIndexed(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+ 
+             var quantizer = OctTreeQuantizer.init(allocator);
+             defer quantizer.deinit();
+@@ -1059,8 +1166,8 @@ fn GrayscaleToIndexed(comptime source_format: PixelFormat, comptime destination_
+ fn GrayscaleAlphaToIndexed(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+-            const source_grayscale = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_grayscale = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+ 
+             var quantizer = OctTreeQuantizer.init(allocator);
+             defer quantizer.deinit();
+@@ -1097,8 +1204,8 @@ fn GrayscaleAlphaToIndexed(comptime source_format: PixelFormat, comptime destina
+ fn RgbColorToGrayscale(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_rgb = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const DestinationType = @TypeOf(destination_pixels[0]);
+ 
+             const scaleValue = color.ScaleValue(std.meta.fieldInfo(DestinationType, .value).type);
+@@ -1121,8 +1228,8 @@ fn RgbColorToGrayscale(comptime source_format: PixelFormat, comptime destination
+ fn RgbColorToGrayscaleAlpha(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_rgb = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const DestinationType = @TypeOf(destination_pixels[0]);
+ 
+             const scaleValue = color.ScaleValue(std.meta.fieldInfo(DestinationType, .value).type);
+@@ -1147,8 +1254,8 @@ fn RgbColorToGrayscaleAlpha(comptime source_format: PixelFormat, comptime destin
+ fn RgbColorToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_rgb = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_rgb.len) |index| {
+@@ -1161,8 +1268,8 @@ fn RgbColorToRgbColor(comptime source_format: PixelFormat, comptime destination_
+ fn RgbColorToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_rgb = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_rgb.len) |index| {
+@@ -1175,8 +1282,8 @@ fn RgbColorToRgbaColor(comptime source_format: PixelFormat, comptime destination
+ fn RgbaColorToRgbColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_rgb = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_rgb.len) |index| {
+@@ -1189,8 +1296,8 @@ fn RgbaColorToRgbColor(comptime source_format: PixelFormat, comptime destination
+ fn RgbaColorToRgbaColor(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_rgb = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             for (0..source_rgb.len) |index| {
+@@ -1201,7 +1308,7 @@ fn RgbaColorToRgbaColor(comptime source_format: PixelFormat, comptime destinatio
+ }
+ 
+ fn rgbColorToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-    const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
++    const source_rgb = @field(source, @tagName(source_format));
+ 
+     for (0..source_rgb.len) |index| {
+         destination.float32[index] = source_rgb[index].to.color(color.Colorf32);
+@@ -1211,8 +1318,8 @@ fn rgbColorToColorf32(comptime source_format: PixelFormat, source: *const color.
+ fn FastRgba32Shuffle(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-            const source_pixels = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_pixels = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+             const destination_type = @TypeOf(destination_pixels[0]);
+ 
+             const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+@@ -1255,7 +1362,7 @@ fn FastRgba32Shuffle(comptime source_format: PixelFormat, comptime destination_f
+ }
+ 
+ fn rgba32ToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-    const source_pixels = @field(source, getFieldNameFromPixelFormat(source_format));
++    const source_pixels = @field(source, @tagName(source_format));
+     var destination_pixels = destination.float32;
+     var destination_f32: [*]f32 = @ptrCast(@alignCast(destination_pixels.ptr));
+ 
+@@ -1286,7 +1393,7 @@ fn rgba32ToColorf32(comptime source_format: PixelFormat, source: *const color.Pi
+ }
+ 
+ fn bgra32ToColorf32(comptime source_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+-    const source_pixels = @field(source, getFieldNameFromPixelFormat(source_format));
++    const source_pixels = @field(source, @tagName(source_format));
+     var destination_pixels = destination.float32;
+     var destination_f32: [*]f32 = @ptrCast(@alignCast(destination_pixels.ptr));
+ 
+@@ -1335,8 +1442,8 @@ fn bgra32ToColorf32(comptime source_format: PixelFormat, source: *const color.Pi
+ fn RgbColorToIndexed(comptime source_format: PixelFormat, comptime destination_format: PixelFormat) type {
+     return struct {
+         pub fn convert(allocator: std.mem.Allocator, source: *const color.PixelStorage, destination: *color.PixelStorage) Image.ConvertError!void {
+-            const source_rgb = @field(source, getFieldNameFromPixelFormat(source_format));
+-            var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++            const source_rgb = @field(source, @tagName(source_format));
++            var destination_pixels = @field(destination, @tagName(destination_format));
+ 
+             var quantizer = OctTreeQuantizer.init(allocator);
+             defer quantizer.deinit();
+@@ -1377,7 +1484,7 @@ fn colorf32ToRgba(comptime T: type, source: color.Colorf32) T {
+ fn colorf32ToRgbColor(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+     const source_pixels = source.float32;
+ 
+-    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++    var destination_pixels = @field(destination, @tagName(destination_format));
+     const destination_type = @TypeOf(destination_pixels[0]);
+ 
+     for (0..source_pixels.len) |index| {
+@@ -1388,7 +1495,7 @@ fn colorf32ToRgbColor(comptime destination_format: PixelFormat, source: *const c
+ fn colorf32ToRgbaColor(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+     const source_pixels = source.float32;
+ 
+-    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++    var destination_pixels = @field(destination, @tagName(destination_format));
+     const destination_type = @TypeOf(destination_pixels[0]);
+ 
+     for (0..source_pixels.len) |index| {
+@@ -1400,7 +1507,7 @@ fn colorf32ToRgba32(comptime destination_format: PixelFormat, source: *const col
+     const source_pixels = source.float32;
+     var source_f32: [*]f32 = @ptrCast(@alignCast(source_pixels.ptr));
+ 
+-    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++    var destination_pixels = @field(destination, @tagName(destination_format));
+     const destination_type = @TypeOf(destination_pixels[0]);
+ 
+     const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+@@ -1432,7 +1539,7 @@ fn colorf32ToBgra32(comptime destination_format: PixelFormat, source: *const col
+     const source_pixels = source.float32;
+     var source_f32: [*]f32 = @ptrCast(@alignCast(source_pixels.ptr));
+ 
+-    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++    var destination_pixels = @field(destination, @tagName(destination_format));
+     const destination_type = @TypeOf(destination_pixels[0]);
+ 
+     const vector_length = std.simd.suggestVectorLength(u8) orelse 4;
+@@ -1479,7 +1586,7 @@ fn colorf32ToBgra32(comptime destination_format: PixelFormat, source: *const col
+ fn colorf32ToGrayscale(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+     const source_pixels = source.float32;
+ 
+-    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++    var destination_pixels = @field(destination, @tagName(destination_format));
+     const DestinationType = @TypeOf(destination_pixels[0]);
+ 
+     const scaleValue = color.ScaleValue(std.meta.fieldInfo(DestinationType, .value).type);
+@@ -1500,7 +1607,7 @@ fn colorf32ToGrayscale(comptime destination_format: PixelFormat, source: *const
+ fn colorf32ToGrayscaleAlpha(comptime destination_format: PixelFormat, source: *const color.PixelStorage, destination: *color.PixelStorage) void {
+     const source_pixels = source.float32;
+ 
+-    var destination_pixels = @field(destination, getFieldNameFromPixelFormat(destination_format));
++    var destination_pixels = @field(destination, @tagName(destination_format));
+     const DestinationType = @TypeOf(destination_pixels[0]);
+ 
+     const scaleValue = color.ScaleValue(std.meta.fieldInfo(DestinationType, .value).type);
+diff --git a/src/color.zig b/src/color.zig
+index 29424b7..ed39855 100644
+--- a/src/color.zig
++++ b/src/color.zig
+@@ -61,7 +61,7 @@ pub fn ScaleValue(comptime T: type) fn (anytype) T {
+                             } else return value;
+                         },
+ 
+-                        .float => return @intFromFloat(std.math.clamp(
++                        .float => return @trunc(std.math.clamp(
+                             @round(value * @as(ValueT, @floatFromInt(out_max))),
+                             0.0,
+                             out_max,
+@@ -380,10 +380,6 @@ fn ToMethods(
+     const scaleRed = ScaleValue(RedT);
+     const scaleGreen = ScaleValue(GreenT);
+     const scaleBlue = ScaleValue(BlueT);
+-    // const scaleAlpha: if (has_alpha) fn (anytype) AlphaT else void =
+-    //     if (has_alpha)
+-    //         ScaleValue(AlphaT)
+-    //     else {};
+ 
+     const toU8 = ScaleValue(u8);
+     const toU16 = ScaleValue(u16);
+@@ -477,30 +473,32 @@ fn ToMethods(
+         /// is done with a round-trip to f32.
+         pub fn premultipliedAlpha(to: ToPointer) T {
+             const self = to.getSelf();
+-            var res = self.*;
+-            if (!has_alpha) return res;
++            var result = self.*;
++            if (!has_alpha) {
++                return result;
++            }
+ 
+             const alpha = if (@typeInfo(AlphaT) == .int)
+-                toF32(res.a)
++                toF32(result.a)
+             else
+-                res.a;
++                result.a;
+ 
+-            res.r = if (@typeInfo(RedT) == .int)
+-                scaleRed(toF32(res.r) * alpha)
++            result.r = if (@typeInfo(RedT) == .int)
++                scaleRed(toF32(result.r) * alpha)
+             else
+-                res.r * alpha;
++                result.r * alpha;
+ 
+-            res.g = if (@typeInfo(GreenT) == .int)
+-                scaleGreen(toF32(res.g) * alpha)
++            result.g = if (@typeInfo(GreenT) == .int)
++                scaleGreen(toF32(result.g) * alpha)
+             else
+-                res.g * alpha;
++                result.g * alpha;
+ 
+-            res.b = if (@typeInfo(BlueT) == .int)
+-                scaleBlue(toF32(res.b) * alpha)
++            result.b = if (@typeInfo(BlueT) == .int)
++                scaleBlue(toF32(result.b) * alpha)
+             else
+-                res.b * alpha;
++                result.b * alpha;
+ 
+-            return res;
++            return result;
+         }
+     };
+ }
+@@ -608,6 +606,30 @@ pub const SegaBgr333 = packed struct {
+     pad3: u4 = 0,
+ };
+ 
++// Sega Bgr222 (as used for color in palettes on the Sega Master System)
++pub const SegaBgr222 = packed struct {
++    pub const from = FromMethods(@This());
++
++    to: ToMethods(@This(), u2, u2, u2, void) = .{},
++
++    r: u2 = 0,
++    g: u2 = 0,
++    b: u2 = 0,
++    padding: u2 = 0,
++};
++
++// Sega Bgr444 (as used for color in palettes on the Sega Game Gear)
++pub const SegaBgr444 = packed struct {
++    pub const from = FromMethods(@This());
++
++    to: ToMethods(@This(), u4, u4, u4, void) = .{},
++
++    r: u4 = 0,
++    g: u4 = 0,
++    b: u4 = 0,
++    padding: u4 = 0,
++};
++
+ fn RgbaColor(comptime T: type) type {
+     return extern struct {
+         pub const from = FromMethods(@This());
+@@ -742,48 +764,152 @@ pub const IndexedStorage4 = IndexedStorage(u4);
+ pub const IndexedStorage8 = IndexedStorage(u8);
+ pub const IndexedStorage16 = IndexedStorage(u16);
+ 
+-pub fn Grayscale(comptime T: type) type {
++fn ToMethodsGrayscale(
++    comptime T: type,
++    comptime ValueT: type,
++    comptime AlphaT: type,
++) type {
++    const has_alpha = AlphaT != void;
++
++    const multiple_channel_types = (ValueT != AlphaT and AlphaT != void);
++
++    const scaleValue = ScaleValue(ValueT);
++
++    const toU8 = ScaleValue(u8);
++    const toU16 = ScaleValue(u16);
+     const toF32 = ScaleValue(f32);
+ 
+-    return struct {
+-        value: T,
++    return packed struct(u0) {
++        const To = @This();
++        const ToPointer = if (@typeInfo(T).@"struct".layout == .@"packed") *align(@sizeOf(T):0:@sizeOf(T)) const To else *const To;
+ 
+-        const Self = @This();
++        comptime {
++            std.debug.assert(@FieldType(T, "to") == To);
++            std.debug.assert(@bitOffsetOf(T, "to") == 0);
++        }
++
++        fn getSelf(to: ToPointer) *align(1) const T {
++            // @fieldParentPtr is broken for packed structs.
++            // See: https://github.com/ziglang/zig/issues/20458
++
++            return @ptrCast(to);
++        }
++
++        /// Assumes the target color type has `FromMethods` for it.
++        pub fn color(to: ToPointer, ColorT: type) ColorT {
++            return ColorT.from.grayscale(to.getSelf().*);
++        }
++
++        pub fn u32Rgba(to: ToPointer) u32 {
++            const self = to.getSelf();
++            return @as(u32, toU8(self.value)) << 24 |
++                @as(u32, toU8(self.value)) << 16 |
++                @as(u32, toU8(self.value)) << 8 |
++                if (has_alpha) toU8(self.alpha) else 0xff;
++        }
++
++        pub fn u32Rgb(to: ToPointer) u32 {
++            const self = to.getSelf();
++            return @as(u32, toU8(self.value)) << 16 |
++                @as(u32, toU8(self.value)) << 8 |
++                toU8(self.value);
++        }
++
++        pub fn u64Rgba(to: ToPointer) u64 {
++            const self = to.getSelf();
++            return @as(u64, toU16(self.value)) << 48 |
++                @as(u64, toU16(self.value)) << 32 |
++                @as(u64, toU16(self.value)) << 16 |
++                if (has_alpha) toU16(self.alpha) else 0xffff;
++        }
++
++        pub fn u64Rgb(to: ToPointer) u64 {
++            const self = to.getSelf();
++            return @as(u64, toU16(self.value)) << 32 |
++                @as(u64, toU16(self.value)) << 16 |
++                toU16(self.value);
++        }
++
++        /// Only valid for color types where all channels are the same type.
++        pub fn array(to: ToPointer) [4]ValueT {
++            if (comptime multiple_channel_types) {
++                @compileError("Color.to.array may only be used when all channels in the color are the same type.");
++            }
++
++            const self = to.getSelf();
++
++            return .{
++                self.value,
++                self.value,
++                self.value,
++                if (has_alpha)
++                    self.alpha
++                else
++                    scaleValue(@as(f32, 1.0)),
++            };
++        }
++
++        pub fn float4(to: ToPointer) math.float4 {
++            const self = to.getSelf();
+ 
+-        pub fn toColorf32(self: Self) Colorf32 {
+-            const gray = toF32(self.value);
+-            return Colorf32{
+-                .r = gray,
+-                .g = gray,
+-                .b = gray,
+-                .a = 1.0,
++            return .{
++                toF32(self.value),
++                toF32(self.value),
++                toF32(self.valuie),
++                if (has_alpha)
++                    toF32(self.alpha)
++                else
++                    1.0,
+             };
+         }
++
++        /// For int channels, premultiplication
++        /// is done with a round-trip to f32.
++        pub fn premultipliedAlpha(to: ToPointer) T {
++            const self = to.getSelf();
++            var result = self.*;
++            if (!has_alpha) {
++                return result;
++            }
++
++            const alpha = if (@typeInfo(AlphaT) == .int)
++                toF32(result.alpha)
++            else
++                result.alpha;
++
++            result.value = if (@typeInfo(ValueT) == .int)
++                scaleValue(toF32(result.value) * alpha)
++            else
++                result.value * alpha;
++
++            return result;
++        }
+     };
+ }
+ 
+-pub fn GrayscaleAlpha(comptime T: type) type {
+-    const toF32 = ScaleValue(f32);
++pub fn Grayscale(comptime T: type) type {
++    if ((@bitSizeOf(T) % 8) == 0) {
++        return extern struct {
++            to: ToMethodsGrayscale(@This(), T, void) = .{},
++            value: T,
++        };
++    } else {
++        return struct {
++            to: ToMethodsGrayscale(@This(), T, void) = .{},
++            value: T,
++        };
++    }
++}
+ 
+-    return struct {
++pub fn GrayscaleAlpha(comptime T: type) type {
++    return extern struct {
++        to: ToMethodsGrayscale(@This(), T, T) = .{},
+         value: T,
+         alpha: T =
+             if (@typeInfo(T) == .int)
+                 std.math.maxInt(T)
+             else
+                 1.0,
+-
+-        const Self = @This();
+-
+-        pub fn toColorf32(self: Self) Colorf32 {
+-            const gray = toF32(self.value);
+-            return Colorf32{
+-                .r = gray,
+-                .g = gray,
+-                .b = gray,
+-                .a = toF32(self.alpha),
+-            };
+-        }
+     };
+ }
+ 
+@@ -815,6 +941,8 @@ pub const PixelStorage = union(PixelFormat) {
+     rgb332: []Rgb332,
+     sega_grb333: []SegaGrb333,
+     sega_bgr333: []SegaBgr333,
++    sega_bgr222: []SegaBgr222,
++    sega_bgr444: []SegaBgr444,
+     rgb555: []Rgb555,
+     rgb565: []Rgb565,
+     rgb24: []Rgb24,
+@@ -830,7 +958,7 @@ pub const PixelStorage = union(PixelFormat) {
+         return switch (format) {
+             .invalid => {
+                 return .{
+-                    .invalid = void{},
++                    .invalid = {},
+                 };
+             },
+             .indexed1 => {
+@@ -918,6 +1046,16 @@ pub const PixelStorage = union(PixelFormat) {
+                     .sega_bgr333 = try allocator.alloc(SegaBgr333, pixel_count),
+                 };
+             },
++            .sega_bgr222 => {
++                return .{
++                    .sega_bgr222 = try allocator.alloc(SegaBgr222, pixel_count),
++                };
++            },
++            .sega_bgr444 => {
++                return .{
++                    .sega_bgr444 = try allocator.alloc(SegaBgr444, pixel_count),
++                };
++            },
+             .rgb565 => {
+                 return .{
+                     .rgb565 = try allocator.alloc(Rgb565, pixel_count),
+@@ -988,6 +1126,11 @@ pub const PixelStorage = union(PixelFormat) {
+                     .grayscale8Alpha = @constCast(std.mem.bytesAsSlice(Grayscale8Alpha, pixels)),
+                 };
+             },
++            .grayscale16 => {
++                return .{
++                    .grayscale16 = @alignCast(@constCast(std.mem.bytesAsSlice(Grayscale16, pixels))),
++                };
++            },
+             .grayscale16Alpha => {
+                 return .{
+                     .grayscale16Alpha = @alignCast(@constCast(std.mem.bytesAsSlice(Grayscale16Alpha, pixels))),
+@@ -1008,6 +1151,16 @@ pub const PixelStorage = union(PixelFormat) {
+                     .sega_bgr333 = @alignCast(@constCast(std.mem.bytesAsSlice(SegaBgr333, pixels))),
+                 };
+             },
++            .sega_bgr222 => {
++                return .{
++                    .sega_bgr222 = @alignCast(@constCast(std.mem.bytesAsSlice(SegaBgr222, pixels))),
++                };
++            },
++            .sega_bgr444 => {
++                return .{
++                    .sega_bgr444 = @alignCast(@constCast(std.mem.bytesAsSlice(SegaBgr444, pixels))),
++                };
++            },
+             .rgb555 => {
+                 return .{
+                     .rgb555 = @alignCast(@constCast(std.mem.bytesAsSlice(Rgb555, pixels))),
+@@ -1082,6 +1235,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| allocator.free(data),
+             .sega_grb333 => |data| allocator.free(data),
+             .sega_bgr333 => |data| allocator.free(data),
++            .sega_bgr222 => |data| allocator.free(data),
++            .sega_bgr444 => |data| allocator.free(data),
+             .rgb565 => |data| allocator.free(data),
+             .rgb555 => |data| allocator.free(data),
+             .bgr555 => |data| allocator.free(data),
+@@ -1113,6 +1268,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| data.len,
+             .sega_grb333 => |data| data.len,
+             .sega_bgr333 => |data| data.len,
++            .sega_bgr222 => |data| data.len,
++            .sega_bgr444 => |data| data.len,
+             .rgb565 => |data| data.len,
+             .rgb555 => |data| data.len,
+             .bgr555 => |data| data.len,
+@@ -1200,6 +1357,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| std.mem.sliceAsBytes(data),
+             .sega_grb333 => |data| std.mem.sliceAsBytes(data),
+             .sega_bgr333 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr222 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr444 => |data| std.mem.sliceAsBytes(data),
+             .rgb565 => |data| std.mem.sliceAsBytes(data),
+             .rgb555 => |data| std.mem.sliceAsBytes(data),
+             .bgr555 => |data| std.mem.sliceAsBytes(data),
+@@ -1232,6 +1391,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| std.mem.sliceAsBytes(data),
+             .sega_grb333 => |data| std.mem.sliceAsBytes(data),
+             .sega_bgr333 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr222 => |data| std.mem.sliceAsBytes(data),
++            .sega_bgr444 => |data| std.mem.sliceAsBytes(data),
+             .rgb565 => |data| std.mem.sliceAsBytes(data),
+             .rgb555 => |data| std.mem.sliceAsBytes(data),
+             .bgr555 => |data| std.mem.sliceAsBytes(data),
+@@ -1264,6 +1425,8 @@ pub const PixelStorage = union(PixelFormat) {
+             .rgb332 => |data| .{ .rgb332 = data[begin..end] },
+             .sega_grb333 => |data| .{ .sega_grb333 = data[begin..end] },
+             .sega_bgr333 => |data| .{ .sega_bgr333 = data[begin..end] },
++            .sega_bgr222 => |data| .{ .sega_bgr222 = data[begin..end] },
++            .sega_bgr444 => |data| .{ .sega_bgr444 = data[begin..end] },
+             .rgb565 => |data| .{ .rgb565 = data[begin..end] },
+             .rgb555 => |data| .{ .rgb555 = data[begin..end] },
+             .bgr555 => |data| .{ .bgr555 = data[begin..end] },
+@@ -1302,18 +1465,20 @@ pub const PixelStorageIterator = struct {
+             .indexed4 => |data| data.palette[data.indices[self.current_index]].to.color(Colorf32),
+             .indexed8 => |data| data.palette[data.indices[self.current_index]].to.color(Colorf32),
+             .indexed16 => |data| data.palette[data.indices[self.current_index]].to.color(Colorf32),
+-            .grayscale1 => |data| data[self.current_index].toColorf32(),
+-            .grayscale2 => |data| data[self.current_index].toColorf32(),
+-            .grayscale4 => |data| data[self.current_index].toColorf32(),
+-            .grayscale8 => |data| data[self.current_index].toColorf32(),
+-            .grayscale8Alpha => |data| data[self.current_index].toColorf32(),
+-            .grayscale16 => |data| data[self.current_index].toColorf32(),
+-            .grayscale16Alpha => |data| data[self.current_index].toColorf32(),
++            .grayscale1 => |data| data[self.current_index].to.color(Colorf32),
++            .grayscale2 => |data| data[self.current_index].to.color(Colorf32),
++            .grayscale4 => |data| data[self.current_index].to.color(Colorf32),
++            .grayscale8 => |data| data[self.current_index].to.color(Colorf32),
++            .grayscale8Alpha => |data| data[self.current_index].to.color(Colorf32),
++            .grayscale16 => |data| data[self.current_index].to.color(Colorf32),
++            .grayscale16Alpha => |data| data[self.current_index].to.color(Colorf32),
+             .rgb24 => |data| data[self.current_index].to.color(Colorf32),
+             .rgba32 => |data| data[self.current_index].to.color(Colorf32),
+             .rgb332 => |data| data[self.current_index].to.color(Colorf32),
+             .sega_grb333 => |data| data[self.current_index].to.color(Colorf32),
+             .sega_bgr333 => |data| data[self.current_index].to.color(Colorf32),
++            .sega_bgr222 => |data| data[self.current_index].to.color(Colorf32),
++            .sega_bgr444 => |data| data[self.current_index].to.color(Colorf32),
+             .rgb565 => |data| data[self.current_index].to.color(Colorf32),
+             .rgb555 => |data| data[self.current_index].to.color(Colorf32),
+             .bgr555 => |data| data[self.current_index].to.color(Colorf32),
+@@ -1507,11 +1672,11 @@ pub const CIEXYZAlpha = extern struct {
+     a: f32 align(1) = 1.0,
+ 
+     pub inline fn fromFloat4(value: math.float4) CIEXYZAlpha {
+-        return @bitCast(value);
++        return .{ .x = value[0], .y = value[1], .z = value[2], .a = value[3] };
+     }
+ 
+     pub inline fn toFloat4(self: CIEXYZAlpha) math.float4 {
+-        return @bitCast(self);
++        return .{ self.x, self.y, self.z, self.a };
+     }
+ 
+     pub fn toXYZ(self: CIEXYZAlpha) CIEXYZ {
+@@ -1665,11 +1830,11 @@ pub const CIELabAlpha = extern struct {
+     }
+ 
+     pub inline fn fromFloat4(value: math.float4) CIELabAlpha {
+-        return @bitCast(value);
++        return .{ .l = value[0], .a = value[1], .b = value[2], .alpha = value[3] };
+     }
+ 
+     pub inline fn toFloat4(self: CIELabAlpha) math.float4 {
+-        return @bitCast(self);
++        return .{ self.l, self.a, self.b, self.alpha };
+     }
+ };
+ 
+@@ -1885,11 +2050,11 @@ pub const CIELuvAlpha = extern struct {
+     }
+ 
+     pub inline fn fromFloat4(value: math.float4) CIELuvAlpha {
+-        return @bitCast(value);
++        return .{ .l = value[0], .u = value[1], .v = value[2], .alpha = value[3] };
+     }
+ 
+     pub inline fn toFloat4(self: CIELuvAlpha) math.float4 {
+-        return @bitCast(self);
++        return .{ self.l, self.u, self.v, self.alpha };
+     }
+ };
+ 
+@@ -2115,11 +2280,11 @@ pub const HSLuvAlpha = extern struct {
+     }
+ 
+     pub inline fn fromFloat4(value: math.float4) CIELuvAlpha {
+-        return @bitCast(value);
++        return .{ .l = value[0], .u = value[1], .v = value[2], .alpha = value[3] };
+     }
+ 
+     pub inline fn toFloat4(self: CIELuvAlpha) math.float4 {
+-        return @bitCast(self);
++        return .{ self.l, self.u, self.v, self.alpha };
+     }
+ };
+ 
+@@ -2221,11 +2386,11 @@ pub const OklabAlpha = extern struct {
+     }
+ 
+     pub inline fn fromFloat4(value: math.float4) OklabAlpha {
+-        return @bitCast(value);
++        return .{ .l = value[0], .a = value[1], .b = value[2], .alpha = value[3] };
+     }
+ 
+     pub inline fn toFloat4(self: OklabAlpha) math.float4 {
+-        return @bitCast(self);
++        return .{ self.l, self.a, self.b, self.alpha };
+     }
+ };
+ 
+@@ -2675,7 +2840,7 @@ pub const RgbColorspace = struct {
+         const all_ones: math.float4 = @splat(1.0);
+ 
+         for (slice_rgba) |*rgba| {
+-            const lab_alpha: CIELabAlpha = @bitCast(rgba.*);
++            const lab_alpha: *const CIELabAlpha = @ptrCast(rgba);
+ 
+             const xyza = lab_alpha.toXYZAlphaPrecomputedWhitePoint(white_point_xyz);
+ 
+@@ -2753,7 +2918,7 @@ pub const RgbColorspace = struct {
+         const all_ones: math.float4 = @splat(1.0);
+ 
+         for (slice_rgba) |*rgba| {
+-            const luv_alpha: CIELuvAlpha = @bitCast(rgba.*);
++            const luv_alpha: *const CIELuvAlpha = @ptrCast(rgba);
+ 
+             const xyza = luv_alpha.toXYZAlphaPrecomputedWhitePoint(white_point_xyz);
+ 
+@@ -2831,7 +2996,7 @@ pub const RgbColorspace = struct {
+         const all_ones: math.float4 = @splat(1.0);
+ 
+         for (slice_rgba) |*rgba| {
+-            const lab_alpha: OklabAlpha = @bitCast(rgba.*);
++            const lab_alpha: *const OklabAlpha = @ptrCast(rgba);
+ 
+             const xyza = lab_alpha.toXYZAlpha();
+ 
+diff --git a/src/compressions/deflate/Lookup.zig b/src/compressions/deflate/Lookup.zig
+index 90d0341..4c20b2a 100644
+--- a/src/compressions/deflate/Lookup.zig
++++ b/src/compressions/deflate/Lookup.zig
+@@ -13,9 +13,9 @@ const prime4 = 0x9E3779B1; // 4 bytes prime number 2654435761
+ const chain_len = 2 * consts.history.len;
+ 
+ // Maps hash => first position
+-head: [consts.lookup.len]u16 = [_]u16{0} ** consts.lookup.len,
++head: [consts.lookup.len]u16 = @splat(0),
+ // Maps position => previous positions for the same hash value
+-chain: [chain_len]u16 = [_]u16{0} ** (chain_len),
++chain: [chain_len]u16 = @splat(0),
+ 
+ // Calculates hash of the 4 bytes from data.
+ // Inserts `pos` position of that hash in the lookup tables.
+diff --git a/src/compressions/deflate/huffman_encoder.zig b/src/compressions/deflate/huffman_encoder.zig
+index b30bde7..d18ce83 100644
+--- a/src/compressions/deflate/huffman_encoder.zig
++++ b/src/compressions/deflate/huffman_encoder.zig
+@@ -338,7 +338,7 @@ pub fn fixedDistanceEncoder() DistanceEncoder {
+ }
+ 
+ pub fn huffmanDistanceEncoder() DistanceEncoder {
+-    var distance_freq = [1]u16{0} ** consts.distance_code_count;
++    var distance_freq: [consts.distance_code_count]u16 = @splat(0);
+     distance_freq[0] = 1;
+     // huff_distance is a static distance encoder used for huffman only encoding.
+     // It can be reused since we will not be encoding distance values.
+diff --git a/src/compressions/lzw.zig b/src/compressions/lzw.zig
+index f8e925e..80b0fcc 100644
+--- a/src/compressions/lzw.zig
++++ b/src/compressions/lzw.zig
+@@ -20,6 +20,7 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+         early_change: u8 = 0,
+ 
+         const MaxCodeSize = 12;
++        const MaxDictionarySize = @as(u14, 1) << MaxCodeSize;
+ 
+         const Self = @This();
+ 
+@@ -79,19 +80,21 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+                 if (self.dictionary.get(read_code)) |value| {
+                     _ = try writer.write(value);
+ 
+-                    if (self.previous_code) |previous_code| {
+-                        if (self.dictionary.get(previous_code)) |previous_value| {
+-                            var new_value = try allocator.alloc(u8, previous_value.len + 1);
+-                            std.mem.copyForwards(u8, new_value, previous_value);
+-                            new_value[previous_value.len] = value[0];
+-                            try self.dictionary.put(allocator, self.next_code, new_value);
++                    if (self.next_code < MaxDictionarySize) {
++                        if (self.previous_code) |previous_code| {
++                            if (self.dictionary.get(previous_code)) |previous_value| {
++                                var new_value = try allocator.alloc(u8, previous_value.len + 1);
++                                @memcpy(new_value[0..previous_value.len], previous_value);
++                                new_value[previous_value.len] = value[0];
++                                try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+-                            self.next_code += 1;
++                                self.next_code += 1;
+ 
+-                            const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
+-                            if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
+-                                self.code_size += 1;
+-                                bits_to_read += 1;
++                                const max_code = @as(u13, 1) << @intCast(self.code_size + 1);
++                                if (self.next_code == (max_code - self.early_change) and (self.code_size + 1) < MaxCodeSize) {
++                                    self.code_size += 1;
++                                    bits_to_read += 1;
++                                }
+                             }
+                         }
+                     }
+@@ -104,9 +107,12 @@ pub fn Decoder(comptime endian: std.builtin.Endian) type {
+                         return;
+                     } else {
+                         if (self.previous_code) |previous_code| {
++                            if (self.next_code >= MaxDictionarySize) {
++                                return error.InvalidData;
++                            }
+                             if (self.dictionary.get(previous_code)) |previous_value| {
+                                 var new_value = try allocator.alloc(u8, previous_value.len + 1);
+-                                std.mem.copyForwards(u8, new_value, previous_value);
++                                @memcpy(new_value[0..previous_value.len], previous_value);
+                                 new_value[previous_value.len] = previous_value[0];
+                                 try self.dictionary.put(allocator, self.next_code, new_value);
+ 
+@@ -407,6 +413,65 @@ test "Should decode a simple LZW little-endian stream" {
+     try std.testing.expectEqual(@as(u8, 1), out_data_storage[0]);
+ }
+ 
++test "Decoding a stream that never emits a clear code does not overflow next_code" {
++    const initial_code_size = 2;
++
++    // Pack codes LSB-first while mirroring the decoder's code-width growth so the
++    // crafted stream stays in sync with it. A clear code followed by a long run of a
++    // single root code keeps adding dictionary entries without ever resetting, which is
++    // what some real-world GIF encoders produce. The first code after a clear does not
++    // add a dictionary entry, matching the decoder.
++    var packed_bits = std.array_list.Managed(u8).init(std.testing.allocator);
++    defer packed_bits.deinit();
++
++    var bit_buffer: u32 = 0;
++    var bit_count: u6 = 0;
++    var code_size: u8 = initial_code_size;
++    var next_code: u32 = (@as(u32, 1) << @intCast(initial_code_size)) + 2;
++
++    const writeCode = struct {
++        fn call(list: *std.array_list.Managed(u8), buf: *u32, count: *u6, value: u13, width: u8) !void {
++            buf.* |= @as(u32, value) << @intCast(count.*);
++            count.* += @intCast(width);
++            while (count.* >= 8) {
++                try list.append(@truncate(buf.*));
++                buf.* >>= 8;
++                count.* -= 8;
++            }
++        }
++    }.call;
++
++    const clear_code: u13 = @as(u13, 1) << @intCast(initial_code_size);
++    try writeCode(&packed_bits, &bit_buffer, &bit_count, clear_code, code_size + 1);
++
++    // Emit enough copies of root code 0 to push next_code past the u13 maximum (8191).
++    var emitted: usize = 0;
++    while (emitted < 9000) : (emitted += 1) {
++        try writeCode(&packed_bits, &bit_buffer, &bit_count, 0, code_size + 1);
++        if (emitted > 0) {
++            next_code += 1;
++            const max_code = @as(u32, 1) << @intCast(code_size + 1);
++            if (next_code == max_code and (code_size + 1) < 12) {
++                code_size += 1;
++            }
++        }
++    }
++    if (bit_count > 0) {
++        try packed_bits.append(@truncate(bit_buffer));
++    }
++
++    var read_stream = io.ReadStream.initMemory(packed_bits.items);
++
++    var out_data_storage: [16384]u8 = undefined;
++    var out_write_stream = io.WriteStream.initMemory(out_data_storage[0..]);
++
++    var lzw = try Decoder(.little).init(std.testing.allocator, initial_code_size, 0);
++    defer lzw.deinit();
++
++    // Must not panic on integer overflow; a malformed stream may fail, but cleanly.
++    lzw.decode(read_stream.reader(), out_write_stream.writer()) catch {};
++}
++
+ // ============================================================================
+ // Encoder Tests
+ // ============================================================================
+diff --git a/src/formats/gif.zig b/src/formats/gif.zig
+index 4083ec9..e7b7801 100644
+--- a/src/formats/gif.zig
++++ b/src/formats/gif.zig
+@@ -266,8 +266,8 @@ pub const GIF = struct {
+         if (image.animation.frames.items.len > 1) {
+             // Multi-frame animated GIF - write each frame with its bounds
+             for (image.animation.frames.items) |frame| {
+-                const delay_cs: u16 = @intFromFloat(frame.duration * 100.0);
+-                const disposal: DisposeMethod = @enumFromInt(frame.disposal);
++                const delay_cs: u16 = @trunc(frame.duration * 100.0);
++                const disposal: DisposeMethod = @fromBackingInt(@intCast(frame.disposal));
+ 
+                 // Use frame bounds if set, otherwise use full image dimensions
+                 const frame_width: u16 = if (frame.frame_width > 0) frame.frame_width else @truncate(image.width);
+@@ -391,9 +391,22 @@ pub const GIF = struct {
+         return try self.render();
+     }
+ 
++    // A zero byte is not a block. Some encoders write one before the trailer.
++    fn takeDataBlock(self: *GIF, context: *ReaderContext) Image.ReadError!DataBlockKind {
++        _ = self;
++        while (true) {
++            const byte = context.reader.takeByte() catch |err| switch (err) {
++                error.EndOfStream => return error.EndOfStream,
++                else => return Image.ReadError.InvalidData,
++            };
++            if (byte == 0) continue;
++            return std.enums.fromInt(DataBlockKind, byte) orelse return Image.ReadError.InvalidData;
++        }
++    }
++
+     // <Data> ::= <Graphic Block> | <Special-Purpose Block>
+     fn readData(self: *GIF, context: *ReaderContext) Image.ReadError!void {
+-        var current_block = context.reader.takeEnum(DataBlockKind, .little) catch {
++        var current_block = self.takeDataBlock(context) catch {
+             return Image.ReadError.InvalidData;
+         };
+ 
+@@ -425,7 +438,7 @@ pub const GIF = struct {
+                             else => {},
+                         }
+                     } else {
+-                        current_block = context.reader.takeEnum(DataBlockKind, .little) catch {
++                        current_block = self.takeDataBlock(context) catch {
+                             return Image.ReadError.InvalidData;
+                         };
+                         continue;
+@@ -437,13 +450,27 @@ pub const GIF = struct {
+             }
+ 
+             if (is_graphic_block) {
+-                try self.readGraphicBlock(context, current_block, extension_kind_opt);
++                const frames_before = self.frames.items.len;
++                self.readGraphicBlock(context, current_block, extension_kind_opt) catch |err| switch (err) {
++                    // The file ended inside this frame. Drop it and keep the frames that finished.
++                    error.EndOfStream => {
++                        if (self.frames.items.len > frames_before) {
++                            var frame = self.frames.pop().?;
++                            frame.deinit(self.arena_allocator.allocator());
++                        }
++                        if (self.frames.items.len == 0) return error.EndOfStream;
++                        return;
++                    },
++                    else => |e| return e,
++                };
+             } else {
+                 try self.readSpecialPurposeBlock(context, extension_kind_opt.?);
+             }
+ 
+-            current_block = context.reader.takeEnum(DataBlockKind, .little) catch {
+-                return Image.ReadError.InvalidData;
++            // End of file between blocks keeps the frames already read.
++            current_block = self.takeDataBlock(context) catch |err| switch (err) {
++                error.EndOfStream => return,
++                else => return err,
+             };
+         }
+     }
+@@ -458,8 +485,8 @@ pub const GIF = struct {
+                 context.current_frame_data.?.graphics_control = blk: {
+                     var graphics_control: GraphicControlExtension = undefined;
+ 
+-                    // Eat block size
+-                    context.reader.toss(1);
++                    // takeByte refills. toss aborts when this byte is not already buffered.
++                    _ = try context.reader.takeByte();
+ 
+                     graphics_control.flags = try context.reader.takeStruct(GraphicControlExtensionFlags, .little);
+                     graphics_control.delay_time = try context.reader.takeInt(u16, .little);
+@@ -467,14 +494,14 @@ pub const GIF = struct {
+                     if (graphics_control.flags.has_transparent_color) {
+                         graphics_control.transparent_color_index = try context.reader.takeByte();
+                     } else {
+-                        // Eat transparent index byte
+-                        context.reader.toss(1);
++                        // Eat transparent index byte.
++                        _ = try context.reader.takeByte();
+ 
+                         graphics_control.transparent_color_index = 0;
+                     }
+ 
+-                    // Eat block terminator
+-                    context.reader.toss(1);
++                    // Eat block terminator.
++                    _ = try context.reader.takeByte();
+ 
+                     break :blk graphics_control;
+                 };
+@@ -524,6 +551,15 @@ pub const GIF = struct {
+                         const sub_data_size = try context.reader.takeByte();
+                         try context.reader.discardAll(sub_data_size + 1);
+                     },
++                    // A graphic-control extension applies to the next image. Encoders
++                    // sometimes place the Netscape loop block, or a comment, between them.
++                    .comment, .application_extension => {
++                        try self.readSpecialPurposeBlock(context, extension_kind);
++                        const next_block = context.reader.takeEnum(DataBlockKind, .little) catch {
++                            return Image.ReadError.InvalidData;
++                        };
++                        try self.readGraphicRenderingBlock(context, next_block, null);
++                    },
+                     else => {
+                         return Image.ReadError.InvalidData;
+                     },
+@@ -569,8 +605,8 @@ pub const GIF = struct {
+                 const new_application_info = blk: {
+                     var application_info: ApplicationExtension = undefined;
+ 
+-                    // Eat block size
+-                    context.reader.toss(1);
++                    // Eat block size.
++                    _ = try context.reader.takeByte();
+ 
+                     _ = try context.reader.readSliceAll(application_info.application_identifier[0..]);
+                     _ = try context.reader.readSliceAll(application_info.authentification_code[0..]);
+@@ -645,7 +681,7 @@ pub const GIF = struct {
+ 
+             const lzw_minimum_code_size = try context.reader.takeByte();
+ 
+-            if (lzw_minimum_code_size == @intFromEnum(DataBlockKind.end_of_file)) {
++            if (lzw_minimum_code_size == @backingInt(DataBlockKind.end_of_file)) {
+                 return Image.ReadError.InvalidData;
+             }
+ 
+@@ -722,7 +758,7 @@ pub const GIF = struct {
+             var dispose_method: DisposeMethod = .none;
+ 
+             if (frame.graphics_control) |graphics_control| {
+-                current_animation_frame.duration = @as(f32, @floatFromInt(graphics_control.delay_time)) * (1.0 / 100.0);
++                current_animation_frame.duration = @as(f32, graphics_control.delay_time) * (1.0 / 100.0);
+                 if (graphics_control.flags.has_transparent_color) {
+                     transparency_index_opt = graphics_control.transparent_color_index;
+                 }
+@@ -1245,8 +1281,8 @@ fn loopCountToExtension(loop_count: i32) Image.WriteError!?u16 {
+ 
+ fn writeLoopExtension(writer: *std.Io.Writer, loop_count: u16) Image.WriteError!void {
+     writer.writeAll(&[_]u8{
+-        @intFromEnum(DataBlockKind.extension),
+-        @intFromEnum(ExtensionKind.application_extension),
++        @backingInt(DataBlockKind.extension),
++        @backingInt(ExtensionKind.application_extension),
+         0x0b, // Block size (always 11 for application extension)
+     }) catch return Image.WriteError.WriteFailed;
+     writer.writeAll("NETSCAPE2.0") catch return Image.WriteError.WriteFailed;
+@@ -1384,8 +1420,8 @@ fn writeGraphicControlExtension(
+     transparent_index: ?u8,
+ ) Image.WriteError!void {
+     var gce_block: [8]u8 = .{
+-        @intFromEnum(DataBlockKind.extension), // 0x21 Extension Introducer
+-        @intFromEnum(ExtensionKind.graphic_control), // 0xF9 Graphic Control Label
++        @backingInt(DataBlockKind.extension), // 0x21 Extension Introducer
++        @backingInt(ExtensionKind.graphic_control), // 0xF9 Graphic Control Label
+         0x04, // Block Size (always 4)
+         0x00, // Flags (will be set below)
+         0x00, // Delay time low byte
+@@ -1395,7 +1431,7 @@ fn writeGraphicControlExtension(
+     };
+ 
+     // Build flags byte
+-    var flags: u8 = @as(u8, @intFromEnum(disposal)) << 2;
++    var flags: u8 = @as(u8, @backingInt(disposal)) << 2;
+     if (transparent_index != null) {
+         flags |= 0x01; // has_transparent_color
+     }
+@@ -1482,7 +1518,7 @@ fn writeImageBlock(
+     const use_global = palettesMatch(palette, global_palette, transparent_index);
+ 
+     var descriptor: [10]u8 = .{
+-        @intFromEnum(DataBlockKind.image_descriptor), // 0x2C
++        @backingInt(DataBlockKind.image_descriptor), // 0x2C
+         @truncate(left & 0xff),
+         @truncate((left >> 8) & 0xff),
+         @truncate(top & 0xff),
+@@ -1587,14 +1623,14 @@ fn writeImageBlock(
+ 
+ /// Write the GIF trailer
+ fn writeTrailer(writer: *std.Io.Writer) Image.WriteError!void {
+-    writer.writeByte(@intFromEnum(DataBlockKind.end_of_file)) catch return Image.WriteError.WriteFailed;
++    writer.writeByte(@backingInt(DataBlockKind.end_of_file)) catch return Image.WriteError.WriteFailed;
+ }
+ 
+ /// Write an application extension block
+ fn writeApplicationExtension(writer: *std.Io.Writer, app_info: *const ApplicationExtension) Image.WriteError!void {
+     writer.writeAll(&[_]u8{
+-        @intFromEnum(DataBlockKind.extension), // 0x21
+-        @intFromEnum(ExtensionKind.application_extension), // 0xFF
++        @backingInt(DataBlockKind.extension), // 0x21
++        @backingInt(ExtensionKind.application_extension), // 0xFF
+         0x0b, // Block size (always 11)
+     }) catch return Image.WriteError.WriteFailed;
+ 
+@@ -1617,8 +1653,8 @@ fn writeApplicationExtension(writer: *std.Io.Writer, app_info: *const Applicatio
+ /// Write a comment extension block
+ fn writeCommentExtension(writer: *std.Io.Writer, comment: []const u8) Image.WriteError!void {
+     writer.writeAll(&[_]u8{
+-        @intFromEnum(DataBlockKind.extension), // 0x21
+-        @intFromEnum(ExtensionKind.comment), // 0xFE
++        @backingInt(DataBlockKind.extension), // 0x21
++        @backingInt(ExtensionKind.comment), // 0xFE
+     }) catch return Image.WriteError.WriteFailed;
+ 
+     // Write comment data in sub-blocks (max 255 bytes each)
+@@ -1667,7 +1703,7 @@ fn writeSubImage(
+     const desc = sub_image.image_descriptor;
+ 
+     // Write image descriptor
+-    writer.writeByte(@intFromEnum(DataBlockKind.image_descriptor)) catch return Image.WriteError.WriteFailed;
++    writer.writeByte(@backingInt(DataBlockKind.image_descriptor)) catch return Image.WriteError.WriteFailed;
+     writer.writeStruct(desc, .little) catch return Image.WriteError.WriteFailed;
+ 
+     // Write local color table if present
+diff --git a/src/formats/iff.zig b/src/formats/iff.zig
+index d9cccca..c092045 100644
+--- a/src/formats/iff.zig
++++ b/src/formats/iff.zig
+@@ -77,10 +77,10 @@ pub const ViewportMode = enum(u32) {
+     ehb = 0x80,
+     ham = 0x800,
+     pub fn isEhb(mode: u32) bool {
+-        return (@intFromEnum(ViewportMode.ehb) & mode) != 0;
++        return (@backingInt(ViewportMode.ehb) & mode) != 0;
+     }
+     pub fn isHam(mode: u32) bool {
+-        return (@intFromEnum(ViewportMode.ham) & mode) != 0;
++        return (@backingInt(ViewportMode.ham) & mode) != 0;
+     }
+ };
+ 
+diff --git a/src/formats/jpeg.zig b/src/formats/jpeg.zig
+index 4696a82..ac98e0e 100644
+--- a/src/formats/jpeg.zig
++++ b/src/formats/jpeg.zig
+@@ -108,22 +108,22 @@ pub const JPEG = struct {
+         const reader = read_stream.reader();
+         var marker = try reader.takeInt(u16, .big);
+ 
+-        if (marker != @intFromEnum(Markers.start_of_image)) {
++        if (marker != @backingInt(Markers.start_of_image)) {
+             return Image.ReadError.InvalidData;
+         }
+ 
+-        while (marker != @intFromEnum(Markers.end_of_image)) {
++        while (marker != @backingInt(Markers.end_of_image)) {
+             marker = try reader.takeInt(u16, .big);
+ 
+             if (JPEG_DEBUG) std.debug.print("Parsing marker value: 0x{X}\n", .{marker});
+ 
+-            switch (@as(Markers, @enumFromInt(marker))) {
++            switch (@as(Markers, @fromBackingInt(@intCast(marker)))) {
+                 .sof0, .sof2 => { // Baseline DCT, progressive DCT Huffman coding
+                     if (self.frame != null) {
+                         return Image.Error.Unsupported;
+                     }
+ 
+-                    self.frame = try Frame.read(self.allocator, @enumFromInt(marker), &self.quantization_tables, &self.dc_huffman_tables, &self.ac_huffman_tables, reader);
++                    self.frame = try Frame.read(self.allocator, @fromBackingInt(@intCast(marker)), &self.quantization_tables, &self.dc_huffman_tables, &self.ac_huffman_tables, reader);
+                     try self.initializePixels(pixels_opt);
+                 },
+ 
+@@ -178,7 +178,7 @@ pub const JPEG = struct {
+ 
+         if (self.frame) |*frame| {
+             try frame.dequantizeBlocks();
+-            frame.idctBlocks();
++            try frame.idctBlocks();
+             try frame.renderToPixels(&pixels_opt.*.?);
+ 
+             return frame.*;
+@@ -199,7 +199,7 @@ pub const JPEG = struct {
+     fn formatDetect(read_stream: *io.ReadStream) Image.ReadError!bool {
+         const reader = read_stream.reader();
+         const maybe_start_of_image = try reader.peekInt(u16, .big);
+-        return maybe_start_of_image == @intFromEnum(Markers.start_of_image);
++        return maybe_start_of_image == @backingInt(Markers.start_of_image);
+     }
+ 
+     fn readImage(allocator: std.mem.Allocator, read_stream: *io.ReadStream) Image.ReadError!Image {
+diff --git a/src/formats/jpeg/Frame.zig b/src/formats/jpeg/Frame.zig
+index e5bbd7b..33bffff 100644
+--- a/src/formats/jpeg/Frame.zig
++++ b/src/formats/jpeg/Frame.zig
+@@ -16,6 +16,13 @@ const MAX_BLOCKS = @import("utils.zig").MAX_BLOCKS;
+ const Block = @import("utils.zig").Block;
+ 
+ const Frame = @This();
++const IDCT1DResult = struct { i32, i32, i32, i32, i32, i32, i32, i32 };
++
++// 30610 is the largest absolute coefficient sum in a guarded 1-D IDCT pass,
++// including the recombination before the shift.
++const IDCT_COEFFICIENT_SUM_MAX = 30610;
++const IDCT_ROUNDING_MAX = (1 << 17) / 2;
++const IDCT_INPUT_MAX = (std.math.maxInt(i32) - IDCT_ROUNDING_MAX) / IDCT_COEFFICIENT_SUM_MAX;
+ 
+ allocator: std.mem.Allocator,
+ frame_header: FrameHeader,
+@@ -192,9 +199,9 @@ pub fn yCbCrToRgbBlock(self: *Frame, y_block: *[3]Block, cbcr_block: *[3]Block,
+         g_vec = std.math.clamp(g_vec, vec_0, vec_255);
+         b_vec = std.math.clamp(b_vec, vec_0, vec_255);
+ 
+-        y_vec_i32 = @intFromFloat(r_vec);
+-        cb_vec_i32 = @intFromFloat(g_vec);
+-        cr_vec_i32 = @intFromFloat(b_vec);
++        y_vec_i32 = @trunc(r_vec);
++        cb_vec_i32 = @trunc(g_vec);
++        cr_vec_i32 = @trunc(b_vec);
+ 
+         simd.store(i32, y_block[0][y * 8 ..][0..8], y_vec_i32, 8);
+         simd.store(i32, y_block[1][y * 8 ..][0..8], cb_vec_i32, 8);
+@@ -256,10 +263,20 @@ pub fn dequantizeBlocks(self: *Frame) Image.ReadError!void {
+                         const block = &self.block_storage[block_id][component_id];
+                         if (y + v >= self.block_height) {
+                             @memset(block, 0);
+-                        } else {
+-                            for (0..64) |sample_id| {
+-                                block[sample_id] = block[sample_id] * quantization_table.q8[sample_id];
+-                            }
++                            continue;
++                        }
++
++                        switch (quantization_table) {
++                            .q8 => |q8| {
++                                for (0..64) |sample_id| {
++                                    block[sample_id] = std.math.mul(
++                                        i32,
++                                        block[sample_id],
++                                        q8[sample_id],
++                                    ) catch return Image.ReadError.Unsupported;
++                                }
++                            },
++                            .q16 => return Image.ReadError.Unsupported,
+                         }
+                     }
+                 }
+@@ -268,7 +285,7 @@ pub fn dequantizeBlocks(self: *Frame) Image.ReadError!void {
+     }
+ }
+ 
+-pub fn idctBlocks(self: *Frame) void {
++pub fn idctBlocks(self: *Frame) Image.ReadError!void {
+     const y_step = self.vertical_sampling_factor_max;
+     const x_step = self.horizontal_sampling_factor_max;
+ 
+@@ -284,7 +301,7 @@ pub fn idctBlocks(self: *Frame) void {
+                     for (0..h_max) |h| {
+                         const block_id = (y + v) * self.block_width_actual + (x + h);
+                         const block = &self.block_storage[block_id][component_id];
+-                        idctBlock(block);
++                        try idctBlock(block);
+                     }
+                 }
+             }
+@@ -296,10 +313,28 @@ pub fn idctBlocks(self: *Frame) void {
+ // https://github.com/nothings/stb/blob/5c205738c191bcb0abc65c4febfa9bd25ff35234/stb_image.h#L2430C9-L2430C22
+ fn f2f(comptime x: f32) i32 {
+     // 4096 = 1 << 12
+-    return @intFromFloat(x * 4096 + 0.5);
++    return @trunc(x * 4096 + 0.5);
+ }
+ 
+-fn idct1D(s0: i32, s1: i32, s2: i32, s3: i32, s4: i32, s5: i32, s6: i32, s7: i32) struct { i32, i32, i32, i32, i32, i32, i32, i32 } {
++fn idct1D(
++    s0: i32,
++    s1: i32,
++    s2: i32,
++    s3: i32,
++    s4: i32,
++    s5: i32,
++    s6: i32,
++    s7: i32,
++) Image.ReadError!IDCT1DResult {
++    for ([_]i32{ s0, s1, s2, s3, s4, s5, s6, s7 }) |sample| {
++        if (sample < -IDCT_INPUT_MAX) {
++            return Image.ReadError.Unsupported;
++        }
++        if (sample > IDCT_INPUT_MAX) {
++            return Image.ReadError.Unsupported;
++        }
++    }
++
+     var p2 = s2;
+     var p3 = s6;
+ 
+@@ -339,7 +374,7 @@ fn idct1D(s0: i32, s1: i32, s2: i32, s3: i32, s4: i32, s5: i32, s6: i32, s7: i32
+     return .{ x0, x1, x2, x3, t0, t1, t2, t3 };
+ }
+ 
+-fn idctBlock(block: *Block) void {
++fn idctBlock(block: *Block) Image.ReadError!void {
+     for (0..8) |x| {
+         const s0 = block[0 * 8 + x];
+         const s1 = block[1 * 8 + x];
+@@ -359,7 +394,7 @@ fn idctBlock(block: *Block) void {
+         var t2: i32 = 0;
+         var t3: i32 = 0;
+ 
+-        x0, x1, x2, x3, t0, t1, t2, t3 = idct1D(s0, s1, s2, s3, s4, s5, s6, s7);
++        x0, x1, x2, x3, t0, t1, t2, t3 = try idct1D(s0, s1, s2, s3, s4, s5, s6, s7);
+ 
+         x0 += 512;
+         x1 += 512;
+@@ -395,7 +430,7 @@ fn idctBlock(block: *Block) void {
+         var t2: i32 = 0;
+         var t3: i32 = 0;
+ 
+-        x0, x1, x2, x3, t0, t1, t2, t3 = idct1D(s0, s1, s2, s3, s4, s5, s6, s7);
++        x0, x1, x2, x3, t0, t1, t2, t3 = try idct1D(s0, s1, s2, s3, s4, s5, s6, s7);
+ 
+         // add 0.5 scaled up by factor
+         x0 += (1 << 17) / 2;
+diff --git a/src/formats/jpeg/JFIFHeader.zig b/src/formats/jpeg/JFIFHeader.zig
+index 712dda1..fc86af6 100644
+--- a/src/formats/jpeg/JFIFHeader.zig
++++ b/src/formats/jpeg/JFIFHeader.zig
+@@ -28,7 +28,7 @@ pub fn read(read_stream: *io.ReadStream) !JFIFHeader {
+     const reader = read_stream.reader();
+     try read_stream.seekTo(2);
+     const maybe_app0_marker = try reader.takeInt(u16, .big);
+-    if (maybe_app0_marker != @intFromEnum(Markers.app0)) {
++    if (maybe_app0_marker != @backingInt(Markers.app0)) {
+         return error.App0MarkerDoesNotExist;
+     }
+ 
+@@ -44,7 +44,7 @@ pub fn read(read_stream: *io.ReadStream) !JFIFHeader {
+     try reader.discardAll(1);
+ 
+     const jfif_revision = try reader.takeInt(u16, .big);
+-    const density_unit: DensityUnit = @enumFromInt(try reader.takeByte());
++    const density_unit: DensityUnit = @fromBackingInt(@intCast(try reader.takeByte()));
+     const x_density = try reader.takeInt(u16, .big);
+     const y_density = try reader.takeInt(u16, .big);
+ 
+@@ -60,7 +60,7 @@ pub fn read(read_stream: *io.ReadStream) !JFIFHeader {
+     // TODO: Support application markers, present in versions 1.02 and above.
+     // see https://www.ecma-international.org/wp-content/uploads/ECMA_TR-98_1st_edition_june_2009.pdf
+     // chapt 10.1
+-    if (((try reader.takeInt(u16, .big)) & 0xFFF0) == @intFromEnum(Markers.app0)) {
++    if (((try reader.takeInt(u16, .big)) & 0xFFF0) == @backingInt(Markers.app0)) {
+         return error.ExtraneousApplicationMarker;
+     }
+ 
+diff --git a/src/formats/jpeg/Scan.zig b/src/formats/jpeg/Scan.zig
+index 28e0380..5e4cbf5 100644
+--- a/src/formats/jpeg/Scan.zig
++++ b/src/formats/jpeg/Scan.zig
+@@ -122,18 +122,31 @@ pub fn performScan(frame: *const Frame, restart_interval: u16, read_stream: *io.
+ 
+     var skips: u32 = 0;
+ 
+-    const noninterleaved = self.component_count == 1 and self.components[0].?.component_id == 1;
+-
+-    const y_step = if (noninterleaved) 1 else frame.vertical_sampling_factor_max;
+-    const x_step = if (noninterleaved) 1 else frame.horizontal_sampling_factor_max;
++    // A scan with one component is non-interleaved, whatever that component's id is.
++    // Each MCU is one data unit, spaced by Hmax/H and Vmax/V on the frame block grid.
++    const noninterleaved = self.component_count == 1;
++
++    var y_step: usize = frame.vertical_sampling_factor_max;
++    var x_step: usize = frame.horizontal_sampling_factor_max;
++    if (noninterleaved) {
++        const scan_component = self.components[0].?;
++        for (frame.frame_header.components) |frame_component| {
++            if (frame_component.id == scan_component.component_id) {
++                y_step = frame.vertical_sampling_factor_max / frame_component.vertical_sampling_factor;
++                x_step = frame.horizontal_sampling_factor_max / frame_component.horizontal_sampling_factor;
++                break;
++            }
++        }
++    }
+ 
++    // DRI counts MCUs in scan order. Block coordinates are not MCU indexes
++    // when both sampling factors are greater than 1.
++    var mcu_index: usize = 0;
+     var y: usize = 0;
+     while (y < self.frame.block_height) : (y += y_step) {
+         var x: usize = 0;
+         while (x < self.frame.block_width) : (x += x_step) {
+-            const mcu_id = y * self.frame.block_width_actual + x;
+-
+-            if (restart_interval != 0 and mcu_id % (restart_interval * y_step * x_step) == 0) {
++            if (restart_interval != 0 and mcu_index % restart_interval == 0) {
+                 self.reader.flushBits();
+                 self.prediction_values = @splat(0);
+                 skips = 0;
+@@ -168,6 +181,7 @@ pub fn performScan(frame: *const Frame, restart_interval: u16, read_stream: *io.
+                     }
+                 }
+             }
++            mcu_index += 1;
+         }
+     }
+ }
+diff --git a/src/formats/jpeg/writer.zig b/src/formats/jpeg/writer.zig
+index bc85677..fef8764 100644
+--- a/src/formats/jpeg/writer.zig
++++ b/src/formats/jpeg/writer.zig
+@@ -20,7 +20,7 @@ const QuantIndex = enum(u8) {
+     luminance,
+     chrominance,
+ };
+-const quant_index_size = @typeInfo(QuantIndex).@"enum".fields.len;
++const quant_index_size = @typeInfo(QuantIndex).@"enum".field_names.len;
+ 
+ const n_huff_index = 4;
+ const HuffmanIndex = enum(usize) {
+@@ -156,7 +156,7 @@ const unzig = [block_size]u8{
+ 
+ // Initialize Huffman LUT from Huffman specification
+ fn initHuffmanLUT(spec: HuffmanSpec) [256]u32 {
+-    var lut: [256]u32 = [_]u32{0} ** 256;
++    var lut: [256]u32 = @splat(0);
+ 
+     var code: u32 = 0;
+     var value_index: usize = 0;
+@@ -363,7 +363,7 @@ pub const JPEGWriter = struct {
+     fn writeMarkerHeader(self: *JPEGWriter, marker: Markers, marker_len: usize) Image.WriteError!void {
+         std.debug.assert(marker_len <= math.maxInt(u16));
+ 
+-        const value = @intFromEnum(marker);
++        const value = @backingInt(marker);
+         self.buf[0] = @as(u8, @intCast(value >> 8));
+         self.buf[1] = @as(u8, @intCast(value & 0xff));
+         self.buf[2] = @as(u8, @intCast(marker_len >> 8));
+@@ -372,7 +372,7 @@ pub const JPEGWriter = struct {
+     }
+ 
+     fn writeMarker(self: *JPEGWriter, marker: Markers) Image.WriteError!void {
+-        const value = @intFromEnum(marker);
++        const value = @backingInt(marker);
+         self.buf[0] = @as(u8, @intCast(value >> 8));
+         self.buf[1] = @as(u8, @intCast(value & 0xff));
+         try self.writer.writeAll(self.buf[0..2]);
+@@ -421,17 +421,17 @@ pub const JPEGWriter = struct {
+     pub fn writeBlock(self: *JPEGWriter, block: *[64]i32, quant_idx: QuantIndex, prev_dc: i32) Image.WriteError!i32 {
+         fdct(block);
+ 
+-        const dc_table = @intFromEnum(quant_idx) * 2;
++        const dc_table = @backingInt(quant_idx) * 2;
+         const ac_table = dc_table + 1;
+ 
+-        const dc_quant = 8 * @as(i32, self.quant[@intFromEnum(quant_idx)][0]);
++        const dc_quant = 8 * @as(i32, self.quant[@backingInt(quant_idx)][0]);
+         const dc = @divTrunc(block[0], dc_quant);
+         try self.emitHuffRLE(dc_table, 0, dc - prev_dc);
+ 
+         var run_length: i32 = 0;
+ 
+         for (1..block_size) |zig| {
+-            const quant = 8 * @as(i32, self.quant[@intFromEnum(quant_idx)][zig]);
++            const quant = 8 * @as(i32, self.quant[@backingInt(quant_idx)][zig]);
+             const ac = @divTrunc(block[unzig[zig]], quant);
+ 
+             if (ac == 0) {
+diff --git a/src/formats/pam.zig b/src/formats/pam.zig
+index c88d52d..fedd6fb 100644
+--- a/src/formats/pam.zig
++++ b/src/formats/pam.zig
+@@ -227,6 +227,8 @@ const Header = struct {
+             .rgb565,
+             .sega_grb333,
+             .sega_bgr333,
++            .sega_bgr222,
++            .sega_bgr444,
+             => return error.Unsupported, // unsupported pixel format
+ 
+             .grayscale1 => {
+@@ -382,7 +384,7 @@ pub const PAM = struct {
+ 
+         if (src_maxval == dst_maxval) return val;
+ 
+-        const W = std.meta.Int(.unsigned, @bitSizeOf(T) * 2);
++        const W = @Int(.unsigned, @bitSizeOf(T) * 2);
+         return @intCast(@min(std.math.maxInt(T), @as(W, dst_maxval) * @as(W, val) / @as(W, src_maxval)));
+     }
+ 
+diff --git a/src/formats/pcx.zig b/src/formats/pcx.zig
+index 52c2bb0..774cca3 100644
+--- a/src/formats/pcx.zig
++++ b/src/formats/pcx.zig
+@@ -364,7 +364,7 @@ pub const PCX = struct {
+             },
+         }
+ 
+-        pcx.header.stride = @as(u16, @intFromFloat((@as(f32, @floatFromInt(image.width)) / 8.0) * @as(f32, @floatFromInt(pcx.header.bpp))));
++        pcx.header.stride = @trunc((@as(f32, @floatFromInt(image.width)) / 8.0) * @as(f32, pcx.header.bpp));
+         // Add one if the result is a odd number
+         pcx.header.stride += (pcx.header.stride & 0x1);
+ 
+diff --git a/src/formats/png.zig b/src/formats/png.zig
+index f897158..ab4e63a 100644
+--- a/src/formats/png.zig
++++ b/src/formats/png.zig
+@@ -181,10 +181,10 @@ const PngWriter = struct {
+         try writer.writeInt(u32, header.width, .big);
+         try writer.writeInt(u32, header.height, .big);
+         try writer.writeInt(u8, header.bit_depth, .big);
+-        try writer.writeInt(u8, @intFromEnum(header.color_type), .big);
+-        try writer.writeInt(u8, @intFromEnum(header.compression_method), .big);
+-        try writer.writeInt(u8, @intFromEnum(header.filter_method), .big);
+-        try writer.writeInt(u8, @intFromEnum(header.interlace_method), .big);
++        try writer.writeInt(u8, @backingInt(header.color_type), .big);
++        try writer.writeInt(u8, @backingInt(header.compression_method), .big);
++        try writer.writeInt(u8, @backingInt(header.filter_method), .big);
++        try writer.writeInt(u8, @backingInt(header.interlace_method), .big);
+ 
+         try writer.flush();
+     }
+diff --git a/src/formats/png/InfoProcessor.zig b/src/formats/png/InfoProcessor.zig
+index df3816e..ff3733e 100644
+--- a/src/formats/png/InfoProcessor.zig
++++ b/src/formats/png/InfoProcessor.zig
+@@ -78,7 +78,7 @@ fn processChunk(self: *InfoProcessor, data: *ChunkProcessData) Image.ReadError!P
+                     try data.read_stream.seekBy(@as(i64, data.chunk_length) - buffer.len);
+                 }
+                 self.writer.print("tEXt Length {Bi}:\n", .{data.chunk_length}) catch return result_format;
+-                const strEnd = std.mem.indexOfScalar(u8, txt, 0).?;
++                const strEnd = std.mem.findScalar(u8, txt, 0).?;
+                 self.writer.print("               Keyword: {s}\n", .{txt[0..strEnd]}) catch return result_format;
+                 txt = txt[strEnd + 1 ..];
+                 self.writer.print("                  Text: {s}\n", .{txt[0..]}) catch return result_format;
+@@ -88,7 +88,7 @@ fn processChunk(self: *InfoProcessor, data: *ChunkProcessData) Image.ReadError!P
+                 var txt = buffer[0..to_read];
+                 try reader.readSliceAll(txt);
+                 self.writer.print("zTXt Length {Bi}:\n", .{data.chunk_length}) catch return result_format;
+-                const strEnd = std.mem.indexOfScalar(u8, txt, 0).?;
++                const strEnd = std.mem.findScalar(u8, txt, 0).?;
+                 self.writer.print("               Keyword: {s}\n", .{txt[0..strEnd]}) catch return result_format;
+                 if (txt[strEnd + 1] == 0) {
+                     self.writer.print("           Compression: Zlib Deflate\n", .{}) catch return result_format;
+@@ -116,7 +116,7 @@ fn processChunk(self: *InfoProcessor, data: *ChunkProcessData) Image.ReadError!P
+                     try data.read_stream.seekBy(@as(i64, data.chunk_length) - buffer.len);
+                 }
+                 self.writer.print("iTXt Length {Bi}:\n", .{data.chunk_length}) catch return result_format;
+-                var strEnd = std.mem.indexOfScalar(u8, txt, 0).?;
++                var strEnd = std.mem.findScalar(u8, txt, 0).?;
+                 self.writer.print("               Keyword: {s}\n", .{txt[0..strEnd]}) catch return result_format;
+                 txt = txt[strEnd + 1 ..];
+                 if (txt[0] == 1) {
+@@ -125,10 +125,10 @@ fn processChunk(self: *InfoProcessor, data: *ChunkProcessData) Image.ReadError!P
+                     self.writer.print("            Compressed: No\n", .{}) catch return result_format;
+                 }
+                 txt = txt[2..];
+-                strEnd = std.mem.indexOfScalar(u8, txt, 0).?;
++                strEnd = std.mem.findScalar(u8, txt, 0).?;
+                 self.writer.print("          Language Tag: {s}\n", .{txt[0..strEnd]}) catch return result_format;
+                 txt = txt[strEnd + 1 ..];
+-                strEnd = std.mem.indexOfScalar(u8, txt, 0).?;
++                strEnd = std.mem.findScalar(u8, txt, 0).?;
+                 self.writer.print("    Translated Keyword: {s}\n", .{txt[0..strEnd]}) catch return result_format;
+                 txt = txt[strEnd + 1 ..];
+                 self.writer.print("                  Text: {s}\n", .{txt[0..]}) catch return result_format;
+@@ -231,7 +231,7 @@ fn processChunk(self: *InfoProcessor, data: *ChunkProcessData) Image.ReadError!P
+ 
+                     var iccp = buffer[0..data.chunk_length];
+                     try reader.readSliceAll(iccp);
+-                    if (std.mem.indexOfScalar(u8, iccp, 0)) |str_end| {
++                    if (std.mem.findScalar(u8, iccp, 0)) |str_end| {
+                         self.writer.print("Profile Name: {s}\n", .{iccp[0..str_end]}) catch return result_format;
+                     } else {
+                         self.writer.print("Invalid Data\n", .{}) catch return result_format;
+diff --git a/src/formats/png/filtering.zig b/src/formats/png/filtering.zig
+index 3131f02..ea82e03 100644
+--- a/src/formats/png/filtering.zig
++++ b/src/formats/png/filtering.zig
+@@ -53,7 +53,7 @@ pub fn filter(allocator: std.mem.Allocator, writer: *std.Io.Writer, pixels: colo
+             .specified => |f| f,
+         };
+ 
+-        writer.writeByte(@intFromEnum(filter_type)) catch return Image.WriteError.InvalidData;
++        writer.writeByte(@backingInt(filter_type)) catch return Image.WriteError.InvalidData;
+ 
+         for (0..current_scanline_row.len) |byte_index| {
+             const i = byte_index;
+diff --git a/src/formats/png/reader.zig b/src/formats/png/reader.zig
+index 74a5bb4..9e0a129 100644
+--- a/src/formats/png/reader.zig
++++ b/src/formats/png/reader.zig
+@@ -79,7 +79,7 @@ const IDatChunksReader = struct {
+             return std.Io.Reader.StreamError.EndOfStream;
+         }
+ 
+-        const remaining: usize = @intFromEnum(limit);
++        const remaining: usize = @backingInt(limit);
+ 
+         var to_read: usize = remaining;
+         if (to_read > self.remaining_chunk_length) {
+@@ -508,10 +508,10 @@ fn callPaletteProcessors(options: *const ReaderOptions, palette: []color.Rgba32)
+ 
+ fn defilter(current_row: []u8, prev_row: []u8, filter_stride: u8) Image.ReadError!void {
+     const filter_byte = current_row[filter_stride - 1];
+-    if (filter_byte > @intFromEnum(png.FilterType.paeth)) {
++    if (filter_byte > @backingInt(png.FilterType.paeth)) {
+         return Image.ReadError.InvalidData;
+     }
+-    const filter: png.FilterType = @enumFromInt(filter_byte);
++    const filter: png.FilterType = @fromBackingInt(@intCast(filter_byte));
+     current_row[filter_stride - 1] = 0;
+ 
+     var x: u32 = filter_stride;
+@@ -1033,7 +1033,7 @@ test "testDefilter" {
+ 
+ fn testFilter(filter_type: png.FilterType, current_row: []u8, prev_row: []u8, filter_stride: u8, expected: []const u8) !void {
+     const expectEqualSlices = std.testing.expectEqualSlices;
+-    current_row[filter_stride - 1] = @intFromEnum(filter_type);
++    current_row[filter_stride - 1] = @backingInt(filter_type);
+     try defilter(current_row, prev_row, filter_stride);
+     try expectEqualSlices(u8, expected, current_row);
+ }
+diff --git a/src/formats/qoi.zig b/src/formats/qoi.zig
+index d5d1ce8..5d6db75 100644
+--- a/src/formats/qoi.zig
++++ b/src/formats/qoi.zig
+@@ -85,8 +85,8 @@ pub const Header = extern struct {
+         @memcpy(result[0..4], &correct_magic);
+         std.mem.writeInt(u32, result[4..8], header.width, .big);
+         std.mem.writeInt(u32, result[8..12], header.height, .big);
+-        result[12] = @intFromEnum(header.format);
+-        result[13] = @intFromEnum(header.colorspace);
++        result[12] = @backingInt(header.format);
++        result[13] = @backingInt(header.colorspace);
+         return result;
+     }
+ 
+diff --git a/src/formats/sgi.zig b/src/formats/sgi.zig
+index 937a544..4637274 100644
+--- a/src/formats/sgi.zig
++++ b/src/formats/sgi.zig
+@@ -275,7 +275,7 @@ pub const SGI = struct {
+                 for (0..image_height) |y| {
+                     for (0..image_width) |x| {
+                         const offset = (image_height - y - 1) * image_width + x;
+-                        storage[y * image_width + x] = color.Rgba64{ .r = std.mem.bigToNative(u16, u16_buffer[offset]), .g = std.mem.bigToNative(u16, u16_buffer[offset + channel_size]), .b = std.mem.bigToNative(u16, u16_buffer[offset + channel_size * 2]), .a = std.mem.bigToNative(u16, buffer[offset + channel_size * 3]) };
++                        storage[y * image_width + x] = color.Rgba64{ .r = std.mem.bigToNative(u16, u16_buffer[offset]), .g = std.mem.bigToNative(u16, u16_buffer[offset + channel_size]), .b = std.mem.bigToNative(u16, u16_buffer[offset + channel_size * 2]), .a = std.mem.bigToNative(u16, u16_buffer[offset + channel_size * 3]) };
+                     }
+                 }
+             },
+diff --git a/src/formats/tga.zig b/src/formats/tga.zig
+index d5da94b..d4c7202 100644
+--- a/src/formats/tga.zig
++++ b/src/formats/tga.zig
+@@ -199,7 +199,7 @@ const TargaRLEDecoder = struct {
+     fn stream(reader: *std.Io.Reader, writer: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+         const self: *TargaRLEDecoder = @alignCast(@fieldParentPtr("reader", reader));
+ 
+-        var remaining: usize = @intFromEnum(limit);
++        var remaining: usize = @backingInt(limit);
+ 
+         state_machine: switch (self.state) {
+             .read_header => {
+@@ -230,7 +230,7 @@ const TargaRLEDecoder = struct {
+                         self.state = .read_header;
+                         continue :state_machine .read_header;
+                     } else {
+-                        return @intFromEnum(limit) - remaining;
++                        return @backingInt(limit) - remaining;
+                     }
+                 } else {
+                     self.state = .read_header;
+@@ -281,7 +281,7 @@ const TargaRLEDecoder = struct {
+                         continue :state_machine .repeated;
+                     }
+                 } else {
+-                    return @intFromEnum(limit) - remaining;
++                    return @backingInt(limit) - remaining;
+                 }
+             },
+         }
+@@ -374,7 +374,7 @@ fn RunLengthSIMDEncoder(
+         const VectorType = @Vector(VectorLength, IntType);
+         const BytesPerPixels = (@typeInfo(IntType).int.bits + 7) / 8;
+         const IndexStep = VectorLength * BytesPerPixels;
+-        const MaskType = std.meta.Int(.unsigned, VectorLength);
++        const MaskType = @Int(.unsigned, VectorLength);
+ 
+         comptime {
+             if (!std.math.isPowerOfTwo(@typeInfo(IntType).int.bits)) {
+@@ -466,7 +466,8 @@ fn RLEStreamEncoder(comptime ColorType: type) type {
+                 if (std.mem.eql(u8, std.mem.asBytes(&rle_value), std.mem.asBytes(&value))) {
+                     self.length += 1;
+                 } else {
+-                    try RunLengthEncoderCommon.flush(IntType, writer, @as(IntType, @bitCast(rle_value)), self.length);
++                    const int_value = std.mem.readVarInt(IntType, std.mem.asBytes(&rle_value), .little);
++                    try RunLengthEncoderCommon.flush(IntType, writer, int_value, self.length);
+ 
+                     self.length = 1;
+                     self.rle_value = value;
+@@ -480,7 +481,8 @@ fn RLEStreamEncoder(comptime ColorType: type) type {
+             }
+ 
+             if (self.rle_value) |rle_value| {
+-                try RunLengthEncoderCommon.flush(IntType, writer, @as(IntType, @bitCast(rle_value)), self.length);
++                const int_value = std.mem.readVarInt(IntType, std.mem.asBytes(&rle_value), .little);
++                try RunLengthEncoderCommon.flush(IntType, writer, int_value, self.length);
+             }
+         }
+     };
+@@ -767,7 +769,7 @@ pub const TGA = struct {
+                 return Image.WriteError.Unsupported;
+             }
+ 
+-            std.mem.copyForwards(u8, extension.author_name[0..], tga_encoder_options.author_name[0..]);
++            @memcpy(extension.author_name[0..tga_encoder_options.author_name.len], tga_encoder_options.author_name);
+ 
+             var remaining_comment_length = @min(tga_encoder_options.author_comment.len, 4 * 80);
+             var line: usize = 0;
+@@ -791,14 +793,14 @@ pub const TGA = struct {
+                 .year = tga_encoder_options.timestamp.year,
+             };
+ 
+-            std.mem.copyForwards(u8, extension.job_id[0..], tga_encoder_options.job_id[0..]);
++            @memcpy(extension.job_id[0..tga_encoder_options.job_id.len], tga_encoder_options.job_id);
+             extension.job_time = .{
+                 .hours = tga_encoder_options.job_time.hours,
+                 .minutes = tga_encoder_options.job_time.minutes,
+                 .seconds = tga_encoder_options.job_time.seconds,
+             };
+ 
+-            std.mem.copyForwards(u8, extension.software_id[0..], tga_encoder_options.software_id[0..]);
++            @memcpy(extension.software_id[0..tga_encoder_options.software_id.len], tga_encoder_options.software_id);
+             extension.software_version = .{
+                 .letter = tga_encoder_options.software_version.letter,
+                 .number = tga_encoder_options.software_version.number,
+@@ -1225,7 +1227,7 @@ pub const TGA = struct {
+ 
+         var footer = TGAFooter{};
+         footer.extension_offset = extension_offset;
+-        std.mem.copyForwards(u8, footer.signature[0..], TGASignature[0..]);
++        footer.signature = TGASignature.*;
+         try writer.writeStruct(footer, .little);
+ 
+         try write_stream.flush();
+@@ -1242,7 +1244,7 @@ pub const TGA = struct {
+         if (self.header.image_type.run_length) {
+             // The TGA spec recommend that the RLE compression should be done on scanline per scanline basis
+             inline for (1..(4 + 1)) |bpp| {
+-                const IntType = std.meta.Int(.unsigned, bpp * 8);
++                const IntType = @Int(.unsigned, bpp * 8);
+ 
+                 if (bytes_per_pixel == bpp) {
+                     if (comptime std.math.isPowerOfTwo(bpp)) {
+diff --git a/src/formats/tiff.zig b/src/formats/tiff.zig
+index fb78b21..13e4a93 100644
+--- a/src/formats/tiff.zig
++++ b/src/formats/tiff.zig
+@@ -60,7 +60,7 @@ pub const TIFF = struct {
+                     bitmap.image_height = tag.toLongOrShort(endianess);
+                 },
+                 .compression => {
+-                    bitmap.compression = @enumFromInt(tag.toShort(endianess));
++                    bitmap.compression = @fromBackingInt(@intCast(tag.toShort(endianess)));
+                 },
+                 .color_map => {
+                     // get color_map data: TIFF stores components as 16-bit values
+@@ -95,7 +95,7 @@ pub const TIFF = struct {
+                     bitmap.samples_per_pixel = tag.toShort(endianess);
+                 },
+                 .resolution_unit => {
+-                    bitmap.resolution_unit = @enumFromInt(tag.toShort(endianess));
++                    bitmap.resolution_unit = @fromBackingInt(@intCast(tag.toShort(endianess)));
+                 },
+                 .new_subfile_type => {
+                     bitmap.new_subfile_type = tag.toLong();
+diff --git a/src/formats/tiff/types.zig b/src/formats/tiff/types.zig
+index 067480a..e81defb 100644
+--- a/src/formats/tiff/types.zig
++++ b/src/formats/tiff/types.zig
+@@ -235,7 +235,7 @@ pub const TagField = extern struct {
+     // this function either returns an u16 casted to u32, or an u32
+     // based on the tag data_type
+     pub inline fn toLongOrShort(self: *const TagField, endianess: std.builtin.Endian) u32 {
+-        return if (self.data_type == @intFromEnum(TagType.short)) self.toShort(endianess) else self.data_offset;
++        return if (self.data_type == @backingInt(TagType.short)) self.toShort(endianess) else self.data_offset;
+     }
+ 
+     pub inline fn toShort(self: *const TagField, endianess: std.builtin.Endian) u16 {
+@@ -253,7 +253,7 @@ pub const TagField = extern struct {
+     }
+ 
+     pub fn readTagData(self: *const TagField, allocator: std.mem.Allocator, read_stream: *io.ReadStream, endianess: std.builtin.Endian) ![]u32 {
+-        const byte_size = if (self.data_type == @intFromEnum(TagType.short)) self.data_count * 2 else self.data_count * 4;
++        const byte_size = if (self.data_type == @backingInt(TagType.short)) self.data_count * 2 else self.data_count * 4;
+         const long_data: []u32 = try allocator.alloc(u32, self.data_count);
+ 
+         // the offset is enough to hold the data so
+@@ -272,7 +272,7 @@ pub const TagField = extern struct {
+ 
+         _ = try reader.readSliceShort(data[0..]);
+ 
+-        if (self.data_type == @intFromEnum(TagType.long)) {
++        if (self.data_type == @backingInt(TagType.long)) {
+             if (endianess == native_endian) {
+                 @memcpy(std.mem.sliceAsBytes(long_data)[0..], std.mem.sliceAsBytes(data)[0..]);
+             } else {
+diff --git a/src/io.zig b/src/io.zig
+index 203cf6c..0e6d486 100644
+--- a/src/io.zig
++++ b/src/io.zig
+@@ -193,7 +193,7 @@ pub fn BitReader(comptime endian: std.builtin.Endian) type {
+         }
+ 
+         fn initBits(comptime T: type, out: anytype, num: u16) Bits(T) {
+-            const UT = std.meta.Int(.unsigned, @bitSizeOf(T));
++            const UT = @Int(.unsigned, @bitSizeOf(T));
+             return .{
+                 @bitCast(@as(UT, @intCast(out))),
+                 num,
+@@ -222,7 +222,7 @@ pub fn BitReader(comptime endian: std.builtin.Endian) type {
+         ///  containing them in the least significant end, and the number of bits successfully
+         ///  read. Reaching the end of the stream is not an error.
+         pub fn readBitsTuple(self: *@This(), comptime T: type, num: u16) !Bits(T) {
+-            const UT = std.meta.Int(.unsigned, @bitSizeOf(T));
++            const UT = @Int(.unsigned, @bitSizeOf(T));
+             const U = if (@bitSizeOf(T) < 8) u8 else UT; //it is a pain to work with <u8
+ 
+             //dump any bits in our buffer first
+@@ -412,7 +412,7 @@ pub fn BitWriter(comptime endian: std.builtin.Endian) type {
+         ///  are enough to fill a byte.
+         pub fn writeBits(self: *@This(), value: anytype, num: u16) !void {
+             const T = @TypeOf(value);
+-            const UT = std.meta.Int(.unsigned, @bitSizeOf(T));
++            const UT = @Int(.unsigned, @bitSizeOf(T));
+             const U = if (@bitSizeOf(T) < 8) u8 else UT; //<u8 is a pain to work with
+ 
+             var in: U = @as(UT, @bitCast(value));
+@@ -495,8 +495,8 @@ pub fn BitWriter(comptime endian: std.builtin.Endian) type {
+ }
+ 
+ test "BitWriter: api coverage" {
+-    var mem_be = [_]u8{0} ** 2;
+-    var mem_le = [_]u8{0} ** 2;
++    var mem_be: [2]u8 = @splat(0);
++    var mem_le: [2]u8 = @splat(0);
+ 
+     var mem_out_be = std.Io.Writer.fixed(mem_be[0..]);
+     var bit_stream_be: BitWriter(.big) = .{
+diff --git a/src/pixel_format.zig b/src/pixel_format.zig
+index 78783dd..f692464 100644
+--- a/src/pixel_format.zig
++++ b/src/pixel_format.zig
+@@ -5,6 +5,8 @@ pub const PixelFormatVariant = enum(u4) {
+     rgb565 = 3,
+     sega_grb333 = 4,
+     sega_bgr333 = 5,
++    sega_bgr222 = 6,
++    sega_bgr444 = 7,
+     _,
+ };
+ 
+@@ -41,6 +43,8 @@ pub const PixelFormat = enum(u32) {
+     rgb332 = toPixelFormatValue(.{ .channel_count = 3, .bits_per_channel = 3 }),
+     sega_grb333 = toPixelFormatValue(.{ .variant = .sega_grb333, .channel_count = 3, .bits_per_channel = 3 }),
+     sega_bgr333 = toPixelFormatValue(.{ .variant = .sega_bgr333, .channel_count = 3, .bits_per_channel = 3 }),
++    sega_bgr222 = toPixelFormatValue(.{ .variant = .sega_bgr222, .channel_count = 3, .bits_per_channel = 2 }),
++    sega_bgr444 = toPixelFormatValue(.{ .variant = .sega_bgr444, .channel_count = 3, .bits_per_channel = 4 }),
+     rgb555 = toPixelFormatValue(.{ .channel_count = 3, .bits_per_channel = 5 }),
+     rgb565 = toPixelFormatValue(.{ .variant = .rgb565, .channel_count = 3, .bits_per_channel = 5 }),
+     rgb24 = toPixelFormatValue(.{ .channel_count = 3, .bits_per_channel = 8 }),
+@@ -53,7 +57,7 @@ pub const PixelFormat = enum(u32) {
+     float32 = toPixelFormatValue(.{ .variant = .float, .channel_count = 4, .bits_per_channel = 32 }),
+ 
+     pub inline fn info(self: PixelFormat) PixelFormatInfo {
+-        return @as(PixelFormatInfo, @bitCast(@intFromEnum(self)));
++        return @as(PixelFormatInfo, @bitCast(@backingInt(self)));
+     }
+ 
+     pub fn isGrayscale(self: PixelFormat) bool {
+@@ -112,14 +116,14 @@ pub const PixelFormat = enum(u32) {
+ comptime {
+     const std = @import("std");
+ 
+-    std.debug.assert(@intFromEnum(PixelFormat.grayscale1) == 0x101);
+-    std.debug.assert(@intFromEnum(PixelFormat.grayscale16) == 0x110);
+-    std.debug.assert(@intFromEnum(PixelFormat.grayscale8Alpha) == 0x208);
+-    std.debug.assert(@intFromEnum(PixelFormat.rgb332) == 0x303);
+-    std.debug.assert(@intFromEnum(PixelFormat.rgb555) == 0x305);
+-    std.debug.assert(@intFromEnum(PixelFormat.rgb565) == 0x3305);
+-    std.debug.assert(@intFromEnum(PixelFormat.rgba32) == 0x408);
+-    std.debug.assert(@intFromEnum(PixelFormat.bgr24) == 0x1308);
+-    std.debug.assert(@intFromEnum(PixelFormat.bgra32) == 0x1408);
+-    std.debug.assert(@intFromEnum(PixelFormat.float32) == 0x2420);
++    std.debug.assert(@backingInt(PixelFormat.grayscale1) == 0x101);
++    std.debug.assert(@backingInt(PixelFormat.grayscale16) == 0x110);
++    std.debug.assert(@backingInt(PixelFormat.grayscale8Alpha) == 0x208);
++    std.debug.assert(@backingInt(PixelFormat.rgb332) == 0x303);
++    std.debug.assert(@backingInt(PixelFormat.rgb555) == 0x305);
++    std.debug.assert(@backingInt(PixelFormat.rgb565) == 0x3305);
++    std.debug.assert(@backingInt(PixelFormat.rgba32) == 0x408);
++    std.debug.assert(@backingInt(PixelFormat.bgr24) == 0x1308);
++    std.debug.assert(@backingInt(PixelFormat.bgra32) == 0x1408);
++    std.debug.assert(@backingInt(PixelFormat.float32) == 0x2420);
+ }
+diff --git a/src/simd.zig b/src/simd.zig
+index 852bc36..6117421 100644
+--- a/src/simd.zig
++++ b/src/simd.zig
+@@ -47,7 +47,7 @@ pub fn floatToInt(comptime DestinationType: type, source: anytype, comptime leng
+ 
+     comptime var index: u32 = 0;
+     inline while (index < length) : (index += 1) {
+-        result[index] = @intFromFloat(source[index]);
++        result[index] = @trunc(source[index]);
+     }
+ 
+     return result;
+diff --git a/zigimg.zig b/zigimg.zig
+index fffe963..d0ae6d4 100644
+--- a/zigimg.zig
++++ b/zigimg.zig
+@@ -28,6 +28,7 @@ test {
+     _ = @import("tests/formats/gif_test.zig");
+     _ = @import("tests/formats/iff_test.zig");
+     _ = @import("tests/formats/jpeg_test.zig");
++    _ = @import("tests/formats/jpeg_overflow_test.zig");
+     _ = @import("tests/formats/pam_test.zig");
+     _ = @import("tests/formats/netpbm_test.zig");
+     _ = @import("tests/formats/pcx_test.zig");

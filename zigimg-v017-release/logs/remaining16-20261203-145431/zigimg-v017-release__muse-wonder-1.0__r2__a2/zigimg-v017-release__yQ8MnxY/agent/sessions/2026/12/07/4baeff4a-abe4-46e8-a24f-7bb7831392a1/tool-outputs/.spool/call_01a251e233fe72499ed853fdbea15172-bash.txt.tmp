@@ -1,0 +1,52 @@
+                defer ally.free(bar);
+            }
+        }.f,
+        .{
+            .{
+                .foo_len = 3,
+                .bar_len = 5,
+            },
+        },
+    );
+}
+
+/// Given a type, references all the declarations inside, so that the semantic analyzer sees them.
+pub fn refAllDecls(comptime T: type) void {
+    if (!builtin.is_test) return;
+    inline for (comptime std.meta.declarations(T)) |decl_name| {
+        _ = &@field(T, decl_name);
+    }
+}
+
+pub const Smith = @import("testing/Smith.zig");
+
+pub const FuzzInputOptions = struct {
+    corpus: []const []const u8 = &.{},
+};
+
+/// Inline to avoid coverage instrumentation.
+pub inline fn fuzz(
+    context: anytype,
+    comptime testOne: fn (context: @TypeOf(context), smith: *Smith) anyerror!void,
+    options: FuzzInputOptions,
+) anyerror!void {
+    return @import("root").fuzz(context, testOne, options);
+}
+
+/// A `Io.Reader` that writes a predetermined list of buffers during `stream`.
+pub const Reader = struct {
+    calls: []const Call,
+    interface: Io.Reader,
+    next_call_index: usize,
+    next_offset: usize,
+    /// Further reduces how many bytes are written in each `stream` call.
+    artificial_limit: Io.Limit = .unlimited,
+
+    pub const Call = struct {
+        buffer: []const u8,
+    };
+
+    pub fn init(buffer: []u8, calls: []const Call) Reader {
+        return .{
+            .next_call_index = 0,
+restored

@@ -1,0 +1,53 @@
+725:        pub fn deinit(self: Self, allocator: Allocator) void {
+732:        pub fn resizePalette(self: *Self, new_palette_size: usize) void {
+1080:    pub fn deinit(self: PixelStorage, allocator: Allocator) void {
+1111:    pub fn len(self: PixelStorage) usize {
+1153:    pub fn getPalette(self: PixelStorage) ?[]Rgba32 {
+1186:    pub fn resizePalette(self: *PixelStorage, new_palette_size: usize) void {
+1198:    pub fn asBytes(self: PixelStorage) []u8 {
+        pub const PaletteSize = 1 << @bitSizeOf(T);
+
+        const Self = @This();
+
+        pub fn init(allocator: Allocator, pixel_count: usize) !Self {
+            return initPaletteSize(allocator, pixel_count, PaletteSize);
+        }
+
+        pub fn initPaletteSize(allocator: Allocator, pixel_count: usize, palette_size: usize) !Self {
+            std.debug.assert(palette_size <= PaletteSize);
+
+            // Allocate the full capacity of the palette but reduce its length to the requested size
+            var result = Self{
+                .indices = try allocator.alloc(T, pixel_count),
+                .palette = try allocator.alloc(Rgba32, PaletteSize),
+            };
+
+            result.palette.len = palette_size;
+
+            // Palette is filled with a opaque black by default. Having palette not use
+            // alpha is a good heuristic for indexed PNG to not add the transparency chunk.
+            @memset(result.palette, Rgba32.from.rgba(0, 0, 0, 255));
+            return result;
+        }
+
+        pub fn deinit(self: Self, allocator: Allocator) void {
+            var full_palette = self.palette;
+            full_palette.len = PaletteSize;
+            allocator.free(full_palette);
+            allocator.free(self.indices);
+        }
+
+        pub fn resizePalette(self: *Self, new_palette_size: usize) void {
+            std.debug.assert(new_palette_size <= PaletteSize);
+            self.palette.len = new_palette_size;
+        }
+    };
+}
+
+pub const IndexedStorage1 = IndexedStorage(u1);
+pub const IndexedStorage2 = IndexedStorage(u2);
+pub const IndexedStorage4 = IndexedStorage(u4);
+pub const IndexedStorage8 = IndexedStorage(u8);
+pub const IndexedStorage16 = IndexedStorage(u16);
+
+/// Methods for converting a grayscale (single value, optionally with

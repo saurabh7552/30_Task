@@ -1,0 +1,56 @@
+    var mcu_count: usize = 0;
+    var y: usize = 0;
+    while (y < self.frame.block_height) : (y += y_step) {
+        var x: usize = 0;
+        while (x < self.frame.block_width) : (x += x_step) {
+            defer mcu_count += 1;
+
+            if (restart_interval != 0 and mcu_count % restart_interval == 0) {
+                self.reader.flushBits();
+                self.prediction_values = @splat(0);
+                skips = 0;
+            }
+            for (0..self.component_count) |index| {
+                const component: ScanComponentSpec = self.components[index].?;
+
+                var component_index: usize = undefined;
+                var v_max: usize = undefined;
+                var h_max: usize = undefined;
+
+                for (self.frame.frame_header.components, 0..) |frame_component, i| {
+                    if (frame_component.id == component.component_id) {
+                        component_index = i;
+                        v_max = if (noninterleaved) 1 else frame_component.vertical_sampling_factor;
+                        h_max = if (noninterleaved) 1 else frame_component.horizontal_sampling_factor;
+                        break;
+                    }
+                }
+
+                for (0..v_max) |v| {
+                    for (0..h_max) |h| {
+                        const block_id = (y + v) * self.frame.block_width_actual + (x + h);
+                        const block = &self.frame.block_storage[block_id][component_index];
+
+                        self.reader.fillBits(24) catch {};
+                        if (self.frame.frame_type == Markers.sof0) {
+                            try self.decodeBlockBaseline(&component, block, component_index);
+                        } else if (self.frame.frame_type == Markers.sof2) {
+                            try self.decodeBlockProgressive(&component, block, component_index, &skips);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn decodeBlockProgressive(self: *Scan, component: *const ScanComponentSpec, block: *Block, component_index: usize, skips: *u32) Image.ReadError!void {
+    if (self.start_of_spectral_selection == 0) {
+        self.reader.setHuffmanTable(&self.frame.dc_huffman_tables[component.dc_table_selector].?);
+        if (self.approximation_high == 0) {
+            const maybe_magnitude = try self.reader.readCode();
+            if (maybe_magnitude > 11) return Image.ReadError.InvalidData;
+            const diff = try self.reader.readMagnitudeCoded(@intCast(maybe_magnitude));
+            const dc_coefficient = std.math.add(i32, diff, self.prediction_values[component_index]) catch return Image.Error.Unsupported;
+            if (dc_coefficient > 4096 or dc_coefficient < -4096) return Image.Error.Unsupported;
+            self.prediction_values[component_index] = dc_coefficient;

@@ -1,0 +1,46 @@
+tests/image_test.zig:651:    const image = try Image.fromRawPixelsOwned(8, 1, pixel_data, .rgb24);
+tests/image_test.zig:680:    var image = try Image.fromRawPixels(helpers.zigimg_test_allocator, 8, 1, pixel_data, .rgb24);
+tests/image_test.zig:776:    var img = try Image.fromRawPixels(helpers.zigimg_test_allocator, 2, 1, &raw, .grayscale16);
+tests/image_test.zig:779:    var owned = try Image.fromRawPixelsOwned(2, 1, &raw, .grayscale16);
+src/Image/Managed.zig:71:pub fn fromRawPixels(allocator: std.mem.Allocator, width: usize, height: usize, pixels: []const u8, pixel_format: PixelFormat) !Managed {
+    try helpers.expectEq(image.pixels.rgb24[3], Colors(color.Rgb24).Cyan);
+    try helpers.expectEq(image.pixels.rgb24[4], Colors(color.Rgb24).Magenta);
+    try helpers.expectEq(image.pixels.rgb24[5], Colors(color.Rgb24).Yellow);
+    try helpers.expectEq(image.pixels.rgb24[6], Colors(color.Rgb24).Black);
+    try helpers.expectEq(image.pixels.rgb24[7], Colors(color.Rgb24).White);
+}
+
+test "Should import raw pixels and create a copy of pixel data" {
+    const color_data: []const color.Rgb24 = &.{
+        Colors(color.Rgb24).Red,
+        Colors(color.Rgb24).Green,
+        Colors(color.Rgb24).Blue,
+        Colors(color.Rgb24).Cyan,
+        Colors(color.Rgb24).Magenta,
+        Colors(color.Rgb24).Yellow,
+        Colors(color.Rgb24).Black,
+        Colors(color.Rgb24).White,
+    };
+
+    const pixel_data = std.mem.sliceAsBytes(color_data);
+    var image = try Image.fromRawPixels(helpers.zigimg_test_allocator, 8, 1, pixel_data, .rgb24);
+    defer image.deinit(helpers.zigimg_test_allocator);
+
+    try helpers.expectEq(std.meta.activeTag(image.pixels), .rgb24);
+    try helpers.expectEq(image.width, 8);
+    try helpers.expectEq(image.height, 1);
+
+    try helpers.expectEq(image.pixels.rgb24[0], Colors(color.Rgb24).Red);
+    try helpers.expectEq(image.pixels.rgb24[1], Colors(color.Rgb24).Green);
+    try helpers.expectEq(image.pixels.rgb24[2], Colors(color.Rgb24).Blue);
+    try helpers.expectEq(image.pixels.rgb24[3], Colors(color.Rgb24).Cyan);
+    try helpers.expectEq(image.pixels.rgb24[4], Colors(color.Rgb24).Magenta);
+    try helpers.expectEq(image.pixels.rgb24[5], Colors(color.Rgb24).Yellow);
+    try helpers.expectEq(image.pixels.rgb24[6], Colors(color.Rgb24).Black);
+    try helpers.expectEq(image.pixels.rgb24[7], Colors(color.Rgb24).White);
+}
+
+test "Image to Managed" {
+    var test_image = try Image.create(helpers.zigimg_test_allocator, 24, 32, PixelFormat.rgb24);
+    defer test_image.deinit(helpers.zigimg_test_allocator);
+

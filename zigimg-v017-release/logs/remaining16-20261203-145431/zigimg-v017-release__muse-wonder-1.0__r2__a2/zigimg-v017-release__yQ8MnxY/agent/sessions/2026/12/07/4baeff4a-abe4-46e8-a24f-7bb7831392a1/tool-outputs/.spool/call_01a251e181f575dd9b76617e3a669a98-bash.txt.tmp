@@ -1,0 +1,77 @@
+    try helpers.expectEq(result.r, 50);
+    try helpers.expectEq(result.g, 100);
+    try helpers.expectEq(result.b, 150);
+    try helpers.expectEq(result.a, 200);
+}
+
+test "Convert Grayscale1 to Colorf32" {
+    const white = color.Grayscale1{ .value = 1 };
+    const whiteColor = white.to.color(color.Colorf32).to.color(color.Rgba32);
+
+    try helpers.expectEq(whiteColor.r, 255);
+    try helpers.expectEq(whiteColor.g, 255);
+    try helpers.expectEq(whiteColor.b, 255);
+    try helpers.expectEq(whiteColor.a, 255);
+
+    const black = color.Grayscale1{ .value = 0 };
+    const blackColor = black.to.color(color.Colorf32).to.color(color.Rgba32);
+
+    try helpers.expectEq(blackColor.r, 0);
+    try helpers.expectEq(blackColor.g, 0);
+    try helpers.expectEq(blackColor.b, 0);
+    try helpers.expectEq(blackColor.a, 255);
+}
+
+test "Convert Grayscale8 to Colorf32" {
+    const original = color.Grayscale8{ .value = 128 };
+    const result = original.to.color(color.Colorf32).to.color(color.Rgba32);
+
+    try helpers.expectEq(result.r, 128);
+    try helpers.expectEq(result.g, 128);
+    try helpers.expectEq(result.b, 128);
+    try helpers.expectEq(result.a, 255);
+}
+
+test "Convert Grayscale16 to Colorf32" {
+    const original = color.Grayscale16{ .value = 21845 };
+    const result = original.to.color(color.Colorf32).to.color(color.Rgba32);
+
+    try helpers.expectEq(result.r, 85);
+    try helpers.expectEq(result.g, 85);
+    try helpers.expectEq(result.b, 85);
+    try helpers.expectEq(result.a, 255);
+}
+
+test "Rgb from and to U32" {
+    const expected = color.Rgba32.from.rgba(0x87, 0x63, 0x47, 0xff);
+1077:test "PixelFormatConverter: convert from grayscale16Alpha to float32" {
+1078-    const grayscale16_alpha_pixels = try color.PixelStorage.init(helpers.zigimg_test_allocator, .grayscale16Alpha, 4);
+1079-    defer grayscale16_alpha_pixels.deinit(helpers.zigimg_test_allocator);
+1080-
+1081-    grayscale16_alpha_pixels.grayscale16Alpha[0].value = 0;
+1082-    grayscale16_alpha_pixels.grayscale16Alpha[0].alpha = 0;
+1083-
+1084-    grayscale16_alpha_pixels.grayscale16Alpha[1].value = 10000;
+1085-    grayscale16_alpha_pixels.grayscale16Alpha[1].alpha = 65535;
+1086-
+1087-    grayscale16_alpha_pixels.grayscale16Alpha[2].value = 20000;
+1088-    grayscale16_alpha_pixels.grayscale16Alpha[2].alpha = 13107;
+1089-
+1090-    grayscale16_alpha_pixels.grayscale16Alpha[3].value = 65535;
+1091-    grayscale16_alpha_pixels.grayscale16Alpha[3].alpha = 10000;
+1092-
+1093-    const float32_pixels = try PixelFormatConverter.convert(helpers.zigimg_test_allocator, &grayscale16_alpha_pixels, .float32);
+1094-    defer float32_pixels.deinit(helpers.zigimg_test_allocator);
+1095-
+1096-    const float_tolerance = 0.0001;
+1097-
+1098-    try helpers.expectApproxEqAbs(float32_pixels.float32[0].r, 0, float_tolerance);
+1099-    try helpers.expectApproxEqAbs(float32_pixels.float32[0].g, 0, float_tolerance);
+1100-    try helpers.expectApproxEqAbs(float32_pixels.float32[0].b, 0, float_tolerance);
+1101-    try helpers.expectApproxEqAbs(float32_pixels.float32[0].a, 0, float_tolerance);
+1102-
+1103-    try helpers.expectApproxEqAbs(float32_pixels.float32[1].r, 0.15259, float_tolerance);
+1104-    try helpers.expectApproxEqAbs(float32_pixels.float32[1].g, 0.15259, float_tolerance);
+1105-    try helpers.expectApproxEqAbs(float32_pixels.float32[1].b, 0.15259, float_tolerance);
+1106-    try helpers.expectApproxEqAbs(float32_pixels.float32[1].a, 1.0, float_tolerance);
+1107-

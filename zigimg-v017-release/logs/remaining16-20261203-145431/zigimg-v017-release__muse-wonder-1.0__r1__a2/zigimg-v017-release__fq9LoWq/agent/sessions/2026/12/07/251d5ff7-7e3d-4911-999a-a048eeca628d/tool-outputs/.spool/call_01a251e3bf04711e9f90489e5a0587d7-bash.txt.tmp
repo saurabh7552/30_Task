@@ -1,0 +1,271 @@
+            switch (loop_value) {
+                .number => |number| @as(i32, @intCast(number)),
+                .string => |string| if (std.mem.eql(u8, string, "infinite")) @as(i32, -1) else return error.InvalidGifConfigFile,
+            }
+        else
+            return error.InvalidGifConfigFile;
+
+        const gif_input_filepath = try std.fs.path.resolve(area_allocator, &[_][]const u8{ helpers.fixtures_path, "gif", input_filename.string });
+        const gif_input_file = try helpers.testOpenFile(test_io, gif_input_filepath);
+        defer gif_input_file.close(test_io);
+
+        var read_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+        var read_stream = zigimg.io.ReadStream.initFile(test_io, gif_input_file, read_buffer[0..]);
+
+        var gif_file = gif.GIF.init(helpers.zigimg_test_allocator);
+        defer gif_file.deinit();
+
+        var frames = try gif_file.read(&read_stream);
+        defer {
+            for (frames.items) |entry| {
+                entry.pixels.deinit(helpers.zigimg_test_allocator);
+            }
+            frames.deinit(helpers.zigimg_test_allocator);
+        }
+
+        try helpers.expectEqSlice(u8, gif_file.header.magic[0..], expected_version.string[0..3]);
+        try helpers.expectEqSlice(u8, gif_file.header.version[0..], expected_version.string[3..]);
+        try helpers.expectEq(gif_file.header.width, @as(u16, @intCast(expected_width.number)));
+        try helpers.expectEq(gif_file.header.height, @as(u16, @intCast(expected_height.number)));
+
+        if (expected_background_color_opt) |expected_background_color| {
+            try helpers.expectEq(gif_file.global_color_table.data[gif_file.header.background_color_index].to.u32Rgba(), expected_background_color.to.u32Rgba());
+        }
+
+        try helpers.expectEq(gif_file.loopCount(), expected_loop_count);
+
+        if (config_section.getValue("comment")) |comment_value| {
+            const first_quote_index = std.mem.indexOfScalar(u8, comment_value.string, '\'') orelse 0;
+            const last_quote_index = std.mem.lastIndexOfScalar(u8, comment_value.string, '\'') orelse comment_value.string.len;
+
+            const comment_slice = comment_value.string[(first_quote_index + 1)..(last_quote_index)];
+
+            try std.testing.expect(gif_file.comments.items.len > 0);
+
+            if (std.mem.eql(u8, comment_slice, "\\x00")) {
+                try helpers.expectEq(gif_file.comments.items[0].comment[0], 0);
+            } else {
+                try helpers.expectEqSlice(u8, gif_file.comments.items[0].comment, comment_slice);
+            }
+        }
+
+        const string_frames = config_section.getValue("frames") orelse return error.InvalidGifConfigFile;
+
+        if (string_frames.string.len > 0) {
+            var frame_iterator = std.mem.splitScalar(u8, string_frames.string, ',');
+            var frame_index: usize = 0;
+            while (frame_iterator.next()) |current_frame| {
+                if (config_ini.getSection(current_frame)) |frame_section| {
+                    const pixels_filename = frame_section.getValue("pixels") orelse return error.InvalidGifConfigFile;
+                    const pixels_filepath = try std.fs.path.resolve(area_allocator, &[_][]const u8{ helpers.fixtures_path, "gif", pixels_filename.string });
+                    const pixels_file = try helpers.testOpenFile(test_io, pixels_filepath);
+                    defer pixels_file.close(test_io);
+
+                    var pixels_read_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+                    var pixels_read_stream = zigimg.io.ReadStream.initFile(test_io, pixels_file, pixels_read_buffer[0..]);
+
+                    var pixels_reader = pixels_read_stream.reader();
+
+                    var pixel_list: std.ArrayList(zigimg.color.Rgba32) = .empty;
+                    defer pixel_list.deinit(helpers.zigimg_test_allocator);
+
+                    var read_color_buffer: [@sizeOf(zigimg.color.Rgba32)]u8 = undefined;
+
+                    var read_size = try pixels_reader.readSliceShort(read_color_buffer[0..]);
+                    while (read_size > 0) {
+                        const read_color = std.mem.bytesAsValue(zigimg.color.Rgba32, read_color_buffer[0..]);
+                        try pixel_list.append(helpers.zigimg_test_allocator, read_color.*);
+
+                        read_size = try pixels_reader.readSliceShort(read_color_buffer[0..]);
+                    }
+
+                    var frame_data_iterator = zigimg.color.PixelStorageIterator.init(&frames.items[frame_index].pixels);
+
+                    const background_color_index = gif_file.header.background_color_index;
+
+                    const gif_background_color = switch (frames.items[frame_index].pixels) {
+                        .indexed1 => |pixels| if (background_color_index < pixels.palette.len) pixels.palette[background_color_index] else zigimg.color.Rgba32.from.rgba(0, 0, 0, 0),
+                        .indexed2 => |pixels| if (background_color_index < pixels.palette.len) pixels.palette[background_color_index] else zigimg.color.Rgba32.from.rgba(0, 0, 0, 0),
+                        .indexed4 => |pixels| if (background_color_index < pixels.palette.len) pixels.palette[background_color_index] else zigimg.color.Rgba32.from.rgba(0, 0, 0, 0),
+                        .indexed8 => |pixels| if (background_color_index < pixels.palette.len) pixels.palette[background_color_index] else zigimg.color.Rgba32.from.rgba(0, 0, 0, 0),
+                        else => zigimg.color.Rgba32.from.rgba(0, 0, 0, 0),
+                    };
+
+                    for (pixel_list.items, 0..) |expected_color, index| {
+                        if (frame_data_iterator.next()) |actual_color| {
+                            if (expected_color.to.u32Rgba() == 0) {
+                                try helpers.expectEq(actual_color.to.color(zigimg.color.Rgba32), gif_background_color);
+                            } else {
+                                helpers.expectEq(actual_color.to.color(zigimg.color.Rgba32), expected_color) catch |err| {
+                                    std.debug.print("Pixel #{} does not match: expected={}, actual={}\n", .{ index, expected_color, actual_color.to.color(zigimg.color.Rgba32) });
+                                    return err;
+                                };
+                            }
+                        }
+                    }
+
+                    if (config_section.getValue("delay")) |delay| {
+                        const actual_duration: u32 = @intFromFloat(frames.items[frame_index].duration * 100);
+
+                        try helpers.expectEq(actual_duration, delay.number);
+                    }
+                } else {
+                    return error.InvalidGifConfigFile;
+                }
+
+                frame_index += 1;
+            }
+
+            try helpers.expectEq(frames.items.len, frame_index);
+        }
+    } else {
+        return error.InvalidGifConfigFile;
+    }
+}
+
+const RoundtripResult = enum { passed, failed };
+
+fn doGifRoundtripTest(entry_name: []const u8) !RoundtripResult {
+    var area_alloc = std.heap.ArenaAllocator.init(helpers.zigimg_test_allocator);
+    const area_allocator = area_alloc.allocator();
+    defer area_alloc.deinit();
+
+    // Build path to GIF file
+    const gif_filename = std.fmt.allocPrint(area_allocator, "{s}.gif", .{entry_name}) catch {
+        std.debug.print("FAIL (allocPrint failed)\n", .{});
+        return .failed;
+    };
+    const gif_filepath = std.fs.path.resolve(area_allocator, &[_][]const u8{ helpers.fixtures_path, "gif", gif_filename }) catch {
+        std.debug.print("FAIL (path resolve failed)\n", .{});
+        return .failed;
+    };
+
+    // Read original GIF
+    const gif_input_file = try std.Io.Dir.cwd().openFile(test_io, gif_filepath, .{});
+    defer gif_input_file.close(test_io);
+
+    var read_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+    var read_stream = zigimg.io.ReadStream.initFile(test_io, gif_input_file, read_buffer[0..]);
+
+    var original_gif = gif.GIF.init(helpers.zigimg_test_allocator);
+    defer original_gif.deinit();
+
+    var original_frames = original_gif.read(&read_stream) catch {
+        // Reader correctly rejected bad data
+        std.debug.print("OK (reader correctly rejected bad data)\n", .{});
+        return .passed;
+    };
+    defer {
+        for (original_frames.items) |entry| {
+            entry.pixels.deinit(helpers.zigimg_test_allocator);
+        }
+        original_frames.deinit(helpers.zigimg_test_allocator);
+    }
+
+    if (original_frames.items.len == 0) {
+        // No frames means nothing to write
+        std.debug.print("OK (no frames to write)\n", .{});
+        return .passed;
+    }
+
+    // Create an Image from the first frame
+    const image = zigimg.Image{
+        .width = original_gif.header.width,
+        .height = original_gif.header.height,
+        .pixels = original_frames.items[0].pixels,
+    };
+
+    // Non-indexed formats can't be written without auto_convert
+    if (!image.pixelFormat().isIndexed()) {
+        std.debug.print("OK (non-indexed format correctly not written: {s})\n", .{@tagName(image.pixels)});
+        return .passed;
+    }
+
+    // Zero dimensions can't be written
+    if (image.width == 0 or image.height == 0) {
+        std.debug.print("OK (zero dimensions correctly not written)\n", .{});
+        return .passed;
+    }
+
+    // Write to memory buffer (4MB should be enough for most test images)
+    var write_buffer: [4 * 1024 * 1024]u8 = undefined;
+    var write_stream = zigimg.io.WriteStream.initMemory(&write_buffer);
+
+    gif.GIF.writeImage(helpers.zigimg_test_allocator, &write_stream, image, .{ .gif = .{} }) catch |err| {
+        // For very large images, running out of buffer space is expected
+        if (err == error.WriteFailed and (image.width > 1000 or image.height > 1000)) {
+            std.debug.print("OK (large image exceeded buffer)\n", .{});
+            return .passed;
+        }
+        std.debug.print("FAIL (write error: {})\n", .{err});
+        return .failed;
+    };
+
+    const written_len = write_stream.writer().end;
+    if (written_len == 0) {
+        std.debug.print("FAIL (wrote 0 bytes)\n", .{});
+        return .failed;
+    }
+
+    // Read back the written GIF
+    var read_back_stream = zigimg.io.ReadStream.initMemory(write_buffer[0..written_len]);
+
+    var decoded_gif = gif.GIF.init(helpers.zigimg_test_allocator);
+    defer decoded_gif.deinit();
+
+    var decoded_frames = decoded_gif.read(&read_back_stream) catch |err| {
+        std.debug.print("FAIL (read-back error: {})\n", .{err});
+        return .failed;
+    };
+    defer {
+        for (decoded_frames.items) |entry| {
+            entry.pixels.deinit(helpers.zigimg_test_allocator);
+        }
+        decoded_frames.deinit(helpers.zigimg_test_allocator);
+    }
+
+    // Verify dimensions match
+    if (original_gif.header.width != decoded_gif.header.width or
+        original_gif.header.height != decoded_gif.header.height)
+    {
+        std.debug.print("FAIL (dimension mismatch: {}x{} vs {}x{})\n", .{
+            original_gif.header.width,
+            original_gif.header.height,
+            decoded_gif.header.width,
+            decoded_gif.header.height,
+        });
+        return .failed;
+    }
+
+    // Verify we got at least one frame
+    if (decoded_frames.items.len == 0) {
+        std.debug.print("FAIL (no frames in output)\n", .{});
+        return .failed;
+    }
+
+    // Compare pixel colors
+    var original_iter = zigimg.color.PixelStorageIterator.init(&original_frames.items[0].pixels);
+    var decoded_iter = zigimg.color.PixelStorageIterator.init(&decoded_frames.items[0].pixels);
+
+    var pixel_index: usize = 0;
+    while (original_iter.next()) |original_color| {
+        const decoded_color_opt = decoded_iter.next();
+        if (decoded_color_opt == null) {
+            std.debug.print("FAIL (missing pixel at index {})\n", .{pixel_index});
+            return .failed;
+        }
+        const original = original_color.to.color(zigimg.color.Rgba32);
+        const decoded = decoded_color_opt.?.to.color(zigimg.color.Rgba32);
+
+        if (original.r != decoded.r or original.g != decoded.g or original.b != decoded.b) {
+            std.debug.print("FAIL (pixel {} mismatch: ({},{},{}) vs ({},{},{}))\n", .{
+                pixel_index, original.r, original.g, original.b, decoded.r, decoded.g, decoded.b,
+            });
+            return .failed;
+        }
+        pixel_index += 1;
+    }
+
+    return .passed;
+}
+

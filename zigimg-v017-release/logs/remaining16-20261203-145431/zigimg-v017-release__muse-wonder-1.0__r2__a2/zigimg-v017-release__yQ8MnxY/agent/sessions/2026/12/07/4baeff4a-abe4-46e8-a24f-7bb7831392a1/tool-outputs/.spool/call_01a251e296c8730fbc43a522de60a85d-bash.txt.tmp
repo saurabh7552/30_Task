@@ -1,0 +1,273 @@
+  1718 src/formats/gif.zig
+   322 src/formats/jpeg.zig
+   415 src/formats/jpeg/Frame.zig
+   120 src/formats/jpeg/FrameHeader.zig
+    75 src/formats/jpeg/JFIFHeader.zig
+   347 src/formats/jpeg/Scan.zig
+   224 src/formats/jpeg/huffman.zig
+    88 src/formats/jpeg/quantization.zig
+   110 src/formats/jpeg/utils.zig
+   806 src/formats/jpeg/writer.zig
+   314 src/formats/sgi.zig
+   584 src/compressions/lzw.zig
+  5123 total
+const color = @import("../color.zig");
+const FormatInterface = @import("../FormatInterface.zig");
+const Image = @import("../Image.zig");
+const io = @import("../io.zig");
+const lzw = @import("../compressions/lzw.zig");
+const PixelFormat = @import("../pixel_format.zig").PixelFormat;
+const PixelFormatConverter = @import("../PixelFormatConverter.zig");
+const std = @import("std");
+const utils = @import("../utils.zig");
+
+pub const HeaderFlags = packed struct(u8) {
+    global_color_table_size: u3 = 0,
+    sorted: bool = false,
+    color_resolution: u3 = 0,
+    use_global_color_table: bool = false,
+};
+
+pub const Header = extern struct {
+    magic: [3]u8 align(1) = undefined,
+    version: [3]u8 align(1) = undefined,
+    width: u16 align(1) = 0,
+    height: u16 align(1) = 0,
+    flags: HeaderFlags align(1) = .{},
+    background_color_index: u8 align(1) = 0,
+    pixel_aspect_ratio: u8 align(1) = 0,
+};
+
+pub const ImageDescriptorFlags = packed struct(u8) {
+    local_color_table_size: u3 = 0,
+    reserved: u2 = 0,
+    sort: bool = false,
+    is_interlaced: bool = false,
+    has_local_color_table: bool = false,
+};
+
+pub const ImageDescriptor = extern struct {
+    left_position: u16 align(1) = 0,
+    top_position: u16 align(1) = 0,
+    width: u16 align(1) = 0,
+    height: u16 align(1) = 0,
+    flags: ImageDescriptorFlags align(1) = .{},
+};
+
+pub const DisposeMethod = enum(u3) {
+    none = 0,
+    do_not_dispose = 1,
+    restore_background_color = 2,
+    restore_to_previous = 3,
+    _,
+};
+
+pub const GraphicControlExtensionFlags = packed struct(u8) {
+    has_transparent_color: bool = false,
+    user_input: bool = false,
+    disposal_method: DisposeMethod = .none,
+    reserved: u3 = 0,
+};
+
+pub const GraphicControlExtension = extern struct {
+    flags: GraphicControlExtensionFlags align(1) = .{},
+    delay_time: u16 align(1) = 0,
+    transparent_color_index: u8 align(1) = 0,
+};
+
+pub const CommentExtension = struct {
+    comment: []u8,
+
+    pub fn deinit(self: CommentExtension, allocator: std.mem.Allocator) void {
+        allocator.free(self.comment);
+    }
+};
+
+pub const ApplicationExtension = struct {
+    application_identifier: [8]u8,
+    authentification_code: [3]u8,
+    data: []u8,
+
+    pub fn deinit(self: ApplicationExtension, allocator: std.mem.Allocator) void {
+        allocator.free(self.data);
+    }
+};
+
+const DataBlockKind = enum((u8)) {
+    image_descriptor = 0x2c,
+    extension = 0x21,
+    end_of_file = 0x3b,
+};
+
+const ExtensionKind = enum(u8) {
+    graphic_control = 0xf9,
+    comment = 0xfe,
+    plain_text = 0x01,
+    application_extension = 0xff,
+};
+
+const MAGIC = "GIF";
+
+const VERSIONS = [_][]const u8{
+    "87a",
+    "89a",
+};
+
+const ApplicationExtensions = struct {
+    identifier: []const u8,
+    code: []const u8,
+};
+const ANIMATION_APPLICATION_EXTENSIONS = [_]ApplicationExtensions{
+    .{
+        .identifier = "NETSCAPE",
+        .code = "2.0",
+    },
+    .{
+        .identifier = "ANIMEXTS",
+        .code = "1.0",
+    },
+};
+
+const EXTENSION_BLOCK_TERMINATOR = 0x00;
+
+const INTERLACE_PASSES = [_]struct { start: usize, step: usize }{
+    .{ .start = 0, .step = 8 },
+    .{ .start = 4, .step = 8 },
+    .{ .start = 2, .step = 4 },
+    .{ .start = 1, .step = 2 },
+};
+
+const COLOR_TABLE_SHIFT_TYPE = if (@sizeOf(usize) == 4) u5 else u6;
+
+pub const GIF = struct {
+    header: Header = .{},
+    global_color_table: utils.FixedStorage(color.Rgb24, 256) = .{},
+    frames: std.ArrayList(FrameData) = .empty,
+    comments: std.ArrayList(CommentExtension) = .empty,
+    application_infos: std.ArrayList(ApplicationExtension) = .empty,
+    arena_allocator: std.heap.ArenaAllocator = undefined,
+
+    pub const SubImage = struct {
+        local_color_table: utils.FixedStorage(color.Rgb24, 256) = .{},
+        image_descriptor: ImageDescriptor = .{},
+        pixels: []u8 = &.{},
+
+        pub fn deinit(self: SubImage, allocator: std.mem.Allocator) void {
+            allocator.free(self.pixels);
+        }
+    };
+
+    pub const FrameData = struct {
+        graphics_control: ?GraphicControlExtension = null,
+        sub_images: std.ArrayList(*SubImage) = .empty,
+
+        pub fn deinit(self: *FrameData, allocator: std.mem.Allocator) void {
+            for (self.sub_images.items) |sub_image| {
+                sub_image.deinit(allocator);
+            }
+
+            self.sub_images.deinit(allocator);
+        }
+
+        pub fn allocNewSubImage(self: *FrameData, allocator: std.mem.Allocator) !*SubImage {
+            const new_sub_image = try allocator.create(SubImage);
+            new_sub_image.* = SubImage{};
+
+            try self.sub_images.append(allocator, new_sub_image);
+
+            return new_sub_image;
+        }
+    };
+
+    const ReaderContext = struct {
+        reader: *std.Io.Reader = undefined,
+        current_frame_data: ?*FrameData = null,
+        has_animation_application_extension: bool = false,
+    };
+
+    pub const EncoderOptions = struct {
+        /// Number of animation loops (-1 for infinite, 0 for play once).
+        /// When `null`, the writer preserves `Image.animation.loop_count`.
+        loop_count: ?i32 = null,
+
+        /// Automatically quantize non-indexed input to `.indexed8`.
+        auto_convert: bool = false,
+    };
+
+    pub fn init(allocator: std.mem.Allocator) GIF {
+        return .{
+            .arena_allocator = std.heap.ArenaAllocator.init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *GIF) void {
+        self.arena_allocator.deinit();
+    }
+
+    pub fn formatInterface() FormatInterface {
+        return FormatInterface{
+            .formatDetect = formatDetect,
+            .readImage = readImage,
+            .writeImage = writeImage,
+        };
+    }
+
+    pub fn formatDetect(read_stream: *io.ReadStream) Image.ReadError!bool {
+        const reader = read_stream.reader();
+
+        const read_header = try reader.peek(6);
+        if (read_header.len < 6) {
+            return false;
+        }
+
+        for (VERSIONS) |version| {
+            if (std.mem.eql(u8, read_header[0..MAGIC.len], MAGIC) and std.mem.eql(u8, read_header[MAGIC.len..], version)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    pub fn readImage(allocator: std.mem.Allocator, read_stream: *io.ReadStream) Image.ReadError!Image {
+        var result = Image{};
+        errdefer result.deinit(allocator);
+
+        var gif = GIF.init(allocator);
+        defer gif.deinit();
+
+        const frames = try gif.read(read_stream);
+        if (frames.items.len == 0) {
+            return Image.ReadError.InvalidData;
+        }
+
+        result.width = gif.header.width;
+        result.height = gif.header.height;
+        result.pixels = frames.items[0].pixels;
+        result.animation.frames = frames;
+        result.animation.loop_count = gif.loopCount();
+        return result;
+    }
+
+    pub fn writeImage(allocator: std.mem.Allocator, write_stream: *io.WriteStream, image: Image, encoder_options: Image.EncoderOptions) Image.WriteError!void {
+        const writer = write_stream.writer();
+
+        var converted_pixels: ?color.PixelStorage = null;
+        defer if (converted_pixels) |pixels| pixels.deinit(allocator);
+
+        var pixels_to_use = &image.pixels;
+        if (!image.pixelFormat().isIndexed()) {
+            if (!encoder_options.gif.auto_convert) {
+                return Image.WriteError.Unsupported;
+            }
+            converted_pixels = PixelFormatConverter.convert(allocator, &image.pixels, .indexed8) catch {
+                return Image.WriteError.Unsupported;
+            };
+            pixels_to_use = &converted_pixels.?;
+        }
+
+        // Use image's loop_count for roundtrip preservation.
+        // encoder_options.gif.loop_count can override (-1 means infinite, >= 0 is explicit).
+        const loop_count = selectedLoopCount(encoder_options.gif.loop_count, image.animation.loop_count);
+
+        try writeHeader(writer, image.width, image.height, pixels_to_use, loop_count);

@@ -1,0 +1,41 @@
+4516:pub fn bytesAsValue(comptime T: type, bytes: anytype) BytesAsValueReturnType(T, @TypeOf(bytes)) {
+4517-    return @ptrCast(bytes);
+4518-}
+4519-
+4520-test bytesAsValue {
+4521-    const deadbeef = @as(u32, 0xDEADBEEF);
+4522-    const deadbeef_bytes = switch (native_endian) {
+4523-        .big => "\xDE\xAD\xBE\xEF",
+4524-        .little => "\xEF\xBE\xAD\xDE",
+4525-    };
+4526-
+4527-    try testing.expect(deadbeef == bytesAsValue(u32, deadbeef_bytes).*);
+4528-
+--
+4596:pub fn bytesAsSlice(comptime T: type, bytes: anytype) BytesAsSliceReturnType(T, @TypeOf(bytes)) {
+4597-    // let's not give an undefined pointer to @ptrCast
+4598-    // it may be equal to zero and fail a null check
+4599-    if (bytes.len == 0 or @sizeOf(T) == 0) {
+4600-        return &[0]T{};
+4601-    }
+4602-
+4603-    const cast_target = CopyPtrAttrs(@TypeOf(bytes), .many, T);
+4604-
+4605-    return @as(cast_target, @ptrCast(bytes))[0..@divExact(bytes.len, @sizeOf(T))];
+4606-}
+4607-
+4608-test bytesAsSlice {
+--
+4695:pub fn sliceAsBytes(slice: anytype) SliceAsBytesReturnType(@TypeOf(slice)) {
+4696-    const Slice = @TypeOf(slice);
+4697-
+4698-    // a slice of zero-bit values always occupies zero bytes
+4699-    if (@sizeOf(std.meta.Elem(Slice)) == 0) return &[0]u8{};
+4700-
+4701-    // let's not give an undefined pointer to @ptrCast
+4702-    // it may be equal to zero and fail a null check
+4703-    if (slice.len == 0 and std.meta.sentinel(Slice) == null) return &[0]u8{};
+4704-
+4705-    const cast_target = CopyPtrAttrs(Slice, .many, u8);
+4706-
+4707-    return @as(cast_target, @ptrCast(slice))[0 .. slice.len * @sizeOf(std.meta.Elem(Slice))];

@@ -1,0 +1,261 @@
+const gif = zigimg.formats.gif;
+const helpers = @import("../helpers.zig");
+const std = @import("std");
+const zigimg = @import("zigimg");
+
+const test_io = std.testing.io;
+
+test "GIF writer roundtrip simple indexed8 image" {
+    const allocator = helpers.zigimg_test_allocator;
+
+    // Create a simple 4x4 indexed8 image
+    const width: usize = 4;
+    const height: usize = 4;
+
+    var image = zigimg.Image{
+        .width = width,
+        .height = height,
+        .pixels = try zigimg.color.PixelStorage.init(allocator, .indexed8, width * height),
+    };
+    defer image.deinit(allocator);
+
+    // Set up a simple palette (4 colors) and resize to 4 entries
+    image.pixels.resizePalette(4);
+    const palette = image.pixels.indexed8.palette;
+    palette[0] = .{ .r = 255, .g = 0, .b = 0, .a = 255 }; // Red
+    palette[1] = .{ .r = 0, .g = 255, .b = 0, .a = 255 }; // Green
+    palette[2] = .{ .r = 0, .g = 0, .b = 255, .a = 255 }; // Blue
+    palette[3] = .{ .r = 255, .g = 255, .b = 0, .a = 255 }; // Yellow
+
+    // Fill with a simple pattern
+    const indices = image.pixels.indexed8.indices;
+    indices[0] = 0;
+    indices[1] = 1;
+    indices[2] = 2;
+    indices[3] = 3;
+    indices[4] = 1;
+    indices[5] = 2;
+    indices[6] = 3;
+    indices[7] = 0;
+    indices[8] = 2;
+    indices[9] = 3;
+    indices[10] = 0;
+    indices[11] = 1;
+    indices[12] = 3;
+    indices[13] = 0;
+    indices[14] = 1;
+    indices[15] = 2;
+
+    // Expected colors after roundtrip (palette lookup)
+    const expected_colors = [_]zigimg.color.Rgba32{
+        .{ .r = 255, .g = 0, .b = 0, .a = 255 }, // Red (index 0)
+        .{ .r = 0, .g = 255, .b = 0, .a = 255 }, // Green (index 1)
+        .{ .r = 0, .g = 0, .b = 255, .a = 255 }, // Blue (index 2)
+        .{ .r = 255, .g = 255, .b = 0, .a = 255 }, // Yellow (index 3)
+        .{ .r = 0, .g = 255, .b = 0, .a = 255 }, // Green (index 1)
+        .{ .r = 0, .g = 0, .b = 255, .a = 255 }, // Blue (index 2)
+        .{ .r = 255, .g = 255, .b = 0, .a = 255 }, // Yellow (index 3)
+        .{ .r = 255, .g = 0, .b = 0, .a = 255 }, // Red (index 0)
+        .{ .r = 0, .g = 0, .b = 255, .a = 255 }, // Blue (index 2)
+        .{ .r = 255, .g = 255, .b = 0, .a = 255 }, // Yellow (index 3)
+        .{ .r = 255, .g = 0, .b = 0, .a = 255 }, // Red (index 0)
+        .{ .r = 0, .g = 255, .b = 0, .a = 255 }, // Green (index 1)
+        .{ .r = 255, .g = 255, .b = 0, .a = 255 }, // Yellow (index 3)
+        .{ .r = 255, .g = 0, .b = 0, .a = 255 }, // Red (index 0)
+        .{ .r = 0, .g = 255, .b = 0, .a = 255 }, // Green (index 1)
+        .{ .r = 0, .g = 0, .b = 255, .a = 255 }, // Blue (index 2)
+    };
+
+    // Write to memory buffer
+    var write_buffer: [8192]u8 = undefined;
+    var write_stream = zigimg.io.WriteStream.initMemory(&write_buffer);
+
+    try gif.GIF.writeImage(allocator, &write_stream, image, .{ .gif = .{} });
+
+    const written_len = write_stream.writer().end;
+    try std.testing.expect(written_len > 0);
+
+    // Read back using low-level GIF reader to get indexed data
+    var read_stream = zigimg.io.ReadStream.initMemory(write_buffer[0..written_len]);
+
+    var gif_file = gif.GIF.init(allocator);
+    defer gif_file.deinit();
+
+    var frames = try gif_file.read(&read_stream);
+    defer {
+        for (frames.items) |entry| {
+            entry.pixels.deinit(allocator);
+        }
+        frames.deinit(allocator);
+    }
+
+    // Verify dimensions
+    try std.testing.expectEqual(@as(u16, @intCast(width)), gif_file.header.width);
+    try std.testing.expectEqual(@as(u16, @intCast(height)), gif_file.header.height);
+
+    // Verify we got one frame
+    try std.testing.expectEqual(@as(usize, 1), frames.items.len);
+
+    // The GIF reader returns indexed format
+    const pixel_format = std.meta.activeTag(frames.items[0].pixels);
+    try std.testing.expect(pixel_format.isIndexed());
+
+    // Verify pixel values match by comparing colors using iterator
+    var pixel_iter = zigimg.color.PixelStorageIterator.init(&frames.items[0].pixels);
+    for (expected_colors) |expected| {
+        const actual_opt = pixel_iter.next();
+        try std.testing.expect(actual_opt != null);
+        const actual = actual_opt.?.to.color(zigimg.color.Rgba32);
+        try std.testing.expectEqual(expected.r, actual.r);
+        try std.testing.expectEqual(expected.g, actual.g);
+        try std.testing.expectEqual(expected.b, actual.b);
+    }
+}
+
+test "GIF writer roundtrip indexed1 format" {
+    const allocator = helpers.zigimg_test_allocator;
+
+    // Create a simple 4x4 indexed1 image (2 colors max)
+    const width: usize = 4;
+    const height: usize = 4;
+    };
+}
+
+const SINGLE_GIF_FILE_TEST = false;
+
+fn loadRotatingEarthImage(allocator: std.mem.Allocator) !zigimg.Image {
+    var read_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+    const image_path = helpers.fixtures_path ++ "gif/rotating_earth.gif";
+    return zigimg.Image.fromFilePath(allocator, test_io, image_path, read_buffer[0..]);
+}
+
+test "GIF test suite" {
+    if (SINGLE_GIF_FILE_TEST) {
+        return error.SkipZigTest;
+    }
+
+    var test_list: std.ArrayList([]const u8) = .empty;
+    defer test_list.deinit(helpers.zigimg_test_allocator);
+
+    const test_list_file = try helpers.testOpenFile(test_io, helpers.fixtures_path ++ "gif/TESTS");
+    defer test_list_file.close(test_io);
+
+    var read_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+    var read_stream = zigimg.io.ReadStream.initFile(test_io, test_list_file, read_buffer[0..]);
+
+    var reader = read_stream.reader();
+
+    var area_alloc = std.heap.ArenaAllocator.init(helpers.zigimg_test_allocator);
+    const area_allocator = area_alloc.allocator();
+    defer area_alloc.deinit();
+
+    var read_line: []u8 = reader.takeDelimiterExclusive('\n') catch &.{};
+
+    while (read_line.len > 0) {
+        try test_list.append(helpers.zigimg_test_allocator, try area_allocator.dupe(u8, read_line));
+        read_line = reader.takeDelimiterExclusive('\n') catch &.{};
+    }
+
+    var has_failed_file = false;
+
+    for (test_list.items) |entry| {
+        doGifTest(entry) catch |err| {
+            has_failed_file = true;
+            std.debug.print("Error: {}\n", .{err});
+            continue;
+        };
+
+        std.debug.print("OK\n", .{});
+    }
+
+    if (has_failed_file) {
+        return error.GifTestSuiteFailed;
+    }
+}
+
+test "Rotating Earth GIF" {
+    const gif_input_file = try helpers.testOpenFile(test_io, helpers.fixtures_path ++ "gif/rotating_earth.gif");
+    defer gif_input_file.close(test_io);
+
+    var read_buffer: [zigimg.io.DEFAULT_BUFFER_SIZE]u8 = undefined;
+    var read_stream = zigimg.io.ReadStream.initFile(test_io, gif_input_file, read_buffer[0..]);
+
+    var gif_file = gif.GIF.init(helpers.zigimg_test_allocator);
+    defer gif_file.deinit();
+
+    var frames = try gif_file.read(&read_stream);
+    defer {
+        for (frames.items) |entry| {
+            entry.pixels.deinit(helpers.zigimg_test_allocator);
+        }
+        frames.deinit(helpers.zigimg_test_allocator);
+    }
+
+    try helpers.expectEq(gif_file.header.width, 400);
+    try helpers.expectEq(gif_file.header.height, 400);
+
+    try helpers.expectEq(frames.items.len, 44);
+
+    try helpers.expectEq(frames.items[0].pixels.indexed8.indices[10], 106);
+    try helpers.expectEq(frames.items[0].pixels.indexed8.indices[399 * 400 + 382], 8);
+}
+
+test "Iterate on a single GIF file" {
+    if (!SINGLE_GIF_FILE_TEST) {
+        return error.SkipZigTest;
+    }
+
+    try doGifTest("high-color");
+}
+
+const IniFile = struct {
+    area_allocator: std.heap.ArenaAllocator,
+    sections: std.StringArrayHashMapUnmanaged(SectionEntry) = .{},
+
+    const SectionEntry = struct {
+        dict: std.StringArrayHashMapUnmanaged(Value) = .{},
+
+        pub fn getValue(self: *const SectionEntry, key: []const u8) ?Value {
+            return self.dict.get(key);
+        }
+    };
+
+    const Value = union(enum) {
+        number: u32,
+        string: []const u8,
+    };
+
+    pub fn init(allocator: std.mem.Allocator) IniFile {
+        return .{
+            .area_allocator = std.heap.ArenaAllocator.init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *IniFile) void {
+        for (self.sections.values()) |*entry| {
+            entry.dict.deinit(self.area_allocator.allocator());
+        }
+        self.sections.deinit(self.area_allocator.allocator());
+        self.area_allocator.deinit();
+    }
+
+    pub fn parse(self: *IniFile, reader: *std.Io.Reader) !void {
+        const allocator = self.area_allocator.allocator();
+
+        var line_writer = std.Io.Writer.Allocating.init(allocator);
+        defer line_writer.deinit();
+
+        var read_size = try reader.streamDelimiter(&line_writer.writer, '\n');
+        try reader.discardAll(1);
+
+        var read_line: []u8 = line_writer.written();
+
+        var current_section: []const u8 = "";
+
+        while (true) {
+            if (read_line.len > 0) {
+                switch (read_line[0]) {
+                    '#' => {
+                        // Do nothing
+                    },
+                    '[' => {

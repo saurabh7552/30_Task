@@ -1,0 +1,234 @@
+diff --git a/src/formats/gif.zig b/src/formats/gif.zig
+index 4083ec9..fd4667c 100644
+--- a/src/formats/gif.zig
++++ b/src/formats/gif.zig
+@@ -138,6 +138,7 @@ pub const GIF = struct {
+         local_color_table: utils.FixedStorage(color.Rgb24, 256) = .{},
+         image_descriptor: ImageDescriptor = .{},
+         pixels: []u8 = &.{},
++        complete: bool = false,
+ 
+         pub fn deinit(self: SubImage, allocator: std.mem.Allocator) void {
+             allocator.free(self.pixels);
+@@ -391,10 +392,52 @@ pub const GIF = struct {
+         return try self.render();
+     }
+ 
++    fn takeBlockKind(reader: *std.Io.Reader) Image.ReadError!DataBlockKind {
++        var byte = try reader.takeByte();
++        // Skip a single zero byte between blocks.
++        if (byte == 0) {
++            byte = try reader.takeByte();
++        }
++        return std.enums.fromInt(DataBlockKind, byte) orelse return Image.ReadError.InvalidData;
++    }
++
++    fn discardBytes(reader: *std.Io.Reader, count: usize) Image.ReadError!void {
++        for (0..count) |_| {
++            _ = try reader.takeByte();
++        }
++    }
++
++    fn dropIncompleteFrameData(self: *GIF, context: *ReaderContext) void {
++        const current_frame_data = context.current_frame_data orelse return;
++
++        // Drop trailing sub-images whose data never finished
++        // (no terminating zero-sized block was seen).
++        while (current_frame_data.sub_images.items.len > 0) {
++            const last = current_frame_data.sub_images.items[current_frame_data.sub_images.items.len - 1];
++            if (last.complete) {
++                break;
++            }
++            _ = current_frame_data.sub_images.pop();
++        }
++
++        // Drop the frame itself when none of its sub-images finished.
++        if (current_frame_data.sub_images.items.len == 0 and
++            self.frames.items.len > 0 and
++            current_frame_data == &self.frames.items[self.frames.items.len - 1])
++        {
++            _ = self.frames.pop();
++            context.current_frame_data = null;
++        }
++    }
++
+     // <Data> ::= <Graphic Block> | <Special-Purpose Block>
+     fn readData(self: *GIF, context: *ReaderContext) Image.ReadError!void {
+-        var current_block = context.reader.takeEnum(DataBlockKind, .little) catch {
+-            return Image.ReadError.InvalidData;
++        var current_block = takeBlockKind(context.reader) catch |err| {
++            // Keep finished frames when the file ends early.
++            if (err == error.EndOfStream) {
++                return;
++            }
++            return err;
+         };
+ 
+         while (current_block != .end_of_file) {
+@@ -407,9 +450,21 @@ pub const GIF = struct {
+                 },
+                 .extension => {
+                     extension_kind_opt = context.reader.takeEnum(ExtensionKind, .little) catch blk: {
+-                        var dummy_byte = try context.reader.takeByte();
++                        var dummy_byte = context.reader.takeByte() catch |err| {
++                            // Keep finished frames when the file ends early.
++                            if (err == error.EndOfStream) {
++                                return;
++                            }
++                            return err;
++                        };
+                         while (dummy_byte != EXTENSION_BLOCK_TERMINATOR) {
+-                            dummy_byte = try context.reader.takeByte();
++                            dummy_byte = context.reader.takeByte() catch |err| {
++                                // Keep finished frames when the file ends early.
++                                if (err == error.EndOfStream) {
++                                    return;
++                                }
++                                return err;
++                            };
+                         }
+                         break :blk null;
+                     };
+@@ -425,8 +480,12 @@ pub const GIF = struct {
+                             else => {},
+                         }
+                     } else {
+-                        current_block = context.reader.takeEnum(DataBlockKind, .little) catch {
+-                            return Image.ReadError.InvalidData;
++                        current_block = takeBlockKind(context.reader) catch |err| {
++                            // Keep finished frames when the file ends early.
++                            if (err == error.EndOfStream) {
++                                return;
++                            }
++                            return err;
+                         };
+                         continue;
+                     }
+@@ -437,13 +496,30 @@ pub const GIF = struct {
+             }
+ 
+             if (is_graphic_block) {
+-                try self.readGraphicBlock(context, current_block, extension_kind_opt);
++                self.readGraphicBlock(context, current_block, extension_kind_opt) catch |err| {
++                    // Keep finished frames when the file ends early.
++                    if (err != error.EndOfStream) {
++                        return err;
++                    }
++                    self.dropIncompleteFrameData(context);
++                    return;
++                };
+             } else {
+-                try self.readSpecialPurposeBlock(context, extension_kind_opt.?);
++                self.readSpecialPurposeBlock(context, extension_kind_opt.?) catch |err| {
++                    // Keep finished frames when the file ends early.
++                    if (err != error.EndOfStream) {
++                        return err;
++                    }
++                    return;
++                };
+             }
+ 
+-            current_block = context.reader.takeEnum(DataBlockKind, .little) catch {
+-                return Image.ReadError.InvalidData;
++            current_block = takeBlockKind(context.reader) catch |err| {
++                // Keep finished frames when the file ends early.
++                if (err == error.EndOfStream) {
++                    return;
++                }
++                return err;
+             };
+         }
+     }
+@@ -459,7 +535,7 @@ pub const GIF = struct {
+                     var graphics_control: GraphicControlExtension = undefined;
+ 
+                     // Eat block size
+-                    context.reader.toss(1);
++                    _ = try context.reader.takeByte();
+ 
+                     graphics_control.flags = try context.reader.takeStruct(GraphicControlExtensionFlags, .little);
+                     graphics_control.delay_time = try context.reader.takeInt(u16, .little);
+@@ -468,23 +544,46 @@ pub const GIF = struct {
+                         graphics_control.transparent_color_index = try context.reader.takeByte();
+                     } else {
+                         // Eat transparent index byte
+-                        context.reader.toss(1);
++                        _ = try context.reader.takeByte();
+ 
+                         graphics_control.transparent_color_index = 0;
+                     }
+ 
+                     // Eat block terminator
+-                    context.reader.toss(1);
++                    _ = try context.reader.takeByte();
+ 
+                     break :blk graphics_control;
+                 };
+ 
+-                const new_block_kind = context.reader.takeEnum(DataBlockKind, .little) catch {
+-                    return Image.ReadError.InvalidData;
+-                };
++                // A special-purpose block may sit between the graphic
++                // control extension and its image; skip those until the
++                // graphic-rendering block shows up.
++                var rendering_block_kind = try takeBlockKind(context.reader);
++                while (rendering_block_kind == .extension) {
++                    const label = context.reader.takeEnum(ExtensionKind, .little) catch |err| {
++                        if (err == error.EndOfStream) {
++                            return error.EndOfStream;
++                        }
++                        return Image.ReadError.InvalidData;
++                    };
++
++                    switch (label) {
++                        .comment, .application_extension => {
++                            try self.readSpecialPurposeBlock(context, label);
++                            rendering_block_kind = try takeBlockKind(context.reader);
++                        },
++                        .plain_text => {
++                            try self.readGraphicRenderingBlock(context, rendering_block_kind, label);
++                            return;
++                        },
++                        else => {
++                            return Image.ReadError.InvalidData;
++                        },
++                    }
++                }
+ 
+                 // Continue reading the graphics rendering block
+-                try self.readGraphicRenderingBlock(context, new_block_kind, null);
++                try self.readGraphicRenderingBlock(context, rendering_block_kind, null);
+             } else if (extension_kind == .plain_text) {
+                 try self.readGraphicRenderingBlock(context, block_kind, extension_kind_opt);
+             }
+@@ -519,10 +618,10 @@ pub const GIF = struct {
+                     .plain_text => {
+                         // Skip plain text extension, it is not worth it to support it
+                         const block_size = try context.reader.takeByte();
+-                        try context.reader.discardAll(block_size);
++                        try discardBytes(context.reader, block_size);
+ 
+                         const sub_data_size = try context.reader.takeByte();
+-                        try context.reader.discardAll(sub_data_size + 1);
++                        try discardBytes(context.reader, sub_data_size + 1);
+                     },
+                     else => {
+                         return Image.ReadError.InvalidData;
+@@ -570,7 +669,7 @@ pub const GIF = struct {
+                     var application_info: ApplicationExtension = undefined;
+ 
+                     // Eat block size
+-                    context.reader.toss(1);
++                    _ = try context.reader.takeByte();
+ 
+                     _ = try context.reader.readSliceAll(application_info.application_identifier[0..]);
+                     _ = try context.reader.readSliceAll(application_info.authentification_code[0..]);
+@@ -675,6 +774,8 @@ pub const GIF = struct {
+ 
+                 data_block_size = try context.reader.takeByte();
+             }
++
++            sub_image.complete = true;
+         }
+     }
+ 

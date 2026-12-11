@@ -1,0 +1,42 @@
+ok
+1/4 zigimg.test_0...OK
+2/4 src.formats.test_0...OK
+3/4 tests.probe_test.test.probe new APIs...B222 0 1 2 3
+B444 0 5 10 15
+sega ok
+thread 1979 panic: free of [addr: 78bb75dec010, len: 4 (0x4) align: 2] mismatches allocation of [addr: 78bb75dec010, len: 4 (0x4) align: 1]
+alloc: 
+/opt/zig-0.17.0/lib/std/mem/Allocator.zig:481:40: 0x107e60c in dupe__func_109 (zigimgtest)
+    const new_buf = try allocator.alloc(T, m.len);
+                                       ^
+src/Image.zig:245:74: 0x11bd7a4 in fromRawPixels (zigimgtest)
+        .pixels = try color.PixelStorage.initRawPixels(try allocator.dupe(u8, pixels), pixel_format),
+                                                                         ^
+tests/probe_test.zig:82:45: 0x11c532f in test.probe new APIs (zigimgtest)
+    var raw = try zigimg.Image.fromRawPixels(alloc, 2, 1, &[_]u8{0x12,0x34, 0xab,0xcd}, .grayscale16);
+                                            ^
+/opt/zig-0.17.0/lib/compiler/test_runner.zig:295:25: 0x118d1a0 in mainTerminal (zigimgtest)
+        if (test_fn.func()) |_| {
+                        ^
+/opt/zig-0.17.0/lib/compiler/test_runner.zig:74:28: 0x118cc88 in main (zigimgtest)
+        return mainTerminal(init);
+                           ^
+/opt/zig-0.17.0/lib/std/start.zig:789:88: 0x118a6ab in callMain (zigimgtest)
+    if (fn_info.param_types[0].? == std.process.Init.Minimal) return wrapMain(root.main(.{
+                                                                                       ^
+/opt/zig-0.17.0/lib/std/start.zig:248:5: 0x118a16f in _start (zigimgtest)
+    asm volatile (switch (native_arch) {
+    ^
+(additional stack frames may have been skipped...)
+
+free:
+/opt/zig-0.17.0/lib/std/heap/SafeAllocator.zig:566:18: 0x11aaa9b in startModify (zigimgtest)
+            panic(
+                 ^
+/opt/zig-0.17.0/lib/std/heap/SafeAllocator.zig:1121:18: 0x11af161 in free (zigimgtest)
+    f.startModify(.freeing, s, .{ .memory = memory, .alignment = alignment });
+                 ^
+/opt/zig-0.17.0/lib/std/mem/Allocator.zig:165:25: 0x1260655 in rawFree (zigimgtest)
+    return a.vtable.free(a.ptr, memory, alignment, ret_addr);
+                        ^
+Aborted (core dumped)

@@ -1,0 +1,102 @@
+        };
+    }
+
+    /// Initializes an `Image` with the values that `header`
+    /// contains. Returns `error.OutOfMemory` if allocation fails.
+    fn initImage(header: Header, allocator: std.mem.Allocator) error{OutOfMemory}!Image {
+        var image = Image{};
+        image.width = header.width;
+        image.height = header.height;
+        image.pixels = try color.PixelStorage.init(allocator, header.getPixelFormat(), header.width * header.height);
+        return image;
+    }
+
+    /// Initializes a `Header` from `image`. Returns
+    /// `error.Unsupported` if the pixel format of `image` cannot be
+    /// easily represented in PAM.
+    fn fromImage(image: Image) error{Unsupported}!Header {
+        var header: Header = undefined;
+        switch (image.pixelFormat()) {
+            .invalid,
+            .indexed1,
+            .indexed2,
+            .indexed4,
+            .indexed8,
+            .indexed16,
+            .float32,
+            .rgb332,
+            .rgb565,
+            .sega_grb333,
+            .sega_bgr333,
+            => return error.Unsupported, // unsupported pixel format
+
+            .grayscale1 => {
+                header.depth = 1;
+                header.maxval = 1;
+                header.tuple_type = .mono;
+            },
+            .grayscale2 => {
+                header.depth = 1;
+                header.maxval = std.math.maxInt(u2);
+                header.tuple_type = .gray;
+            },
+            .grayscale4 => {
+                header.depth = 1;
+                header.maxval = std.math.maxInt(u4);
+                header.tuple_type = .gray;
+            },
+            .grayscale8 => {
+                header.depth = 1;
+                header.maxval = std.math.maxInt(u8);
+                header.tuple_type = .gray;
+            },
+            .grayscale8Alpha => {
+                header.depth = 2;
+                header.maxval = std.math.maxInt(u8);
+                header.tuple_type = .gray_a;
+            },
+            .grayscale16 => {
+                header.depth = 1;
+                header.maxval = std.math.maxInt(u16);
+                header.tuple_type = .gray;
+src/formats/sgi.zig:263:        switch (pixels) {
+src/formats/netpbm.zig:297:            netpbm_file.header.format = switch (image.pixels) {
+src/formats/netpbm.zig:304:            netpbm_file.header.max_value = switch (image.pixels) {
+src/formats/netpbm.zig:381:                        switch (pixels) {
+src/formats/netpbm.zig:400:                        switch (pixels) {
+src/formats/netpbm.zig:418:                        switch (pixels) {
+src/formats/netpbm.zig:435:                        switch (pixels) {
+src/formats/netpbm.zig:448:                        switch (pixels) {
+src/formats/netpbm.zig:477:                        switch (pixels) {
+src/formats/pcx.zig:341:        switch (image.pixels) {
+src/formats/pcx.zig:441:                switch (pixels) {
+src/formats/pcx.zig:499:            var palette = switch (pixels) {
+src/formats/pcx.zig:535:        switch (pixels) {
+src/formats/pcx.zig:555:        switch (pixels) {
+src/formats/iff.zig:538:        switch (pixels) {
+src/formats/tiff.zig:351:        switch (pixels) {
+src/formats/pam.zig:218:        switch (image.pixelFormat()) {
+src/formats/pam.zig:408:                switch (image.pixels) {
+src/formats/pam.zig:499:                switch (frame.pixels) {
+src/formats/gif.zig:781:        switch (current_frame.pixels) {
+src/formats/gif.zig:811:        switch (current_frame.pixels) {
+src/formats/gif.zig:823:        switch (target.pixels) {
+src/formats/gif.zig:853:                switch (canvas.pixels) {
+src/formats/gif.zig:956:        switch (current_frame.pixels) {
+src/formats/gif.zig:1060:        switch (new_frame.pixels) {
+src/formats/gif.zig:1529:    const indices: []const u8 = switch (pixels.*) {
+src/formats/jpeg/writer.zig:232:        return switch (pixels) {
+src/formats/jpeg/writer.zig:787:        switch (image.pixels) {
+src/formats/tga.zig:816:        switch (image.pixels) {
+src/formats/tga.zig:1205:        switch (pixels) {
+src/formats/bmp.zig:178:        switch (image.pixels) {
+src/formats/bmp.zig:354:        return switch (pixels.*) {
+src/formats/bmp.zig:383:        return switch (pixels) {
+src/formats/ras.zig:200:        switch (pixels) {
+src/formats/png.zig:131:        switch (image.pixels) {
+src/formats/png.zig:197:        const palette = switch (pixels) {
+src/formats/png.zig:246:        switch (pixels) {
+src/formats/qoi.zig:144:        qoi.header.format = switch (image.pixels) {
+src/formats/qoi.zig:254:                switch (pixels) {
+src/formats/qoi.zig:277:        switch (pixels) {
+src/color.zig:1370:        const result: ?Colorf32 = switch (self.pixels.*) {
