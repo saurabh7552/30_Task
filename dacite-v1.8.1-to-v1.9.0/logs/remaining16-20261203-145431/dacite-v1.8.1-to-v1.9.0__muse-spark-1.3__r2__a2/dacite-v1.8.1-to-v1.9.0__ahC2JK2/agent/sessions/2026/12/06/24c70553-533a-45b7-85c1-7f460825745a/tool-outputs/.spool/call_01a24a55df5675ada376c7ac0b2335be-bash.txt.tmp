@@ -1,0 +1,360 @@
+ dacite/cache.py  |   2 +-
+ dacite/config.py |   5 ++
+ dacite/core.py   | 198 ++++++++++++++++++++++++++++++++++++++++++++++++++-----
+ dacite/data.py   |  19 +++++-
+ dacite/types.py  |  13 ++++
+ 5 files changed, 219 insertions(+), 18 deletions(-)
+---
+diff --git a/dacite/cache.py b/dacite/cache.py
+index a973086..998fff7 100644
+--- a/dacite/cache.py
++++ b/dacite/cache.py
+@@ -8,7 +8,7 @@ __MAX_SIZE: Optional[int] = 2048
+ 
+ @lru_cache(maxsize=None)
+ def cache(function: T) -> T:
+-    return lru_cache(maxsize=get_cache_size())(function)  # type: ignore
++    return lru_cache(maxsize=get_cache_size(), typed=True)(function)  # type: ignore
+ 
+ 
+ def set_cache_size(size: Optional[int]) -> None:
+diff --git a/dacite/config.py b/dacite/config.py
+index 81e660b..35c35b3 100644
+--- a/dacite/config.py
++++ b/dacite/config.py
+@@ -11,6 +11,10 @@ else:
+     cached_property = property  # type: ignore  # pylint: disable=invalid-name
+ 
+ 
++def _default_convert_key(s: str) -> str:
++    return s
++
++
+ @dataclass
+ class Config:
+     type_hooks: Dict[Type, Callable[[Any], Any]] = field(default_factory=dict)
+@@ -19,6 +23,7 @@ class Config:
+     check_types: bool = True
+     strict: bool = False
+     strict_unions_match: bool = False
++    convert_key: Callable[[str], str] = _default_convert_key
+ 
+     @cached_property
+     def hashable_forward_references(self) -> Optional[FrozenDict]:
+diff --git a/dacite/core.py b/dacite/core.py
+index 9e45129..e7b2976 100644
+--- a/dacite/core.py
++++ b/dacite/core.py
+@@ -1,6 +1,6 @@
+-from dataclasses import is_dataclass
++from dataclasses import InitVar, is_dataclass
+ from itertools import zip_longest
+-from typing import TypeVar, Type, Optional, get_type_hints, Mapping, Any, Collection, MutableMapping
++from typing import Dict, TypeVar, Type, Optional, get_type_hints, Mapping, Any, Collection, MutableMapping
+ 
+ from dacite.cache import cache
+ from dacite.config import Config
+@@ -23,6 +23,7 @@ from dacite.exceptions import (
+ )
+ from dacite.types import (
+     is_instance,
++    is_generic,
+     is_generic_collection,
+     is_union,
+     extract_generic,
+@@ -36,6 +37,160 @@ from dacite.types import (
+ T = TypeVar("T")
+ 
+ 
++def _is_generic_alias(type_: Any) -> bool:
++    return hasattr(type_, "__origin__")
++
++
++def _replace_typevars(type_: Any, mapping: Dict[Any, Any]) -> Any:
++    if not mapping:
++        return type_
++    if isinstance(type_, TypeVar):
++        return mapping.get(type_, type_)
++    try:
++        from types import UnionType  # type: ignore
++
++        if isinstance(type_, UnionType):
++            args = type_.__args__
++            new_args = tuple(_replace_typevars(a, mapping) for a in args)
++            if new_args == args:
++                return type_
++            result = new_args[0]
++            for a in new_args[1:]:
++                result = result | a
++            return result
++    except ImportError:
++        pass
++    if is_init_var(type_):
++        try:
++            inner = extract_init_var(type_)
++        except Exception:
++            return type_
++        new_inner = _replace_typevars(inner, mapping)
++        try:
++            if new_inner == inner:
++                return type_
++        except Exception:
++            return type_
++        try:
++            return InitVar[new_inner]
++        except Exception:
++            return type_
++    if hasattr(type_, "__origin__") and hasattr(type_, "__args__"):
++        try:
++            args = type_.__args__
++        except AttributeError:
++            return type_
++        new_args = tuple(
++            a if a is Ellipsis else _replace_typevars(a, mapping) for a in args
++        )
++        try:
++            if new_args == args:
++                return type_
++        except Exception:
++            pass
++        if hasattr(type_, "copy_with"):
++            try:
++                return type_.copy_with(new_args)
++            except Exception:
++                pass
++        try:
++            origin = type_.__origin__
++            if len(new_args) == 1:
++                return origin[new_args[0]]
++            return origin[new_args]
++        except Exception:
++            return type_
++    return type_
++
++
++def _build_typevar_map(data_class: Any) -> Dict[Any, Any]:
++    mapping: Dict[Any, Any] = {}
++
++    def _add(tv: Any, concrete: Any) -> None:
++        if tv in mapping:
++            try:
++                equal = mapping[tv] == concrete
++            except Exception:
++                equal = False
++            if not equal:
++                raise DaciteError(
++                    f"inconsistent type variable binding for {tv}: "
++                    f"{mapping[tv]} != {concrete}"
++                )
++        else:
++            mapping[tv] = concrete
++
++    origin = getattr(data_class, "__origin__", None)
++    if origin is not None:
++        args = getattr(data_class, "__args__", ())
++        params = getattr(origin, "__parameters__", ())
++        for p, a in zip(params, args):
++            _add(p, a)
++        cls = origin
++    else:
++        cls = data_class
++    try:
++        from typing import Generic as _Generic  # type: ignore
++    except ImportError:
++        _Generic = None  # type: ignore
++    for klass in getattr(cls, "__mro__", [cls]):
++        for base in getattr(klass, "__orig_bases__", ()):
++            b_origin = getattr(base, "__origin__", None)
++            if b_origin is None:
++                continue
++            if _Generic is not None and b_origin is _Generic:
++                continue
++            b_args = getattr(base, "__args__", ())
++            b_params = getattr(b_origin, "__parameters__", ())
++            resolved = tuple(_replace_typevars(a, mapping) for a in b_args)
++            for p, a in zip(b_params, resolved):
++                _add(p, a)
++    # transitively resolve values that are themselves type variables or
++    # generic aliases containing type variables bound later in the walk
++    for _ in range(len(mapping) + 1):
++        changed = False
++        for k, v in list(mapping.items()):
++            try:
++                nv = _replace_typevars(v, mapping)
++            except DaciteError:
++                raise
++            except Exception:
++                continue
++            try:
++                equal = nv == v
++            except Exception:
++                equal = False
++            if not equal:
++                mapping[k] = nv
++                changed = True
++        if not changed:
++            break
++    return mapping
++
++
++def _is_mapping_data(data: Any) -> bool:
++    if isinstance(data, Mapping):
++        return True
++    return (
++        hasattr(data, "keys") and hasattr(data, "__getitem__") and hasattr(data, "__contains__")
++    )
++
++
++def _is_dataclass_type(type_: Any) -> bool:
++    try:
++        if cache(is_dataclass)(type_):
++            return True
++    except Exception:
++        pass
++    o = getattr(type_, "__origin__", None)
++    if o is not None:
++        try:
++            return bool(cache(is_dataclass)(o))
++        except Exception:
++            return False
++    return False
++
++
+ def from_dict(data_class: Type[T], data: Data, config: Optional[Config] = None) -> T:
+     """Create a data class instance from a dictionary.
+ 
+@@ -47,20 +202,30 @@ def from_dict(data_class: Type[T], data: Data, config: Optional[Config] = None)
+     init_values: MutableMapping[str, Any] = {}
+     post_init_values: MutableMapping[str, Any] = {}
+     config = config or Config()
++    origin = getattr(data_class, "__origin__", None)
++    target_class = origin if origin is not None else data_class
++    typevar_map = _build_typevar_map(data_class)
+     try:
+-        data_class_hints = cache(get_type_hints)(data_class, localns=config.hashable_forward_references)
++        raw_hints = cache(get_type_hints)(target_class, localns=config.hashable_forward_references)
+     except NameError as error:
+-        raise ForwardReferenceError(str(error))
+-    data_class_fields = cache(get_fields)(data_class)
++        raise ForwardReferenceError(str(error)) from None
++    if typevar_map:
++        data_class_hints = {
++            k: _replace_typevars(v, typevar_map) for k, v in raw_hints.items()
++        }
++    else:
++        data_class_hints = raw_hints
++    data_class_fields = cache(get_fields)(target_class)
+     if config.strict:
+-        extra_fields = set(data.keys()) - {f.name for f in data_class_fields}
++        extra_fields = set(data.keys()) - {config.convert_key(f.name) for f in data_class_fields}
+         if extra_fields:
+             raise UnexpectedDataError(keys=extra_fields)
+     for field in data_class_fields:
+         field_type = data_class_hints[field.name]
+-        if field.name in data:
++        data_key = config.convert_key(field.name)
++        if data_key in data:
+             try:
+-                field_data = data[field.name]
++                field_data = data[data_key]
+                 value = _build_value(type_=field_type, data=field_data, config=config)
+             except DaciteFieldError as error:
+                 error.update_path(field.name)
+@@ -73,12 +238,12 @@ def from_dict(data_class: Type[T], data: Data, config: Optional[Config] = None)
+             except DefaultValueNotFoundError:
+                 if not field.init:
+                     continue
+-                raise MissingValueError(field.name)
++                raise MissingValueError(field.name) from None
+         if field.init:
+             init_values[field.name] = value
+-        elif not is_frozen(data_class):
++        elif not is_frozen(target_class):
+             post_init_values[field.name] = value
+-    instance = data_class(**init_values)
++    instance = target_class(**init_values)
+     for key, value in post_init_values.items():
+         setattr(instance, key, value)
+     return instance
+@@ -95,7 +260,7 @@ def _build_value(type_: Type, data: Any, config: Config) -> Any:
+         data = _build_value_for_union(union=type_, data=data, config=config)
+     elif is_generic_collection(type_):
+         data = _build_value_for_collection(collection=type_, data=data, config=config)
+-    elif cache(is_dataclass)(type_) and isinstance(data, Mapping):
++    elif _is_dataclass_type(type_) and _is_mapping_data(data):
+         data = from_dict(data_class=type_, data=data, config=config)
+     for cast_type in config.cast:
+         if is_subclass(type_, cast_type):
+@@ -129,7 +294,8 @@ def _build_value_for_union(union: Type, data: Any, config: Config) -> Any:
+     if config.strict_unions_match:
+         if len(union_matches) > 1:
+             raise StrictUnionMatchError(union_matches)
+-        return union_matches.popitem()[1]
++        if len(union_matches) == 1:
++            return union_matches.popitem()[1]
+     if not config.check_types:
+         return data
+     raise UnionMatchError(field_type=union, value=data)
+@@ -137,9 +303,11 @@ def _build_value_for_union(union: Type, data: Any, config: Config) -> Any:
+ 
+ def _build_value_for_collection(collection: Type, data: Any, config: Config) -> Any:
+     data_type = data.__class__
+-    if isinstance(data, Mapping) and is_subclass(collection, Mapping):
++    if _is_mapping_data(data) and is_subclass(collection, Mapping):
+         item_type = extract_generic(collection, defaults=(Any, Any))[1]
+-        return data_type((key, _build_value(type_=item_type, data=value, config=config)) for key, value in data.items())
++        return data_type(
++            (key, _build_value(type_=item_type, data=data[key], config=config)) for key in data.keys()
++        )
+     elif isinstance(data, tuple) and is_subclass(collection, tuple):
+         if not data:
+             return data_type()
+diff --git a/dacite/data.py b/dacite/data.py
+index c8e6ce4..8b02f61 100644
+--- a/dacite/data.py
++++ b/dacite/data.py
+@@ -1,3 +1,18 @@
+-from typing import Mapping, Any
++from typing import Any
+ 
+-Data = Mapping[str, Any]
++try:
++    from typing import Protocol, runtime_checkable
++except ImportError:
++    from typing_extensions import Protocol, runtime_checkable  # type: ignore
++
++
++@runtime_checkable
++class Data(Protocol):
++    def keys(self) -> Any:
++        ...
++
++    def __getitem__(self, key: str) -> Any:
++        ...
++
++    def __contains__(self, key: object) -> bool:
++        ...
+diff --git a/dacite/types.py b/dacite/types.py
+index af7b495..87d09de 100644
+--- a/dacite/types.py
++++ b/dacite/types.py
+@@ -136,6 +136,19 @@ def is_instance(value: Any, type_: Type) -> bool:
+         return is_instance(value, extract_init_var(type_))
+     elif is_type_generic(type_):
+         return is_subclass(value, extract_generic(type_)[0])
++    elif is_generic(type_):
++        try:
++            origin = type_.__origin__
++        except AttributeError:
++            return False
++        try:
++            from dataclasses import is_dataclass as _is_dataclass
++
++            if _is_dataclass(origin):
++                return isinstance(value, origin)
++        except Exception:
++            pass
++        return False
+     else:
+         return False
+ 

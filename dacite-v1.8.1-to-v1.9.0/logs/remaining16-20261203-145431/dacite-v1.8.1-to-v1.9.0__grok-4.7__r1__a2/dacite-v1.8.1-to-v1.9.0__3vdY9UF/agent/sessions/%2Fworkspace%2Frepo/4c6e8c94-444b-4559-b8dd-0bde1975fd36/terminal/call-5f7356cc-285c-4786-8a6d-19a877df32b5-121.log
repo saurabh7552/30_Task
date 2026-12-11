@@ -1,0 +1,257 @@
+==== exceptions.py
+  1:import types as builtin_types
+  2:from typing import Any, Dict, Optional, Set, Type, Union
+  3:
+  4:
+  5:def _is_union(type_: Type) -> bool:
+  6:    if getattr(type_, "__origin__", None) is Union:
+  7:        return True
+  8:    union_type = getattr(builtin_types, "UnionType", None)
+  9:    return union_type is not None and isinstance(type_, union_type)
+ 10:
+ 11:
+ 12:def _name(type_: Type) -> str:
+ 13:    return type_.__name__ if hasattr(type_, "__name__") and not _is_union(type_) else str(type_)
+ 14:
+ 15:
+ 16:class DaciteError(Exception):
+ 17:    pass
+ 18:
+ 19:
+ 20:class DaciteFieldError(DaciteError):
+ 21:    def __init__(self, field_path: Optional[str] = None):
+ 22:        super().__init__()
+ 23:        self.field_path = field_path
+ 24:
+==== data.py
+  1:import sys
+  2:from typing import Any
+  3:
+  4:if sys.version_info >= (3, 8):
+  5:    from typing import Protocol
+  6:else:  # pragma: no cover
+  7:    from typing_extensions import Protocol  # type: ignore
+  8:
+  9:
+ 10:class Data(Protocol):
+ 11:    """Structural input accepted by :func:`dacite.from_dict`.
+ 12:
+ 13:    Any object that supports ``keys()``, ``__getitem__`` and ``__contains__`` can be used.
+ 14:    """
+ 15:
+ 16:    def keys(self) -> Any:
+ 17:        ...
+ 18:
+ 19:    def __getitem__(self, key: Any) -> Any:
+ 20:        ...
+ 21:
+ 22:    def __contains__(self, key: Any) -> bool:
+ 23:        ...
+==== core.py
+  1:from itertools import zip_longest
+  2:from typing import TypeVar, Type, Optional, Mapping, Any, Collection, MutableMapping
+  3:
+  4:from dacite.config import Config
+  5:from dacite.data import Data
+  6:from dacite.dataclasses import (
+  7:    get_default_value_for_field,
+  8:    DefaultValueNotFoundError,
+  9:    get_fields,
+ 10:    is_frozen,
+ 11:)
+ 12:from dacite.exceptions import (
+ 13:    ForwardReferenceError,
+ 14:    WrongTypeError,
+ 15:    DaciteError,
+ 16:    UnionMatchError,
+ 17:    MissingValueError,
+ 18:    DaciteFieldError,
+ 19:    UnexpectedDataError,
+ 20:    StrictUnionMatchError,
+ 21:)
+ 22:from dacite.generics import dataclass_origin, get_concrete_type_hints, is_dataclass_type
+ 23:from dacite.types import (
+ 24:    is_instance,
+==== types.py
+  1:from dataclasses import InitVar
+  2:from typing import (
+  3:    Type,
+  4:    Any,
+  5:    Optional,
+  6:    Union,
+  7:    Collection,
+  8:    TypeVar,
+  9:    Mapping,
+ 10:    Tuple,
+ 11:    cast as typing_cast,
+ 12:)
+ 13:
+ 14:from dacite.cache import cache
+ 15:from dacite.generics import get_origin, is_generic_dataclass
+ 16:
+ 17:T = TypeVar("T", bound=Any)
+ 18:
+ 19:
+ 20:@cache
+ 21:def extract_origin_collection(collection: Type) -> Type:
+ 22:    try:
+ 23:        return collection.__extra__
+ 24:    except AttributeError:
+ 28:@cache
+ 29:def is_optional(type_: Type) -> bool:
+==== config.py
+  1:import sys
+  2:from dataclasses import dataclass, field
+  3:from typing import Dict, Any, Callable, Optional, Type, List
+  4:
+  5:from dacite.frozen_dict import FrozenDict
+  6:
+  7:if sys.version_info.minor >= 8:
+  8:    from functools import cached_property  # type: ignore  # pylint: disable=no-name-in-module
+  9:else:
+ 10:    # Remove when we drop support for Python<3.8
+ 11:    cached_property = property  # type: ignore  # pylint: disable=invalid-name
+ 12:
+ 13:
+ 14:def _convert_key_identity(key: str) -> str:
+ 15:    return key
+ 16:
+ 17:
+ 18:@dataclass
+ 19:class Config:
+ 20:    type_hooks: Dict[Type, Callable[[Any], Any]] = field(default_factory=dict)
+ 21:    cast: List[Type] = field(default_factory=list)
+ 22:    forward_references: Optional[Dict[str, Any]] = None
+ 23:    check_types: bool = True
+ 24:    strict: bool = False
+==== dataclasses.py
+  1:from dataclasses import Field, MISSING, _FIELDS, _FIELD, _FIELD_INITVAR  # type: ignore
+  2:from typing import Type, Any, TypeVar, List
+  3:
+  4:from dacite.cache import cache
+  5:from dacite.generics import dataclass_origin
+  6:from dacite.types import is_optional
+  7:
+  8:T = TypeVar("T", bound=Any)
+  9:
+ 10:
+ 11:class DefaultValueNotFoundError(Exception):
+ 12:    pass
+ 13:
+ 14:
+ 15:def get_default_value_for_field(field: Field, type_: Type) -> Any:
+ 16:    if field.default != MISSING:
+ 17:        return field.default
+ 18:    elif field.default_factory != MISSING:  # type: ignore
+ 19:        return field.default_factory()  # type: ignore
+ 20:    elif is_optional(type_):
+ 21:        return None
+ 22:    raise DefaultValueNotFoundError()
+ 23:
+ 24:
+ 25:@cache
+ 26:def get_fields(data_class: Type[T]) -> List[Field]:
+==== cache.py
+  1:from functools import lru_cache
+  2:from typing import TypeVar, Callable, Optional
+  3:
+  4:T = TypeVar("T", bound=Callable)
+  5:
+  6:__MAX_SIZE: Optional[int] = 2048
+  7:
+  8:
+  9:@lru_cache(maxsize=None)
+ 10:def cache(function: T) -> T:
+ 11:    # typed=True keeps arguments that compare equal but have different types
+ 12:    # (for example Optional[str] and str | None) in separate cache entries.
+ 13:    return lru_cache(maxsize=get_cache_size(), typed=True)(function)  # type: ignore
+ 14:
+ 15:
+ 16:def set_cache_size(size: Optional[int]) -> None:
+ 17:    global __MAX_SIZE  # pylint: disable=global-statement
+ 18:    __MAX_SIZE = size
+ 19:
+ 20:
+ 21:def get_cache_size() -> Optional[int]:
+ 22:    global __MAX_SIZE  # pylint: disable=global-variable-not-assigned
+ 23:    return __MAX_SIZE
+ 24:
+ 26:def clear_cache() -> None:
+........................................................................ [ 34%]
+....................................EEEEEEEE............................ [ 69%]
+................................................................         [100%]
+==================================== ERRORS ====================================
+____________________ ERROR at setup of test_basic_scenario _____________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 8
+  def test_basic_scenario(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:8
+____________________ ERROR at setup of test_union_matching _____________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 19
+  def test_union_matching(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:19
+__________________ ERROR at setup of test_strict_unions_match __________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 29
+  def test_strict_unions_match(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:29
+__________________ ERROR at setup of test_collection_of_union __________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 39
+  def test_collection_of_union(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:39
+______________________ ERROR at setup of test_type_hooks _______________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 44
+  def test_type_hooks(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:44
+________________________ ERROR at setup of test_casting ________________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 59
+  def test_casting(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:59
+__________________ ERROR at setup of test_forward_references ___________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 64
+  def test_forward_references(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:64
+________________ ERROR at setup of test_parsing_multiple_items _________________
+file /workspace/repo/tests/performance/test_from_dict.py, line 75
+  def test_parsing_multiple_items(benchmark):
+E       fixture 'benchmark' not found
+>       available fixtures: _asyncio_loop_factory, _class_scoped_runner, _function_scoped_runner, _module_scoped_runner, _package_scoped_runner, _session_scoped_runner, anyio_backend, anyio_backend_name, anyio_backend_options, cache, capfd, capfdbinary, caplog, capsys, capsysbinary, capteesys, class_mocker, cov, doctest_namespace, event_loop_policy, free_tcp_port, free_tcp_port_factory, free_udp_port, free_udp_port_factory, mocker, module_mocker, monkeypatch, no_cover, package_mocker, pytestconfig, record_property, record_testsuite_property, record_xml_attribute, recwarn, session_mocker, subtests, time_machine, tmp_path, tmp_path_factory, tmpdir, tmpdir_factory, unused_tcp_port, unused_tcp_port_factory, unused_udp_port, unused_udp_port_factory
+>       use 'pytest --fixtures [testpath]' for help on them.
+
+/workspace/repo/tests/performance/test_from_dict.py:75
+=========================== short test summary info ============================
+ERROR tests/performance/test_from_dict.py::test_basic_scenario
+ERROR tests/performance/test_from_dict.py::test_union_matching
+ERROR tests/performance/test_from_dict.py::test_strict_unions_match
+ERROR tests/performance/test_from_dict.py::test_collection_of_union
+ERROR tests/performance/test_from_dict.py::test_type_hooks
+ERROR tests/performance/test_from_dict.py::test_casting
+ERROR tests/performance/test_from_dict.py::test_forward_references
+ERROR tests/performance/test_from_dict.py::test_parsing_multiple_items
+200 passed, 8 errors in 1.17s

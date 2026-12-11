@@ -1,0 +1,1318 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "session_id": "dacite-v1.8.1-to-v1.9.0__re9QkCg__agent",
+  "agent": {
+    "name": "antigravity-cli",
+    "version": "1.5.25",
+    "model_name": "gemini/gemini-4-neon"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-06T07:00:58+00:00",
+      "source": "user",
+      "message": "<USER_REQUEST>\n# dacite: generic dataclasses, key conversion and error/caching fixes\n\nThis repository is the `dacite` library (`from_dict`, `Config`, ...) at version 1.8.1. Deliver the changes below as the next release would. The existing test-suite must keep passing.\n\n## Required changes\n\n1. **Generic dataclasses** \u2014 `from_dict` must accept a parametrised generic dataclass as `data_class`, for example `from_dict(A[X, int], data)` where `A` is a dataclass deriving from `Generic[T, U]` with fields such as `x: T` and `y: List[U]`. Type variables are replaced by the concrete types supplied, recursively (including inside `List[...]`, `Optional[...]` and similar), so that nested dicts for a field typed `T` are built into dataclass instances of the supplied type and type checking is done against the concrete types. This must also work when:\n   - a dataclass inherits from a parametrised generic (`class B(A[X, int])`): its inherited fields get the concrete types;\n   - a field of an ordinary dataclass is itself annotated with a parametrised generic dataclass (`z: A[X, int]`): the nested dict is built into `A[X, int]`;\n   - a generic dataclass refers to itself through a string forward reference such as `\"Team[T]\"` inside `Optional[List[...]]`, and is built via `from_dict(Team[Employee], ...)`: nested subteams are built as teams whose type variable is also bound to `Employee`.\n   A type variable that cannot be resolved falls back to the unresolved variable (only usable with `check_types=False`); binding the same type variable to two different concrete types raises `DaciteError`. Resolving generics must never mutate the original typing objects: after a call, `typing.get_type_hints(A)[\"x\"]` must still be a plain `TypeVar`.\n   Type checking (`is_instance` in `dacite.types`) must also accept a value that is an instance of the origin class of a parametrised generic dataclass.\n2. **`Config.convert_key`** \u2014 new `Config` field, a callable `str -> str`, default identity. For each dataclass field, `from_dict` looks up the key `convert_key(field.name)` in the input data instead of the raw field name (e.g. a camelCase converter lets `{\"firstName\": ...}` populate field `first_name`). The resulting instance attributes and error paths still use the field name.\n3. **Union matching** \u2014 with `strict_unions_match=True`, a union where no member matched must not crash with an internal error from popping an empty collection; it falls through to the normal \"no match\" behaviour.\n4. **Exception context** \u2014 `MissingValueError` and `ForwardReferenceError` raised from `from_dict` must be raised with their implicit context suppressed (the `__suppress_context__` flag of the raised exception is true). Messages are unchanged.\n5. **Caching** \u2014 the internal argument-based caches must distinguish arguments of different types that compare equal, so that evaluating a cached helper (such as `is_generic`) on `Optional[str]` does not make a later call to another cached helper (such as `is_generic_collection`) on the equal-comparing `str | None` return a polluted result (Python 3.10+).\n6. **`Data` type** \u2014 the `dacite.data.Data` type should be permissive: any object supporting `keys()`, `__getitem__` and `__contains__` is acceptable (a structural protocol rather than `Mapping[str, Any]`).\n\n## Notes\n- Keep supporting the Python versions already supported; `typing_extensions` fallbacks are acceptable where `typing.Protocol`, `get_args` or `get_origin` are missing.\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-06T07:00:58Z.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 4 Neon (Medium). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.\n</USER_SETTINGS_CHANGE>"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-06T07:00:58+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-1-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "ls -la && find dacite tests -maxdepth 3 2>/dev/null || find . -maxdepth 3 -not -path '*/.*'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List repository structure"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-1-0",
+            "content": "Created At: 2026-12-06T07:01:02Z\nCompleted At: 2026-12-06T07:01:02Z\nCommand exited with code 0.\n\nCommand output:\ntotal 84\r\ndrwxr-xr-x 1 root root  4096 Dec  3 15:43 .\r\ndrwxr-xr-x 1 root root  4096 Dec  3 15:43 ..\r\ndrwxr-xr-x 8 root root  4096 Dec  3 15:43 .git\r\ndrwxrwxr-x 4 root root  4096 Dec  3 15:43 .github\r\n-rw-rw-r-- 1 root root    87 Dec  1 08:52 .gitignore\r\n-rw-rw-r-- 1 root root    92 Dec  1 08:52 .pre-commit-config.yaml\r\n-rw-rw-r-- 1 root root 17891 Dec  1 08:52 .pylintrc\r\n-rw-rw-r-- 1 root root  3028 Dec  1 08:52 CHANGELOG.md\r\n-rw-rw-r-- 1 root root  1069 Dec  1 08:52 LICENSE\r\n-rw-rw-r-- 1 root root 14459 Dec  1 08:52 README.md\r\ndrwxrwxr-x 2 root root  4096 Dec  3 11:45 dacite\r\n-rw-rw-r-- 1 root root   131 Dec  1 08:52 pyproject.toml\r\n-rw-rw-r-- 1 root root  1344 Dec  1 08:52 setup.py\r\ndrwxrwxr-x 4 root root  4096 Dec  3 15:43 tests\r\ndacite\r\ndacite/dataclasses.py\r\ndacite/types.py\r\ndacite/config.py\r\ndacite/cache.py\r\ndacite/py.typed\r\ndacite/data.py\r\ndacite/__init__.py\r\ndacite/exceptions.py\r\ndacite/frozen_dict.py\r\ndacite/core.py\r\ntests\r\ntests/test_cache.py\r\ntests/test_dataclasses.py\r\ntests/performance\r\ntests/performance/test_from_dict.py\r\ntests/performance/fixtures\r\ntests/performance/fixtures/classes.py\r\ntests/performance/fixtures/data.py\r\ntests/performance/fixtures/__init__.py\r\ntests/performance/__init__.py\r\ntests/common.py\r\ntests/test_types.py\r\ntests/core\r\ntests/core/test_init_var.py\r\ntests/core/test_literal.py\r\ntests/core/test_base.py\r\ntests/core/test_collection.py\r\ntests/core/test_config.py\r\ntests/core/__init__.py\r\ntests/core/test_optional.py\r\ntests/core/test_union.py\r\ntests/core/test_type.py\r\ntests/__init__.py\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-06T07:01:02+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-3-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 --version && which pytest mypy black flake8 pylint 2>&1; pytest",
+            "WaitMsBeforeAsync": 10000,
+            "toolSummary": "Check environment and run tests"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-3-0",
+            "content": "Created At: 2026-12-06T07:01:06Z\nCompleted At: 2026-12-06T07:01:14Z\nCommand exited with code 0.\n\nCommand output:\nPython 3.12.16\r\n/usr/local/bin/pytest\r\n============================= test session starts ==============================\r\nplatform linux -- Python 3.12.16, pytest-9.1.1, pluggy-1.7.0\r\nbenchmark: 5.3.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)\r\nrootdir: /workspace/repo\r\nconfigfile: pyproject.toml\r\nplugins: cov-7.1.0, asyncio-1.4.0, benchmark-5.3.0, time-machine-3.5.1, hypothesis-6.170.0, timeout-2.4.0, anyio-4.15.1, mock-3.16.0\r\nasyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function\r\ncollecting ... \rcollected 188 items                                                            \r\n\r\ntests/core/test_base.py ................                                 [  8%]\r\ntests/core/test_collection.py ......................                     [ 20%]\r\ntests/core/test_config.py .................                              [ 29%]\r\ntests/core/test_init_var.py ...                                          [ 30%]\r\ntests/core/test_literal.py ....                                          [ 32%]\r\ntests/core/test_optional.py ..............                               [ 40%]\r\ntests/core/test_type.py .                                                [ 40%]\r\ntests/core/test_union.py .............                                   [ 47%]\r\ntests/performance/test_from_dict.py ........                             [ 52%]\r\ntests/test_cache.py ..                                                   [ 53%]\r\ntests/test_dataclasses.py ......                                         [ 56%]\r\ntests/test_types.py .................................................... [ 84%]\r\n..............................                                           [100%]\r\nWrote benchmark data in: benchmark.json\r\n\r\nSaved benchmark data in: /workspace/repo/.benchmarks/Linux-CPython-3.12-64bit/0001_9ba4f94a93f3f0a9df2e39d466cdfda0aad6ebac_20261206_070106.json\r\n\r\n\r\n\r\n---------------------------------------------------------------------------------------------------- benchmark: 8 tests ----------------------------------------------------------------------------------------------------\r\nName (time in us)                       Min                    Max                   Mean                StdDev                 Median                   IQR            Outliers           OPS            Rounds  Iterations\r\n----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------\r\ntest_casting                         3.7570 (1.0)       1,921.0259 (1.0)           4.3570 (1.0)         14.0423 (1.0)           3.8770 (1.0)          0.0910 (1.0)       70;3122  229,513.8282 (1.0)       18862           1\r\ntest_basic_scenario                 41.7969 (11.13)    10,986.2490 (5.72)         47.4424 (10.89)      131.0985 (9.34)         43.2710 (11.16)        1.0910 (11.98)       3;882   21,078.1720 (0.09)       7494           1\r\ntest_collection_of_union            99.6961 (26.54)     2,279.8841 (1.19)        108.7484 (24.96)       46.2092 (3.29)        102.1900 (26.36)        2.4840 (27.29)     104;965    9,195.5403 (0.04)       4827           1\r\ntest_union_matching              1,598.0140 (425.35)    3,615.4200 (1.88)      1,675.4973 (384.55)     166.5130 (11.86)     1,646.0935 (424.58)      48.3310 (530.90)      15;29      596.8377 (0.00)        470           1\r\ntest_strict_unions_match         1,612.5620 (429.22)    4,564.3960 (2.38)      1,700.7052 (390.34)     170.2011 (12.12)     1,669.8529 (430.71)      56.7940 (623.86)      25;60      587.9914 (0.00)        594           1\r\ntest_type_hooks                  1,621.7190 (431.66)    5,401.4550 (2.81)      1,782.7521 (409.17)     291.8778 (20.79)     1,695.0560 (437.21)      75.3300 (827.47)      35;84      560.9305 (0.00)        558           1\r\ntest_forward_references          1,624.4639 (432.39)    3,693.3350 (1.92)      1,715.3476 (393.70)     159.8416 (11.38)     1,679.8970 (433.30)      52.5225 (576.94)      31;48      582.9722 (0.00)        476           1\r\ntest_parsing_multiple_items     41,386.5360 (>1000.0)  68,532.3951 (35.67)    47,424.8121 (>1000.0)  8,539.6060 (608.14)   43,628.1089 (>1000.0)  4,978.7045 (>1000.0)       4;4       21.0860 (0.00)         23           1\r\n----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------\r\n\r\nLegend:\r\n  Outliers: 1 Standard Deviation from Mean; 1.5 IQR (InterQuartile Range) from 1st Quartile and 3rd Quartile.\r\n  OPS: Operations Per Second, computed as 1 / Mean\r\n============================= 188 passed in 7.34s ==============================\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-06T07:01:14+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-5-0",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/__init__.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-5-1",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/core.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-5-2",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/config.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-5-3",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/data.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-5-4",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/cache.py"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-5-0",
+            "content": "Created At: 2026-12-06T07:01:23Z\nCompleted At: 2026-12-06T07:01:24Z\nShowing lines 1-29 of 29\n1: from dacite.cache import set_cache_size, get_cache_size, clear_cache\n2: from dacite.config import Config\n3: from dacite.core import from_dict\n4: from dacite.exceptions import (\n5:     DaciteError,\n6:     DaciteFieldError,\n7:     WrongTypeError,\n8:     MissingValueError,\n9:     UnionMatchError,\n10:     StrictUnionMatchError,\n11:     ForwardReferenceError,\n12:     UnexpectedDataError,\n13: )\n14: \n15: __all__ = [\n16:     \"set_cache_size\",\n17:     \"get_cache_size\",\n18:     \"clear_cache\",\n19:     \"Config\",\n20:     \"from_dict\",\n21:     \"DaciteError\",\n22:     \"DaciteFieldError\",\n23:     \"WrongTypeError\",\n24:     \"MissingValueError\",\n25:     \"UnionMatchError\",\n26:     \"StrictUnionMatchError\",\n27:     \"ForwardReferenceError\",\n28:     \"UnexpectedDataError\",\n29: ]",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-5-1",
+            "content": "Created At: 2026-12-06T07:01:23Z\nCompleted At: 2026-12-06T07:01:24Z\nShowing lines 1-155 of 155\n1: from dataclasses import is_dataclass\n2: from itertools import zip_longest\n3: from typing import TypeVar, Type, Optional, get_type_hints, Mapping, Any, Collection, MutableMapping\n4: \n5: from dacite.cache import cache\n6: from dacite.config import Config\n7: from dacite.data import Data\n8: from dacite.dataclasses import (\n9:     get_default_value_for_field,\n10:     DefaultValueNotFoundError,\n11:     get_fields,\n12:     is_frozen,\n13: )\n14: from dacite.exceptions import (\n15:     ForwardReferenceError,\n16:     WrongTypeError,\n17:     DaciteError,\n18:     UnionMatchError,\n19:     MissingValueError,\n20:     DaciteFieldError,\n21:     UnexpectedDataError,\n22:     StrictUnionMatchError,\n23: )\n24: from dacite.types import (\n25:     is_instance,\n26:     is_generic_collection,\n27:     is_union,\n28:     extract_generic,\n29:     is_optional,\n30:     extract_origin_collection,\n31:     is_init_var,\n32:     extract_init_var,\n33:     is_subclass,\n34: )\n35: \n36: T = TypeVar(\"T\")\n37: \n38: \n39: def from_dict(data_class: Type[T], data: Data, config: Optional[Config] = None) -> T:\n40:     \"\"\"Create a data class instance from a dictionary.\n41: \n42:     :param data_class: a data class type\n43:     :param data: a dictionary of a input data\n44:     :param config: a configuration of the creation process\n45:     :return: an instance of a data class\n46:     \"\"\"\n47:     init_values: MutableMapping[str, Any] = {}\n48:     post_init_values: MutableMapping[str, Any] = {}\n49:     config = config or Config()\n50:     try:\n51:         data_class_hints = cache(get_type_hints)(data_class, localns=config.hashable_forward_references)\n52:     except NameError as error:\n53:         raise ForwardReferenceError(str(error))\n54:     data_class_fields = cache(get_fields)(data_class)\n55:     if config.strict:\n56:         extra_fields = set(data.keys()) - {f.name for f in data_class_fields}\n57:         if extra_fields:\n58:             raise UnexpectedDataError(keys=extra_fields)\n59:     for field in data_class_fields:\n60:         field_type = data_class_hints[field.name]\n61:         if field.name in data:\n62:             try:\n63:                 field_data = data[field.name]\n64:                 value = _build_value(type_=field_type, data=field_data, config=config)\n65:             except DaciteFieldError as error:\n66:                 error.update_path(field.name)\n67:                 raise\n68:             if config.check_types and not is_instance(value, field_type):\n69:                 raise WrongTypeError(field_path=field.name, field_type=field_type, value=value)\n70:         else:\n71:             try:\n72:                 value = get_default_value_for_field(field, field_type)\n73:             except DefaultValueNotFoundError:\n74:                 if not field.init:\n75:                     continue\n76:                 raise MissingValueError(field.name)\n77:         if field.init:\n78:             init_values[field.name] = value\n79:         elif not is_frozen(data_class):\n80:             post_init_values[field.name] = value\n81:     instance = data_class(**init_values)\n82:     for key, value in post_init_values.items():\n83:         setattr(instance, key, value)\n84:     return instance\n85: \n86: \n87: def _build_value(type_: Type, data: Any, config: Config) -> Any:\n88:     if is_init_var(type_):\n89:         type_ = extract_init_var(type_)\n90:     if type_ in config.type_hooks:\n91:         data = config.type_hooks[type_](data)\n92:     if is_optional(type_) and data is None:\n93:         return data\n94:     if is_union(type_):\n95:         data = _build_value_for_union(union=type_, data=data, config=config)\n96:     elif is_generic_collection(type_):\n97:         data = _build_value_for_collection(collection=type_, data=data, config=config)\n98:     elif cache(is_dataclass)(type_) and isinstance(data, Mapping):\n99:         data = from_dict(data_class=type_, data=data, config=config)\n100:     for cast_type in config.cast:\n101:         if is_subclass(type_, cast_type):\n102:             if is_generic_collection(type_):\n103:                 data = extract_origin_collection(type_)(data)\n104:             else:\n105:                 data = type_(data)\n106:             break\n107:     return data\n108: \n109: \n110: def _build_value_for_union(union: Type, data: Any, config: Config) -> Any:\n111:     types = extract_generic(union)\n112:     if is_optional(union) and len(types) == 2:\n113:         return _build_value(type_=types[0], data=data, config=config)\n114:     union_matches = {}\n115:     for inner_type in types:\n116:         try:\n117:             # noinspection PyBroadException\n118:             try:\n119:                 value = _build_value(type_=inner_type, data=data, config=config)\n120:             except Exception:  # pylint: disable=broad-except\n121:                 continue\n122:             if is_instance(value, inner_type):\n123:                 if config.strict_unions_match:\n124:                     union_matches[inner_type] = value\n125:                 else:\n126:                     return value\n127:         except DaciteError:\n128:             pass\n129:     if config.strict_unions_match:\n130:         if len(union_matches) > 1:\n131:             raise StrictUnionMatchError(union_matches)\n132:         return union_matches.popitem()[1]\n133:     if not config.check_types:\n134:         return data\n135:     raise UnionMatchError(field_type=union, value=data)\n136: \n137: \n138: def _build_value_for_collection(collection: Type, data: Any, config: Config) -> Any:\n139:     data_type = data.__class__\n140:     if isinstance(data, Mapping) and is_subclass(collection, Mapping):\n141:         item_type = extract_generic(collection, defaults=(Any, Any))[1]\n142:         return data_type((key, _build_value(type_=item_type, data=value, config=config)) for key, value in data.items())\n143:     elif isinstance(data, tuple) and is_subclass(collection, tuple):\n144:         if not data:\n145:             return data_type()\n146:         types = extract_generic(collection)\n147:         if len(types) == 2 and types[1] == Ellipsis:\n148:             return data_type(_build_value(type_=types[0], data=item, config=config) for item in data)\n149:         return data_type(\n150:             _build_value(type_=type_, data=item, config=config) for item, type_ in zip_longest(data, types)\n151:         )\n152:     elif isinstance(data, Collection) and is_subclass(collection, Collection):\n153:         item_type = extract_generic(collection, defaults=(Any,))[0]\n154:         return data_type(_build_value(type_=item_type, data=item, config=config) for item in data)\n155:     return data",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-5-2",
+            "content": "Created At: 2026-12-06T07:01:23Z\nCompleted At: 2026-12-06T07:01:24Z\nShowing lines 1-25 of 25\n1: import sys\n2: from dataclasses import dataclass, field\n3: from typing import Dict, Any, Callable, Optional, Type, List\n4: \n5: from dacite.frozen_dict import FrozenDict\n6: \n7: if sys.version_info.minor >= 8:\n8:     from functools import cached_property  # type: ignore  # pylint: disable=no-name-in-module\n9: else:\n10:     # Remove when we drop support for Python<3.8\n11:     cached_property = property  # type: ignore  # pylint: disable=invalid-name\n12: \n13: \n14: @dataclass\n15: class Config:\n16:     type_hooks: Dict[Type, Callable[[Any], Any]] = field(default_factory=dict)\n17:     cast: List[Type] = field(default_factory=list)\n18:     forward_references: Optional[Dict[str, Any]] = None\n19:     check_types: bool = True\n20:     strict: bool = False\n21:     strict_unions_match: bool = False\n22: \n23:     @cached_property\n24:     def hashable_forward_references(self) -> Optional[FrozenDict]:\n25:         return FrozenDict(self.forward_references) if self.forward_references else None",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-5-3",
+            "content": "Created At: 2026-12-06T07:01:23Z\nCompleted At: 2026-12-06T07:01:24Z\nShowing lines 1-3 of 3\n1: from typing import Mapping, Any\n2: \n3: Data = Mapping[str, Any]",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-5-4",
+            "content": "Created At: 2026-12-06T07:01:23Z\nCompleted At: 2026-12-06T07:01:24Z\nShowing lines 1-25 of 25\n1: from functools import lru_cache\n2: from typing import TypeVar, Callable, Optional\n3: \n4: T = TypeVar(\"T\", bound=Callable)\n5: \n6: __MAX_SIZE: Optional[int] = 2048\n7: \n8: \n9: @lru_cache(maxsize=None)\n10: def cache(function: T) -> T:\n11:     return lru_cache(maxsize=get_cache_size())(function)  # type: ignore\n12: \n13: \n14: def set_cache_size(size: Optional[int]) -> None:\n15:     global __MAX_SIZE  # pylint: disable=global-statement\n16:     __MAX_SIZE = size\n17: \n18: \n19: def get_cache_size() -> Optional[int]:\n20:     global __MAX_SIZE  # pylint: disable=global-variable-not-assigned\n21:     return __MAX_SIZE\n22: \n23: \n24: def clear_cache() -> None:\n25:     cache.cache_clear()",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 5,
+      "timestamp": "2026-12-06T07:01:24+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-11-0",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/types.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-11-1",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/dataclasses.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-11-2",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/exceptions.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-11-3",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/frozen_dict.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-11-4",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/setup.py"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-11-0",
+            "content": "Created At: 2026-12-06T07:01:26Z\nCompleted At: 2026-12-06T07:01:27Z\nShowing lines 1-181 of 181\n1: from dataclasses import InitVar\n2: from typing import (\n3:     Type,\n4:     Any,\n5:     Optional,\n6:     Union,\n7:     Collection,\n8:     TypeVar,\n9:     Mapping,\n10:     Tuple,\n11:     cast as typing_cast,\n12: )\n13: \n14: from dacite.cache import cache\n15: \n16: T = TypeVar(\"T\", bound=Any)\n17: \n18: \n19: @cache\n20: def extract_origin_collection(collection: Type) -> Type:\n21:     try:\n22:         return collection.__extra__\n23:     except AttributeError:\n24:         return collection.__origin__\n25: \n26: \n27: @cache\n28: def is_optional(type_: Type) -> bool:\n29:     return is_union(type_) and type(None) in extract_generic(type_)\n30: \n31: \n32: @cache\n33: def extract_optional(optional: Type[Optional[T]]) -> T:\n34:     other_members = [member for member in extract_generic(optional) if member is not type(None)]\n35:     if other_members:\n36:         return typing_cast(T, Union[tuple(other_members)])\n37:     else:\n38:         raise ValueError(\"can not find not-none value\")\n39: \n40: \n41: @cache\n42: def is_generic(type_: Type) -> bool:\n43:     return hasattr(type_, \"__origin__\")\n44: \n45: \n46: @cache\n47: def is_union(type_: Type) -> bool:\n48:     if is_generic(type_) and type_.__origin__ == Union:\n49:         return True\n50: \n51:     try:\n52:         from types import UnionType  # type: ignore\n53: \n54:         return isinstance(type_, UnionType)\n55:     except ImportError:\n56:         return False\n57: \n58: \n59: @cache\n60: def is_tuple(type_: Type) -> bool:\n61:     return is_subclass(type_, tuple)\n62: \n63: \n64: @cache\n65: def is_literal(type_: Type) -> bool:\n66:     try:\n67:         from typing import Literal  # type: ignore\n68: \n69:         return is_generic(type_) and type_.__origin__ == Literal\n70:     except ImportError:\n71:         return False\n72: \n73: \n74: @cache\n75: def is_new_type(type_: Type) -> bool:\n76:     return hasattr(type_, \"__supertype__\")\n77: \n78: \n79: @cache\n80: def extract_new_type(type_: Type) -> Type:\n81:     return type_.__supertype__\n82: \n83: \n84: @cache\n85: def is_init_var(type_: Type) -> bool:\n86:     return isinstance(type_, InitVar) or type_ is InitVar\n87: \n88: \n89: @cache\n90: def extract_init_var(type_: Type) -> Union[Type, Any]:\n91:     try:\n92:         return type_.type\n93:     except AttributeError:\n94:         return Any\n95: \n96: \n97: def is_instance(value: Any, type_: Type) -> bool:\n98:     try:\n99:         # As described in PEP 484 - section: \"The numeric tower\"\n100:         if (type_ in [float, complex] and isinstance(value, (int, float))) or isinstance(value, type_):\n101:             return True\n102:     except TypeError:\n103:         pass\n104:     if type_ == Any:\n105:         return True\n106:     elif is_union(type_):\n107:         return any(is_instance(value, t) for t in extract_generic(type_))\n108:     elif is_generic_collection(type_):\n109:         origin = extract_origin_collection(type_)\n110:         if not isinstance(value, origin):\n111:             return False\n112:         if not extract_generic(type_):\n113:             return True\n114:         if isinstance(value, tuple) and is_tuple(type_):\n115:             tuple_types = extract_generic(type_)\n116:             if len(tuple_types) == 1 and tuple_types[0] == ():\n117:                 return len(value) == 0\n118:             elif len(tuple_types) == 2 and tuple_types[1] is ...:\n119:                 return all(is_instance(item, tuple_types[0]) for item in value)\n120:             else:\n121:                 if len(tuple_types) != len(value):\n122:                     return False\n123:                 return all(is_instance(item, item_type) for item, item_type in zip(value, tuple_types))\n124:         if isinstance(value, Mapping):\n125:             key_type, val_type = extract_generic(type_, defaults=(Any, Any))\n126:             for key, val in value.items():\n127:                 if not is_instance(key, key_type) or not is_instance(val, val_type):\n128:                     return False\n129:             return True\n130:         return all(is_instance(item, extract_generic(type_, defaults=(Any,))[0]) for item in value)\n131:     elif is_new_type(type_):\n132:         return is_instance(value, extract_new_type(type_))\n133:     elif is_literal(type_):\n134:         return value in extract_generic(type_)\n135:     elif is_init_var(type_):\n136:         return is_instance(value, extract_init_var(type_))\n137:     elif is_type_generic(type_):\n138:         return is_subclass(value, extract_generic(type_)[0])\n139:     else:\n140:         return False\n141: \n142: \n143: @cache\n144: def is_generic_collection(type_: Type) -> bool:\n145:     if not is_generic(type_):\n146:         return False\n147:     origin = extract_origin_collection(type_)\n148:     try:\n149:         return bool(origin and issubclass(origin, Collection))\n150:     except (TypeError, AttributeError):\n151:         return False\n152: \n153: \n154: @cache\n155: def extract_generic(type_: Type, defaults: Tuple = ()) -> tuple:\n156:     try:\n157:         if getattr(type_, \"_special\", False):\n158:             return defaults\n159:         if type_.__args__ == ():\n160:             return (type_.__args__,)\n161:         return type_.__args__ or defaults  # type: ignore\n162:     except AttributeError:\n163:         return defaults\n164: \n165: \n166: @cache\n167: def is_subclass(sub_type: Type, base_type: Type) -> bool:\n168:     if is_generic_collection(sub_type):\n169:         sub_type = extract_origin_collection(sub_type)\n170:     try:\n171:         return issubclass(sub_type, base_type)\n172:     except TypeError:\n173:         return False\n174: \n175: \n176: @cache\n177: def is_type_generic(type_: Type) -> bool:\n178:     try:\n179:         return type_.__origin__ in (type, Type)\n180:     except AttributeError:\n181:         return False",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-11-1",
+            "content": "Created At: 2026-12-06T07:01:26Z\nCompleted At: 2026-12-06T07:01:27Z\nShowing lines 1-32 of 32\n1: from dataclasses import Field, MISSING, _FIELDS, _FIELD, _FIELD_INITVAR  # type: ignore\n2: from typing import Type, Any, TypeVar, List\n3: \n4: from dacite.cache import cache\n5: from dacite.types import is_optional\n6: \n7: T = TypeVar(\"T\", bound=Any)\n8: \n9: \n10: class DefaultValueNotFoundError(Exception):\n11:     pass\n12: \n13: \n14: def get_default_value_for_field(field: Field, type_: Type) -> Any:\n15:     if field.default != MISSING:\n16:         return field.default\n17:     elif field.default_factory != MISSING:  # type: ignore\n18:         return field.default_factory()  # type: ignore\n19:     elif is_optional(type_):\n20:         return None\n21:     raise DefaultValueNotFoundError()\n22: \n23: \n24: @cache\n25: def get_fields(data_class: Type[T]) -> List[Field]:\n26:     fields = getattr(data_class, _FIELDS)\n27:     return [f for f in fields.values() if f._field_type is _FIELD or f._field_type is _FIELD_INITVAR]\n28: \n29: \n30: @cache\n31: def is_frozen(data_class: Type[T]) -> bool:\n32:     return data_class.__dataclass_params__.frozen",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-11-2",
+            "content": "Created At: 2026-12-06T07:01:26Z\nCompleted At: 2026-12-06T07:01:27Z\nShowing lines 1-80 of 80\n1: from typing import Any, Type, Optional, Set, Dict\n2: from dacite.types import is_union\n3: \n4: \n5: def _name(type_: Type) -> str:\n6:     return type_.__name__ if hasattr(type_, \"__name__\") and not is_union(type_) else str(type_)\n7: \n8: \n9: class DaciteError(Exception):\n10:     pass\n11: \n12: \n13: class DaciteFieldError(DaciteError):\n14:     def __init__(self, field_path: Optional[str] = None):\n15:         super().__init__()\n16:         self.field_path = field_path\n17: \n18:     def update_path(self, parent_field_path: str) -> None:\n19:         if self.field_path:\n20:             self.field_path = f\"{parent_field_path}.{self.field_path}\"\n21:         else:\n22:             self.field_path = parent_field_path\n23: \n24: \n25: class WrongTypeError(DaciteFieldError):\n26:     def __init__(self, field_type: Type, value: Any, field_path: Optional[str] = None) -> None:\n27:         super().__init__(field_path=field_path)\n28:         self.field_type = field_type\n29:         self.value = value\n30: \n31:     def __str__(self) -> str:\n32:         return (\n33:             f'wrong value type for field \"{self.field_path}\" - should be \"{_name(self.field_type)}\" '\n34:             f'instead of value \"{self.value}\" of type \"{_name(type(self.value))}\"'\n35:         )\n36: \n37: \n38: class MissingValueError(DaciteFieldError):\n39:     def __init__(self, field_path: Optional[str] = None):\n40:         super().__init__(field_path=field_path)\n41: \n42:     def __str__(self) -> str:\n43:         return f'missing value for field \"{self.field_path}\"'\n44: \n45: \n46: class UnionMatchError(WrongTypeError):\n47:     def __str__(self) -> str:\n48:         return (\n49:             f'can not match type \"{_name(type(self.value))}\" to any type '\n50:             f'of \"{self.field_path}\" union: {_name(self.field_type)}'\n51:         )\n52: \n53: \n54: class StrictUnionMatchError(DaciteFieldError):\n55:     def __init__(self, union_matches: Dict[Type, Any], field_path: Optional[str] = None) -> None:\n56:         super().__init__(field_path=field_path)\n57:         self.union_matches = union_matches\n58: \n59:     def __str__(self) -> str:\n60:         conflicting_types = \", \".join(_name(type_) for type_ in self.union_matches)\n61:         return f'can not choose between possible Union matches for field \"{self.field_path}\": {conflicting_types}'\n62: \n63: \n64: class ForwardReferenceError(DaciteError):\n65:     def __init__(self, message: str) -> None:\n66:         super().__init__()\n67:         self.message = message\n68: \n69:     def __str__(self) -> str:\n70:         return f\"can not resolve forward reference: {self.message}\"\n71: \n72: \n73: class UnexpectedDataError(DaciteError):\n74:     def __init__(self, keys: Set[str]) -> None:\n75:         super().__init__()\n76:         self.keys = keys\n77: \n78:     def __str__(self) -> str:\n79:         formatted_keys = \", \".join(f'\"{key}\"' for key in self.keys)\n80:         return f\"can not match {formatted_keys} to any data class field\"",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-11-3",
+            "content": "Created At: 2026-12-06T07:01:26Z\nCompleted At: 2026-12-06T07:01:27Z\nShowing lines 1-34 of 34\n1: from collections.abc import Mapping\n2: \n3: \n4: class FrozenDict(Mapping):\n5:     dict_cls = dict\n6: \n7:     def __init__(self, *args, **kwargs):\n8:         self._dict = self.dict_cls(*args, **kwargs)\n9:         self._hash = None\n10: \n11:     def __getitem__(self, key):\n12:         return self._dict[key]\n13: \n14:     def __contains__(self, key):\n15:         return key in self._dict\n16: \n17:     def copy(self, **add_or_replace):\n18:         return self.__class__(self, **add_or_replace)\n19: \n20:     def __iter__(self):\n21:         return iter(self._dict)\n22: \n23:     def __len__(self):\n24:         return len(self._dict)\n25: \n26:     def __repr__(self):\n27:         return f\"<{self.__class__.__name__} {repr(self._dict)}>\"\n28: \n29:     def __hash__(self):\n30:         if self._hash is None:\n31:             self._hash = 0\n32:             for key, value in self._dict.items():\n33:                 self._hash ^= hash((key, value))\n34:         return self._hash",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-11-4",
+            "content": "Created At: 2026-12-06T07:01:26Z\nCompleted At: 2026-12-06T07:01:27Z\nShowing lines 1-35 of 35\n1: from setuptools import setup\n2: \n3: setup(\n4:     name=\"dacite\",\n5:     version=\"1.8.1\",\n6:     description=\"Simple creation of data classes from dictionaries.\",\n7:     long_description=open(\"README.md\").read(),\n8:     long_description_content_type=\"text/markdown\",\n9:     author=\"Konrad Ha\u0142as\",\n10:     author_email=\"halas.konrad@gmail.com\",\n11:     url=\"https://github.com/konradhalas/dacite\",\n12:     license=\"MIT\",\n13:     classifiers=[\n14:         \"Development Status :: 5 - Production/Stable\",\n15:         \"Intended Audience :: Developers\",\n16:         \"License :: OSI Approved :: MIT License\",\n17:         \"Operating System :: OS Independent\",\n18:         \"Programming Language :: Python\",\n19:         \"Programming Language :: Python :: 3.6\",\n20:         \"Programming Language :: Python :: 3.7\",\n21:         \"Programming Language :: Python :: 3.8\",\n22:         \"Programming Language :: Python :: 3.9\",\n23:         \"Programming Language :: Python :: 3.10\",\n24:         \"Programming Language :: Python :: 3.11\",\n25:         \"Topic :: Software Development :: Libraries :: Python Modules\",\n26:     ],\n27:     python_requires=\">=3.6\",\n28:     keywords=\"dataclasses\",\n29:     packages=[\"dacite\"],\n30:     package_data={\"dacite\": [\"py.typed\"]},\n31:     install_requires=['dataclasses;python_version<\"3.7\"'],\n32:     extras_require={\n33:         \"dev\": [\"pytest>=5\", \"pytest-benchmark\", \"pytest-cov\", \"coveralls\", \"black\", \"mypy\", \"pylint\", \"pre-commit\"]\n34:     },\n35: )",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 6,
+      "timestamp": "2026-12-06T07:01:27+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-17-0",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/tests/test_cache.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-17-1",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/tests/core/test_config.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-17-2",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/tests/core/test_union.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-17-3",
+          "function_name": "read_file",
+          "arguments": {
+            "EndLine": 120,
+            "Path": "/workspace/repo/tests/test_types.py",
+            "StartLine": 1
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-17-0",
+            "content": "Created At: 2026-12-06T07:01:30Z\nCompleted At: 2026-12-06T07:01:31Z\nShowing lines 1-29 of 29\n1: from unittest.mock import Mock, call\n2: \n3: from dacite.cache import set_cache_size, get_cache_size, cache\n4: \n5: \n6: def test_cache_size():\n7:     set_cache_size(4321)\n8:     assert get_cache_size() == 4321\n9: \n10:     function = Mock()\n11: \n12:     cache(function)(get_cache_size())\n13:     set_cache_size(8765)\n14:     cache(function)(get_cache_size())\n15: \n16:     set_cache_size(None)\n17:     cache(function)(get_cache_size())\n18: \n19:     assert function.call_count == 3\n20:     assert function.mock_calls == [call(4321), call(8765), call(None)]\n21: \n22: \n23: def test_cache_from_function():\n24:     function = Mock()\n25: \n26:     cache(function)()\n27:     cache(function)()\n28: \n29:     function.assert_called_once()",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-17-1",
+            "content": "Created At: 2026-12-06T07:01:30Z\nCompleted At: 2026-12-06T07:01:31Z\nShowing lines 1-227 of 227\n1: from dataclasses import dataclass\n2: from enum import Enum\n3: from typing import Optional, List, Union\n4: \n5: import pytest\n6: \n7: from dacite import (\n8:     from_dict,\n9:     Config,\n10:     ForwardReferenceError,\n11:     UnexpectedDataError,\n12:     StrictUnionMatchError,\n13: )\n14: \n15: \n16: def test_from_dict_with_type_hooks():\n17:     @dataclass\n18:     class X:\n19:         s: str\n20: \n21:     result = from_dict(X, {\"s\": \"TEST\"}, Config(type_hooks={str: str.lower}))\n22: \n23:     assert result == X(s=\"test\")\n24: \n25: \n26: def test_from_dict_with_type_hooks_and_optional():\n27:     @dataclass\n28:     class X:\n29:         s: Optional[str]\n30: \n31:     result = from_dict(X, {\"s\": \"TEST\"}, Config(type_hooks={str: str.lower}))\n32: \n33:     assert result == X(s=\"test\")\n34: \n35: \n36: def test_from_dict_with_type_hooks_and_optional_null_value():\n37:     @dataclass\n38:     class X:\n39:         s: Optional[str]\n40: \n41:     result = from_dict(X, {\"s\": None}, Config(type_hooks={str: str.lower}))\n42: \n43:     assert result == X(s=None)\n44: \n45: \n46: def test_from_dict_with_type_hooks_and_union():\n47:     @dataclass\n48:     class X:\n49:         s: Union[str, int]\n50: \n51:     result = from_dict(X, {\"s\": \"TEST\"}, Config(type_hooks={str: str.lower}))\n52: \n53:     assert result == X(s=\"test\")\n54: \n55: \n56: def test_from_dict_with_cast():\n57:     @dataclass\n58:     class X:\n59:         s: str\n60: \n61:     result = from_dict(X, {\"s\": 1}, Config(cast=[str]))\n62: \n63:     assert result == X(s=\"1\")\n64: \n65: \n66: def test_from_dict_with_base_class_cast():\n67:     class E(Enum):\n68:         A = \"a\"\n69: \n70:     @dataclass\n71:     class X:\n72:         e: E\n73: \n74:     result = from_dict(X, {\"e\": \"a\"}, Config(cast=[Enum]))\n75: \n76:     assert result == X(e=E.A)\n77: \n78: \n79: def test_from_dict_with_base_class_cast_and_optional():\n80:     class E(Enum):\n81:         A = \"a\"\n82: \n83:     @dataclass\n84:     class X:\n85:         e: Optional[E]\n86: \n87:     result = from_dict(X, {\"e\": \"a\"}, Config(cast=[Enum]))\n88: \n89:     assert result == X(e=E.A)\n90: \n91: \n92: def test_from_dict_with_cast_and_generic_collection():\n93:     @dataclass\n94:     class X:\n95:         s: List[int]\n96: \n97:     result = from_dict(X, {\"s\": (1,)}, Config(cast=[List]))\n98: \n99:     assert result == X(s=[1])\n100: \n101: \n102: def test_from_dict_with_type_hooks_and_generic_sequence():\n103:     @dataclass\n104:     class X:\n105:         c: List[str]\n106: \n107:     result = from_dict(X, {\"c\": [\"TEST\"]}, config=Config(type_hooks={str: str.lower}))\n108: \n109:     assert result == X(c=[\"test\"])\n110: \n111: \n112: def test_from_dict_with_type_hook_exception():\n113:     @dataclass\n114:     class X:\n115:         i: int\n116: \n117:     def raise_error(_):\n118:         raise KeyError()\n119: \n120:     with pytest.raises(KeyError):\n121:         from_dict(X, {\"i\": 1}, config=Config(type_hooks={int: raise_error}))\n122: \n123: \n124: def test_from_dict_with_forward_reference():\n125:     @dataclass\n126:     class X:\n127:         y: \"Y\"\n128: \n129:     @dataclass\n130:     class Y:\n131:         s: str\n132: \n133:     data = from_dict(X, {\"y\": {\"s\": \"text\"}}, Config(forward_references={\"Y\": Y}))\n134:     assert data == X(Y(\"text\"))\n135: \n136: \n137: def test_from_dict_with_missing_forward_reference():\n138:     @dataclass\n139:     class X:\n140:         y: \"Y\"\n141: \n142:     @dataclass\n143:     class Y:\n144:         s: str\n145: \n146:     with pytest.raises(ForwardReferenceError) as exception_info:\n147:         from_dict(X, {\"y\": {\"s\": \"text\"}})\n148: \n149:     assert str(exception_info.value) == \"can not resolve forward reference: name 'Y' is not defined\"\n150: \n151: \n152: def test_form_dict_with_disabled_type_checking():\n153:     @dataclass\n154:     class X:\n155:         i: int\n156: \n157:     result = from_dict(X, {\"i\": \"test\"}, config=Config(check_types=False))\n158: \n159:     # noinspection PyTypeChecker\n160:     assert result == X(i=\"test\")\n161: \n162: \n163: def test_form_dict_with_disabled_type_checking_and_union():\n164:     @dataclass\n165:     class X:\n166:         i: Union[int, float]\n167: \n168:     result = from_dict(X, {\"i\": \"test\"}, config=Config(check_types=False))\n169: \n170:     # noinspection PyTypeChecker\n171:     assert result == X(i=\"test\")\n172: \n173: \n174: def test_from_dict_with_strict():\n175:     @dataclass\n176:     class X:\n177:         s: str\n178: \n179:     with pytest.raises(UnexpectedDataError) as exception_info:\n180:         from_dict(X, {\"s\": \"test\", \"i\": 1}, Config(strict=True))\n181: \n182:     assert str(exception_info.value) == 'can not match \"i\" to any data class field'\n183: \n184: \n185: def test_from_dict_with_strict_unions_match_and_ambiguous_match():\n186:     @dataclass\n187:     class X:\n188:         i: int\n189: \n190:     @dataclass\n191:     class Y:\n192:         i: int\n193: \n194:     @dataclass\n195:     class Z:\n196:         u: Union[X, Y]\n197: \n198:     data = {\n199:         \"u\": {\"i\": 1},\n200:     }\n201: \n202:     with pytest.raises(StrictUnionMatchError) as exception_info:\n203:         from_dict(Z, data, Config(strict_unions_match=True))\n204: \n205:     assert str(exception_info.value) == 'can not choose between possible Union matches for field \"u\": X, Y'\n206: \n207: \n208: def test_from_dict_with_strict_unions_match_and_single_match():\n209:     @dataclass\n210:     class X:\n211:         f: str\n212: \n213:     @dataclass\n214:     class Y:\n215:         f: int\n216: \n217:     @dataclass\n218:     class Z:\n219:         u: Union[X, Y]\n220: \n221:     data = {\n222:         \"u\": {\"f\": 1},\n223:     }\n224: \n225:     result = from_dict(Z, data, Config(strict_unions_match=True))\n226: \n227:     assert result == Z(u=Y(f=1))",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-17-2",
+            "content": "Created At: 2026-12-06T07:01:30Z\nCompleted At: 2026-12-06T07:01:31Z\nShowing lines 1-184 of 184\n1: from dataclasses import dataclass\n2: from typing import Optional, List, Union, Dict\n3: \n4: import pytest\n5: \n6: from dacite import from_dict, UnionMatchError\n7: \n8: \n9: def test_from_dict_with_union_of_builtin_types():\n10:     @dataclass\n11:     class X:\n12:         i: Union[int, str]\n13: \n14:     result = from_dict(X, {\"i\": \"s\"})\n15: \n16:     assert result == X(i=\"s\")\n17: \n18: \n19: def test_from_dict_with_union_of_data_classes():\n20:     @dataclass\n21:     class X:\n22:         i: int\n23: \n24:     @dataclass\n25:     class Y:\n26:         s: str\n27: \n28:     @dataclass\n29:     class Z:\n30:         x_or_y: Union[X, Y]\n31: \n32:     result = from_dict(Z, {\"x_or_y\": {\"s\": \"test\"}})\n33: \n34:     assert result == Z(x_or_y=Y(s=\"test\"))\n35: \n36: \n37: def test_from_dict_with_union_and_wrong_data():\n38:     @dataclass\n39:     class X:\n40:         i: Union[int, str]\n41: \n42:     with pytest.raises(UnionMatchError) as exception_info:\n43:         from_dict(X, {\"i\": 1.0})\n44: \n45:     assert str(exception_info.value) == 'can not match type \"float\" to any type of \"i\" union: typing.Union[int, str]'\n46:     assert exception_info.value.field_path == \"i\"\n47:     assert exception_info.value.field_type == Union[int, str]\n48:     assert exception_info.value.value == 1.0\n49: \n50: \n51: def test_from_dict_with_union_of_data_classes_and_wrong_data():\n52:     @dataclass\n53:     class X:\n54:         i: int\n55: \n56:     @dataclass\n57:     class Y:\n58:         s: str\n59: \n60:     @dataclass\n61:     class Z:\n62:         x_or_y: Union[X, Y]\n63: \n64:     with pytest.raises(UnionMatchError) as exception_info:\n65:         from_dict(Z, {\"x_or_y\": {\"f\": 2.0}})\n66: \n67:     assert exception_info.value.field_path == \"x_or_y\"\n68:     assert exception_info.value.field_type == Union[X, Y]\n69:     assert exception_info.value.value == {\"f\": 2.0}\n70: \n71: \n72: def test_from_dict_with_union_of_generic_collecionts_of_data_classes():\n73:     @dataclass\n74:     class X:\n75:         i: int\n76: \n77:     @dataclass\n78:     class Y:\n79:         s: str\n80: \n81:     @dataclass\n82:     class Z:\n83:         x_or_y: Union[List[X], List[Y]]\n84: \n85:     result = from_dict(Z, {\"x_or_y\": [{\"s\": \"test\"}]})\n86: \n87:     assert result == Z(x_or_y=[Y(s=\"test\")])\n88: \n89: \n90: def test_from_dict_with_union_and_optional():\n91:     @dataclass\n92:     class X:\n93:         i: Union[int, Optional[str]]\n94: \n95:     result = from_dict(X, {\"i\": \"s\"})\n96: \n97:     assert result == X(i=\"s\")\n98: \n99: \n100: def test_from_dict_with_union_and_optional_and_missing_value():\n101:     @dataclass\n102:     class X:\n103:         i: Union[int, Optional[str]]\n104: \n105:     result = from_dict(X, {})\n106:     assert result == X(i=None)\n107: \n108: \n109: def test_from_dict_with_union_and_optional_and_none_value():\n110:     @dataclass\n111:     class X:\n112:         i: Union[int, Optional[str]]\n113: \n114:     result = from_dict(X, {\"i\": None})\n115:     assert result == X(i=None)\n116: \n117: \n118: def test_from_dict_with_union_and_optional_and_wrong_value():\n119:     @dataclass\n120:     class X:\n121:         i: Union[int, Optional[str]]\n122: \n123:     with pytest.raises(UnionMatchError) as exception_info:\n124:         from_dict(X, {\"i\": 1.0})\n125: \n126:     assert exception_info.value.field_path == \"i\"\n127:     assert exception_info.value.field_type == Union[int, str, None]\n128:     assert exception_info.value.value == 1.0\n129: \n130: \n131: def test_from_dict_with_union_of_mixed_types_and_builtin_type_as_a_result():\n132:     @dataclass\n133:     class X:\n134:         i: int\n135: \n136:     @dataclass\n137:     class Y:\n138:         u: Union[X, List[X], str]\n139: \n140:     result = from_dict(Y, {\"u\": \"test\"})\n141: \n142:     assert result == Y(u=\"test\")\n143: \n144: \n145: def test_from_dict_with_union_of_mixed_types_and_data_class_as_a_result():\n146:     @dataclass\n147:     class X:\n148:         i: int\n149: \n150:     @dataclass\n151:     class Y:\n152:         u: Union[str, List[X], X]\n153: \n154:     result = from_dict(Y, {\"u\": {\"i\": 1}})\n155: \n156:     assert result == Y(u=X(i=1))\n157: \n158: \n159: def test_from_dict_with_union_of_mixed_types_and_collection_of_data_classes_as_a_result():\n160:     @dataclass\n161:     class X:\n162:         i: int\n163: \n164:     @dataclass\n165:     class Y:\n166:         u: Union[str, X, List[X]]\n167: \n168:     result = from_dict(Y, {\"u\": [{\"i\": 1}]})\n169: \n170:     assert result == Y(u=[X(i=1)])\n171: \n172: \n173: def test_from_dict_with_union_of_mixed_types_and_dict_of_data_classes_as_a_result():\n174:     @dataclass\n175:     class X:\n176:         i: int\n177: \n178:     @dataclass\n179:     class Y:\n180:         d: Union[int, List[X], Dict[str, X]]\n181: \n182:     result = from_dict(Y, {\"d\": {\"x\": {\"i\": 42}, \"z\": {\"i\": 37}}})\n183: \n184:     assert result == Y(d={\"x\": X(i=42), \"z\": X(i=37)})",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-17-3",
+            "content": "Created At: 2026-12-06T07:01:31Z\nCompleted At: 2026-12-06T07:01:31Z\nShowing lines 1-120 of 401\n1: from dataclasses import InitVar\n2: from typing import Optional, Union, List, Any, Dict, NewType, TypeVar, Generic, Collection, Tuple, Type\n3: from unittest.mock import patch, Mock\n4: \n5: import pytest\n6: \n7: from dacite.types import (\n8:     is_optional,\n9:     extract_optional,\n10:     is_generic,\n11:     is_union,\n12:     is_generic_collection,\n13:     extract_origin_collection,\n14:     is_instance,\n15:     extract_generic,\n16:     is_new_type,\n17:     extract_new_type,\n18:     is_literal,\n19:     is_init_var,\n20:     extract_init_var,\n21:     is_type_generic,\n22:     is_tuple,\n23: )\n24: from tests.common import (\n25:     literal_support,\n26:     init_var_type_support,\n27:     pep_604_support,\n28:     type_hints_with_generic_collections_support,\n29: )\n30: \n31: \n32: def test_is_union_with_union():\n33:     assert is_union(Union[int, float])\n34: \n35: \n36: def test_is_union_with_non_union():\n37:     assert not is_union(int)\n38: \n39: \n40: def test_is_union_with_import_error():\n41:     with patch(\"builtins.__import__\") as mock_import:\n42:         mock_import.side_effect = ImportError()\n43:         assert not is_union(str)\n44: \n45: \n46: def test_is_tuple_with_tuple():\n47:     assert is_tuple(Tuple[int, float, str])\n48: \n49: \n50: def test_is_tuple_with_variable_length_tuple():\n51:     assert is_tuple(Tuple[int, ...])\n52: \n53: \n54: def test_is_tuple_with_not_parametrized_tuple():\n55:     assert is_tuple(Tuple)\n56: \n57: \n58: def test_is_tuple_with_tuple_class_object():\n59:     assert is_tuple(tuple)\n60: \n61: \n62: @type_hints_with_generic_collections_support\n63: def test_is_tuple_with_tuple_generic():\n64:     assert is_tuple(tuple[int, float, str])\n65: \n66: \n67: @type_hints_with_generic_collections_support\n68: def test_is_tuple_with_variable_length_tuple_generic():\n69:     assert is_tuple(tuple[int, ...])\n70: \n71: \n72: def test_is_tuple_with_non_tuple():\n73:     assert not is_tuple(int)\n74: \n75: \n76: @pep_604_support\n77: def test_is_union_with_pep_604_union():\n78:     assert is_union(int | float)\n79: \n80: \n81: @literal_support\n82: def test_is_literal_with_literal():\n83:     from typing import Literal\n84: \n85:     assert is_literal(Literal[\"A\", \"B\"])\n86: \n87: \n88: def test_is_literal_with_non_literal():\n89:     assert not is_literal(int)\n90: \n91: \n92: def test_is_literal_with_import_error():\n93:     with patch(\"builtins.__import__\") as mock_import:\n94:         mock_import.side_effect = ImportError()\n95:         assert not is_literal(str)\n96: \n97: \n98: def test_is_init_var_with_init_var():\n99:     assert is_init_var(InitVar[int])\n100: \n101: \n102: def test_is_init_var_with_non_init_var():\n103:     assert not is_init_var(int)\n104: \n105: \n106: def test_is_optional_with_optional():\n107:     assert is_optional(Optional[int])\n108: \n109: \n110: def test_is_optional_with_non_optional():\n111:     assert not is_optional(int)\n112: \n113: \n114: def test_is_optional_with_optional_of_union():\n115:     assert is_optional(Optional[Union[int, float]])\n116: \n117: \n118: @pep_604_support\n119: def test_is_optional_with_pep_604_union():\n120:     assert is_optional(int | float | None)",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 7,
+      "timestamp": "2026-12-06T07:01:31+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "The requested `Data` type requires a structural protocol supporting key-based lookup and containment checks rather than a strict mapping. Evaluating whether a custom protocol or existing collection traits best capture this permissive interface without breaking type safety.\n\nRevisiting the `Data` definition reveals that runtime checks in core processing currently rely on `Mapping` checks. Transforming `Data` into a structural protocol requires adding runtime checkability and ensuring methods like `keys`, `__getitem__`, and `__contains__` accommodate diverse custom dictionary implementations.\n\n`Iterable[str]` offers higher permissiveness than `Collection[str]` for key types, supporting generators alongside standard collections. `Protocol` availability requires conditional imports based on interpreter version to maintain backwards compatibility below Python 3.8.\n\nApplying `@runtime_checkable` enables dynamic verification against the new structural protocol, though method existence checks incur overhead compared to native mapping lookups. Retaining explicit mapping checks alongside protocol matching preserves performance in core processing paths.\n\nValidating runtime type checks confirms that structural protocol matching correctly identifies standard dictionaries and custom implementations while excluding lists and primitives. Requiring dependency management updates for legacy interpreter versions ensures correct fallback behavior. Caching mechanisms require strict type distinction for equivalent arguments to prevent pollution across specialized evaluation helpers.\n\nUntyped caching treats `Optional[str]` and union syntax equivalents as identical due to collision in hash evaluations. Enabling type-strict memoization prevents erroneous cache hits across distinct union representations, avoiding attribute failures on origin lookups.\n\nEnabling type-strict memoization resolves cross-version Union ambiguity. Explicitly suppressing exception context via standard syntax ensures error traces remain clean without modifying raised messages.\n\nException context suppression preserves original error messages cleanly. Empty union match collections currently trigger internal lookup failures under strict validation flags, requiring explicit length checks to fall through to standard mismatch handling.\n\nUsing a lambda directly as a dataclass field default transforms the callable into a bound method upon instance access. Replacing the lambda with a static helper function or explicit default prevents descriptor binding issues on attribute lookup.\n\nModule-level named functions solve pickling failures and static analysis warnings associated with inline lambdas. Switching field defaults to defined helper functions also avoids unexpected descriptor binding quirks during instance access.\n\nStrict validation incorrectly compares raw input keys against unconverted field names when key transformation is active. Adjusting the validation set comprehension to apply key conversion resolves false positives for unexpected data errors.\n\nConverted key mapping preserves original field names for error reporting and initialization while decoupling validation lookups. Generic dataclass support requires recursively resolving type variables within parameterized types like lists and optionals to properly instantiate nested structures.\n\nInherited fields within parameterized generic dataclasses demand mapping concrete type variables to parent definitions. String forward references containing bound type variables need deferred resolution against active execution contexts. Preservation of original typing annotations must be guaranteed without mutating shared type variables during resolution.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-22-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nfrom dataclasses import dataclass, is_dataclass\nfrom typing import Generic, TypeVar, List, Optional, Dict, Tuple, Union, get_origin, get_args, get_type_hints\n\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\n\n@dataclass\nclass A(Generic[T, U]):\n    x: T\n    y: List[U]\n\n@dataclass\nclass B(A[str, int]):\n    z: float\n\n@dataclass\nclass C(A[T, int], Generic[T]):\n    z: T\n\nprint(\"is_dataclass(A):\", is_dataclass(A))\nprint(\"is_dataclass(A[str, int]):\", is_dataclass(A[str, int]))\nprint(\"origin(A[str, int]):\", get_origin(A[str, int]))\nprint(\"args(A[str, int]):\", get_args(A[str, int]))\nprint(\"A.__parameters__:\", A.__parameters__)\nprint(\"A.__orig_bases__:\", A.__orig_bases__)\nprint(\"B.__orig_bases__:\", B.__orig_bases__)\nprint(\"C.__orig_bases__:\", C.__orig_bases__)\nprint(\"C.__parameters__:\", C.__parameters__)\nprint(\"C[str].__args__:\", get_args(C[str]))\nprint(\"get_type_hints(B):\", get_type_hints(B))\nprint(\"Optional[T]:\", Optional[T], \"origin:\", get_origin(Optional[T]), \"args:\", get_args(Optional[T]))\nprint(\"T | None:\", T | None, \"origin:\", get_origin(T | None), \"args:\", get_args(T | None))\nprint(\"list[T]:\", list[T], \"origin:\", get_origin(list[T]), \"args:\", get_args(list[T]))\nprint(\"List[T]:\", List[T], \"origin:\", get_origin(List[T]), \"args:\", get_args(List[T]))\nprint(\"Tuple[T, ...]:\", Tuple[T, ...], \"origin:\", get_origin(Tuple[T, ...]), \"args:\", get_args(Tuple[T, ...]))\nprint(\"tuple[T, ...]:\", tuple[T, ...], \"origin:\", get_origin(tuple[T, ...]), \"args:\", get_args(tuple[T, ...]))\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Inspect Python typing behavior for generics"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-22-0",
+            "content": "Created At: 2026-12-06T07:02:23Z\nCompleted At: 2026-12-06T07:02:23Z\nCommand exited with code 0.\n\nCommand output:\nis_dataclass(A): True\r\nis_dataclass(A[str, int]): False\r\norigin(A[str, int]): <class '__main__.A'>\r\nargs(A[str, int]): (<class 'str'>, <class 'int'>)\r\nA.__parameters__: (~T, ~U)\r\nA.__orig_bases__: (typing.Generic[~T, ~U],)\r\nB.__orig_bases__: (__main__.A[str, int],)\r\nC.__orig_bases__: (__main__.A[~T, int], typing.Generic[~T])\r\nC.__parameters__: (~T,)\r\nC[str].__args__: (<class 'str'>,)\r\nget_type_hints(B): {'x': ~T, 'y': typing.List[~U], 'z': <class 'float'>}\r\nOptional[T]: typing.Optional[~T] origin: typing.Union args: (~T, <class 'NoneType'>)\r\nT | None: typing.Optional[~T] origin: typing.Union args: (~T, <class 'NoneType'>)\r\nlist[T]: list[~T] origin: <class 'list'> args: (~T,)\r\nList[T]: typing.List[~T] origin: <class 'list'> args: (~T,)\r\nTuple[T, ...]: typing.Tuple[~T, ...] origin: <class 'tuple'> args: (~T, Ellipsis)\r\ntuple[T, ...]: tuple[~T, ...] origin: <class 'tuple'> args: (~T, Ellipsis)\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 8,
+      "timestamp": "2026-12-06T07:02:23+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Examining `get_type_hints` output on the specialized subclass reveals bound type variables alongside concrete classes. Mapping these against original base types exposes the mechanics of type variable resolution across generic dataclass hierarchies. Enumerating distinct inheritance scenarios ensures every permutation of bound parameters is handled correctly.\n\nInspecting generic alias resolution shows `get_type_hints` returns unmutated parameters, necessitating explicit mapping propagation across inheritance chains. Walking base origins recursively resolves multi-level parameter bindings, though distinct variable names in intermediate subclasses require careful substitution tracking to prevent collision.\n\nSwapped type variable orders across inheritance chains cause mapping collisions where a single parameter maps to multiple concrete types. Encountering conflicting bounds exposes a validation constraint requiring an explicit error raise rather than silent override.\n\nResolving parameter mappings across multiple inheritance paths reveals that identical bound types across separate bases prevent collision errors. Initial assumption dictated any duplicate variable name triggers a failure, yet matching concrete types must succeed without raising exceptions. Tracing base parameters through active variable maps confirms that identical resolutions preserve structural validity while conflicting types correctly trigger failure states.\n\nEvaluating intermediate inheritance without explicit base origins shows recursion through standard bases successfully uncovers deferred parameter mappings. Unparameterized generic classes leave variables unmapped, producing correct fallback behavior that allows unchecked instantiation while triggering validation failures under strict type checking.\n\nGeneric dataclasses evaluate as non-dataclass types during validation checks because standard inspection utilities reject parameterized aliases. Updating the instantiation logic to evaluate underlying origins enables proper dictionary conversion for generic classes, though collection checks require ordering adjustments to prevent false positives when origins inherit from standard containers.\n\nType checking parameterized generic dataclasses triggers errors because subscripted generics reject standard runtime instance checks. Updating validation logic to inspect origin classes resolves these failures. Self-referential generic dataclasses utilizing string forward references require tracking deferred resolution paths to maintain correct parameter bounds.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-24-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nfrom dataclasses import dataclass\nfrom typing import Generic, TypeVar, List, Optional, get_type_hints, get_origin, get_args\n\nT = TypeVar(\"T\")\n\n@dataclass\nclass Employee:\n    name: str\n\n@dataclass\nclass Team(Generic[T]):\n    members: List[T]\n    subteams: Optional[List[\"Team[T]\"]] = None\n\nhints = get_type_hints(Team)\nprint(\"hints:\", hints)\nsubteams_type = hints[\"subteams\"]\nprint(\"subteams_type:\", repr(subteams_type))\nprint(\"origin:\", get_origin(subteams_type), \"args:\", get_args(subteams_type))\nlist_type = get_args(subteams_type)[0]\nprint(\"list_type:\", repr(list_type), \"origin:\", get_origin(list_type), \"args:\", get_args(list_type))\nteam_t = get_args(list_type)[0]\nprint(\"team_t:\", repr(team_t), \"origin:\", get_origin(team_t), \"args:\", get_args(team_t))\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Test forward reference generic type hints"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-24-0",
+            "content": "Created At: 2026-12-06T07:02:53Z\nCompleted At: 2026-12-06T07:02:53Z\nCommand exited with code 0.\n\nCommand output:\nhints: {'members': typing.List[~T], 'subteams': typing.Optional[typing.List[__main__.Team[~T]]]}\r\nsubteams_type: typing.Optional[typing.List[__main__.Team[~T]]]\r\norigin: typing.Union args: (typing.List[__main__.Team[~T]], <class 'NoneType'>)\r\nlist_type: typing.List[__main__.Team[~T]] origin: <class 'list'> args: (__main__.Team[~T],)\r\nteam_t: __main__.Team[~T] origin: <class '__main__.Team'> args: (~T,)\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 9,
+      "timestamp": "2026-12-06T07:02:53+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Type hints correctly reflect substitution where `Team[T]` evaluates to `Team[Employee]`. Recursive mapping updates nested structures from `List[Team[T]]` through `Optional[List[Team[Employee]]]`, ensuring downstream value builders receive fully resolved types.\n\nRecursive evaluation resolves generic dataclass structures down to nested items, yet function-scoped types risk failure during evaluation. Module-level visibility or explicit scope registration remains required for dynamic local definitions to prevent name resolution errors during type hint fetching.\n\nExisting test suites mandate `ForwardReferenceError` for unresolved local annotations, confirming localized name contexts must be explicitly mapped. Safely substituting generic parameters across complex container types requires inspecting diverse structures\u2014including generic aliases, unions, callables, and nested dataclasses\u2014without mutating the original type definitions.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-26-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nfrom dataclasses import dataclass, InitVar\nfrom typing import (\n    Generic, TypeVar, List, Optional, Dict, Tuple, Union, Callable, Type, Literal, Any,\n    get_origin, get_args, Annotated\n)\n\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\n\n@dataclass\nclass A(Generic[T, U]):\n    x: T\n    y: U\n\ncases = [\n    T,\n    List[T],\n    list[T],\n    Dict[str, T],\n    dict[str, T],\n    Tuple[T, U],\n    Tuple[T, ...],\n    Tuple[()],\n    tuple[T, U],\n    tuple[T, ...],\n    tuple[()],\n    Optional[T],\n    Union[T, U],\n    T | U,\n    T | None,\n    Type[T],\n    type[T],\n    Callable[[T], U],\n    Callable[..., T],\n    A[T, U],\n    A[List[T], Optional[U]],\n    InitVar[T],\n    Literal[\"a\", 1],\n    List,\n    Dict,\n    Tuple,\n    Annotated[T, \"meta\"],\n]\n\nfor c in cases:\n    print(f\"{c!r:40} type={type(c).__name__:25} origin={get_origin(c)!r:25} args={get_args(c)!r} has_copy_with={hasattr(c, \\\"copy_with\\\")}\")\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Test typing constructs with get_origin/get_args/copy_with"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-26-0",
+            "content": "Created At: 2026-12-06T07:03:10Z\nCompleted At: 2026-12-06T07:03:10Z\nCommand exited with code 1.\n\nCommand output:\n  File \"<string>\", line 47\r\n    print(f\"{c!r:40} type={type(c).__name__:25} origin={get_origin(c)!r:25} args={get_args(c)!r} has_copy_with={hasattr(c, \\\"copy_with\\\")}\")\r\n                                                                                                                            ^\r\nSyntaxError: unexpected character after line continuation character\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 10,
+      "timestamp": "2026-12-06T07:03:10+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-28-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nfrom dataclasses import dataclass, InitVar\nfrom typing import (\n    Generic, TypeVar, List, Optional, Dict, Tuple, Union, Callable, Type, Literal, Any,\n    get_origin, get_args, Annotated\n)\n\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\n\n@dataclass\nclass A(Generic[T, U]):\n    x: T\n    y: U\n\ncases = [\n    T,\n    List[T],\n    list[T],\n    Dict[str, T],\n    dict[str, T],\n    Tuple[T, U],\n    Tuple[T, ...],\n    Tuple[()],\n    tuple[T, U],\n    tuple[T, ...],\n    tuple[()],\n    Optional[T],\n    Union[T, U],\n    T | U,\n    T | None,\n    Type[T],\n    type[T],\n    Callable[[T], U],\n    Callable[..., T],\n    A[T, U],\n    A[List[T], Optional[U]],\n    InitVar[T],\n    Literal[\"a\", 1],\n    List,\n    Dict,\n    Tuple,\n    Annotated[T, \"meta\"],\n]\n\nfor c in cases:\n    hcw = hasattr(c, \"copy_with\")\n    print(f\"{c!r:40} type={type(c).__name__:25} origin={get_origin(c)!r:25} args={get_args(c)!r} copy_with={hcw}\")\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Test typing constructs with get_origin/get_args/copy_with"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-28-0",
+            "content": "Created At: 2026-12-06T07:03:15Z\nCompleted At: 2026-12-06T07:03:15Z\nCommand exited with code 0.\n\nCommand output:\n~T                                       type=TypeVar                   origin=None                      args=() copy_with=False\r\ntyping.List[~T]                          type=_GenericAlias             origin=<class 'list'>            args=(~T,) copy_with=True\r\nlist[~T]                                 type=GenericAlias              origin=<class 'list'>            args=(~T,) copy_with=False\r\ntyping.Dict[str, ~T]                     type=_GenericAlias             origin=<class 'dict'>            args=(<class 'str'>, ~T) copy_with=True\r\ndict[str, ~T]                            type=GenericAlias              origin=<class 'dict'>            args=(<class 'str'>, ~T) copy_with=False\r\ntyping.Tuple[~T, ~U]                     type=_GenericAlias             origin=<class 'tuple'>           args=(~T, ~U) copy_with=True\r\ntyping.Tuple[~T, ...]                    type=_GenericAlias             origin=<class 'tuple'>           args=(~T, Ellipsis) copy_with=True\r\ntyping.Tuple[()]                         type=_GenericAlias             origin=<class 'tuple'>           args=() copy_with=True\r\ntuple[~T, ~U]                            type=GenericAlias              origin=<class 'tuple'>           args=(~T, ~U) copy_with=False\r\ntuple[~T, ...]                           type=GenericAlias              origin=<class 'tuple'>           args=(~T, Ellipsis) copy_with=False\r\ntuple[()]                                type=GenericAlias              origin=<class 'tuple'>           args=() copy_with=False\r\ntyping.Optional[~T]                      type=_UnionGenericAlias        origin=typing.Union              args=(~T, <class 'NoneType'>) copy_with=True\r\ntyping.Union[~T, ~U]                     type=_UnionGenericAlias        origin=typing.Union              args=(~T, ~U) copy_with=True\r\ntyping.Union[~T, ~U]                     type=_UnionGenericAlias        origin=typing.Union              args=(~T, ~U) copy_with=True\r\ntyping.Optional[~T]                      type=_UnionGenericAlias        origin=typing.Union              args=(~T, <class 'NoneType'>) copy_with=True\r\ntyping.Type[~T]                          type=_GenericAlias             origin=<class 'type'>            args=(~T,) copy_with=True\r\ntype[~T]                                 type=GenericAlias              origin=<class 'type'>            args=(~T,) copy_with=False\r\ntyping.Callable[[~T], ~U]                type=_CallableGenericAlias     origin=<class 'collections.abc.Callable'> args=([~T], ~U) copy_with=True\r\ntyping.Callable[..., ~T]                 type=_CallableGenericAlias     origin=<class 'collections.abc.Callable'> args=(Ellipsis, ~T) copy_with=True\r\n__main__.A[~T, ~U]                       type=_GenericAlias             origin=<class '__main__.A'>      args=(~T, ~U) copy_with=True\r\n__main__.A[typing.List[~T], typing.Optional[~U]] type=_GenericAlias             origin=<class '__main__.A'>      args=(typing.List[~T], typing.Optional[~U]) copy_with=True\r\ndataclasses.InitVar[~T]                  type=InitVar                   origin=None                      args=() copy_with=False\r\ntyping.Literal['a', 1]                   type=_LiteralGenericAlias      origin=typing.Literal            args=('a', 1) copy_with=True\r\ntyping.List                              type=_SpecialGenericAlias      origin=<class 'list'>            args=() copy_with=True\r\ntyping.Dict                              type=_SpecialGenericAlias      origin=<class 'dict'>            args=() copy_with=True\r\ntyping.Tuple                             type=_TupleType                origin=<class 'tuple'>           args=() copy_with=True\r\ntyping.Annotated[~T, 'meta']             type=_AnnotatedAlias           origin=<class 'typing.Annotated'> args=(~T, 'meta') copy_with=True\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 11,
+      "timestamp": "2026-12-06T07:03:15+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Initial hypothesis assumes generic type substitution fails for `InitVar[T]`, but inspecting its structural attributes reveals `type` and `origin` properties match standard generic patterns. Recognizing this structure enables treating `InitVar` containers similarly during type substitution, mapping underlying parameters like `T` to concrete types successfully.\n\nEvaluating `types.GenericAlias` construction indicates `types.GenericAlias(origin, new_args)` handles parameter substitution uniformly across various lengths. However, `Callable` objects store arguments as nested structures like `([T], U)`, potentially causing issues with direct substitution. `types.UnionType` interactions with parameterized generics (e.g., combining parameterized containers with `None`) require verification regarding how union types handle those nested generic arguments during substitution.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-30-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nimport types, functools, operator\nfrom typing import TypeVar, List, Callable, Union, Optional, get_origin, get_args\n\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\n\nx = list[T] | None\nprint(\"list[T] | None:\", repr(x), type(x), \"origin:\", get_origin(x), \"args:\", get_args(x))\n\ny = list[T] | dict[str, U]\nprint(\"list[T] | dict[str, U]:\", repr(y), type(y), \"origin:\", get_origin(y), \"args:\", get_args(y))\n\n# Test copy_with on Callable[[T], U]\nc = Callable[[T], U]\nprint(\"Callable copy_with:\", c.copy_with((int, str)))\nprint(\"Callable subscript:\", Callable[[int], str])\n\n# Test Union[int, None]\nprint(\"Union[(int, type(None))]:\", Union[(int, type(None))])\n\n# Test GenericAlias(list, (int,))\nprint(\"GenericAlias(list, (int,)):\", types.GenericAlias(list, (int,)))\nprint(\"GenericAlias(tuple, (int, ...)):\", types.GenericAlias(tuple, (int, ...)))\nprint(\"GenericAlias(dict, (str, int)):\", types.GenericAlias(dict, (str, int)))\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Test UnionType, Callable, and GenericAlias reconstruction"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-30-0",
+            "content": "Created At: 2026-12-06T07:03:25Z\nCompleted At: 2026-12-06T07:03:26Z\nCommand exited with code 0.\n\nCommand output:\nlist[T] | None: list[~T] | None <class 'types.UnionType'> origin: <class 'types.UnionType'> args: (list[~T], <class 'NoneType'>)\r\nlist[T] | dict[str, U]: list[~T] | dict[str, ~U] <class 'types.UnionType'> origin: <class 'types.UnionType'> args: (list[~T], dict[str, ~U])\r\nCallable copy_with: typing.Callable[[int], str]\r\nCallable subscript: typing.Callable[[int], str]\r\nUnion[(int, type(None))]: typing.Optional[int]\r\nGenericAlias(list, (int,)): list[int]\r\nGenericAlias(tuple, (int, ...)): tuple[int, ...]\r\nGenericAlias(dict, (str, int)): dict[str, int]\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 12,
+      "timestamp": "2026-12-06T07:03:26+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Encountered union types represented via the bitwise operator syntax rather than standard wrappers, breaking argument extraction. Using a reduction approach via the bitwise operator accommodates both syntaxes, though verifying how Python versions handle unpacking for generic types remains necessary.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-32-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nfrom typing import TypeVar, Union, Optional, Annotated, List, Dict, Tuple, Callable\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\n\nprint(\"Union copy_with same:\", Union[T, U].copy_with((int, int)))\nprint(\"Union[] same:\", Union[(int, int)])\nprint(\"Optional[T] with None:\", Union[(type(None), type(None))])\nprint(\"Optional[T] copy_with None:\", Optional[T].copy_with((type(None), type(None))))\nprint(\"Annotated copy_with:\", Annotated[T, \"meta\"].copy_with((int,)))\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Test Union and Annotated copy_with edge cases"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-32-0",
+            "content": "Created At: 2026-12-06T07:03:32Z\nCompleted At: 2026-12-06T07:03:33Z\nCommand exited with code 0.\n\nCommand output:\nUnion copy_with same: <class 'int'>\r\nUnion[] same: <class 'int'>\r\nOptional[T] with None: <class 'NoneType'>\r\nOptional[T] copy_with None: <class 'NoneType'>\r\nAnnotated copy_with: typing.Annotated[int, 'meta']\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 13,
+      "timestamp": "2026-12-06T07:03:33+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "`Callable[[T], U].copy_with((int, str))` unexpectedly succeeded due to `get_args` returning a nested list structure for parameters compared to the flattened tuple in `__args__`. Passing a nested list representation exposes a type mismatch during construction.\n\nShort-circuiting resolution when argument mappings yield no changes avoids unnecessary type reconstruction, preserving original structures like literals and generics while eliminating performance overhead. Initial design assumed direct traversal was mandatory, but bypassing unchanged branches protects integrity for unmapped type variables.\n\nEvaluating how `GenericAlias` reconstruction behaves across diverse container structures like 1-element tuples versus variadic tuples reveals potential subscripting failures. Ensuring robust handling requires verifying that argument unpacking preserves origin-specific constraints for every built-in and user-defined generic form.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-34-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nimport collections.abc\nfrom dataclasses import dataclass, InitVar\nfrom typing import (\n    Generic, TypeVar, List, Optional, Dict, Tuple, Union, Callable, Type, Literal, Any,\n    get_origin, get_args, Annotated, Mapping\n)\n\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\n\n@dataclass\nclass A(Generic[T, U]):\n    x: T\n    y: U\n\n@dataclass\nclass Single(Generic[T]):\n    x: T\n\ndef resolve_type_vars(type_, type_var_map):\n    if not type_var_map:\n        return type_\n    if isinstance(type_, TypeVar):\n        return type_var_map.get(type_, type_)\n    if isinstance(type_, InitVar):\n        inner = type_.type\n        resolved_inner = resolve_type_vars(inner, type_var_map)\n        if resolved_inner != inner:\n            return InitVar[resolved_inner]\n        return type_\n    origin = get_origin(type_)\n    args = get_args(type_)\n    if not origin or not args:\n        return type_\n    if origin is Literal:\n        return type_\n    new_args = tuple(\n        [resolve_type_vars(a, type_var_map) for a in arg]\n        if isinstance(arg, list)\n        else resolve_type_vars(arg, type_var_map)\n        for arg in args\n    )\n    if new_args == args:\n        return type_\n    if origin is Union or (hasattr(origin, \"__name__\") and origin.__name__ == \"UnionType\"):\n        return Union[new_args]\n    if hasattr(type_, \"__metadata__\"):\n        return type_.copy_with((new_args[0],))\n    if isinstance(new_args[0], list):\n        return Callable[new_args[0], new_args[1]]\n    if hasattr(type_, \"copy_with\"):\n        return type_.copy_with(new_args)\n    return origin[new_args[0] if len(new_args) == 1 else new_args]\n\nmapping = {T: int, U: str}\ncases = [\n    (T, int),\n    (List[T], List[int]),\n    (list[T], list[int]),\n    (Dict[str, T], Dict[str, int]),\n    (dict[str, T], dict[str, int]),\n    (Tuple[T, U], Tuple[int, str]),\n    (Tuple[T, ...], Tuple[int, ...]),\n    (Tuple[()], Tuple[()]),\n    (tuple[T], tuple[int]),\n    (tuple[T, U], tuple[int, str]),\n    (tuple[T, ...], tuple[int, ...]),\n    (tuple[()], tuple[()]),\n    (Optional[T], Optional[int]),\n    (Union[T, U], Union[int, str]),\n    (T | U, Union[int, str]),\n    (T | None, Optional[int]),\n    (list[T] | None, Optional[list[int]]),\n    (Type[T], Type[int]),\n    (type[T], type[int]),\n    (Callable[[T], U], Callable[[int], str]),\n    (Callable[[T, U], T], Callable[[int, str], int]),\n    (Callable[..., T], Callable[..., int]),\n    (collections.abc.Callable[[T], U], Callable[[int], str]),\n    (A[T, U], A[int, str]),\n    (Single[T], Single[int]),\n    (A[List[T], Optional[U]], A[List[int], Optional[str]]),\n    (InitVar[T], InitVar[int]),\n    (Literal[\"a\", 1], Literal[\"a\", 1]),\n    (List, List),\n    (Annotated[T, \"meta\"], Annotated[int, \"meta\"]),\n]\n\nfor orig, expected in cases:\n    res = resolve_type_vars(orig, mapping)\n    if isinstance(orig, InitVar):\n        assert isinstance(res, InitVar) and res.type == expected.type, f\"{orig}: {res} != {expected}\"\n    else:\n        assert res == expected, f\"{orig}: {res!r} != {expected!r}\"\nprint(\"ALL\", len(cases), \"CASES PASSED!\")\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Verify resolve_type_vars on all typing constructs"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-34-0",
+            "content": "Created At: 2026-12-06T07:03:54Z\nCompleted At: 2026-12-06T07:03:55Z\nCommand exited with code 0.\n\nCommand output:\nALL 30 CASES PASSED!\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 14,
+      "timestamp": "2026-12-06T07:03:55+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Initial test cases pass completely, prompting the design of a TypeVar mapping extraction algorithm. Handling parameterized generic dataclasses, multi-level generic subclasses, and potential multiple-inheritance conflicts requires tracing type parameters meticulously across inheritance hierarchies.\n\nEdge cases like nested generics and inheritance conflicts risk silent mapping failures. Resolving argument bindings recursively while checking for conflicting type parameters prevents invalid state, though mapping a type variable to itself must be explicitly skipped to maintain integrity.\n\nWalking through complex diamond inheritance patterns reveals potential issues with TypeVar remapping across base classes. Tracing a multi-level generic hierarchy (`C -> B[str] -> A[V, int]`) validates that deferred resolution correctly maps `V` to `str` before evaluating parent parameters.\n\nConflicting type parameter bindings across multiple inheritance paths correctly trigger validation errors when mapped to distinct concrete types, whereas identical types pass successfully. Nested generic arguments in subclass hierarchies resolve correctly when substituting inner type variables through recursive mapping steps.\n\nTracing subclassing patterns where generic type variables are re-mapped or left unparameterized shows correct evaluation. Evaluating parameter bindings in classes like `B(A[T, int])` correctly maps `U` to `int` while preserving `T` as an unresolved variable. \n\nInvestigating cases where a generic class re-maps type parameters across inheritance hierarchies confirms that deferred argument resolution handles inner variables cleanly. Testing these scenarios guarantees that type mapping maintains consistency without silent failures.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-36-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "python3 -c '\nfrom typing import Generic, TypeVar\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\nclass A(Generic[T]): pass\nclass Mixin(A[int]): pass\nclass B(Mixin, Generic[U]): pass\nprint(\"B.__orig_bases__:\", B.__orig_bases__)\nprint(\"B.__bases__:\", B.__bases__)\n'",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Verify __orig_bases__ includes non-generic bases"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-36-0",
+            "content": "Created At: 2026-12-06T07:04:18Z\nCompleted At: 2026-12-06T07:04:18Z\nCommand exited with code 0.\n\nCommand output:\nB.__orig_bases__: (<class '__main__.Mixin'>, typing.Generic[~U])\r\nB.__bases__: (<class '__main__.Mixin'>, <class 'typing.Generic'>)\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 15,
+      "timestamp": "2026-12-06T07:04:18+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Initial test confirms `__orig_bases__` correctly retains generic mixin parameters. Shifting focus to nested generic dataclasses sharing identical versus distinct type variables. Tracing deserialization paths where outer and inner structures rely on overlapping type parameters to ensure type resolution does not bleed across boundaries.\n\nVariable mapping successfully resolves nested type boundaries without bleeding across distinct scopes. Independent type parameter contexts correctly isolate outer and inner generic definitions during recursive instantiation. Verifying dataclass validation checks to ensure strict type compliance remains intact.\n\nExtracted origins from generic aliases correctly point to base classes for type hint lookups. Type variable mapping must apply to retrieved hints while ensuring cached base dictionaries remain unmutated by converting resolved values dynamically.\n\nFrozenDict already implements Mapping and hashability, enabling safe caching of type variable mappings across generic boundaries. Checking dataclass type validation for generic origins to ensure instantiation works seamlessly via standard constructor calls.\n\nParametrized generic dataclasses fail standard validation checks because origins must be evaluated instead of the generic alias directly. Tracing union resolution confirms that iterating through alternative inner types successfully handles heterogeneous generic structures without explicit overrides. However, input validation for nested dataclasses currently enforces strict mapping checks, potentially rejecting valid non-mapping protocol objects. Shifting focus to verify whether protocol-based inputs bypass dataclass instantiation boundaries incorrectly.\n\nExpanding validation logic to check both mappings and dataclass instances prevents rejection of valid non-mapping protocol objects. Benchmarking short-circuit behavior confirms checking mapping types first maintains high performance for standard dictionary inputs while safely accommodating custom structures.\n\nCustom type checking logic needs an explicit handler for generic dataclasses to prevent `TypeError` exceptions during standard validation. Tracing execution for parametrized types confirms that evaluating the origin class correctly resolves runtime instances without requiring full generic parameter validation at this stage.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-38-0",
+          "function_name": "read_file",
+          "arguments": {
+            "EndLine": 401,
+            "Path": "/workspace/repo/tests/test_types.py",
+            "StartLine": 121
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-38-0",
+            "content": "Created At: 2026-12-06T07:04:50Z\nCompleted At: 2026-12-06T07:04:50Z\nShowing lines 121-401 of 401\n121: \n122: \n123: @pep_604_support\n124: def test_is_optional_with_non_optional_pep_604_union():\n125:     assert not is_optional(int | float)\n126: \n127: \n128: def test_extract_optional():\n129:     assert extract_optional(Optional[int]) == int\n130: \n131: \n132: def test_extract_optional_with_wrong_type():\n133:     with pytest.raises(ValueError):\n134:         extract_optional(List[None])\n135: \n136: \n137: def test_extract_optional_with_optional_of_union():\n138:     assert extract_optional(Optional[Union[int, str]]) == Union[int, str]\n139: \n140: \n141: def test_is_generic_with_generic():\n142:     assert is_generic(Optional[int])\n143: \n144: \n145: def test_is_generic_with_non_generic():\n146:     assert not is_generic(int)\n147: \n148: \n149: def test_is_generic_collection_with_generic_collection():\n150:     assert is_generic_collection(List[int])\n151: \n152: \n153: def test_is_generic_collection_with_non_generic_collection():\n154:     assert not is_generic_collection(list)\n155: \n156: \n157: def test_is_generic_collection_with_union():\n158:     assert not is_generic_collection(Union[int, str])\n159: \n160: \n161: def test_extract_generic_collection():\n162:     assert extract_origin_collection(List[int]) == list\n163: \n164: \n165: def test_is_new_type_with_new_type():\n166:     assert is_new_type(NewType(\"NewType\", int))\n167: \n168: \n169: def test_is_new_type_with_non_new_type():\n170:     assert not is_new_type(int)\n171: \n172: \n173: def test_extract_new_type():\n174:     assert extract_new_type(NewType(\"NewType\", int)) == int\n175: \n176: \n177: def test_is_instance_with_built_in_type_and_matching_value_type():\n178:     assert is_instance(1, int)\n179: \n180: \n181: def test_is_instance_with_built_in_type_and_not_matching_value_type():\n182:     assert not is_instance(\"test\", int)\n183: \n184: \n185: def test_is_instance_with_union_and_matching_value_type():\n186:     assert is_instance(1, Union[int, float])\n187: \n188: \n189: def test_is_instance_with_union_and_not_matching_value_type():\n190:     assert not is_instance(\"test\", Union[int, float])\n191: \n192: \n193: def test_is_instance_with_union_and_matching_generic_collection():\n194:     assert is_instance([\"test\"], Union[int, List[str]])\n195: \n196: \n197: def test_is_instance_with_union_and_not_matching_generic_collection():\n198:     assert not is_instance([\"test\"], Union[int, List[int]])\n199: \n200: \n201: def test_is_instance_with_optional_and_matching_value_type():\n202:     assert is_instance(1, Optional[int])\n203: \n204: \n205: def test_is_instance_with_optional_and_not_matching_value_type():\n206:     assert not is_instance(1, Optional[str])\n207: \n208: \n209: def test_is_instance_with_generic_collection_and_matching_value_type():\n210:     assert is_instance([1], List[int])\n211: \n212: \n213: def test_is_instance_with_generic_collection_and_not_matching_item_type():\n214:     assert not is_instance([\"test\"], List[int])\n215: \n216: \n217: def test_is_instance_with_nested_generic_collection_and_matching_value_type():\n218:     assert is_instance([[1]], List[List[int]])\n219: \n220: \n221: def test_is_instance_with_nested_generic_collection_and_not_matching_item_type():\n222:     assert not is_instance([[\"test\"]], List[List[int]])\n223: \n224: \n225: def test_is_instance_with_generic_collection_without_specified_inner_types_and_matching_value_type():\n226:     assert is_instance([1], List)\n227: \n228: \n229: def test_is_instance_with_generic_collection_without_specified_inner_types_and_not_matching_value_type():\n230:     assert not is_instance([1], Dict)\n231: \n232: \n233: def test_is_instance_with_generic_abstract_collection_and_matching_value_type():\n234:     assert is_instance([1], Collection[int])\n235: \n236: \n237: def test_is_instance_with_generic_collection_and_not_matching_value_type():\n238:     assert not is_instance({1}, List[int])\n239: \n240: \n241: def test_is_instance_with_any_type():\n242:     assert is_instance(1, Any)\n243: \n244: \n245: def test_is_instance_with_new_type_and_matching_value_type():\n246:     assert is_instance(\"test\", NewType(\"MyStr\", str))\n247: \n248: \n249: def test_is_instance_with_new_type_and_not_matching_value_type():\n250:     assert not is_instance(1, NewType(\"MyStr\", str))\n251: \n252: \n253: @init_var_type_support\n254: def test_is_instance_with_init_var_and_matching_value_type():\n255:     assert is_instance(1, InitVar[int])\n256: \n257: \n258: @init_var_type_support\n259: def test_is_instance_with_init_var_and_not_matching_value_type():\n260:     assert not is_instance(1, InitVar[str])\n261: \n262: \n263: def test_is_instance_with_with_type_and_matching_value_type():\n264:     assert is_instance(str, Type[str])\n265: \n266: \n267: def test_is_instance_with_with_type_and_not_matching_value_type():\n268:     assert not is_instance(1, Type[str])\n269: \n270: \n271: def test_is_instance_with_not_supported_generic_types():\n272:     T = TypeVar(\"T\")\n273: \n274:     class X(Generic[T]):\n275:         pass\n276: \n277:     assert not is_instance(X[str](), X[str])\n278: \n279: \n280: def test_is_instance_with_generic_mapping_and_matching_value_type():\n281:     assert is_instance({\"test\": 1}, Dict[str, int])\n282: \n283: \n284: def test_is_instance_with_generic_mapping_and_not_matching_mapping_key_type():\n285:     assert not is_instance({1: 1}, Dict[str, int])\n286: \n287: \n288: def test_is_instance_with_generic_mapping_and_not_matching_mapping_value_type():\n289:     assert not is_instance({\"test\": \"test\"}, Dict[str, int])\n290: \n291: \n292: def test_is_instance_with_numeric_tower():\n293:     assert is_instance(1, float)\n294: \n295: \n296: def test_is_instance_with_numeric_tower_and_optional():\n297:     assert is_instance(1, Optional[float])\n298: \n299: \n300: def test_is_instance_with_numeric_tower_and_new_type():\n301:     assert is_instance(1, NewType(\"NewType\", float))\n302: \n303: \n304: @literal_support\n305: def test_is_instance_with_literal_and_matching_type():\n306:     from typing import Literal\n307: \n308:     assert is_instance(\"A\", Literal[\"A\", \"B\"])\n309: \n310: \n311: @literal_support\n312: def test_is_instance_with_literal_and_not_matching_type():\n313:     from typing import Literal\n314: \n315:     assert not is_instance(\"C\", Literal[\"A\", \"B\"])\n316: \n317: \n318: @literal_support\n319: def test_is_instance_with_optional_literal_and_matching_type():\n320:     from typing import Literal\n321: \n322:     assert is_instance(\"A\", Optional[Literal[\"A\", \"B\"]])\n323: \n324: \n325: @literal_support\n326: def test_is_instance_with_optional_literal_and_not_matching_type():\n327:     from typing import Literal\n328: \n329:     assert not is_instance(\"C\", Optional[Literal[\"A\", \"B\"]])\n330: \n331: \n332: @literal_support\n333: def test_is_instance_with_optional_literal_and_none():\n334:     from typing import Literal\n335: \n336:     assert is_instance(None, Optional[Literal[\"A\", \"B\"]])\n337: \n338: \n339: def test_is_instance_with_tuple_and_matching_type():\n340:     assert is_instance((1, \"test\"), Tuple[int, str])\n341: \n342: \n343: def test_is_instance_with_tuple_and_not_matching_type():\n344:     assert not is_instance((1, 2), Tuple[int, str])\n345: \n346: \n347: def test_is_instance_with_tuple_and_wrong_length():\n348:     assert not is_instance((1, \"test\", 2), Tuple[int, str])\n349: \n350: \n351: def test_is_instance_with_variable_length_tuple_and_matching_type():\n352:     assert is_instance((1, 2, 3), Tuple[int, ...])\n353: \n354: \n355: def test_is_instance_with_variable_length_tuple_and_not_matching_type():\n356:     assert not is_instance((1, 2, \"test\"), Tuple[int, ...])\n357: \n358: \n359: def test_is_instance_with_empty_tuple_and_matching_type():\n360:     assert is_instance((), Tuple[()])\n361: \n362: \n363: def test_is_instance_with_empty_tuple_and_not_matching_type():\n364:     assert not is_instance((1, 2), Tuple[()])\n365: \n366: \n367: def test_extract_generic():\n368:     assert extract_generic(List[int]) == (int,)\n369: \n370: \n371: def test_extract_generic_with_defaults():\n372:     assert extract_generic(List, defaults=(Any,)) == (Any,)\n373: \n374: \n375: @init_var_type_support\n376: def test_extract_init_var():\n377:     assert extract_init_var(InitVar[int]) == int\n378: \n379: \n380: def test_extract_init_var_with_attribute_error():\n381:     class FakeType:\n382:         pass\n383: \n384:     assert extract_init_var(FakeType) == Any\n385: \n386: \n387: def test_is_type_generic_with_matching_value():\n388:     assert is_type_generic(Type[int])\n389: \n390: \n391: def test_is_type_generic_with_not_matching_value():\n392:     assert not is_type_generic(int)\n393: \n394: \n395: def test_extract_generic_special():\n396:     defaults = 1, 2\n397: \n398:     class FakeType:\n399:         _special = True\n400: \n401:     assert extract_generic(FakeType, defaults) == defaults",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 16,
+      "timestamp": "2026-12-06T07:04:50+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Line 271 of the test suite reveals that non-dataclass generic types should fail instantiation checks. Initial assumption allowed generic type matching universally, but origin checks must explicitly restrict this behavior to generic dataclasses only.\n\nValidating origin checks against parameterized generic dataclasses confirms that matching requires strict origin evaluation. Python 3.6 and 3.7 compatibility demands conditional imports for origin and argument extraction utilities via typing extensions. Existing core transformation routines already handle generic types natively because collection checks, union parsing, and type hooks maintain compatibility with parameterized structures.\n\nForward reference resolution fails when evaluating self-referential generic dataclasses defined inside local scopes. Namespace dictionaries must explicitly capture local type variables to ensure nested generic types correctly bind during hint evaluation.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-40-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "grep -rn \"ForwardReferenceError\" tests/",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Search tests for ForwardReferenceError"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-40-0",
+            "content": "Created At: 2026-12-06T07:05:08Z\nCompleted At: 2026-12-06T07:05:08Z\nCommand exited with code 0.\n\nCommand output:\ntests/core/test_config.py:10:    ForwardReferenceError,\r\ntests/core/test_config.py:146:    with pytest.raises(ForwardReferenceError) as exception_info:\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 17,
+      "timestamp": "2026-12-06T07:05:08+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Test checks a missing forward reference error within a dataclass schema. The target reference points to an undefined name rather than a recursive structure, validating error handling for unresolvable types.\n\nType parameters of generic classes risk omission from resolution dictionaries if defined locally. Injecting `__parameters__` automatically into the namespace prevents unresolvable type faults without requiring manual typevar mappings.\n\nInjecting local type parameters into the resolution namespace enables unconfigured forward references for locally defined generic classes. Evaluating all stringified annotations via type hint utilities seamlessly resolves type variables during substitution. Caching the type variable mapping for non-generic classes ensures minimal overhead for the standard non-generic path.\n\nPerformance overhead for non-generic dataclasses drops to zero since empty resolution maps bypass processing entirely. Exception caching behavior remains correct because failures continue to propagate without being swallowed by the cache. Implementing the broader support plan requires extending the type utility layer, adding runtime protocol protocols, and enabling key transformation hooks in configuration.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-42-0",
+          "function_name": "update_steps",
+          "arguments": {
+            "steps": [
+              {
+                "status": "in_progress",
+                "title": "Update cache, data protocol, and config"
+              },
+              {
+                "status": "pending",
+                "title": "Implement generic dataclass type resolution"
+              },
+              {
+                "status": "pending",
+                "title": "Update core from_dict and union matching"
+              },
+              {
+                "status": "pending",
+                "title": "Add comprehensive tests for all changes"
+              },
+              {
+                "status": "pending",
+                "title": "Run test suite and verify everything"
+              }
+            ]
+          }
+        },
+        {
+          "tool_call_id": "antigravity-42-1",
+          "function_name": "edit_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/cache.py",
+            "Replacement": "@lru_cache(maxsize=None)\ndef cache(function: T) -> T:\n    return lru_cache(maxsize=get_cache_size(), typed=True)(function)  # type: ignore",
+            "Target": "@lru_cache(maxsize=None)\ndef cache(function: T) -> T:\n    return lru_cache(maxsize=get_cache_size())(function)  # type: ignore"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-42-2",
+          "function_name": "edit_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/data.py",
+            "Replacement": "import sys\nfrom typing import Any, Iterable\n\nif sys.version_info >= (3, 8):\n    from typing import Protocol, runtime_checkable\nelse:\n    from typing_extensions import Protocol, runtime_checkable\n\n\n@runtime_checkable\nclass Data(Protocol):\n    def keys(self) -> Iterable[str]:\n        ...\n\n    def __getitem__(self, item: str) -> Any:\n        ...\n\n    def __contains__(self, item: Any) -> bool:\n        ...",
+            "Target": "from typing import Mapping, Any\n\nData = Mapping[str, Any]"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-42-3",
+          "function_name": "edit_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/config.py",
+            "Replacement": "def _identity(key: str) -> str:\n    return key\n\n\n@dataclass\nclass Config:\n    type_hooks: Dict[Type, Callable[[Any], Any]] = field(default_factory=dict)\n    cast: List[Type] = field(default_factory=list)\n    forward_references: Optional[Dict[str, Any]] = None\n    check_types: bool = True\n    strict: bool = False\n    strict_unions_match: bool = False\n    convert_key: Callable[[str], str] = _identity",
+            "Target": "@dataclass\nclass Config:\n    type_hooks: Dict[Type, Callable[[Any], Any]] = field(default_factory=dict)\n    cast: List[Type] = field(default_factory=list)\n    forward_references: Optional[Dict[str, Any]] = None\n    check_types: bool = True\n    strict: bool = False\n    strict_unions_match: bool = False"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-42-4",
+          "function_name": "edit_file",
+          "arguments": {
+            "Path": "/workspace/repo/setup.py",
+            "Replacement": "    install_requires=['dataclasses;python_version<\"3.7\"', 'typing_extensions;python_version<\"3.8\"'],",
+            "Target": "    install_requires=['dataclasses;python_version<\"3.7\"'],"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-42-0",
+            "content": "Created At: 2026-12-06T07:05:24Z\nCompleted At: 2026-12-06T07:05:28Z\nOK",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-42-1",
+            "content": "Created At: 2026-12-06T07:05:24Z\nCompleted At: 2026-12-06T07:05:28Z\nMade 1 replacement in /workspace/repo/dacite/cache.py starting at line 9 (+1/-1 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-42-2",
+            "content": "Created At: 2026-12-06T07:05:25Z\nCompleted At: 2026-12-06T07:05:28Z\nMade 1 replacement in /workspace/repo/dacite/data.py starting at line 1 (+19/-3 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-42-3",
+            "content": "Created At: 2026-12-06T07:05:27Z\nCompleted At: 2026-12-06T07:05:28Z\nMade 1 replacement in /workspace/repo/dacite/config.py starting at line 14 (+5/-0 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-42-4",
+            "content": "Created At: 2026-12-06T07:05:27Z\nCompleted At: 2026-12-06T07:05:28Z\nMade 1 replacement in /workspace/repo/setup.py starting at line 31 (+1/-1 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 18,
+      "timestamp": "2026-12-06T07:05:28+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Target module requires generic dataclass type helpers and instance checks, yet top-level exception imports risk triggering circular dependencies. Examining module import structures reveals potential deadlocks between type validation logic and error definitions, necessitating localized or deferred imports to maintain clean dependency trees.\n\nInitial evaluation of placing type variable mapping helpers in helper modules risks circular imports with core exception definitions. Tracing dependency trees shows exception modules depend only on fundamental type utilities, whereas dataclass-specific utilities remain isolated from core entry points. Importing exception definitions directly into the dataclass module avoids circular deadlocks safely.\n\nEvaluating type helper logic for generic dataclasses against edge cases involving unparameterized types and union wrappers. Tracing `is_dataclass` behavior confirms `get_origin` safely handles parameterized generics while rejecting non-dataclass containers like lists or unions. Refining dataclass type checks to combine standard inspection with generic origin extraction ensures robust validation across all annotation variants.\n\nType variable resolution requires careful handling of nested generics, unions, and special annotation wrappers like `InitVar` or `Literal`. Tracing argument reconstruction reveals potential edge cases with `Callable` signatures and metadata containers, requiring explicit checks for argument list structures prior to type reconstruction.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-48-0",
+          "function_name": "update_steps",
+          "arguments": {
+            "steps": [
+              {
+                "status": "done",
+                "title": "Update cache, data protocol, and config"
+              },
+              {
+                "status": "in_progress",
+                "title": "Implement generic dataclass type resolution"
+              },
+              {
+                "status": "pending",
+                "title": "Update core from_dict and union matching"
+              },
+              {
+                "status": "pending",
+                "title": "Add comprehensive tests for all changes"
+              },
+              {
+                "status": "pending",
+                "title": "Run test suite and verify everything"
+              }
+            ]
+          }
+        },
+        {
+          "tool_call_id": "antigravity-48-1",
+          "function_name": "edit_file",
+          "arguments": {
+            "Edits": [
+              {
+                "Replacement": "import sys\nfrom dataclasses import InitVar, is_dataclass\nfrom typing import (\n    Type,\n    Any,\n    Optional,\n    Union,\n    Collection,\n    TypeVar,\n    Mapping,\n    Tuple,\n    Callable,\n    cast as typing_cast,\n)\n\nif sys.version_info >= (3, 8):\n    from typing import get_origin, get_args\nelse:\n    from typing_extensions import get_origin, get_args\n\nfrom dacite.cache import cache",
+                "Target": "from dataclasses import InitVar\nfrom typing import (\n    Type,\n    Any,\n    Optional,\n    Union,\n    Collection,\n    TypeVar,\n    Mapping,\n    Tuple,\n    cast as typing_cast,\n)\n\nfrom dacite.cache import cache"
+              },
+              {
+                "Replacement": "    elif is_type_generic(type_):\n        return is_subclass(value, extract_generic(type_)[0])\n    elif is_generic_dataclass(type_):\n        return isinstance(value, extract_origin_dataclass(type_))\n    else:\n        return False",
+                "Target": "    elif is_type_generic(type_):\n        return is_subclass(value, extract_generic(type_)[0])\n    else:\n        return False"
+              },
+              {
+                "Replacement": "@cache\ndef is_type_generic(type_: Type) -> bool:\n    try:\n        return type_.__origin__ in (type, Type)\n    except AttributeError:\n        return False\n\n\n@cache\ndef is_generic_dataclass(type_: Type) -> bool:\n    return is_generic(type_) and is_dataclass(get_origin(type_))\n\n\n@cache\ndef is_dataclass_type(type_: Type) -> bool:\n    return is_dataclass(type_) or is_generic_dataclass(type_)\n\n\n@cache\ndef extract_origin_dataclass(type_: Type) -> Type:\n    origin = get_origin(type_)\n    return origin if origin is not None else type_\n\n\ndef resolve_type_vars(type_: Any, type_var_map: Mapping[TypeVar, Any]) -> Any:\n    if not type_var_map:\n        return type_\n    if isinstance(type_, TypeVar):\n        return type_var_map.get(type_, type_)\n    if is_init_var(type_):\n        inner = extract_init_var(type_)\n        resolved_inner = resolve_type_vars(inner, type_var_map)\n        if resolved_inner != inner:\n            return InitVar[resolved_inner]  # type: ignore\n        return type_\n    origin = get_origin(type_)\n    args = get_args(type_)\n    if not origin or not args:\n        return type_\n    if is_literal(type_):\n        return type_\n    new_args = tuple(\n        [resolve_type_vars(a, type_var_map) for a in arg]\n        if isinstance(arg, list)\n        else resolve_type_vars(arg, type_var_map)\n        for arg in args\n    )\n    if new_args == args:\n        return type_\n    if is_union(type_):\n        return Union[new_args]\n    if hasattr(type_, \"__metadata__\"):\n        return type_.copy_with((new_args[0],))\n    if isinstance(new_args[0], list):\n        return Callable[new_args[0], new_args[1]]  # type: ignore\n    if hasattr(type_, \"copy_with\"):\n        return type_.copy_with(new_args)\n    return origin[new_args[0] if len(new_args) == 1 else new_args]",
+                "Target": "@cache\ndef is_type_generic(type_: Type) -> bool:\n    try:\n        return type_.__origin__ in (type, Type)\n    except AttributeError:\n        return False"
+              }
+            ],
+            "Path": "/workspace/repo/dacite/types.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-48-2",
+          "function_name": "edit_file",
+          "arguments": {
+            "Path": "/workspace/repo/dacite/dataclasses.py",
+            "Replacement": "import sys\nfrom dataclasses import Field, MISSING, _FIELDS, _FIELD, _FIELD_INITVAR  # type: ignore\nfrom typing import Type, Any, TypeVar, List, Dict, Generic\n\nif sys.version_info >= (3, 8):\n    from typing import get_origin, get_args\nelse:\n    from typing_extensions import get_origin, get_args\n\nfrom dacite.cache import cache\nfrom dacite.exceptions import DaciteError\nfrom dacite.frozen_dict import FrozenDict\nfrom dacite.types import is_optional, resolve_type_vars\n\nT = TypeVar(\"T\", bound=Any)\n\n\nclass DefaultValueNotFoundError(Exception):\n    pass\n\n\ndef get_default_value_for_field(field: Field, type_: Type) -> Any:\n    if field.default != MISSING:\n        return field.default\n    elif field.default_factory != MISSING:  # type: ignore\n        return field.default_factory()  # type: ignore\n    elif is_optional(type_):\n        return None\n    raise DefaultValueNotFoundError()\n\n\n@cache\ndef get_fields(data_class: Type[T]) -> List[Field]:\n    fields = getattr(data_class, _FIELDS)\n    return [f for f in fields.values() if f._field_type is _FIELD or f._field_type is _FIELD_INITVAR]\n\n\n@cache\ndef is_frozen(data_class: Type[T]) -> bool:\n    return data_class.__dataclass_params__.frozen\n\n\ndef _collect_type_var_map(cls_or_alias: Any, type_var_map: Dict[TypeVar, Any]) -> None:\n    origin = get_origin(cls_or_alias)\n    if origin is not None:\n        if origin is not Generic:\n            args = get_args(cls_or_alias)\n            params = getattr(origin, \"__parameters__\", ())\n            for param, arg in zip(params, args):\n                resolved_arg = resolve_type_vars(arg, type_var_map)\n                if param in type_var_map and type_var_map[param] != resolved_arg:\n                    raise DaciteError(\n                        f'conflicting types for type variable \"{param}\": '\n                        f'\"{type_var_map[param]}\" and \"{resolved_arg}\"'\n                    )\n                if resolved_arg != param:\n                    type_var_map[param] = resolved_arg\n        cls = origin\n    else:\n        cls = cls_or_alias\n\n    bases = getattr(cls, \"__orig_bases__\", None) or getattr(cls, \"__bases__\", ())\n    for base in bases:\n        if base is object or base is Generic or get_origin(base) is Generic:\n            continue\n        _collect_type_var_map(base, type_var_map)\n\n\n@cache\ndef get_type_var_map(data_class: Type[T]) -> FrozenDict:\n    type_var_map: Dict[TypeVar, Any] = {}\n    _collect_type_var_map(data_class, type_var_map)\n    return FrozenDict(type_var_map)",
+            "Target": "from dataclasses import Field, MISSING, _FIELDS, _FIELD, _FIELD_INITVAR  # type: ignore\nfrom typing import Type, Any, TypeVar, List\n\nfrom dacite.cache import cache\nfrom dacite.types import is_optional\n\nT = TypeVar(\"T\", bound=Any)\n\n\nclass DefaultValueNotFoundError(Exception):\n    pass\n\n\ndef get_default_value_for_field(field: Field, type_: Type) -> Any:\n    if field.default != MISSING:\n        return field.default\n    elif field.default_factory != MISSING:  # type: ignore\n        return field.default_factory()  # type: ignore\n    elif is_optional(type_):\n        return None\n    raise DefaultValueNotFoundError()\n\n\n@cache\ndef get_fields(data_class: Type[T]) -> List[Field]:\n    fields = getattr(data_class, _FIELDS)\n    return [f for f in fields.values() if f._field_type is _FIELD or f._field_type is _FIELD_INITVAR]\n\n\n@cache\ndef is_frozen(data_class: Type[T]) -> bool:\n    return data_class.__dataclass_params__.frozen"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-48-0",
+            "content": "Created At: 2026-12-06T07:05:43Z\nCompleted At: 2026-12-06T07:05:54Z\nOK",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-48-1",
+            "content": "Created At: 2026-12-06T07:05:48Z\nCompleted At: 2026-12-06T07:05:54Z\nApplied 3 edits (3 replacements) in /workspace/repo/dacite/types.py (+62/-1 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-48-2",
+            "content": "Created At: 2026-12-06T07:05:54Z\nCompleted At: 2026-12-06T07:05:54Z\nMade 1 replacement in /workspace/repo/dacite/dataclasses.py starting at line 1 (+43/-2 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 19,
+      "timestamp": "2026-12-06T07:05:54+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Imports require refactoring to swap legacy dataclass checks for specialized type utilities and introduce type variable mapping helpers. Unused modules must be pruned while bringing in frozen container support for strict mapping validation.\n\nType variable namespaces require proper initialization to resolve forward references correctly. Strict mode validation depends on comparing incoming keys against converted field names, though unresolved type variables might break subsequent mapping operations without explicit substitution.\n\nBase class generic parameters might be missed during instantiation if concrete subclasses flatten their type variables. Merging local namespaces with active type variable maps ensures forward references resolve correctly even when subclass parameters are omitted.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-52-0",
+          "function_name": "update_steps",
+          "arguments": {
+            "steps": [
+              {
+                "status": "done",
+                "title": "Update cache, data protocol, and config"
+              },
+              {
+                "status": "done",
+                "title": "Implement generic dataclass type resolution"
+              },
+              {
+                "status": "in_progress",
+                "title": "Update core from_dict and union matching"
+              },
+              {
+                "status": "pending",
+                "title": "Add comprehensive tests for all changes"
+              },
+              {
+                "status": "pending",
+                "title": "Run test suite and verify everything"
+              }
+            ]
+          }
+        },
+        {
+          "tool_call_id": "antigravity-52-1",
+          "function_name": "edit_file",
+          "arguments": {
+            "Edits": [
+              {
+                "Replacement": "from itertools import zip_longest\nfrom typing import TypeVar, Type, Optional, get_type_hints, Mapping, Any, Collection, MutableMapping\n\nfrom dacite.cache import cache\nfrom dacite.config import Config\nfrom dacite.data import Data\nfrom dacite.dataclasses import (\n    get_default_value_for_field,\n    DefaultValueNotFoundError,\n    get_fields,\n    is_frozen,\n    get_type_var_map,\n)\nfrom dacite.exceptions import (\n    ForwardReferenceError,\n    WrongTypeError,\n    DaciteError,\n    UnionMatchError,\n    MissingValueError,\n    DaciteFieldError,\n    UnexpectedDataError,\n    StrictUnionMatchError,\n)\nfrom dacite.frozen_dict import FrozenDict\nfrom dacite.types import (\n    is_instance,\n    is_generic_collection,\n    is_union,\n    extract_generic,\n    is_optional,\n    extract_origin_collection,\n    is_init_var,\n    extract_init_var,\n    is_subclass,\n    is_dataclass_type,\n    extract_origin_dataclass,\n    resolve_type_vars,\n)",
+                "Target": "from dataclasses import is_dataclass\nfrom itertools import zip_longest\nfrom typing import TypeVar, Type, Optional, get_type_hints, Mapping, Any, Collection, MutableMapping\n\nfrom dacite.cache import cache\nfrom dacite.config import Config\nfrom dacite.data import Data\nfrom dacite.dataclasses import (\n    get_default_value_for_field,\n    DefaultValueNotFoundError,\n    get_fields,\n    is_frozen,\n)\nfrom dacite.exceptions import (\n    ForwardReferenceError,\n    WrongTypeError,\n    DaciteError,\n    UnionMatchError,\n    MissingValueError,\n    DaciteFieldError,\n    UnexpectedDataError,\n    StrictUnionMatchError,\n)\nfrom dacite.types import (\n    is_instance,\n    is_generic_collection,\n    is_union,\n    extract_generic,\n    is_optional,\n    extract_origin_collection,\n    is_init_var,\n    extract_init_var,\n    is_subclass,\n)"
+              },
+              {
+                "Replacement": "    config = config or Config()\n    origin = extract_origin_dataclass(data_class)\n    type_var_map = get_type_var_map(data_class)\n    localns = config.hashable_forward_references\n    params = getattr(origin, \"__parameters__\", ())\n    if params or type_var_map:\n        type_var_ns: MutableMapping[str, Any] = {tv.__name__: tv for tv in params}\n        for tv in type_var_map:\n            type_var_ns.setdefault(tv.__name__, tv)\n        if localns:\n            type_var_ns.update(localns)\n        localns = FrozenDict(type_var_ns)\n    try:\n        data_class_hints = cache(get_type_hints)(origin, localns=localns)\n    except NameError as error:\n        raise ForwardReferenceError(str(error)) from None\n    data_class_fields = cache(get_fields)(origin)\n    if config.strict:\n        extra_fields = set(data.keys()) - {config.convert_key(f.name) for f in data_class_fields}\n        if extra_fields:\n            raise UnexpectedDataError(keys=extra_fields)\n    for field in data_class_fields:\n        field_type = data_class_hints[field.name]\n        if type_var_map:\n            field_type = resolve_type_vars(field_type, type_var_map)\n        key = config.convert_key(field.name)\n        if key in data:\n            try:\n                field_data = data[key]\n                value = _build_value(type_=field_type, data=field_data, config=config)\n            except DaciteFieldError as error:\n                error.update_path(field.name)\n                raise\n            if config.check_types and not is_instance(value, field_type):\n                raise WrongTypeError(field_path=field.name, field_type=field_type, value=value)\n        else:\n            try:\n                value = get_default_value_for_field(field, field_type)\n            except DefaultValueNotFoundError:\n                if not field.init:\n                    continue\n                raise MissingValueError(field.name) from None\n        if field.init:\n            init_values[field.name] = value\n        elif not is_frozen(origin):\n            post_init_values[field.name] = value\n    instance = origin(**init_values)\n    for key, value in post_init_values.items():\n        setattr(instance, key, value)\n    return instance",
+                "Target": "    config = config or Config()\n    try:\n        data_class_hints = cache(get_type_hints)(data_class, localns=config.hashable_forward_references)\n    except NameError as error:\n        raise ForwardReferenceError(str(error))\n    data_class_fields = cache(get_fields)(data_class)\n    if config.strict:\n        extra_fields = set(data.keys()) - {f.name for f in data_class_fields}\n        if extra_fields:\n            raise UnexpectedDataError(keys=extra_fields)\n    for field in data_class_fields:\n        field_type = data_class_hints[field.name]\n        if field.name in data:\n            try:\n                field_data = data[field.name]\n                value = _build_value(type_=field_type, data=field_data, config=config)\n            except DaciteFieldError as error:\n                error.update_path(field.name)\n                raise\n            if config.check_types and not is_instance(value, field_type):\n                raise WrongTypeError(field_path=field.name, field_type=field_type, value=value)\n        else:\n            try:\n                value = get_default_value_for_field(field, field_type)\n            except DefaultValueNotFoundError:\n                if not field.init:\n                    continue\n                raise MissingValueError(field.name)\n        if field.init:\n            init_values[field.name] = value\n        elif not is_frozen(data_class):\n            post_init_values[field.name] = value\n    instance = data_class(**init_values)\n    for key, value in post_init_values.items():\n        setattr(instance, key, value)\n    return instance"
+              },
+              {
+                "Replacement": "    elif is_dataclass_type(type_) and (isinstance(data, Mapping) or isinstance(data, Data)):\n        data = from_dict(data_class=type_, data=data, config=config)",
+                "Target": "    elif cache(is_dataclass)(type_) and isinstance(data, Mapping):\n        data = from_dict(data_class=type_, data=data, config=config)"
+              },
+              {
+                "Replacement": "    if config.strict_unions_match:\n        if len(union_matches) > 1:\n            raise StrictUnionMatchError(union_matches)\n        elif len(union_matches) == 1:\n            return union_matches.popitem()[1]\n    if not config.check_types:\n        return data\n    raise UnionMatchError(field_type=union, value=data)",
+                "Target": "    if config.strict_unions_match:\n        if len(union_matches) > 1:\n            raise StrictUnionMatchError(union_matches)\n        return union_matches.popitem()[1]\n    if not config.check_types:\n        return data\n    raise UnionMatchError(field_type=union, value=data)"
+              }
+            ],
+            "Path": "/workspace/repo/dacite/core.py"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-52-0",
+            "content": "Created At: 2026-12-06T07:06:06Z\nCompleted At: 2026-12-06T07:06:17Z\nOK",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-52-1",
+            "content": "Created At: 2026-12-06T07:06:16Z\nCompleted At: 2026-12-06T07:06:17Z\nApplied 4 edits (4 replacements) in /workspace/repo/dacite/core.py (+32/-13 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 20,
+      "timestamp": "2026-12-06T07:06:17+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-55-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "pytest --benchmark-disable",
+            "WaitMsBeforeAsync": 10000,
+            "toolSummary": "Run existing test suite"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-55-0",
+            "content": "Created At: 2026-12-06T07:06:20Z\nCompleted At: 2026-12-06T07:06:23Z\nCommand exited with code 0.\n\nCommand output:\n============================= test session starts ==============================\r\nplatform linux -- Python 3.12.16, pytest-9.1.1, pluggy-1.7.0\r\nbenchmark: 5.3.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)\r\nrootdir: /workspace/repo\r\nconfigfile: pyproject.toml\r\nplugins: cov-7.1.0, asyncio-1.4.0, benchmark-5.3.0, time-machine-3.5.1, hypothesis-6.170.0, timeout-2.4.0, anyio-4.15.1, mock-3.16.0\r\nasyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function\r\ncollecting ... \rcollected 188 items                                                            \r\n\r\ntests/core/test_base.py ................                                 [  8%]\r\ntests/core/test_collection.py ......................                     [ 20%]\r\ntests/core/test_config.py .................                              [ 29%]\r\ntests/core/test_init_var.py ...                                          [ 30%]\r\ntests/core/test_literal.py ....                                          [ 32%]\r\ntests/core/test_optional.py ..............                               [ 40%]\r\ntests/core/test_type.py .                                                [ 40%]\r\ntests/core/test_union.py .............                                   [ 47%]\r\ntests/performance/test_from_dict.py ........                             [ 52%]\r\ntests/test_cache.py ..                                                   [ 53%]\r\ntests/test_dataclasses.py ......                                         [ 56%]\r\ntests/test_types.py .................................................... [ 84%]\r\n..............................                                           [100%]\r\n\r\n============================= 188 passed in 1.46s ==============================\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 21,
+      "timestamp": "2026-12-06T07:06:23+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "reasoning_content": "Initial test suite execution succeeds completely, requiring a shift toward exhaustive edge case enumeration. Generic dataclass deserialization demands validation against nested type variables, improper internal type bounds, and subclass inheritance patterns.\n\nMulti-level generic inheritance and renamed type variables require tracking substituted fields accurately through the class hierarchy. Container wrappers like optional types and unions compound complexity, while self-referential forward references demand careful resolution. Unresolved type vars must trigger validation errors when type checking is enforced, yet original type annotations must remain unmutated throughout the process.\n\nIndependent deserialization calls on shared generic classes execute cleanly without state mutation leakage across boundaries. Verification checks confirm correct behavior with optional bounds, union types, init-only variables, and frozen structures. \n\nSubtle edge cases involving bounded type variables inside optional containers demand careful resolution when missing fields default to null values. Pre-constructed object instances passed into generic fields require validation against the resolved type mapping rather than blind dictionary conversion.\n\nPre-constructed instances bypass dictionary mapping logic cleanly when their runtime type matches expectations. Nested generic parameters resolve correctly through recursive structure mapping down to base types. Key conversion functions handle custom naming formats like camel case across nested boundaries, maintaining original field names in error paths.\n\nStrict union matching behaviors correctly trigger specialized errors or bypass validation based on configuration flags. Exception contexts isolate error messages and suppress extraneous stack traces during missing value and forward reference failures. Caching mechanisms properly isolate type inspection results across optional variants and union permutations without cross-contamination.\n\n",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-57-0",
+          "function_name": "read_file",
+          "arguments": {
+            "Path": "/workspace/repo/tests/core/test_base.py"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-57-0",
+            "content": "Created At: 2026-12-06T07:06:46Z\nCompleted At: 2026-12-06T07:06:46Z\nShowing lines 1-206 of 206\n1: from dataclasses import dataclass, field\n2: from typing import Any, NewType, Optional, List\n3: \n4: import pytest\n5: \n6: from dacite import from_dict, MissingValueError, WrongTypeError\n7: \n8: \n9: def test_from_dict_with_correct_data():\n10:     @dataclass\n11:     class X:\n12:         s: str\n13:         i: int\n14:         f: float\n15: \n16:     result = from_dict(X, {\"s\": \"test\", \"i\": 1, \"f\": 1.0})\n17: \n18:     assert result == X(s=\"test\", i=1, f=1.0)\n19: \n20: \n21: def test_from_dict_with_default_value():\n22:     @dataclass\n23:     class X:\n24:         s: str\n25:         i: int = 0\n26: \n27:     result = from_dict(X, {\"s\": \"test\"})\n28: \n29:     assert result == X(s=\"test\", i=0)\n30: \n31: \n32: def test_from_dict_with_default_factory():\n33:     @dataclass\n34:     class X:\n35:         s: str\n36:         i: int = field(default_factory=lambda: 42)\n37: \n38:     result = from_dict(X, {\"s\": \"test\"})\n39: \n40:     assert result == X(s=\"test\", i=42)\n41: \n42: \n43: def test_from_dict_with_wrong_type():\n44:     @dataclass\n45:     class X:\n46:         s: str\n47:         i: int\n48: \n49:     with pytest.raises(WrongTypeError) as exception_info:\n50:         from_dict(X, {\"s\": \"test\", \"i\": \"wrong\"})\n51: \n52:     assert (\n53:         str(exception_info.value)\n54:         == 'wrong value type for field \"i\" - should be \"int\" instead of value \"wrong\" of type \"str\"'\n55:     )\n56:     assert exception_info.value.field_path == \"i\"\n57:     assert exception_info.value.field_type == int\n58:     assert exception_info.value.value == \"wrong\"\n59: \n60: \n61: def test_from_dict_with_missing_value():\n62:     @dataclass\n63:     class X:\n64:         s: str\n65:         i: int\n66: \n67:     with pytest.raises(MissingValueError) as exception_info:\n68:         from_dict(X, {\"s\": \"test\"})\n69: \n70:     assert str(exception_info.value) == 'missing value for field \"i\"'\n71:     assert exception_info.value.field_path == \"i\"\n72: \n73: \n74: def test_from_dict_with_nested_data_class():\n75:     @dataclass\n76:     class X:\n77:         i: int\n78: \n79:     @dataclass\n80:     class Y:\n81:         s: str\n82:         x: X\n83: \n84:     result = from_dict(Y, {\"s\": \"test\", \"x\": {\"i\": 1}})\n85: \n86:     assert result == Y(s=\"test\", x=X(i=1))\n87: \n88: \n89: def test_from_dict_with_missing_value_of_nested_data_class():\n90:     @dataclass\n91:     class X:\n92:         i: int\n93: \n94:     @dataclass\n95:     class Y:\n96:         x: X\n97: \n98:     with pytest.raises(MissingValueError) as exception_info:\n99:         from_dict(Y, {\"x\": {}})\n100: \n101:     assert exception_info.value.field_path == \"x.i\"\n102: \n103: \n104: def test_from_dict_with_additional_values():\n105:     @dataclass\n106:     class X:\n107:         i: int\n108: \n109:     result = from_dict(X, {\"i\": 1, \"s\": \"extra\"})\n110: \n111:     assert result == X(i=1)\n112: \n113: \n114: def test_from_dict_with_any():\n115:     @dataclass\n116:     class X:\n117:         i: Any\n118: \n119:     result = from_dict(X, {\"i\": 1})\n120: \n121:     assert result == X(i=1)\n122: \n123: \n124: def test_from_dict_with_nested_data_classes_and_default_factory():\n125:     @dataclass\n126:     class X:\n127:         i: int\n128: \n129:     @dataclass\n130:     class Y:\n131:         x: X = field(default_factory=lambda: X(i=42))\n132: \n133:     result = from_dict(Y, {})\n134: \n135:     assert result == Y(x=X(i=42))\n136: \n137: \n138: def test_from_dict_with_post_init():\n139:     @dataclass\n140:     class X:\n141:         s: str = field(init=False)\n142: \n143:     x = X()\n144:     x.s = \"test\"\n145: \n146:     result = from_dict(X, {\"s\": \"test\"})\n147: \n148:     assert result == x\n149: \n150: \n151: def test_from_dict_with_post_init_missing_value():\n152:     @dataclass\n153:     class X:\n154:         s: str = field(init=False)\n155: \n156:     result = from_dict(X, {})\n157: \n158:     assert not hasattr(result, \"s\")\n159: \n160: \n161: def test_from_dict_with_optional_non_init_field():\n162:     @dataclass\n163:     class X:\n164:         s: Optional[str] = field(init=False)\n165: \n166:     x = X()\n167:     x.s = None\n168: \n169:     result = from_dict(X, {})\n170: \n171:     assert result == x\n172: \n173: \n174: def test_from_dict_with_non_init_field_with_default_value_and_frozen_dataclass():\n175:     @dataclass(frozen=True)\n176:     class X:\n177:         s: str = field(init=False, default=\"test\")\n178: \n179:     result = from_dict(X, {})\n180: \n181:     assert result == X()\n182: \n183: \n184: def test_from_dict_with_new_type():\n185:     MyStr = NewType(\"MyStr\", str)\n186: \n187:     @dataclass\n188:     class X:\n189:         s: MyStr\n190: \n191:     result = from_dict(X, {\"s\": \"test\"})\n192: \n193:     assert result == X(s=MyStr(\"test\"))\n194: \n195: \n196: def test_dataclass_default_factory_identity():\n197:     # https://github.com/konradhalas/dacite/issues/215\n198:     @dataclass\n199:     class A:\n200:         name: str\n201:         items: List[str] = field(default_factory=list)\n202: \n203:     a1 = from_dict(A, {\"name\": \"a1\"})\n204:     a2 = from_dict(A, {\"name\": \"a2\"})\n205: \n206:     assert a1.items is not a2.items",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 22,
+      "timestamp": "2026-12-06T07:06:46+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-59-0",
+          "function_name": "update_steps",
+          "arguments": {
+            "steps": [
+              {
+                "status": "done",
+                "title": "Update cache, data protocol, and config"
+              },
+              {
+                "status": "done",
+                "title": "Implement generic dataclass type resolution"
+              },
+              {
+                "status": "done",
+                "title": "Update core from_dict and union matching"
+              },
+              {
+                "status": "in_progress",
+                "title": "Add comprehensive tests for all changes"
+              },
+              {
+                "status": "pending",
+                "title": "Run test suite and verify everything"
+              }
+            ]
+          }
+        },
+        {
+          "tool_call_id": "antigravity-59-1",
+          "function_name": "write_file",
+          "arguments": {
+            "Content": "from dataclasses import dataclass, field, InitVar\nfrom typing import Generic, TypeVar, List, Optional, Dict, Union, get_type_hints\n\nimport pytest\n\nfrom dacite import from_dict, Config, DaciteError, WrongTypeError\nfrom tests.common import pep_604_support, type_hints_with_generic_collections_support\n\nT = TypeVar(\"T\")\nU = TypeVar(\"U\")\nV = TypeVar(\"V\")\n\n\n@dataclass\nclass _ModuleEmployee:\n    name: str\n\n\n@dataclass\nclass _ModuleTeam(Generic[T]):\n    members: List[T]\n    subteams: Optional[List[\"_ModuleTeam[T]\"]] = None\n\n\ndef test_from_dict_with_generic_dataclass():\n    @dataclass\n    class X:\n        s: str\n\n    @dataclass\n    class A(Generic[T, U]):\n        x: T\n        y: List[U]\n\n    result = from_dict(A[X, int], {\"x\": {\"s\": \"hello\"}, \"y\": [1, 2, 3]})\n\n    assert result == A(x=X(s=\"hello\"), y=[1, 2, 3])\n    assert isinstance(result.x, X)\n    # Original typing objects must not be mutated\n    assert get_type_hints(A)[\"x\"] is T\n    assert get_type_hints(A)[\"y\"] == List[U]\n\n\ndef test_from_dict_with_generic_dataclass_reused_with_different_types():\n    @dataclass\n    class X:\n        s: str\n\n    @dataclass\n    class Y:\n        i: int\n\n    @dataclass\n    class A(Generic[T, U]):\n        x: T\n        y: Optional[U] = None\n\n    r1 = from_dict(A[X, int], {\"x\": {\"s\": \"a\"}, \"y\": 1})\n    r2 = from_dict(A[Y, str], {\"x\": {\"i\": 2}, \"y\": \"b\"})\n\n    assert r1 == A(x=X(s=\"a\"), y=1)\n    assert r2 == A(x=Y(i=2), y=\"b\")\n    assert get_type_hints(A)[\"x\"] is T\n\n\ndef test_from_dict_with_generic_dataclass_wrong_type():\n    @dataclass\n    class A(Generic[T, U]):\n        x: T\n        y: List[U]\n\n    with pytest.raises(WrongTypeError) as exc_info:\n        from_dict(A[str, int], {\"x\": \"ok\", \"y\": [\"not_an_int\"]})\n\n    assert exc_info.value.field_path == \"y\"\n\n\ndef test_from_dict_with_subclass_of_parametrised_generic():\n    @dataclass\n    class X:\n        s: str\n\n    @dataclass\n    class A(Generic[T, U]):\n        x: T\n        y: List[U]\n\n    @dataclass\n    class B(A[X, int]):\n        z: str\n\n    result = from_dict(B, {\"x\": {\"s\": \"test\"}, \"y\": [1, 2], \"z\": \"extra\"})\n\n    assert result == B(x=X(s=\"test\"), y=[1, 2], z=\"extra\")\n    assert isinstance(result.x, X)\n\n\ndef test_from_dict_with_multilevel_generic_inheritance():\n    @dataclass\n    class X:\n        s: str\n\n    @dataclass\n    class A(Generic[T, U]):\n        x: T\n        y: U\n\n    @dataclass\n    class B(A[V, int], Generic[V]):\n        z: V\n\n    @dataclass\n    class C(B[X]):\n        w: str\n\n    result = from_dict(C, {\"x\": {\"s\": \"a\"}, \"y\": 10, \"z\": {\"s\": \"b\"}, \"w\": \"c\"})\n\n    assert result == C(x=X(s=\"a\"), y=10, z=X(s=\"b\"), w=\"c\")\n\n\ndef test_from_dict_with_subclass_of_concrete_generic_subclass():\n    @dataclass\n    class X:\n        s: str\n\n    @dataclass\n    class A(Generic[T]):\n        x: T\n\n    @dataclass\n    class B(A[X]):\n        pass\n\n    @dataclass\n    class C(B):\n        y: int\n\n    result = from_dict(C, {\"x\": {\"s\": \"hi\"}, \"y\": 5})\n\n    assert result == C(x=X(s=\"hi\"), y=5)\n\n\ndef test_from_dict_with_field_typed_as_parametrised_generic_dataclass():\n    @dataclass\n    class X:\n        s: str\n\n    @dataclass\n    class A(Generic[T, U]):\n        x: T\n        y: List[U]\n\n    @dataclass\n    class Wrapper:\n        z: A[X, int]\n\n    result = from_dict(Wrapper, {\"z\": {\"x\": {\"s\": \"nested\"}, \"y\": [4, 5]}})\n\n    assert result == Wrapper(z=A(x=X(s=\"nested\"), y=[4, 5]))\n    assert isinstance(result.z, A)\n    assert isinstance(result.z.x, X)\n\n\ndef test_from_dict_with_nested_generic_collections_of_generic_dataclass():\n    @dataclass\n    class A(Generic[T]):\n        x: T\n\n    @dataclass\n    class Wrapper:\n        items: List[A[int]]\n        mapping: Dict[str, A[str]]\n        maybe: Optional[A[int]] = None\n\n    result = from_dict(\n        Wrapper,\n        {\n            \"items\": [{\"x\": 1}, {\"x\": 2}],\n            \"mapping\": {\"k\": {\"x\": \"v\"}},\n        },\n    )\n\n    assert result == Wrapper(items=[A(x=1), A(x=2)], mapping={\"k\": A(x=\"v\")}, maybe=None)\n\n\ndef test_from_dict_with_recursive_generic_forward_reference_module_level():\n    data = {\n        \"members\": [{\"name\": \"Alice\"}],\n        \"subteams\": [\n            {\n                \"members\": [{\"name\": \"Bob\"}],\n                \"subteams\": [{\"members\": [{\"name\": \"Charlie\"}]}],\n            }\n        ],\n    }\n\n    result = from_dict(_ModuleTeam[_ModuleEmployee], data)\n\n    assert result == _ModuleTeam(\n        members=[_ModuleEmployee(name=\"Alice\")],\n        subteams=[\n            _ModuleTeam(\n                members=[_ModuleEmployee(name=\"Bob\")],\n                subteams=[_ModuleTeam(members=[_ModuleEmployee(name=\"Charlie\")], subteams=None)],\n            )\n        ],\n    )\n\n\ndef test_from_dict_with_recursive_generic_forward_reference_local():\n    LocalT = TypeVar(\"LocalT\")\n\n    @dataclass\n    class Employee:\n        name: str\n\n    @dataclass\n    class Team(Generic[LocalT]):\n        members: List[LocalT]\n        subteams: Optional[List[\"Team[LocalT]\"]] = None\n\n    data = {\n        \"members\": [{\"name\": \"Alice\"}],\n        \"subteams\": [{\"members\": [{\"name\": \"Bob\"}]}],\n    }\n\n    result = from_dict(Team[Employee], data, config=Config(forward_references={\"Team\": Team}))\n\n    assert result == Team(\n        members=[Employee(name=\"Alice\")],\n        subteams=[Team(members=[Employee(name=\"Bob\")], subteams=None)],\n    )\n\n\ndef test_from_dict_with_unresolved_type_var():\n    @dataclass\n    class A(Generic[T]):\n        x: T\n\n    result = from_dict(A, {\"x\": 123}, config=Config(check_types=False))\n    assert result == A(x=123)\n\n    with pytest.raises(WrongTypeError):\n        from_dict(A, {\"x\": 123})\n\n\ndef test_from_dict_with_conflicting_type_var_bindings():\n    @dataclass\n    class A(Generic[T]):\n        a: T\n\n    @dataclass\n    class B(Generic[T]):\n        b: T\n\n    @dataclass\n    class C(A[int], B[str]):\n        pass\n\n    with pytest.raises(DaciteError):\n        from_dict(C, {\"a\": 1, \"b\": \"s\"})\n\n\ndef test_from_dict_with_consistent_same_type_var_bindings():\n    @dataclass\n    class A(Generic[T]):\n        a: T\n\n    @dataclass\n    class B(Generic[T]):\n        b: T\n\n    @dataclass\n    class C(A[int], B[int]):\n        pass\n\n    result = from_dict(C, {\"a\": 1, \"b\": 2})\n    assert result == C(a=1, b=2)\n\n\ndef test_from_dict_with_generic_dataclass_in_union():\n    @dataclass\n    class A(Generic[T]):\n        x: T\n\n    @dataclass\n    class Wrapper:\n        val: Union[A[int], A[str]]\n\n    assert from_dict(Wrapper, {\"val\": {\"x\": 1}}) == Wrapper(val=A(x=1))\n    assert from_dict(Wrapper, {\"val\": {\"x\": \"s\"}}) == Wrapper(val=A(x=\"s\"))\n\n\ndef test_from_dict_with_frozen_generic_dataclass_and_post_init():\n    @dataclass(frozen=True)\n    class A(Generic[T]):\n        x: T\n        y: int = field(init=False, default=10)\n\n    result = from_dict(A[str], {\"x\": \"hello\"})\n    assert result == A(x=\"hello\")\n    assert result.y == 10\n\n\ndef test_from_dict_with_generic_dataclass_and_init_var():\n    @dataclass\n    class A(Generic[T]):\n        x: T\n        extra: InitVar[T]\n        combined: List[T] = field(init=False)\n\n        def __post_init__(self, extra: T) -> None:\n            self.combined = [self.x, extra]\n\n    result = from_dict(A[int], {\"x\": 1, \"extra\": 2})\n    assert result.x == 1\n    assert result.combined == [1, 2]\n\n\n@type_hints_with_generic_collections_support\n@pep_604_support\ndef test_from_dict_with_generic_dataclass_pep585_and_pep604():\n    @dataclass\n    class X:\n        s: str\n\n    @dataclass\n    class A(Generic[T]):\n        items: list[T] | None = None\n\n    result = from_dict(A[X], {\"items\": [{\"s\": \"a\"}]})\n    assert result == A(items=[X(s=\"a\")])\n",
+            "Overwrite": true,
+            "Path": "/workspace/repo/tests/core/test_generic.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-59-2",
+          "function_name": "edit_file",
+          "arguments": {
+            "Edits": [
+              {
+                "Replacement": "from dataclasses import dataclass, InitVar",
+                "Target": "from dataclasses import InitVar"
+              },
+              {
+                "Replacement": "def test_is_instance_with_not_supported_generic_types():\n    T = TypeVar(\"T\")\n\n    class X(Generic[T]):\n        pass\n\n    assert not is_instance(X[str](), X[str])\n\n\ndef test_is_instance_with_generic_dataclass():\n    T = TypeVar(\"T\")\n\n    @dataclass\n    class X(Generic[T]):\n        a: T\n\n    assert is_instance(X(a=\"test\"), X[str])\n    assert not is_instance(\"not_x\", X[str])",
+                "Target": "def test_is_instance_with_not_supported_generic_types():\n    T = TypeVar(\"T\")\n\n    class X(Generic[T]):\n        pass\n\n    assert not is_instance(X[str](), X[str])"
+              }
+            ],
+            "Path": "/workspace/repo/tests/test_types.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-59-3",
+          "function_name": "edit_file",
+          "arguments": {
+            "Edits": [
+              {
+                "Replacement": "from dacite import (\n    from_dict,\n    Config,\n    ForwardReferenceError,\n    UnexpectedDataError,\n    StrictUnionMatchError,\n    UnionMatchError,\n    WrongTypeError,\n    MissingValueError,\n)",
+                "Target": "from dacite import (\n    from_dict,\n    Config,\n    ForwardReferenceError,\n    UnexpectedDataError,\n    StrictUnionMatchError,\n)"
+              },
+              {
+                "Replacement": "    assert str(exception_info.value) == \"can not resolve forward reference: name 'Y' is not defined\"\n    assert exception_info.value.__suppress_context__ is True",
+                "Target": "    assert str(exception_info.value) == \"can not resolve forward reference: name 'Y' is not defined\""
+              },
+              {
+                "Replacement": "    result = from_dict(Z, data, Config(strict_unions_match=True))\n\n    assert result == Z(u=Y(f=1))\n\n\ndef test_from_dict_with_strict_unions_match_and_no_match():\n    @dataclass\n    class X:\n        u: Union[int, str]\n\n    with pytest.raises(UnionMatchError) as exception_info:\n        from_dict(X, {\"u\": 1.5}, Config(strict_unions_match=True))\n\n    assert exception_info.value.field_path == \"u\"\n    assert exception_info.value.value == 1.5\n\n\ndef test_from_dict_with_strict_unions_match_and_no_match_check_types_false():\n    @dataclass\n    class X:\n        u: Union[int, str]\n\n    result = from_dict(X, {\"u\": 1.5}, Config(strict_unions_match=True, check_types=False))\n\n    assert result == X(u=1.5)\n\n\ndef test_from_dict_with_convert_key():\n    def to_camel(name: str) -> str:\n        parts = name.split(\"_\")\n        return parts[0] + \"\".join(p.capitalize() for p in parts[1:])\n\n    @dataclass\n    class Inner:\n        inner_value: int\n\n    @dataclass\n    class User:\n        first_name: str\n        last_name: str\n        nested_item: Inner\n\n    result = from_dict(\n        User,\n        {\"firstName\": \"John\", \"lastName\": \"Doe\", \"nestedItem\": {\"innerValue\": 42}},\n        Config(convert_key=to_camel),\n    )\n\n    assert result == User(first_name=\"John\", last_name=\"Doe\", nested_item=Inner(inner_value=42))\n\n\ndef test_from_dict_with_convert_key_error_paths_use_field_names():\n    @dataclass\n    class Inner:\n        inner_value: int\n\n    @dataclass\n    class User:\n        first_name: str\n        nested_item: Inner\n\n    with pytest.raises(MissingValueError) as exc_missing:\n        from_dict(User, {\"FIRST_NAME\": \"John\"}, Config(convert_key=str.upper))\n\n    assert exc_missing.value.field_path == \"nested_item\"\n\n    with pytest.raises(WrongTypeError) as exc_wrong:\n        from_dict(\n            User,\n            {\"FIRST_NAME\": \"John\", \"NESTED_ITEM\": {\"INNER_VALUE\": \"bad\"}},\n            Config(convert_key=str.upper),\n        )\n\n    assert exc_wrong.value.field_path == \"nested_item.inner_value\"\n\n\ndef test_from_dict_with_convert_key_and_strict():\n    @dataclass\n    class User:\n        first_name: str\n\n    result = from_dict(User, {\"FIRST_NAME\": \"John\"}, Config(convert_key=str.upper, strict=True))\n    assert result == User(first_name=\"John\")\n\n    with pytest.raises(UnexpectedDataError) as exc_info:\n        from_dict(User, {\"FIRST_NAME\": \"John\", \"EXTRA\": 1}, Config(convert_key=str.upper, strict=True))\n\n    assert exc_info.value.keys == {\"EXTRA\"}",
+                "Target": "    result = from_dict(Z, data, Config(strict_unions_match=True))\n\n    assert result == Z(u=Y(f=1))"
+              }
+            ],
+            "Path": "/workspace/repo/tests/core/test_config.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-59-4",
+          "function_name": "edit_file",
+          "arguments": {
+            "Edits": [
+              {
+                "Replacement": "from dacite import from_dict, Config, MissingValueError, WrongTypeError\nfrom dacite.data import Data",
+                "Target": "from dacite import from_dict, MissingValueError, WrongTypeError"
+              },
+              {
+                "Replacement": "    assert str(exception_info.value) == 'missing value for field \"i\"'\n    assert exception_info.value.field_path == \"i\"\n    assert exception_info.value.__suppress_context__ is True",
+                "Target": "    assert str(exception_info.value) == 'missing value for field \"i\"'\n    assert exception_info.value.field_path == \"i\""
+              },
+              {
+                "Replacement": "    assert a1.items is not a2.items\n\n\ndef test_from_dict_with_custom_data_protocol():\n    class CustomData:\n        def __init__(self, raw):\n            self._raw = raw\n\n        def keys(self):\n            return self._raw.keys()\n\n        def __getitem__(self, item):\n            return self._raw[item]\n\n        def __contains__(self, item):\n            return item in self._raw\n\n    @dataclass\n    class Inner:\n        x: int\n\n    @dataclass\n    class Outer:\n        name: str\n        inner: Inner\n\n    custom = CustomData({\"name\": \"test\", \"inner\": CustomData({\"x\": 7})})\n    assert isinstance(custom, Data)\n\n    result = from_dict(Outer, custom, Config(strict=True))\n    assert result == Outer(name=\"test\", inner=Inner(x=7))",
+                "Target": "    assert a1.items is not a2.items"
+              }
+            ],
+            "Path": "/workspace/repo/tests/core/test_base.py"
+          }
+        },
+        {
+          "tool_call_id": "antigravity-59-5",
+          "function_name": "edit_file",
+          "arguments": {
+            "Path": "/workspace/repo/tests/test_cache.py",
+            "Replacement": "from typing import Optional\nfrom unittest.mock import Mock, call\n\nfrom dacite.cache import set_cache_size, get_cache_size, cache, clear_cache\nfrom dacite.types import is_generic, is_generic_collection\nfrom tests.common import pep_604_support\n\n\ndef test_cache_size():\n    set_cache_size(4321)\n    assert get_cache_size() == 4321\n\n    function = Mock()\n\n    cache(function)(get_cache_size())\n    set_cache_size(8765)\n    cache(function)(get_cache_size())\n\n    set_cache_size(None)\n    cache(function)(get_cache_size())\n\n    assert function.call_count == 3\n    assert function.mock_calls == [call(4321), call(8765), call(None)]\n\n\ndef test_cache_from_function():\n    function = Mock()\n\n    cache(function)()\n    cache(function)()\n\n    function.assert_called_once()\n\n\n@pep_604_support\ndef test_cache_distinguishes_equal_arguments_of_different_types():\n    clear_cache()\n    assert is_generic(Optional[str]) is True\n    assert is_generic(str | None) is False\n    assert is_generic_collection(str | None) is False\n    assert is_generic_collection(Optional[str]) is False",
+            "Target": "from unittest.mock import Mock, call\n\nfrom dacite.cache import set_cache_size, get_cache_size, cache\n\n\ndef test_cache_size():\n    set_cache_size(4321)\n    assert get_cache_size() == 4321\n\n    function = Mock()\n\n    cache(function)(get_cache_size())\n    set_cache_size(8765)\n    cache(function)(get_cache_size())\n\n    set_cache_size(None)\n    cache(function)(get_cache_size())\n\n    assert function.call_count == 3\n    assert function.mock_calls == [call(4321), call(8765), call(None)]\n\n\ndef test_cache_from_function():\n    function = Mock()\n\n    cache(function)()\n    cache(function)()\n\n    function.assert_called_once()"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-59-0",
+            "content": "Created At: 2026-12-06T07:06:50Z\nCompleted At: 2026-12-06T07:07:19Z\nOK",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-59-1",
+            "content": "Created At: 2026-12-06T07:07:05Z\nCompleted At: 2026-12-06T07:07:19Z\nCreated file.",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-59-2",
+            "content": "Created At: 2026-12-06T07:07:07Z\nCompleted At: 2026-12-06T07:07:19Z\nApplied 2 edits (2 replacements) in /workspace/repo/tests/test_types.py (+12/-1 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-59-3",
+            "content": "Created At: 2026-12-06T07:07:13Z\nCompleted At: 2026-12-06T07:07:19Z\nApplied 3 edits (3 replacements) in /workspace/repo/tests/core/test_config.py (+89/-0 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-59-4",
+            "content": "Created At: 2026-12-06T07:07:15Z\nCompleted At: 2026-12-06T07:07:19Z\nApplied 3 edits (3 replacements) in /workspace/repo/tests/core/test_base.py (+33/-1 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-59-5",
+            "content": "Created At: 2026-12-06T07:07:19Z\nCompleted At: 2026-12-06T07:07:19Z\nMade 1 replacement in /workspace/repo/tests/test_cache.py starting at line 1 (+13/-1 lines).",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 23,
+      "timestamp": "2026-12-06T07:07:19+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-66-0",
+          "function_name": "update_steps",
+          "arguments": {
+            "steps": [
+              {
+                "status": "done",
+                "title": "Update cache, data protocol, and config"
+              },
+              {
+                "status": "done",
+                "title": "Implement generic dataclass type resolution"
+              },
+              {
+                "status": "done",
+                "title": "Update core from_dict and union matching"
+              },
+              {
+                "status": "done",
+                "title": "Add comprehensive tests for all changes"
+              },
+              {
+                "status": "in_progress",
+                "title": "Run test suite and verify everything"
+              }
+            ]
+          }
+        },
+        {
+          "tool_call_id": "antigravity-66-1",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "pytest -v --benchmark-disable",
+            "WaitMsBeforeAsync": 10000,
+            "toolSummary": "Run full test suite"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-66-0",
+            "content": "Created At: 2026-12-06T07:07:23Z\nCompleted At: 2026-12-06T07:07:23Z\nOK",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          },
+          {
+            "source_call_id": "antigravity-66-1",
+            "content": "Created At: 2026-12-06T07:07:23Z\nCompleted At: 2026-12-06T07:07:27Z\nThe tool's output was truncated due to being too long. You can find the full output in a file at file:///root/.gemini/antigravity-cli/brain/39fe7b75-fca1-46e8-be6e-20bc22762d3a/.system_generated/steps/68/output.txt.\n\nHere is a preview with the middle of the output truncated:\nCommand exited with code 0.\n\nCommand output:\n============================= test session starts ==============================\r\nplatform linux -- Python 3.12.16, pytest-9.1.1, pluggy-1.7.0 -- /usr/local/bin/python\r\ncachedir: .pytest_cache\r\nbenchmark: 5.3.0 (defaults: timer=time.perf_counter disable_gc=False min_rounds=5 min_time=0.000005 max_time=1.0 calibration_precision=10 warmup=False warmup_iterations=100000)\r\nhypothesis profile 'default'\r\nrootdir: /workspace/repo\r\nconfigfile: pyproject.toml\r\nplugins: cov-7.1.0, asyncio-1.4.0, benchmark-5.3.0, time-machine-3.5.1, hypothesis-6.170.0, timeout-2.4.0, anyio-4.15.1, mock-3.16.0\r\nasyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function\r\ncollecting ... \rcollecting 0 items                                                             \rcollected 213 items                                                            \r\n\r\ntests/core/test_base.py::test_from_dict_with_correct_data PASSED         [  0%]\r\ntests/core/test_base.py::test_from_dict_with_default_value PASSED        [  0%]\r\ntests/core/test_base.py::test_from_dict_with_default_factory PASSED      [  1%]\r\ntests/core/test_base.py::test_from_dict_with_wrong_type PASSED           [  1%]\r\ntests/core/test_base.py::test_from_dict_with_missing_value PASSED        [  2%]\r\ntests/core/test_base.py::test_from_dict_with_nested_data_class PASSED    [  2%]\r\ntests/core/test_base.py::test_from_dict_with_missing_value_of_nested_data_class PASSED [  3%]\r\ntests/core/test_base.py::test_from_dict_with_additional_values PASSED    [  3%]\r\ntests/core/test_base.py::test_from_dict_with_any PASSED                  [  4%]\r\ntests/core/test_base.py::test_from_dict_with_nested_data_classes_and_default_factory PASSED [  4%]\r\ntests/core/test_base.py::test_from_dict_with_post_init PASSED            [  5%]\r\ntests/core/test_base.py::test_from_dict_with_post_init_missing_value PASSED [  5%]\r\ntests/core/test_base.py::test_from_dict_with_optional_non_init_field PASSED [  6%]\r\ntests/core/test_base.py::test_from_dict_with_non_init_field_with_default_value_and_frozen_dataclass PASSED [  6%]\r\ntests/core/test_base.py::test_from_dict_with_new_type PASSED             [  7%]\r\ntests/core/test_base.py::test_dataclass_default_factory_identity PASSED  [  7%]\r\ntests/core/test_base.py::test_from_dict_with_custom_data_protocol PASSED [  7%]\r\ntests/core/test_collection.py::test_from_dict_with_generic_collection PASSED [  8%]\r\ntests/core/test_collection.py::test_from_dict_with_generic_collection_of_data_classes PASSED [  8%]\r\ntests/core/test_collection.py::test_from_dict_with_generic_collection_of_unions PASSED [  9%]\r\ntests/core/test_collection.py::test_from_dict_with_nested_generic_collection PASSED [  9%]\r\ntests/core/test_collection.py::test_from_dict_with_set PASSED            [ 10%]\r\ntests/core/test_collection.py::test_from_dict_with_set_strings PASSED    [ 10%]\r\ntests/core/test_collection.py::test_from_dict_with_cast_of_both_collection_and_inner_type PASSED [ 11%]\r\ntests/core/test_collection.py::test_from_dict_with_set_of_dataclasses PASSED [ 11%]\r\ntests/core/test_collection.py::test_from_dict_with_dict PASSED           [ 12%]\r\ntests/core/test_collection.py::test_from_dict_with_dict_of_data_classes PASSED [ 12%]\r\ntests/core/test_collection.py::test_from_dict_with_already_created_data_class_instances PASSED [ 13%]\r\ntests/core/test_collection.py::test_from_dict_with_generic_abstract_collection PASSED [ 13%]\r\ntests/core/test_collection.py::test_from_dict_with_wrong_type_of_collection_item PASSED [ 14%]\r\ntests/core/test_collection.py::test_from_dict_with_wrong_type_of_dict_value PASSED [ 14%]\r\ntests/core/test_collection.py::test_from_dict_with_dict_and_implicit_any_types PASSED [ 15%]\r\ntests/core/test_collection.py::test_from_dict_with_list_and_implicit_any_types PASSED [ 15%]\r\ntests/core/test_collection.py::test_from_dict_with_tuple_of_defined_length PASSED [ 15%]\r\ntests/core/test_collection.py::test_from_dict_with_tuple_of_undefined_length PASSED [ 16%]\r\ntests/core/test_collection.py::test_from_dict_with_tuple_and_wrong_length PASSED [ 16%]\r\ntests/core/test_collection.py::test_from_dict_with_tuple_and_implicit_any_types PASSED [ 17%]\r\ntests/core/test_collection.py::test_from_dict_with_sequence_and_tuple PASSED [ 17%]\r\ntests/core/test_collection.py::test_from_dict_with_sequence_and_empty_tuple PASSED [ 18%]\r\ntests/core/test_config.py::test_from_dict_with_type_hooks PASSED         [ 18%]\r\ntests/core/test_config.py::test_from_dict_with_type_hooks_and_optional PASSED [ 19%]\r\ntests/core/test_config.py::test_from_dict_with_type_hooks_and_optional_null_value PASSED [ 19%]\r\ntests/core/test_config.py::test_from_dict_with_type_hooks_and_union PASSED [ 20%]\r\ntests/core/test_config.py::test_from_dict_with_cast PASSED               [ 20%]\r\ntests/core/test_config.py::test_from_dict_with_base_class_cast PASSED    [ 21%]\r\ntests/core/test_config.py::test_from_dict_with_\n<truncated 10339 of 20239 bytes from the middle of the output>\nD               [ 75%]\r\ntests/test_types.py::test_is_new_type_with_non_new_type PASSED           [ 76%]\r\ntests/test_types.py::test_extract_new_type PASSED                        [ 76%]\r\ntests/test_types.py::test_is_instance_with_built_in_type_and_matching_value_type PASSED [ 76%]\r\ntests/test_types.py::test_is_instance_with_built_in_type_and_not_matching_value_type PASSED [ 77%]\r\ntests/test_types.py::test_is_instance_with_union_and_matching_value_type PASSED [ 77%]\r\ntests/test_types.py::test_is_instance_with_union_and_not_matching_value_type PASSED [ 78%]\r\ntests/test_types.py::test_is_instance_with_union_and_matching_generic_collection PASSED [ 78%]\r\ntests/test_types.py::test_is_instance_with_union_and_not_matching_generic_collection PASSED [ 79%]\r\ntests/test_types.py::test_is_instance_with_optional_and_matching_value_type PASSED [ 79%]\r\ntests/test_types.py::test_is_instance_with_optional_and_not_matching_value_type PASSED [ 80%]\r\ntests/test_types.py::test_is_instance_with_generic_collection_and_matching_value_type PASSED [ 80%]\r\ntests/test_types.py::test_is_instance_with_generic_collection_and_not_matching_item_type PASSED [ 81%]\r\ntests/test_types.py::test_is_instance_with_nested_generic_collection_and_matching_value_type PASSED [ 81%]\r\ntests/test_types.py::test_is_instance_with_nested_generic_collection_and_not_matching_item_type PASSED [ 82%]\r\ntests/test_types.py::test_is_instance_with_generic_collection_without_specified_inner_types_and_matching_value_type PASSED [ 82%]\r\ntests/test_types.py::test_is_instance_with_generic_collection_without_specified_inner_types_and_not_matching_value_type PASSED [ 83%]\r\ntests/test_types.py::test_is_instance_with_generic_abstract_collection_and_matching_value_type PASSED [ 83%]\r\ntests/test_types.py::test_is_instance_with_generic_collection_and_not_matching_value_type PASSED [ 84%]\r\ntests/test_types.py::test_is_instance_with_any_type PASSED               [ 84%]\r\ntests/test_types.py::test_is_instance_with_new_type_and_matching_value_type PASSED [ 84%]\r\ntests/test_types.py::test_is_instance_with_new_type_and_not_matching_value_type PASSED [ 85%]\r\ntests/test_types.py::test_is_instance_with_init_var_and_matching_value_type PASSED [ 85%]\r\ntests/test_types.py::test_is_instance_with_init_var_and_not_matching_value_type PASSED [ 86%]\r\ntests/test_types.py::test_is_instance_with_with_type_and_matching_value_type PASSED [ 86%]\r\ntests/test_types.py::test_is_instance_with_with_type_and_not_matching_value_type PASSED [ 87%]\r\ntests/test_types.py::test_is_instance_with_not_supported_generic_types PASSED [ 87%]\r\ntests/test_types.py::test_is_instance_with_generic_dataclass PASSED      [ 88%]\r\ntests/test_types.py::test_is_instance_with_generic_mapping_and_matching_value_type PASSED [ 88%]\r\ntests/test_types.py::test_is_instance_with_generic_mapping_and_not_matching_mapping_key_type PASSED [ 89%]\r\ntests/test_types.py::test_is_instance_with_generic_mapping_and_not_matching_mapping_value_type PASSED [ 89%]\r\ntests/test_types.py::test_is_instance_with_numeric_tower PASSED          [ 90%]\r\ntests/test_types.py::test_is_instance_with_numeric_tower_and_optional PASSED [ 90%]\r\ntests/test_types.py::test_is_instance_with_numeric_tower_and_new_type PASSED [ 91%]\r\ntests/test_types.py::test_is_instance_with_literal_and_matching_type PASSED [ 91%]\r\ntests/test_types.py::test_is_instance_with_literal_and_not_matching_type PASSED [ 92%]\r\ntests/test_types.py::test_is_instance_with_optional_literal_and_matching_type PASSED [ 92%]\r\ntests/test_types.py::test_is_instance_with_optional_literal_and_not_matching_type PASSED [ 92%]\r\ntests/test_types.py::test_is_instance_with_optional_literal_and_none PASSED [ 93%]\r\ntests/test_types.py::test_is_instance_with_tuple_and_matching_type PASSED [ 93%]\r\ntests/test_types.py::test_is_instance_with_tuple_and_not_matching_type PASSED [ 94%]\r\ntests/test_types.py::test_is_instance_with_tuple_and_wrong_length PASSED [ 94%]\r\ntests/test_types.py::test_is_instance_with_variable_length_tuple_and_matching_type PASSED [ 95%]\r\ntests/test_types.py::test_is_instance_with_variable_length_tuple_and_not_matching_type PASSED [ 95%]\r\ntests/test_types.py::test_is_instance_with_empty_tuple_and_matching_type PASSED [ 96%]\r\ntests/test_types.py::test_is_instance_with_empty_tuple_and_not_matching_type PASSED [ 96%]\r\ntests/test_types.py::test_extract_generic PASSED                         [ 97%]\r\ntests/test_types.py::test_extract_generic_with_defaults PASSED           [ 97%]\r\ntests/test_types.py::test_extract_init_var PASSED                        [ 98%]\r\ntests/test_types.py::test_extract_init_var_with_attribute_error PASSED   [ 98%]\r\ntests/test_types.py::test_is_type_generic_with_matching_value PASSED     [ 99%]\r\ntests/test_types.py::test_is_type_generic_with_not_matching_value PASSED [ 99%]\r\ntests/test_types.py::test_extract_generic_special PASSED                 [100%]\r\n\r\n============================= 213 passed in 2.07s ==============================\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 24,
+      "timestamp": "2026-12-06T07:07:27+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-69-0",
+          "function_name": "run_command",
+          "arguments": {
+            "CommandLine": "rm -rf benchmark.json .benchmarks && git status",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Clean up benchmark artifacts and check git status"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-69-0",
+            "content": "Created At: 2026-12-06T07:07:29Z\nCompleted At: 2026-12-06T07:07:29Z\nCommand exited with code 0.\n\nCommand output:\nOn branch main\r\nChanges not staged for commit:\r\n  (use \"git add <file>...\" to update what will be committed)\r\n  (use \"git restore <file>...\" to discard changes in working directory)\r\n\tmodified:   dacite/cache.py\r\n\tmodified:   dacite/config.py\r\n\tmodified:   dacite/core.py\r\n\tmodified:   dacite/data.py\r\n\tmodified:   dacite/dataclasses.py\r\n\tmodified:   dacite/types.py\r\n\tmodified:   setup.py\r\n\tmodified:   tests/core/test_base.py\r\n\tmodified:   tests/core/test_config.py\r\n\tmodified:   tests/test_cache.py\r\n\tmodified:   tests/test_types.py\r\n\r\nUntracked files:\r\n  (use \"git add <file>...\" to include in what will be committed)\r\n\ttests/core/test_generic.py\r\n\r\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\r\n",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 25,
+      "timestamp": "2026-12-06T07:07:29+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "antigravity-71-0",
+          "function_name": "update_steps",
+          "arguments": {
+            "steps": [
+              {
+                "status": "done",
+                "title": "Update cache, data protocol, and config"
+              },
+              {
+                "status": "done",
+                "title": "Implement generic dataclass type resolution"
+              },
+              {
+                "status": "done",
+                "title": "Update core from_dict and union matching"
+              },
+              {
+                "status": "done",
+                "title": "Add comprehensive tests for all changes"
+              },
+              {
+                "status": "done",
+                "title": "Run test suite and verify everything"
+              }
+            ]
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "antigravity-71-0",
+            "content": "Created At: 2026-12-06T07:07:32Z\nCompleted At: 2026-12-06T07:07:32Z\nOK",
+            "extra": {
+              "type": "GENERIC",
+              "status": "DONE"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step_id": 26,
+      "timestamp": "2026-12-06T07:07:32+00:00",
+      "source": "agent",
+      "model_name": "gemini/gemini-4-neon",
+      "message": "All six changes have been implemented and verified against the test suite (`213 passed`):\n\n1. **Generic dataclasses**\n   - [dacite/types.py](file:///workspace/repo/dacite/types.py): Added `is_generic_dataclass`, `is_dataclass_type`, `extract_origin_dataclass`, and non-mutating recursive `resolve_type_vars` (with `typing_extensions` fallback for `get_origin`/`get_args` on Python < 3.8). Updated `is_instance` to accept instances of the origin class of a parametrised generic dataclass.\n   - [dacite/dataclasses.py](file:///workspace/repo/dacite/dataclasses.py): Added cached `get_type_var_map` to collect `TypeVar` bindings across parametrised generics and inheritance hierarchies, falling back to unresolved `TypeVar`s and raising `DaciteError` on conflicting bindings for the same `TypeVar`.\n   - [dacite/core.py](file:///workspace/repo/dacite/core.py): Updated `from_dict` and `_build_value` to resolve generic dataclasses, inherited generic parameters, nested generic dataclass fields, and self-referential generic forward references (e.g., `\"Team[T]\"`).\n\n2. **`Config.convert_key`**\n   - [dacite/config.py](file:///workspace/repo/dacite/config.py): Added `convert_key: Callable[[str], str]` defaulting to an identity function `_identity`.\n   - [dacite/core.py](file:///workspace/repo/dacite/core.py): Used `config.convert_key(field.name)` for input key lookups and `config.strict` extra-key validation while preserving field names for attributes and error paths.\n\n3. **Union matching (`strict_unions_match=True`)**\n   - [dacite/core.py](file:///workspace/repo/dacite/core.py#L140-L148): Checked `len(union_matches) == 1` before calling `union_matches.popitem()`, so zero matches fall through to `check_types=False` / `UnionMatchError`.\n\n4. **Exception context suppression**\n   - [dacite/core.py](file:///workspace/repo/dacite/core.py#L64-L90): Raised `ForwardReferenceError` and `MissingValueError` with `from None` so `__suppress_context__` is `True` with unchanged messages.\n\n5. **Typed caching**\n   - [dacite/cache.py](file:///workspace/repo/dacite/cache.py#L9-L11): Enabled `typed=True` on `lru_cache` so equal-comparing objects of different types (such as `Optional[str]` vs `str | None`) do not collide in cache.\n\n6. **Permissive `Data` protocol**\n   - [dacite/data.py](file:///workspace/repo/dacite/data.py): Replaced `Mapping[str, Any]` with a `@runtime_checkable` `Protocol` requiring `keys()`, `__getitem__`, and `__contains__` (with `typing_extensions` fallback on Python < 3.8, and updated [setup.py](file:///workspace/repo/setup.py#L31)).\n\n### Tests added\n- [tests/core/test_generic.py](file:///workspace/repo/tests/core/test_generic.py)\n- [tests/test_types.py](file:///workspace/repo/tests/test_types.py)\n- [tests/core/test_config.py](file:///workspace/repo/tests/core/test_config.py)\n- [tests/core/test_base.py](file:///workspace/repo/tests/core/test_base.py)\n- [tests/test_cache.py](file:///workspace/repo/tests/test_cache.py)"
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 1212064,
+    "total_completion_tokens": 44327,
+    "total_cached_tokens": 1118927,
+    "total_cost_usd": 1.11215505,
+    "total_steps": 26
+  }
+}

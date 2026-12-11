@@ -1,0 +1,813 @@
+diff --git a/.github/workflows/ci_master.yaml b/.github/workflows/ci_master.yaml
+index b871ca1..ef84760 100644
+--- a/.github/workflows/ci_master.yaml
++++ b/.github/workflows/ci_master.yaml
+@@ -4,12 +4,12 @@ on:
+   push:
+     branches:
+       - master
++  workflow_dispatch:
+ 
+ jobs:
+   ci:
+     uses: ./.github/workflows/code_check.yaml
+-    secrets:
+-      benchmark_token: ${{ secrets.BENCHMARK_TOKEN }}
++    secrets: inherit
+     with:
+       publish_performance: true
+       store_benchmark: true
+diff --git a/.github/workflows/ci_pr.yaml b/.github/workflows/ci_pr.yaml
+index 5219862..09d481f 100644
+--- a/.github/workflows/ci_pr.yaml
++++ b/.github/workflows/ci_pr.yaml
+@@ -2,12 +2,12 @@ name: CI Pull Request
+ 
+ on:
+   pull_request:
++  workflow_dispatch:
+ 
+ jobs:
+   ci:
+     uses: ./.github/workflows/code_check.yaml
+-    secrets:
+-      benchmark_token: ${{ secrets.BENCHMARK_TOKEN }}
++    secrets: inherit
+     with:
+       publish_performance: false
+       store_benchmark: false
+diff --git a/.github/workflows/code_check.yaml b/.github/workflows/code_check.yaml
+index b85a786..f110876 100644
+--- a/.github/workflows/code_check.yaml
++++ b/.github/workflows/code_check.yaml
+@@ -2,9 +2,6 @@ name: Code Check
+ 
+ on:
+   workflow_call:
+-    secrets:
+-      benchmark_token:
+-        required: true
+     inputs:
+       publish_performance:
+         required: true
+@@ -15,16 +12,16 @@ on:
+ 
+ jobs:
+   check:
+-    runs-on: ubuntu-latest
++    runs-on: ubuntu-22.04
+     strategy:
+       matrix:
+-        python-version: [ '3.7', '3.8', '3.9', '3.10', '3.11']
++        python-version: [ '3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13']
+ 
+     name: Python ${{ matrix.python-version }}
+     steps:
+-      - uses: actions/checkout@v3
++      - uses: actions/checkout@v4
+       - name: Set up Python ${{ matrix.python-version }}
+-        uses: actions/setup-python@v3
++        uses: actions/setup-python@v5
+         with:
+           python-version: ${{ matrix.python-version }}
+           architecture: x64
+@@ -44,10 +41,10 @@ jobs:
+           tool: 'pytest'
+           output-file-path: benchmark.json
+           save-data-file: ${{ inputs.store_benchmark }}
+-          github-token: ${{ secrets.benchmark_token }}
++          github-token: ${{ secrets.GITHUB_TOKEN }}
+           auto-push: ${{ inputs.publish_performance }}
+           benchmark-data-dir-path: performance/${{ matrix.python-version }}
+           comment-always: false
+           alert-threshold: '130%'
+-          comment-on-alert: false
+-          fail-on-alert: true
++          comment-on-alert: true
++          fail-on-alert: false
+diff --git a/.github/workflows/publish.yaml b/.github/workflows/publish.yaml
+index 4100632..283c1d0 100644
+--- a/.github/workflows/publish.yaml
++++ b/.github/workflows/publish.yaml
+@@ -4,11 +4,11 @@ on:
+     types: [published]
+ 
+ jobs:
+-  publish:
++  build:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v3
+-      - uses: actions/setup-python@v3
++      - uses: actions/checkout@v4
++      - uses: actions/setup-python@v5
+         with:
+           python-version: '3.11'
+           architecture: x64
+@@ -16,8 +16,29 @@ jobs:
+         run: |
+           python -m pip install --upgrade build
+           python -m build
+-      - name: Publish package to PyPI
+-        uses: pypa/gh-action-pypi-publish@release/v1
++      - name: Store the distribution packages
++        uses: actions/upload-artifact@v4
+         with:
+-          user: __token__
+-          password: ${{ secrets.PYPI_API_TOKEN }}
++          name: python-package-distributions
++          path: dist/
++
++    publish-to-pypi:
++      name: Publish to PyPI
++      needs:
++        - build
++      runs-on: ubuntu-latest
++      environment:
++        name: pypi
++        url: https://pypi.org/p/dacite
++      permissions:
++        id-token: write  # IMPORTANT: mandatory for trusted publishing
++      steps:
++        - name: Download dist
++          uses: actions/download-artifact@v4
++          with:
++            name: python-package-distributions
++            path: dist/
++        - name: Publish package to PyPI
++          uses: pypa/gh-action-pypi-publish@release/v1
++          with:
++            password: ${{ secrets.PYPI_API_TOKEN }}
+diff --git a/.gitignore b/.gitignore
+index 2278877..6ebb407 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -6,6 +6,7 @@ build/
+ .idea
+ 
+ venv*
++dacite-env*
+ 
+ .benchmarks
+ benchmark.json
+diff --git a/.pylintrc b/.pylintrc
+index 3f9a4e2..0d70fd9 100644
+--- a/.pylintrc
++++ b/.pylintrc
+@@ -150,8 +150,7 @@ disable=print-statement,
+         import-outside-toplevel,
+         isinstance-second-argument-not-valid-type,
+         unsubscriptable-object,
+-        comparison-with-callable,
+-        raise-missing-from
++        comparison-with-callable
+ 
+ # Enable the message, report, category or checker with the given id(s). You can
+ # either give multiple identifier separated by comma (,) or put this option
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index f06914f..2127d83 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -7,13 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
+-Nothing yet.
++...
++
++### [1.9.0] - 2025-01-29
++
++### Added
++
++- [Support generics](https://github.com/konradhalas/dacite/pull/272)
++- Change type definition for `Data` in order to be more permissive
++
++### Fixed
++
++- [Fix union matches using .popitem() when no matches are found](https://github.com/konradhalas/dacite/pull/233)
++- [Supress unnecessary context in some stack trackes](https://github.com/konradhalas/dacite/pull/265)
++- Fix issues with caching internal function calls
+ 
+ ## [1.8.1] - 2023-05-12
+ 
+ ### Fixed
+ 
+ - Fix value creation for a field with a default factory
++- Suppress context in dacite ForwardReferenceError and MissingValueError
+ 
+ ## [1.8.0] - 2023-01-26
+ 
+diff --git a/README.md b/README.md
+index da32ad7..08e4dc9 100644
+--- a/README.md
++++ b/README.md
+@@ -54,12 +54,14 @@ assert user == User(name='John', age=30, is_active=True)
+ Dacite supports following features:
+ 
+ - nested structures
+-- (basic) types checking
++- (basic) type checking
+ - optional fields (i.e. `typing.Optional`)
+ - unions
++- generics
+ - forward references
+ - collections
+ - custom type hooks
++- case conversion
+ 
+ ## Motivation
+ 
+@@ -109,6 +111,7 @@ Configuration is a (data) class with following fields:
+ - `check_types`
+ - `strict`
+ - `strict_unions_match`
++- `convert_key`
+ 
+ The examples below show all features of `from_dict` function and usage
+ of all `Config` parameters.
+@@ -233,6 +236,71 @@ result = from_dict(data_class=B, data=data)
+ assert result == B(a_list=[A(x='test1', y=1), A(x='test2', y=2)])
+ ```
+ 
++### Generics
++
++Dacite supports generics: (multi-)generic dataclasses, but also dataclasses that inherit from a generic dataclass, or dataclasses that have a generic dataclass field.
++
++```python
++T = TypeVar('T')
++U = TypeVar('U')
++
++@dataclass
++class X:
++    a: str
++
++
++@dataclass
++class A(Generic[T, U]):
++    x: T
++    y: list[U]
++
++data = {
++    'x': {
++        'a': 'foo',
++    },
++    'y': [1, 2, 3]
++}
++
++result = from_dict(data_class=A[X, int], data=data)
++
++assert result == A(x=X(a='foo'), y=[1,2,3])
++
++
++@dataclass
++class B(A[X, int]):
++    z: str
++
++data = {
++    'x': {
++        'a': 'foo',
++    },
++    'y': [1, 2, 3],
++    'z': 'bar'
++}
++
++result = from_dict(data_class=B, data=data)
++
++assert result == B(x=X(a='foo'), y=[1,2,3], z='bar')
++
++
++@dataclass
++class C:
++    z: A[X, int]
++
++data = {
++    'z': {
++        'x': {
++            'a': 'foo',
++        },
++        'y': [1, 2, 3],
++    }
++}
++
++result = from_dict(data_class=C, data=data)
++
++assert result == C(z=A(x=X(a='foo'), y=[1,2,3]))
++```
++
+ ### Type hooks
+ 
+ You can use `Config.type_hooks` argument if you want to transform the input 
+@@ -313,30 +381,17 @@ data = from_dict(X, {"y": {"s": "text"}}, Config(forward_references={"Y": Y}))
+ assert data == X(Y("text"))
+ ```
+ 
+-### Types checking
++### Type checking
+ 
+-There are rare cases when `dacite` built-in type checker can not validate 
+-your types (e.g. custom generic class) or you have such functionality 
+-covered by other library and you don't want to validate your types twice. 
+-In such case you can disable type checking with `Config(check_types=False)`.
+-By default types checking is enabled.
++If you want to trade-off type checking for speed, you can disabled type checking by setting `check_types` to `False`.
+ 
+ ```python
+-T = TypeVar('T')
+-
+-
+-class X(Generic[T]):
+-    pass
+-
+-
+ @dataclass
+ class A:
+-    x: X[str]
+-
+-
+-x = X[str]()
++    x: str
+ 
+-assert from_dict(A, {'x': x}, config=Config(check_types=False)) == A(x=x)
++# won't throw an error even though the type is wrong
++from_dict(A, {'x': 4}, config=Config(check_types=False)) 
+ ```
+ 
+ ### Strict mode
+@@ -354,6 +409,30 @@ returns instance of this type. It means that it's possible that there are other
+ matching types further on the `Union` types list. With `strict_unions_match` 
+ only a single match is allowed, otherwise `dacite` raises `StrictUnionMatchError`.
+ 
++## Convert key
++
++You can pass a callable to the `convert_key` configuration parameter to convert camelCase to snake_case.
++
++```python
++def to_camel_case(key: str) -> str:
++    first_part, *remaining_parts = key.split('_')
++    return first_part + ''.join(part.title() for part in remaining_parts)
++
++@dataclass
++class Person:
++    first_name: str
++    last_name: str
++
++data = {
++    'firstName': 'John',
++    'lastName': 'Doe'
++}
++
++result = from_dict(Person, data, Config(convert_key=to_camel_case))
++
++assert result == Person(first_name='John', last_name='Doe') 
++```
++
+ ## Exceptions
+ 
+ Whenever something goes wrong, `from_dict` will raise adequate
+@@ -392,33 +471,33 @@ first within an issue.
+ 
+ Clone `dacite` repository:
+ 
+-```
+-$ git clone git@github.com:konradhalas/dacite.git
++```bash
++git clone git@github.com:konradhalas/dacite.git
+ ```
+ 
+ Create and activate virtualenv in the way you like:
+ 
+-```
+-$ python3 -m venv dacite-env
+-$ source dacite-env/bin/activate
++```bash
++python3 -m venv dacite-env
++source dacite-env/bin/activate
+ ```
+ 
+ Install all `dacite` dependencies:
+ 
+-```
+-$ pip install -e .[dev]
++```bash
++pip install -e .[dev]
+ ```
+ 
+ And, optionally but recommended, install pre-commit hook for black:
+ 
+-```
+-$ pre-commit install
++```bash
++pre-commit install
+ ```
+ 
+ To run tests you just have to fire:
+ 
+-```
+-$ pytest
++```bash
++pytest
+ ```
+ 
+ ### Performance testing
+diff --git a/dacite/cache.py b/dacite/cache.py
+index a973086..998fff7 100644
+--- a/dacite/cache.py
++++ b/dacite/cache.py
+@@ -8,7 +8,7 @@ __MAX_SIZE: Optional[int] = 2048
+ 
+ @lru_cache(maxsize=None)
+ def cache(function: T) -> T:
+-    return lru_cache(maxsize=get_cache_size())(function)  # type: ignore
++    return lru_cache(maxsize=get_cache_size(), typed=True)(function)  # type: ignore
+ 
+ 
+ def set_cache_size(size: Optional[int]) -> None:
+diff --git a/dacite/config.py b/dacite/config.py
+index 81e660b..78359da 100644
+--- a/dacite/config.py
++++ b/dacite/config.py
+@@ -19,6 +19,7 @@ class Config:
+     check_types: bool = True
+     strict: bool = False
+     strict_unions_match: bool = False
++    convert_key: Callable[[str], str] = field(default_factory=lambda: lambda x: x)
+ 
+     @cached_property
+     def hashable_forward_references(self) -> Optional[FrozenDict]:
+diff --git a/dacite/core.py b/dacite/core.py
+index 9e45129..9e6932a 100644
+--- a/dacite/core.py
++++ b/dacite/core.py
+@@ -1,6 +1,6 @@
+ from dataclasses import is_dataclass
+ from itertools import zip_longest
+-from typing import TypeVar, Type, Optional, get_type_hints, Mapping, Any, Collection, MutableMapping
++from typing import TypeVar, Type, Optional, Mapping, Any, Collection, MutableMapping
+ 
+ from dacite.cache import cache
+ from dacite.config import Config
+@@ -8,7 +8,6 @@ from dacite.data import Data
+ from dacite.dataclasses import (
+     get_default_value_for_field,
+     DefaultValueNotFoundError,
+-    get_fields,
+     is_frozen,
+ )
+ from dacite.exceptions import (
+@@ -33,6 +32,8 @@ from dacite.types import (
+     is_subclass,
+ )
+ 
++from dacite.generics import get_concrete_type_hints, get_fields, orig
++
+ T = TypeVar("T")
+ 
+ 
+@@ -47,21 +48,25 @@ def from_dict(data_class: Type[T], data: Data, config: Optional[Config] = None)
+     init_values: MutableMapping[str, Any] = {}
+     post_init_values: MutableMapping[str, Any] = {}
+     config = config or Config()
++
+     try:
+-        data_class_hints = cache(get_type_hints)(data_class, localns=config.hashable_forward_references)
++        data_class_hints = cache(get_concrete_type_hints)(data_class, localns=config.hashable_forward_references)
+     except NameError as error:
+-        raise ForwardReferenceError(str(error))
++        raise ForwardReferenceError(str(error)) from None
+     data_class_fields = cache(get_fields)(data_class)
++
+     if config.strict:
+         extra_fields = set(data.keys()) - {f.name for f in data_class_fields}
+         if extra_fields:
+             raise UnexpectedDataError(keys=extra_fields)
++
+     for field in data_class_fields:
+         field_type = data_class_hints[field.name]
+-        if field.name in data:
++        key = config.convert_key(field.name)
++
++        if key in data:
+             try:
+-                field_data = data[field.name]
+-                value = _build_value(type_=field_type, data=field_data, config=config)
++                value = _build_value(type_=field_type, data=data[key], config=config)
+             except DaciteFieldError as error:
+                 error.update_path(field.name)
+                 raise
+@@ -73,14 +78,17 @@ def from_dict(data_class: Type[T], data: Data, config: Optional[Config] = None)
+             except DefaultValueNotFoundError:
+                 if not field.init:
+                     continue
+-                raise MissingValueError(field.name)
++                raise MissingValueError(field.name) from None
+         if field.init:
+             init_values[field.name] = value
+         elif not is_frozen(data_class):
+             post_init_values[field.name] = value
++
+     instance = data_class(**init_values)
++
+     for key, value in post_init_values.items():
+         setattr(instance, key, value)
++
+     return instance
+ 
+ 
+@@ -95,7 +103,7 @@ def _build_value(type_: Type, data: Any, config: Config) -> Any:
+         data = _build_value_for_union(union=type_, data=data, config=config)
+     elif is_generic_collection(type_):
+         data = _build_value_for_collection(collection=type_, data=data, config=config)
+-    elif cache(is_dataclass)(type_) and isinstance(data, Mapping):
++    elif cache(is_dataclass)(orig(type_)) and isinstance(data, Mapping):
+         data = from_dict(data_class=type_, data=data, config=config)
+     for cast_type in config.cast:
+         if is_subclass(type_, cast_type):
+@@ -126,7 +134,7 @@ def _build_value_for_union(union: Type, data: Any, config: Config) -> Any:
+                     return value
+         except DaciteError:
+             pass
+-    if config.strict_unions_match:
++    if config.strict_unions_match and union_matches:
+         if len(union_matches) > 1:
+             raise StrictUnionMatchError(union_matches)
+         return union_matches.popitem()[1]
+diff --git a/dacite/data.py b/dacite/data.py
+index c8e6ce4..6bde971 100644
+--- a/dacite/data.py
++++ b/dacite/data.py
+@@ -1,3 +1,14 @@
+-from typing import Mapping, Any
++try:
++    from typing import Protocol  # type: ignore
++except ImportError:
++    from typing_extensions import Protocol  # type: ignore
+ 
+-Data = Mapping[str, Any]
++
++# fmt: off
++class Data(Protocol):
++    def keys(self): ...
++
++    def __getitem__(self, item): ...
++
++    def __contains__(self, item): ...
++# fmt: on
+diff --git a/dacite/generics.py b/dacite/generics.py
+new file mode 100644
+index 0000000..9a44c19
+--- /dev/null
++++ b/dacite/generics.py
+@@ -0,0 +1,99 @@
++import sys
++from dataclasses import Field, is_dataclass
++from typing import Any, Dict, Generic, List, Tuple, Type, TypeVar, Union, get_type_hints
++from dacite.exceptions import DaciteError
++
++try:
++    from typing import get_args, get_origin, Literal  # type: ignore
++except ImportError:
++    from typing_extensions import get_args, get_origin, Literal  # type: ignore
++
++from .dataclasses import get_fields as dataclasses_get_fields
++
++
++def __add_generics(type_origin: Any, type_args: Tuple, generics: Dict[TypeVar, Type]) -> None:
++    """Adds (type var, concrete type) entries derived from a type's origin and args to the provided generics dict."""
++    if type_origin and type_args and hasattr(type_origin, "__parameters__"):
++        for param, arg in zip(type_origin.__parameters__, type_args):
++            if isinstance(param, TypeVar):
++                if param in generics and generics[param] != arg:
++                    raise DaciteError(f"Ambiguous TypeVar: {generics[param]} != {arg}")
++                generics[param] = arg
++
++
++def __dereference(type_name: str, data_class: Type) -> Type:
++    """
++    Try to find the class belonging to the reference in the provided module and,
++    if not found, iteratively look in parent modules.
++    """
++    if data_class.__class__.__name__ == type_name:
++        return data_class
++
++    module_name = data_class.__module__
++    parts = module_name.split(".")
++    for i in range(len(parts)):
++        try:
++            module = sys.modules[".".join(parts[:-i]) if i else module_name]
++            return getattr(module, type_name)
++        except AttributeError:
++            pass
++    raise AttributeError("Could not find reference.")
++
++
++def __concretize(
++    hint: Union[Type, TypeVar, str], generics: Dict[TypeVar, Type], data_class: Type
++) -> Union[Type, TypeVar]:
++    """Recursively replace type vars and forward references by concrete types."""
++
++    if isinstance(hint, str):
++        return __dereference(hint, data_class)
++
++    if isinstance(hint, TypeVar):
++        # Fall back on the original TypeVar if the generics dict does not contain it.
++        # Setting config.check_types=False will in some cases still make from_dict work, albeit not type checked ofc.
++        return generics.get(hint, hint)
++
++    hint_origin = get_origin(hint)
++    hint_args = get_args(hint)
++    if hint_origin and hint_args and hint_origin is not Literal:
++        hint.__args__ = tuple(__concretize(a, generics, data_class) for a in hint_args)
++
++    return hint
++
++
++def orig(data_class: Type) -> Any:
++    if is_dataclass(data_class):
++        return data_class
++    return get_origin(data_class)
++
++
++def get_concrete_type_hints(data_class: Type, *args, **kwargs) -> Dict[str, Any]:
++    """
++    An overwrite of typing.get_type_hints supporting generics and forward references,
++    i.e. substituting concrete types in type vars and references.
++    """
++    generics: Dict[TypeVar, Type] = {}
++
++    dc_origin = get_origin(data_class)
++    dc_args = get_args(data_class)
++    __add_generics(dc_origin, dc_args, generics)
++
++    if hasattr(data_class, "__orig_bases__"):
++        for base in data_class.__orig_bases__:
++            base_origin = get_origin(base)
++            base_args = get_args(base)
++            if base_origin is not Generic:
++                __add_generics(base_origin, base_args, generics)
++
++    data_class = orig(data_class)
++    hints = get_type_hints(data_class, *args, **kwargs)
++
++    for key, hint in hints.copy().items():
++        hints[key] = __concretize(hint, generics, data_class)
++
++    return hints
++
++
++def get_fields(data_class: Type) -> List[Field]:
++    """An overwrite of dacite.dataclasses.get_fields supporting generics."""
++    return dataclasses_get_fields(orig(data_class))
+diff --git a/dacite/types.py b/dacite/types.py
+index af7b495..5cb1a5b 100644
+--- a/dacite/types.py
++++ b/dacite/types.py
+@@ -1,15 +1,10 @@
+-from dataclasses import InitVar
+-from typing import (
+-    Type,
+-    Any,
+-    Optional,
+-    Union,
+-    Collection,
+-    TypeVar,
+-    Mapping,
+-    Tuple,
+-    cast as typing_cast,
+-)
++from dataclasses import InitVar, is_dataclass
++from typing import Type, Any, Optional, Union, Collection, TypeVar, Mapping, Tuple, cast as typing_cast
++
++try:
++    from typing import get_origin  # type: ignore
++except ImportError:
++    from typing_extensions import get_origin  # type: ignore
+ 
+ from dacite.cache import cache
+ 
+@@ -94,52 +89,6 @@ def extract_init_var(type_: Type) -> Union[Type, Any]:
+         return Any
+ 
+ 
+-def is_instance(value: Any, type_: Type) -> bool:
+-    try:
+-        # As described in PEP 484 - section: "The numeric tower"
+-        if (type_ in [float, complex] and isinstance(value, (int, float))) or isinstance(value, type_):
+-            return True
+-    except TypeError:
+-        pass
+-    if type_ == Any:
+-        return True
+-    elif is_union(type_):
+-        return any(is_instance(value, t) for t in extract_generic(type_))
+-    elif is_generic_collection(type_):
+-        origin = extract_origin_collection(type_)
+-        if not isinstance(value, origin):
+-            return False
+-        if not extract_generic(type_):
+-            return True
+-        if isinstance(value, tuple) and is_tuple(type_):
+-            tuple_types = extract_generic(type_)
+-            if len(tuple_types) == 1 and tuple_types[0] == ():
+-                return len(value) == 0
+-            elif len(tuple_types) == 2 and tuple_types[1] is ...:
+-                return all(is_instance(item, tuple_types[0]) for item in value)
+-            else:
+-                if len(tuple_types) != len(value):
+-                    return False
+-                return all(is_instance(item, item_type) for item, item_type in zip(value, tuple_types))
+-        if isinstance(value, Mapping):
+-            key_type, val_type = extract_generic(type_, defaults=(Any, Any))
+-            for key, val in value.items():
+-                if not is_instance(key, key_type) or not is_instance(val, val_type):
+-                    return False
+-            return True
+-        return all(is_instance(item, extract_generic(type_, defaults=(Any,))[0]) for item in value)
+-    elif is_new_type(type_):
+-        return is_instance(value, extract_new_type(type_))
+-    elif is_literal(type_):
+-        return value in extract_generic(type_)
+-    elif is_init_var(type_):
+-        return is_instance(value, extract_init_var(type_))
+-    elif is_type_generic(type_):
+-        return is_subclass(value, extract_generic(type_)[0])
+-    else:
+-        return False
+-
+-
+ @cache
+ def is_generic_collection(type_: Type) -> bool:
+     if not is_generic(type_):
+@@ -179,3 +128,54 @@ def is_type_generic(type_: Type) -> bool:
+         return type_.__origin__ in (type, Type)
+     except AttributeError:
+         return False
++
++
++@cache
++def is_generic_dataclass(type_: Type) -> bool:
++    return is_dataclass(get_origin(type_))
++
++
++def is_instance(value: Any, type_: Type) -> bool:
++    try:
++        # As described in PEP 484 - section: "The numeric tower"
++        if (type_ in [float, complex] and isinstance(value, (int, float))) or isinstance(value, type_):
++            return True
++    except TypeError:
++        pass
++    if type_ == Any:
++        return True
++    if is_union(type_):
++        return any(is_instance(value, t) for t in extract_generic(type_))
++    if is_generic_collection(type_):
++        origin = extract_origin_collection(type_)
++        if not isinstance(value, origin):
++            return False
++        if not extract_generic(type_):
++            return True
++        if isinstance(value, tuple) and is_tuple(type_):
++            tuple_types = extract_generic(type_)
++            if len(tuple_types) == 1 and tuple_types[0] == ():
++                return len(value) == 0
++            if len(tuple_types) == 2 and tuple_types[1] is ...:
++                return all(is_instance(item, tuple_types[0]) for item in value)
++            if len(tuple_types) != len(value):
++                return False
++            return all(is_instance(item, item_type) for item, item_type in zip(value, tuple_types))
++        if isinstance(value, Mapping):
++            key_type, val_type = extract_generic(type_, defaults=(Any, Any))
++            for key, val in value.items():
++                if not is_instance(key, key_type) or not is_instance(val, val_type):
++                    return False
++            return True
++        return all(is_instance(item, extract_generic(type_, defaults=(Any,))[0]) for item in value)
++    if is_new_type(type_):
++        return is_instance(value, extract_new_type(type_))
++    if is_literal(type_):
++        return value in extract_generic(type_)
++    if is_init_var(type_):
++        return is_instance(value, extract_init_var(type_))
++    if is_type_generic(type_):
++        return is_subclass(value, extract_generic(type_)[0])
++    if is_generic_dataclass(type_):
++        return isinstance(value, get_origin(type_))  # type: ignore[arg-type]
++    return False
+diff --git a/setup.py b/setup.py
+index c89d17f..b550aa4 100644
+--- a/setup.py
++++ b/setup.py
+@@ -16,12 +16,13 @@ setup(
+         "License :: OSI Approved :: MIT License",
+         "Operating System :: OS Independent",
+         "Programming Language :: Python",
+-        "Programming Language :: Python :: 3.6",
+         "Programming Language :: Python :: 3.7",
+         "Programming Language :: Python :: 3.8",
+         "Programming Language :: Python :: 3.9",
+         "Programming Language :: Python :: 3.10",
+         "Programming Language :: Python :: 3.11",
++        "Programming Language :: Python :: 3.12",
++        "Programming Language :: Python :: 3.13",
+         "Topic :: Software Development :: Libraries :: Python Modules",
+     ],
+     python_requires=">=3.6",
