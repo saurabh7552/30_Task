@@ -1,0 +1,223 @@
+diff --git a/src/click/_termui_impl.py b/src/click/_termui_impl.py
+index 47f87b8..c8e0051 100644
+--- a/src/click/_termui_impl.py
++++ b/src/click/_termui_impl.py
+@@ -429,8 +429,9 @@ def _pipepager(
+     cmd_filepath = shutil.which(cmd)
+     if not cmd_filepath:
+         return False
+-    # Resolves symlinks and produces a normalized absolute path string.
+-    cmd_path = Path(cmd_filepath).resolve()
++    # Make the path absolute without resolving symlinks, so multi-call
++    # binaries that depend on the symlink name keep working.
++    cmd_path = Path(cmd_filepath).absolute()
+     cmd_name = cmd_path.name
+ 
+     import subprocess
+@@ -450,7 +451,6 @@ def _pipepager(
+ 
+     c = subprocess.Popen(
+         [str(cmd_path)] + cmd_params,
+-        shell=True,
+         stdin=subprocess.PIPE,
+         env=env,
+         errors="replace",
+@@ -516,12 +516,13 @@ def _tempfilepager(
+     import shutil
+ 
+     cmd = cmd_parts[0]
++    cmd_params = cmd_parts[1:]
+ 
+     cmd_filepath = shutil.which(cmd)
+     if not cmd_filepath:
+         return False
+-    # Resolves symlinks and produces a normalized absolute path string.
+-    cmd_path = Path(cmd_filepath).resolve()
++    # Make the path absolute without resolving symlinks.
++    cmd_path = Path(cmd_filepath).absolute()
+ 
+     import subprocess
+     import tempfile
+@@ -535,7 +536,7 @@ def _tempfilepager(
+     with open_stream(filename, "wb")[0] as f:
+         f.write(text.encode(encoding))
+     try:
+-        subprocess.call([str(cmd_path), filename])
++        subprocess.call([str(cmd_path)] + cmd_params + [filename])
+     except OSError:
+         # Command not found
+         pass
+diff --git a/src/click/core.py b/src/click/core.py
+index ff2f74a..c19b903 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -799,8 +799,13 @@ class Context:
+ 
+             for param in other_cmd.params:
+                 if param.name not in kwargs and param.expose_value:
++                    default = param.get_default(ctx)
++
++                    if default is UNSET:
++                        default = None
++
+                     kwargs[param.name] = param.type_cast_value(  # type: ignore
+-                        ctx, param.get_default(ctx)
++                        ctx, default
+                     )
+ 
+             # Track all kwargs as params, so that forward() will pass
+@@ -1216,6 +1221,13 @@ class Command:
+         for param in iter_params_for_processing(param_order, self.get_params(ctx)):
+             _, args = param.handle_parse_result(ctx, opts, args)
+ 
++        # Normalize any remaining UNSET values to None, as we're about to
++        # pass them to the command function and move them to the pure-Python
++        # realm of user-written code.
++        for name, value in list(ctx.params.items()):
++            if value is UNSET:
++                ctx.params[name] = None
++
+         if args and not ctx.allow_extra_args and not ctx.resilient_parsing:
+             ctx.fail(
+                 ngettext(
+@@ -2315,7 +2327,7 @@ class Parameter:
+         """Convert and validate a value against the parameter's
+         :attr:`type`, :attr:`multiple`, and :attr:`nargs`.
+         """
+-        if value in (None, UNSET):
++        if value is None:
+             if self.multiple or self.nargs == -1:
+                 return ()
+             else:
+@@ -2398,17 +2410,35 @@ class Parameter:
+ 
+         :meta private:
+         """
+-        value = self.type_cast_value(ctx, value)
++        if value is UNSET:
++            if self.multiple or self.nargs == -1:
++                value = ()
++        else:
++            value = self.type_cast_value(ctx, value)
+ 
+         if self.required and self.value_is_missing(value):
+             raise MissingParameter(ctx=ctx, param=self)
+ 
+         if self.callback is not None:
+-            # Legacy case: UNSET is not exposed directly to the callback, but converted
+-            # to None.
+-            if value is UNSET:
+-                value = None
+-            value = self.callback(ctx, self, value)
++            # Legacy case: UNSET is not exposed directly to the callback, but
++            # converted to None.
++            callback_value = None if value is UNSET else value
++            # Hide sentinel values in ctx.params from the callback, showing
++            # them as None while it runs.
++            unset_keys = [
++                key for key, param_value in ctx.params.items() if param_value is UNSET
++            ]
++
++            for key in unset_keys:
++                ctx.params[key] = None
++
++            try:
++                with ctx:
++                    value = self.callback(ctx, self, callback_value)
++            finally:
++                for key in unset_keys:
++                    if key in ctx.params and ctx.params[key] is None:
++                        ctx.params[key] = UNSET
+ 
+         return value
+ 
+@@ -2523,22 +2553,21 @@ class Parameter:
+                 value = UNSET
+ 
+         # Add parameter's value to the context.
+-        if (
+-            self.expose_value
+-            # We skip adding the value if it was previously set by another parameter
+-            # targeting the same variable name. This prevents parameters competing for
+-            # the same name to override each other.
+-            and self.name not in ctx.params
++        if self.expose_value and (
++            # We skip adding the value if it was previously set by another
++            # parameter targeting the same variable name. This prevents
++            # parameters competing for the same name to override each other.
++            # A value that is still UNSET does not block a later parameter
++            # from setting it.
++            self.name not in ctx.params
++            or ctx.params.get(self.name) is UNSET  # type: ignore[arg-type]
+         ):
+             # Click is logically enforcing that the name is None if the parameter is
+             # not to be exposed. We still assert it here to please the type checker.
+             assert self.name is not None, (
+                 f"{self!r} parameter's name should not be None when exposing value."
+             )
+-            # Normalize UNSET values to None, as we're about to pass them to the
+-            # command function and move them to the pure-Python realm of user-written
+-            # code.
+-            ctx.params[self.name] = value if value is not UNSET else None
++            ctx.params[self.name] = value
+ 
+         return value, args
+ 
+@@ -3236,13 +3265,14 @@ class Option(Parameter):
+ 
+         return value, source
+ 
+-    def type_cast_value(self, ctx: Context, value: t.Any) -> t.Any:
+-        if self.is_flag and not self.required:
+-            if value is UNSET:
+-                if self.is_bool_flag:
+-                    # If the flag is a boolean flag, we return False if it is not set.
+-                    value = False
+-        return super().type_cast_value(ctx, value)
++    def process_value(self, ctx: Context, value: t.Any) -> t.Any:
++        if value is UNSET and self.is_flag and not self.required:
++            if self.is_bool_flag:
++                # If the flag is a boolean flag, we return False if it is
++                # not set.
++                value = False
++
++        return super().process_value(ctx, value)
+ 
+ 
+ class Argument(Parameter):
+diff --git a/src/click/termui.py b/src/click/termui.py
+index dcbb222..1f65837 100644
+--- a/src/click/termui.py
++++ b/src/click/termui.py
+@@ -138,10 +138,10 @@ def prompt(
+         try:
+             # Write the prompt separately so that we get nice
+             # coloring through colorama on Windows
+-            echo(text.rstrip(" "), nl=False, err=err)
+-            # Echo a space to stdout to work around an issue where
+-            # readline causes backspace to clear the whole line.
+-            return f(" ")
++            echo(text[:-1], nl=False, err=err)
++            # Pass the last character as the prompt to work around an
++            # issue where readline causes backspace to clear the whole line.
++            return f(text[-1:])
+         except (KeyboardInterrupt, EOFError):
+             # getpass doesn't print a newline if the user aborts input with ^C.
+             # Allegedly this behavior is inherited from getpass(3).
+@@ -231,10 +231,10 @@ def confirm(
+         try:
+             # Write the prompt separately so that we get nice
+             # coloring through colorama on Windows
+-            echo(prompt.rstrip(" "), nl=False, err=err)
+-            # Echo a space to stdout to work around an issue where
+-            # readline causes backspace to clear the whole line.
+-            value = visible_prompt_func(" ").lower().strip()
++            echo(prompt[:-1], nl=False, err=err)
++            # Pass the last character as the prompt to work around an
++            # issue where readline causes backspace to clear the whole line.
++            value = visible_prompt_func(prompt[-1:]).lower().strip()
+         except (KeyboardInterrupt, EOFError):
+             raise Abort() from None
+         if value in ("y", "yes"):
+/usr/local/bin/python: No module named ruff
+/usr/local/bin/python: No module named ruff

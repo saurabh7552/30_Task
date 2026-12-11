@@ -1,0 +1,50 @@
+116:def iter_params_for_processing(
+117-    invocation_order: cabc.Sequence[Parameter],
+118-    declaration_order: cabc.Sequence[Parameter],
+119-) -> list[Parameter]:
+120-    """Returns all declared parameters in the order they should be processed.
+121-
+122-    The declared parameters are re-shuffled depending on the order in which
+123-    they were invoked, as well as the eagerness of each parameters.
+124-
+125-    The invocation order takes precedence over the declaration order. I.e. the
+126-    order in which the user provided them to the CLI is respected.
+127-
+128-    This behavior and its effect on callback evaluation is detailed at:
+129-    https://click.palletsprojects.com/en/stable/advanced/#callback-evaluation-order
+130-    """
+131-
+132-    def sort_key(item: Parameter) -> tuple[bool, float]:
+133-        try:
+134-            idx: float = invocation_order.index(item)
+135-        except ValueError:
+136-            idx = float("inf")
+137-
+138-        return not item.is_eager, idx
+139-
+140-    return sorted(declaration_order, key=sort_key)
+141-
+142-
+143-class ParameterSource(enum.Enum):
+144-    """This is an :class:`~enum.Enum` that indicates the source of a
+145-    parameter's value.
+146-
+--
+1059:        # callback odering by iter_params_for_processing(), which relies on
+1060-        # object comparison.
+1061-        if self._help_option is None:
+1062-            # Avoid circular import.
+1063-            from .decorators import help_option
+1064-
+1065-            # Apply help_option decorator and pop resulting option
+1066-            help_option(*help_option_names)(self)
+1067-            self._help_option = self.params.pop()  # type: ignore[assignment]
+1068-
+1069-        return self._help_option
+1070-
+1071-    def make_parser(self, ctx: Context) -> _OptionParser:
+1072-        """Creates the underlying option parser for this command."""
+1073-        parser = _OptionParser(ctx)
+1074-        for param in self.get_params(ctx):
+1075-            param.add_to_parser(parser, ctx)
+1076-        return parser
