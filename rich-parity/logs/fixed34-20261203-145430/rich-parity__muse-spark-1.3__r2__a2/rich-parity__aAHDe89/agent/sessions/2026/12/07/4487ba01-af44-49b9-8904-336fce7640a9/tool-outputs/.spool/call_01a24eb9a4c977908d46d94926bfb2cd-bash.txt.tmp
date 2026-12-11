@@ -1,0 +1,350 @@
+        traceback = None
+        if (
+            self.rich_tracebacks
+            and record.exc_info
+            and record.exc_info != (None, None, None)
+        ):
+            exc_type, exc_value, exc_traceback = record.exc_info
+            assert exc_type is not None
+            assert exc_value is not None
+            traceback = Traceback.from_exception(
+                exc_type,
+                exc_value,
+                exc_traceback,
+                width=self.tracebacks_width,
+                extra_lines=self.tracebacks_extra_lines,
+                theme=self.tracebacks_theme,
+                word_wrap=self.tracebacks_word_wrap,
+                show_locals=self.tracebacks_show_locals,
+                locals_max_length=self.locals_max_length,
+                locals_max_string=self.locals_max_string,
+            )
+            message = record.getMessage()
+            if self.formatter:
+                record.message = record.getMessage()
+                formatter = self.formatter
+                if hasattr(formatter, "usesTime") and formatter.usesTime():
+                    record.asctime = formatter.formatTime(record, formatter.datefmt)
+                message = formatter.formatMessage(record)
+
+        message_renderable = self.render_message(record, message)
+        log_renderable = self.render(
+            record=record, traceback=traceback, message_renderable=message_renderable
+        )
+        self.console.print(log_renderable)
+
+    def render_message(self, record: LogRecord, message: str) -> "ConsoleRenderable":
+        """Render message text in to Text.
+
+        record (LogRecord): logging Record.
+        message (str): String containing log message.
+
+        Returns:
+            ConsoleRenderable: Renderable to display log message.
+        """
+        use_markup = (
+            getattr(record, "markup") if hasattr(record, "markup") else self.markup
+        )
+        message_text = Text.from_markup(message) if use_markup else Text(message)
+        if self.highlighter:
+            message_text = self.highlighter(message_text)
+        if self.KEYWORDS:
+            message_text.highlight_words(self.KEYWORDS, "logging.keyword")
+        return message_text
+
+    def render(
+        self,
+        *,
+        record: LogRecord,
+        traceback: Optional[Traceback],
+        message_renderable: "ConsoleRenderable",
+    ) -> "ConsoleRenderable":
+        """Render log for display.
+
+        Args:
+            record (LogRecord): logging Record.
+            traceback (Optional[Traceback]): Traceback instance or None for no Traceback.
+            message_renderable (ConsoleRenderable): Renderable (typically Text) containing log message contents.
+
+        Returns:
+            ConsoleRenderable: Renderable to display log.
+        """
+        path = Path(record.pathname).name
+        level = self.get_level_text(record)
+        time_format = None if self.formatter is None else self.formatter.datefmt
+        log_time = datetime.fromtimestamp(record.created)
+
+        log_renderable = self._log_render(
+            self.console,
+            [message_renderable] if not traceback else [message_renderable, traceback],
+            log_time=log_time,
+            time_format=time_format,
+            level=level,
+            path=path,
+            line_no=record.lineno,
+            link_path=record.pathname if self.enable_link_path else None,
+        )
+        return log_renderable
+
+
+if __name__ == "__main__":  # pragma: no cover
+    from time import sleep
+
+    FORMAT = "%(message)s"
+    # FORMAT = "%(asctime)-15s - %(levelname)s - %(message)s"
+    logging.basicConfig(
+        level="NOTSET",
+        format=FORMAT,
+        datefmt="[%X]",
+        handlers=[RichHandler(rich_tracebacks=True, tracebacks_show_locals=True)],
+    )
+    log = logging.getLogger("rich")
+---ref logging dis---
+== emit ==
+ 39           0 LOAD_FAST                0 (self)
+              2 LOAD_METHOD              0 (format)
+              4 LOAD_FAST                1 (record)
+              6 CALL_METHOD              1
+              8 STORE_FAST               2 (message)
+
+ 40          10 LOAD_CONST               0 (None)
+             12 STORE_FAST               3 (traceback)
+
+ 41          14 LOAD_FAST                0 (self)
+             16 LOAD_ATTR                1 (rich_tracebacks)
+             18 POP_JUMP_IF_FALSE       95 (to 190)
+             20 LOAD_FAST                1 (record)
+             22 LOAD_ATTR                2 (exc_info)
+             24 POP_JUMP_IF_FALSE       95 (to 190)
+             26 LOAD_FAST                1 (record)
+             28 LOAD_ATTR                2 (exc_info)
+             30 LOAD_CONST               1 ((None, None, None))
+             32 COMPARE_OP               3 (!=)
+             34 POP_JUMP_IF_FALSE       95 (to 190)
+
+ 42          36 LOAD_FAST                1 (record)
+             38 LOAD_ATTR                2 (exc_info)
+             40 UNPACK_SEQUENCE          3
+             42 STORE_FAST               4 (exc_type)
+             44 STORE_FAST               5 (exc_value)
+             46 STORE_FAST               6 (exc_traceback)
+
+ 43          48 LOAD_FAST                4 (exc_type)
+             50 LOAD_CONST               0 (None)
+             52 IS_OP                    1
+             54 POP_JUMP_IF_TRUE        30 (to 60)
+             56 LOAD_ASSERTION_ERROR
+             58 RAISE_VARARGS            1
+
+ 44     >>   60 LOAD_FAST                5 (exc_value)
+             62 LOAD_CONST               0 (None)
+             64 IS_OP                    1
+             66 POP_JUMP_IF_TRUE        36 (to 72)
+             68 LOAD_ASSERTION_ERROR
+             70 RAISE_VARARGS            1
+
+ 45     >>   72 LOAD_GLOBAL              3 (Traceback)
+             74 LOAD_ATTR                4 (from_exception)
+             76 LOAD_FAST                4 (exc_type)
+             78 LOAD_FAST                5 (exc_value)
+             80 LOAD_FAST                6 (exc_traceback)
+             82 LOAD_FAST                0 (self)
+             84 LOAD_ATTR                5 (tracebacks_width)
+             86 LOAD_FAST                0 (self)
+             88 LOAD_ATTR                6 (tracebacks_extra_lines)
+             90 LOAD_FAST                0 (self)
+             92 LOAD_ATTR                7 (tracebacks_theme)
+             94 LOAD_FAST                0 (self)
+             96 LOAD_ATTR                8 (tracebacks_word_wrap)
+             98 LOAD_FAST                0 (self)
+            100 LOAD_ATTR                9 (tracebacks_show_locals)
+            102 LOAD_FAST                0 (self)
+            104 LOAD_ATTR               10 (locals_max_length)
+            106 LOAD_FAST                0 (self)
+            108 LOAD_ATTR               11 (locals_max_string)
+            110 LOAD_CONST               2 (('width', 'extra_lines', 'theme', 'word_wrap', 'show_locals', 'locals_max_length', 'locals_max_string'))
+            112 CALL_FUNCTION_KW        10
+            114 STORE_FAST               3 (traceback)
+
+ 46         116 LOAD_FAST                1 (record)
+            118 LOAD_METHOD             12 (getMessage)
+            120 CALL_METHOD              0
+            122 STORE_FAST               2 (message)
+
+ 47         124 LOAD_FAST                0 (self)
+            126 LOAD_ATTR               13 (formatter)
+            128 POP_JUMP_IF_FALSE       95 (to 190)
+
+ 48         130 LOAD_FAST                1 (record)
+            132 LOAD_METHOD             12 (getMessage)
+            134 CALL_METHOD              0
+            136 LOAD_FAST                1 (record)
+            138 STORE_ATTR              14 (message)
+
+ 49         140 LOAD_FAST                0 (self)
+            142 LOAD_ATTR               13 (formatter)
+            144 STORE_FAST               7 (formatter)
+
+ 50         146 LOAD_GLOBAL             15 (hasattr)
+            148 LOAD_FAST                7 (formatter)
+            150 LOAD_CONST               3 ('usesTime')
+            152 CALL_FUNCTION            2
+            154 POP_JUMP_IF_FALSE       90 (to 180)
+            156 LOAD_FAST                7 (formatter)
+            158 LOAD_METHOD             16 (usesTime)
+            160 CALL_METHOD              0
+            162 POP_JUMP_IF_FALSE       90 (to 180)
+
+ 51         164 LOAD_FAST                7 (formatter)
+            166 LOAD_METHOD             17 (formatTime)
+            168 LOAD_FAST                1 (record)
+            170 LOAD_FAST                7 (formatter)
+            172 LOAD_ATTR               18 (datefmt)
+            174 CALL_METHOD              2
+            176 LOAD_FAST                1 (record)
+            178 STORE_ATTR              19 (asctime)
+
+ 52     >>  180 LOAD_FAST                7 (formatter)
+            182 LOAD_METHOD             20 (formatMessage)
+            184 LOAD_FAST                1 (record)
+          
+== render ==
+ 71           0 LOAD_GLOBAL              0 (Path)
+              2 LOAD_FAST                1 (record)
+              4 LOAD_ATTR                1 (pathname)
+              6 CALL_FUNCTION            1
+              8 LOAD_ATTR                2 (name)
+             10 STORE_FAST               4 (path)
+
+ 72          12 LOAD_FAST                0 (self)
+             14 LOAD_METHOD              3 (get_level_text)
+             16 LOAD_FAST                1 (record)
+             18 CALL_METHOD              1
+             20 STORE_FAST               5 (level)
+
+ 73          22 LOAD_FAST                0 (self)
+             24 LOAD_ATTR                4 (formatter)
+             26 LOAD_CONST               0 (None)
+             28 IS_OP                    0
+             30 POP_JUMP_IF_FALSE       18 (to 36)
+             32 LOAD_CONST               0 (None)
+             34 JUMP_FORWARD             3 (to 42)
+        >>   36 LOAD_FAST                0 (self)
+             38 LOAD_ATTR                4 (formatter)
+             40 LOAD_ATTR                5 (datefmt)
+        >>   42 STORE_FAST               6 (time_format)
+
+ 74          44 LOAD_GLOBAL              6 (datetime)
+             46 LOAD_METHOD              7 (fromtimestamp)
+             48 LOAD_FAST                1 (record)
+             50 LOAD_ATTR                8 (created)
+             52 CALL_METHOD              1
+             54 STORE_FAST               7 (log_time)
+
+ 75          56 LOAD_FAST                0 (self)
+             58 LOAD_ATTR                9 (_log_render)
+             60 LOAD_FAST                0 (self)
+             62 LOAD_ATTR               10 (console)
+             64 LOAD_FAST                2 (traceback)
+             66 POP_JUMP_IF_TRUE        37 (to 74)
+             68 LOAD_FAST                3 (message_renderable)
+             70 BUILD_LIST               1
+             72 JUMP_FORWARD             3 (to 80)
+        >>   74 LOAD_FAST                3 (message_renderable)
+             76 LOAD_FAST                2 (traceback)
+             78 BUILD_LIST               2
+        >>   80 LOAD_FAST                7 (log_time)
+             82 LOAD_FAST                6 (time_format)
+             84 LOAD_FAST                5 (level)
+             86 LOAD_FAST                4 (path)
+             88 LOAD_FAST                1 (record)
+             90 LOAD_ATTR               11 (lineno)
+             92 LOAD_FAST                0 (self)
+             94 LOAD_ATTR               12 (enable_link_path)
+             96 POP_JUMP_IF_FALSE       52 (to 104)
+             98 LOAD_FAST                1 (record)
+            100 LOAD_ATTR                1 (pathname)
+            102 JUMP_FORWARD             1 (to 106)
+        >>  104 LOAD_CONST               0 (None)
+        >>  106 LOAD_CONST               1 (('log_time', 'time_format', 'level', 'path', 'line_no', 'link_path'))
+            108 CALL_FUNCTION_KW         8
+            110 STORE_FAST               8 (log_renderable)
+
+ 76         112 LOAD_FAST                8 (log_renderable)
+            114 RETURN_VALUE
+
+== render_message ==
+ 61           0 LOAD_GLOBAL              0 (getattr)
+              2 LOAD_FAST                1 (record)
+              4 LOAD_CONST               1 ('markup')
+              6 LOAD_FAST                0 (self)
+              8 LOAD_ATTR                1 (markup)
+             10 CALL_FUNCTION            3
+             12 STORE_FAST               3 (use_markup)
+
+ 62          14 LOAD_FAST                3 (use_markup)
+             16 POP_JUMP_IF_FALSE       14 (to 28)
+             18 LOAD_GLOBAL              2 (Text)
+             20 LOAD_METHOD              3 (from_markup)
+             22 LOAD_FAST                2 (message)
+             24 CALL_METHOD              1
+             26 JUMP_FORWARD             3 (to 34)
+        >>   28 LOAD_GLOBAL              2 (Text)
+             30 LOAD_FAST                2 (message)
+             32 CALL_FUNCTION            1
+        >>   34 STORE_FAST               4 (message_text)
+
+ 63          36 LOAD_GLOBAL              0 (getattr)
+             38 LOAD_FAST                1 (record)
+             40 LOAD_CONST               2 ('highlighter')
+             42 LOAD_FAST                0 (self)
+             44 LOAD_ATTR                4 (highlighter)
+             46 CALL_FUNCTION            3
+             48 STORE_FAST               5 (highlighter)
+
+ 64          50 LOAD_FAST                5 (highlighter)
+             52 POP_JUMP_IF_FALSE       31 (to 62)
+
+ 65          54 LOAD_FAST                5 (highlighter)
+             56 LOAD_FAST                4 (message_text)
+             58 CALL_FUNCTION            1
+             60 STORE_FAST               4 (message_text)
+
+ 66     >>   62 LOAD_FAST                0 (self)
+             64 LOAD_ATTR                5 (KEYWORDS)
+             66 POP_JUMP_IF_FALSE       41 (to 82)
+
+ 67          68 LOAD_FAST                4 (message_text)
+             70 LOAD_METHOD              6 (highlight_words)
+             72 LOAD_FAST                0 (self)
+             74 LOAD_ATTR                5 (KEYWORDS)
+             76 LOAD_CONST               3 ('logging.keyword')
+             78 CALL_METHOD              2
+             80 POP_TOP
+
+ 68     >>   82 LOAD_FAST                4 (message_text)
+             84 RETURN_VALUE
+
+== get_level_text ==
+ 34           0 LOAD_FAST                1 (record)
+              2 LOAD_ATTR                0 (levelname)
+              4 STORE_FAST               2 (level_name)
+
+ 35           6 LOAD_GLOBAL              1 (Text)
+              8 LOAD_METHOD              2 (styled)
+             10 LOAD_FAST                2 (level_name)
+             12 LOAD_METHOD              3 (ljust)
+             14 LOAD_CONST               1 (8)
+             16 CALL_METHOD              1
+             18 LOAD_CONST               2 ('logging.level.')
+             20 LOAD_FAST                2 (level_name)
+             22 LOAD_METHOD              4 (lower)
+             24 CALL_METHOD              0
+             26 FORMAT_VALUE             0
+             28 BUILD_STRING             2
+             30 CALL_METHOD              2
+             32 STORE_FAST               3 (level_text)
+
+ 36          34 LOAD_FAST                3 (level_text)
+             36 RETURN_VALUE
+

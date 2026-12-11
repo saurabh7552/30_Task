@@ -1,0 +1,63 @@
+50:    suppress: Iterable[Union[str, ModuleType]] = (),
+67:        suppress (Sequence[Union[str, ModuleType]]): Optional sequence of modules or paths to exclude from traceback.
+91:                suppress=suppress,
+200:        suppress (Sequence[Union[str, ModuleType]]): Optional sequence of modules or paths to exclude from traceback.
+224:        suppress: Iterable[Union[str, ModuleType]] = (),
+246:        self.suppress: Sequence[str] = []
+247:        for suppress_entity in suppress:
+248:            if not isinstance(suppress_entity, str):
+249:                path = os.path.dirname(suppress_entity.__file__)
+251:                path = suppress_entity
+253:            self.suppress.append(path)
+270:        suppress: Iterable[Union[str, ModuleType]] = (),
+288:            suppress (Iterable[Union[str, ModuleType]]): Optional sequence of modules or paths to exclude from traceback.
+307:            suppress=suppress,
+404:                and not getattr(exc_value, "__suppress_context__", False)
+425:        traceback_theme = Theme(
+453:                    border_style="traceback.border.syntax_error",
+458:                with console.use_theme(traceback_theme):
+461:                with console.use_theme(traceback_theme):
+466:                            border_style="traceback.border",
+592:            suppressed = any(frame_filename.startswith(path) for path in self.suppress)
+608:            if not suppressed:
+        def ipy_show_traceback(*args: Any, **kwargs: Any) -> None:
+            """wrap the default ip.showtraceback to store info for ip._showtraceback"""
+            nonlocal tb_data
+            tb_data = kwargs
+            default_showtraceback(*args, **kwargs)
+
+        def ipy_display_traceback(
+            *args: Any, is_syntax: bool = False, **kwargs: Any
+        ) -> None:
+            """Internally called traceback from ip._showtraceback"""
+            nonlocal tb_data
+            exc_tuple = ip._get_exc_info()
+
+            # do not display trace on syntax error
+            tb: Optional[TracebackType] = None if is_syntax else exc_tuple[2]
+
+            # determine correct tb_offset
+            compiled = tb_data.get("running_compiled_code", False)
+            tb_offset = tb_data.get("tb_offset", 1 if compiled else 0)
+            # remove ipython internal frames from trace with tb_offset
+            for _ in range(tb_offset):
+                if tb is None:
+                    break
+                tb = tb.tb_next
+
+            excepthook(exc_tuple[0], exc_tuple[1], tb)
+            tb_data = {}  # clear data upon usage
+
+        # replace _showtraceback instead of showtraceback to allow ipython features such as debugging to work
+        # this is also what the ipython docs recommends to modify when subclassing InteractiveShell
+        ip._showtraceback = ipy_display_traceback
+        # add wrapper to capture tb_data
+        ip.showtraceback = ipy_show_traceback
+        ip.showsyntaxerror = lambda *args, **kwargs: ipy_display_traceback(
+            *args, is_syntax=True, **kwargs
+        )
+
+    try:  # pragma: no cover
+        # if wihin ipython, use customized traceback
+        ip = get_ipython()  # type: ignore
+        ipy_excepthook_closure(ip)

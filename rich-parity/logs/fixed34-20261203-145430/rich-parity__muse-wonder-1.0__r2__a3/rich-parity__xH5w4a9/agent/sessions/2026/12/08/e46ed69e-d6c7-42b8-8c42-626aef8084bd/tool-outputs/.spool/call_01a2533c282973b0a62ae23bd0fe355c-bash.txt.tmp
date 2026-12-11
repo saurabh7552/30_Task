@@ -1,0 +1,41 @@
+def test_ansi_theme():
+    style = Style(color="red")
+    theme = ANSISyntaxTheme({("foo", "bar"): style})
+    assert theme.get_style_for_token(("foo", "bar", "baz")) == style
+    assert theme.get_background_style() == Style()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="permissions error on Windows")
+def test_from_file():
+    fh, path = tempfile.mkstemp("example.py")
+    try:
+        os.write(fh, b"import this\n")
+        syntax = Syntax.from_path(path)
+        assert syntax.lexer_name == "Python"
+        assert syntax.code == "import this\n"
+    finally:
+        os.remove(path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="permissions error on Windows")
+def test_from_file_unknown_lexer():
+    fh, path = tempfile.mkstemp("example.nosuchtype")
+    try:
+        os.write(fh, b"import this\n")
+        syntax = Syntax.from_path(path)
+        assert syntax.lexer_name == "default"
+        assert syntax.code == "import this\n"
+    finally:
+        os.remove(path)
+
+
+if __name__ == "__main__":
+    syntax = Panel.fit(
+        Syntax(
+            CODE,
+            lexer_name="python",
+            line_numbers=True,
+            line_range=(2, 10),
+            theme="foo",
+            code_width=60,
+            word_wrap=True,

@@ -1,0 +1,43 @@
+624:    def __rich_console__(
+625-        self, console: "Console", options: "ConsoleOptions"
+626-    ) -> Iterable[Segment]:
+627-        tab_size: int = console.tab_size or self.tab_size or 8
+628-        justify = (
+629-            cast("JustifyMethod", self.justify) or options.justify or DEFAULT_OVERFLOW
+630-        )
+631-
+632-        overflow = (
+633-            cast("OverflowMethod", self.overflow)
+634-            or options.overflow
+635-            or DEFAULT_OVERFLOW
+636-        )
+637-
+638-        lines = self.wrap(
+639-            console,
+640-            options.max_width,
+641-            justify=justify,
+642-            overflow=overflow,
+643-            tab_size=tab_size or 8,
+644-            no_wrap=pick_bool(self.no_wrap, options.no_wrap, False),
+--
+649:    def __rich_measure__(
+650-        self, console: "Console", options: "ConsoleOptions"
+651-    ) -> Measurement:
+652-        text = self.plain
+653-        lines = text.splitlines()
+654-        max_text_width = max(cell_len(line) for line in lines) if lines else 0
+655-        words = text.split()
+656-        min_text_width = (
+657-            max(cell_len(word) for word in words) if words else max_text_width
+658-        )
+659-        return Measurement(min_text_width, max_text_width)
+660-
+661-    def render(self, console: "Console", end: str = "") -> Iterable["Segment"]:
+662-        """Render the text as Segments.
+663-
+664-        Args:
+665-            console (Console): Console instance.
+666-            end (Optional[str], optional): Optional end character.
+667-
+668-        Returns:
+669-            Iterable[Segment]: Result of render that may be written to the console.

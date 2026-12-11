@@ -1,0 +1,58 @@
+            tab_size=self.tab_size,
+            no_wrap=not self.word_wrap,
+        )
+        _get_theme_style = self._theme.get_style_for_token
+        lexer = self.lexer
+        if lexer is None:
+            text.append(code)
+            return text
+        if line_range:
+            # More complicated path to only stylize a portion of the code
+            # This speeds up further operations as there are less spans to process
+            line_start, line_end = line_range
+
+            def line_tokenize() -> Iterable[Tuple[Any, str]]:
+                """Split tokens to one per line."""
+                for token_type, token in lexer.get_tokens(code):
+                    while token:
+                        line_token, new_line, token = token.partition("\n")
+                        yield token_type, line_token + new_line
+
+            def tokens_to_spans() -> Iterable[Tuple[str, Optional[Style]]]:
+                """Convert tokens to spans."""
+                tokens = iter(line_tokenize())
+                line_no = 0
+                _line_start = line_start - 1
+
+                # Skip over tokens until line start
+                while line_no < _line_start:
+                    _token_type, token = next(tokens)
+                    yield (token, None)
+                    if token.endswith("\n"):
+                        line_no += 1
+                # Generate spans until line end
+                for token_type, token in tokens:
+                    yield (token, _get_theme_style(token_type))
+                    if token.endswith("\n"):
+                        line_no += 1
+                        if line_no >= line_end:
+                            break
+
+            text.append_tokens(tokens_to_spans())
+
+        else:
+            text.append_tokens(
+                (token, _get_theme_style(token_type))
+                for token_type, token in lexer.get_tokens(code)
+            )
+        if self.background_color is not None:
+            text.stylize(f"on {self.background_color}")
+        return text
+
+    def _get_line_numbers_color(self, blend: float = 0.3) -> Color:
+        background_style = self._theme.get_background_style() + self.background_style
+        background_color = background_style.bgcolor
+        if background_color is None or background_color.is_system_defined:
+            return Color.default()
+        foreground_color = self._get_token_color(Token.Text)
+        if foreground_color is None or foreground_color.is_system_defined:

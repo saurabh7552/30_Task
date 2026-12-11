@@ -1,0 +1,94 @@
+diff --git a/rich/json.py b/rich/json.py
+index 6266c92..535bcb9 100755
+--- a/rich/json.py
++++ b/rich/json.py
+@@ -1,5 +1,6 @@
++import json
+ from json import loads, dumps
+-from typing import Any
++from typing import Any, Callable, Optional, Union
+ 
+ from .text import Text
+ from .highlighter import JSONHighlighter, NullHighlighter
+@@ -14,16 +15,49 @@ class JSON:
+         highlight (bool, optional): Enable highlighting. Defaults to True.
+     """
+ 
+-    def __init__(self, json: str, indent: int = 2, highlight: bool = True) -> None:
++    def __init__(
++        self,
++        json: str,
++        indent: Union[None, int, str] = 2,
++        highlight: bool = True,
++        *,
++        skip_keys: bool = False,
++        ensure_ascii: bool = True,
++        check_circular: bool = True,
++        allow_nan: bool = True,
++        default: Optional[Callable[[Any], Any]] = None,
++        sort_keys: bool = False,
++    ) -> None:
+         data = loads(json)
+-        json = dumps(data, indent=indent)
++        json = dumps(
++            data,
++            indent=indent,
++            skipkeys=skip_keys,
++            ensure_ascii=ensure_ascii,
++            check_circular=check_circular,
++            allow_nan=allow_nan,
++            default=default,
++            sort_keys=sort_keys,
++        )
+         highlighter = JSONHighlighter() if highlight else NullHighlighter()
+         self.text = highlighter(json)
+         self.text.no_wrap = True
+         self.text.overflow = None
+ 
+     @classmethod
+-    def from_data(cls, data: Any, indent: int = 2, highlight: bool = True) -> "JSON":
++    def from_data(
++        cls,
++        data: Any,
++        indent: Union[None, int, str] = 2,
++        highlight: bool = True,
++        *,
++        skip_keys: bool = False,
++        ensure_ascii: bool = True,
++        check_circular: bool = True,
++        allow_nan: bool = True,
++        default: Optional[Callable[[Any], Any]] = None,
++        sort_keys: bool = False,
++    ) -> "JSON":
+         """Encodes a JSON object from arbitrary data.
+ 
+         Returns:
+@@ -33,7 +67,16 @@ class JSON:
+                 highlight (bool, optional): Enable highlighting. Defaults to True.
+         """
+         json_instance: "JSON" = cls.__new__(cls)
+-        json = dumps(data, indent=indent)
++        json = dumps(
++            data,
++            indent=indent,
++            skipkeys=skip_keys,
++            ensure_ascii=ensure_ascii,
++            check_circular=check_circular,
++            allow_nan=allow_nan,
++            default=default,
++            sort_keys=sort_keys,
++        )
+         highlighter = JSONHighlighter() if highlight else NullHighlighter()
+         json_instance.text = highlighter(json)
+         json_instance.text.no_wrap = True
+@@ -78,6 +121,3 @@ if __name__ == "__main__":
+                 json_data = json_file.read()
+     except Exception as error:
+         error_console.print(f"Unable to read {args.path!r}; {error}")
+-        sys.exit(-1)
+-
+-    console.print(JSON(json_data, indent=args.indent), soft_wrap=True)
+        error_console.print(f"Unable to read {args.path!r}; {error}")
+        sys.exit(-1)
+
+    console.print(JSON(json_data, indent=args.indent), soft_wrap=True)

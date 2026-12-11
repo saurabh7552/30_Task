@@ -1,0 +1,31 @@
+317:class Node:
+318-    """A node in a repr tree. May be atomic or a container."""
+319-
+320-    key_repr: str = ""
+321-    value_repr: str = ""
+322-    open_brace: str = ""
+323-    close_brace: str = ""
+324-    empty: str = ""
+325-    last: bool = False
+326-    is_tuple: bool = False
+327-    children: Optional[List["Node"]] = None
+328-    key_separator = ": "
+329-    separator: str = ", "
+330-
+331-    def iter_tokens(self) -> Iterable[str]:
+332-        """Generate tokens for this node."""
+333-        if self.key_repr:
+334-            yield self.key_repr
+335-            yield self.key_separator
+336-        if self.value_repr:
+337-            yield self.value_repr
+338-        elif self.children is not None:
+339-            if self.children:
+340-                yield self.open_brace
+341-                if self.is_tuple and len(self.children) == 1:
+342-                    yield from self.children[0].iter_tokens()
+343-                    yield ","
+344-                else:
+345-                    for child in self.children:
+346-                        yield from child.iter_tokens()
+347-                        if not child.last:
